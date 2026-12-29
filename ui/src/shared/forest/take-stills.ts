@@ -1,4 +1,4 @@
-import { openForest, STOPS, type Scheme } from "./index.ts";
+import { openForest, PLACES, type Scheme } from "./index.ts";
 
 /**
  * Takes the still pictures of every stop, without Tip, from the live scene. Not part of the app. After a change to
@@ -12,7 +12,7 @@ export async function takeStills(width = 1620, height = 1080): Promise<Record<st
   const forest = await openForest(), made: Record<string, string> = {};
   if (!forest) throw new Error("this browser has no WebGL 2");
   for (const scheme of ["dusk", "morning"] satisfies Scheme[]) {
-    for (let t = 0; t < STOPS; t++) {
+    for (const t of PLACES) {
       forest.draw({ t, sway: [0, 0], scheme, width, height, density: 1, time: 0, stir: 0, acorns: 0 }, null);
       made[`${scheme}-${t}.png`] = forest.canvas.toDataURL();
     }

@@ -80,3 +80,10 @@
 .guide-number { font-weight: 600; font-variant-numeric: tabular-nums; }
 .guide-number svg { width: 1.05rem; height: 1.05rem; transform: translateY(0.15rem); }
 .guide-one { font-size: var(--size-ui); }
+
+/* In a low window the steps matter more than the small print, which the real screen shows in full. */
+@media (max-height: 41rem) {
+  .guide-stage:not(.is-short) { height: 13rem; }
+  .mac-review li > span:nth-child(2) > span { display: none; }
+  .mac-review li { padding-block: 0.2rem; }
+}

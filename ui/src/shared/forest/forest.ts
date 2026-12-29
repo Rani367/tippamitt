@@ -22,7 +22,7 @@ export interface Look {
   /** The eye, moved to the right and up, in units. */
   sway: readonly [number, number];
   scheme: Scheme;
-  /** Size of the picture in CSS pixels, and device pixels for each of them. */
+  /** Size of the picture in CSS pixels, and pixels of the forest for each of them. It is soft, and needs fewer than the screen has. */
   width: number; height: number; density: number;
   /** Seconds, for the leaves, and how much they stir, 0 to 1. */
   time: number; stir: number;
@@ -31,6 +31,8 @@ export interface Look {
 }
 /** Tip in the world: his shape, and three rows of four numbers from his space to the world's. */
 export interface Placed { shot: Shot; place: readonly number[] }
+/** The part of the window with Tip in it, in whole pixels of the screen, and how many of them make a CSS pixel. */
+export interface Cut { left: number; top: number; side: number; density: number }
 
 /** Round shapes that stand for Tip where he takes light away: joint, how far along it, radius. Head, body and mitts come from the skeleton. */
 const SHADOWS = [["foot.L", 0.15], ["foot.R", 0.15], ["tail.2", 0.16], ["tail.4", 0.21], ["tail.6", 0.22]] as const;
@@ -44,6 +46,9 @@ const FUR = 7;
 const LAWN = 3;
 /** Near things first, so that they hide what is behind them before it is painted. */
 const ORDER: readonly Kind[] = ["bark", "small", "leaf", "foliage inside", "foliage", "moss", "ground", "lawn", "neighbours", "crowns", "canopy inside", "canopy"];
+
+/** Never between the camera and Tip. */
+const BEHIND: ReadonlySet<Kind> = new Set(["neighbours", "crowns", "canopy", "canopy inside"]);
 
 async function picture(url: string, repeat: boolean): Promise<Texture> {
   const file = await fetch(url);
@@ -91,6 +96,7 @@ export class Forest {
   readonly #inverse = new Matrix4();
   readonly #place = new Matrix4();
   readonly #point = new Vector3();
+  readonly #sky: Mesh;
   #view: View | null = null;
 
   static async open(stage: Stage): Promise<Forest> {
@@ -160,7 +166,7 @@ export class Forest {
     });
     const whole = new BufferGeometry();
     whole.setAttribute("position", new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    const sky = new Mesh(whole, paint(glsl.skyVertex, glsl.skyFragment));
+    const sky = this.#sky = new Mesh(whole, paint(glsl.skyVertex, glsl.skyFragment));
     sky.frustumCulled = sky.matrixAutoUpdate = false;
     sky.renderOrder = 99;
     this.#scene.add(sky);
@@ -187,31 +193,37 @@ export class Forest {
     into.prepend(this.canvas);
   }
 
-  /** Paints the forest, with Tip in it when he is there. With `over` he is painted elsewhere, and only his shadow falls here. */
-  draw(look: Look, tip: Placed | null, over = false): void {
+  /** Paints the forest, with the shadow of Tip when he is there. He himself is painted by `drawTip`, before this. */
+  draw(look: Look, tip: Placed | null): void {
     const { renderer } = this.stage, w = Math.round(look.width * look.density), h = Math.round(look.height * look.density);
-    if (renderer.domElement.width !== w || renderer.domElement.height !== h) renderer.setSize(w, h, false);
+    this.#fit(w, h);
     this.#aim(look);
-    if (tip && !over) this.#stand(tip);
     this.#shade(tip);
     // Leaves leave the alpha of the picture alone, so it starts at 1.
-    this.stage.paint(w, h, 1, () => {
-      renderer.render(this.#scene, this.#camera);
-      if (tip && !over) renderer.render(this.#tips, this.#camera);
-    });
+    this.stage.paint(w, h, 1, () => renderer.render(this.#scene, this.#camera));
   }
 
-  /** Paints Tip alone, as he looks at this place, into a canvas that lies over the page. `left` and `top` are its corner in CSS pixels. */
-  drawOver(look: Look, tip: Placed, canvas: HTMLCanvasElement, left: number, top: number, side: number): void {
-    const { renderer } = this.stage, k = look.density, w = Math.round(look.width * k), h = Math.round(look.height * k), wide = Math.min(Math.ceil(side * k), w, h);
-    if (canvas.width !== wide) canvas.width = canvas.height = wide;
+  /**
+   * Paints Tip alone into a canvas that lies over the page, as sharp as the screen. Whatever stands in front of him in
+   * the forest hides him, unless he is `free`, in front of the page.
+   */
+  drawTip(look: Look, tip: Placed, into: CanvasRenderingContext2D, { left, top, side, density }: Cut, free: boolean): void {
+    const { renderer } = this.stage, w = look.width * density, h = look.height * density;
+    this.#fit(Math.round(look.width * look.density), Math.round(look.height * look.density));
     this.#aim(look);
     this.#stand(tip);
-    // The whole picture, moved so that his box lies in the corner of the canvas.
-    this.stage.paint(wide, wide, 0, () => renderer.render(this.#tips, this.#camera), [-Math.round(left * k), -(h - Math.round(top * k) - wide), w, h]);
-    const into = canvas.getContext("2d");
-    into?.clearRect(0, 0, wide, wide);
-    into?.drawImage(renderer.domElement, 0, renderer.domElement.height - wide, wide, wide, 0, 0, wide, wide);
+    // The whole picture, moved so that his part of it lies in the corner of the canvas.
+    this.stage.paint(side, side, 0, () => {
+      if (!free) this.#hide();
+      renderer.render(this.#tips, this.#camera);
+    }, [-left, top + side - h, w, h]);
+    into.clearRect(0, 0, side, side);
+    into.drawImage(renderer.domElement, 0, renderer.domElement.height - side, side, side, 0, 0, side, side);
+  }
+
+  /** The largest side of a square that `drawTip` can paint. */
+  most(look: Look): number {
+    return Math.floor(Math.min(look.width, look.height) * look.density);
   }
 
   dispose(): void {
@@ -219,6 +231,25 @@ export class Forest {
     this.#body.dispose();
     for (const { geometry, mesh } of this.#pieces) { geometry.dispose(); mesh.material.dispose(); }
     for (const texture of this.#textures) texture.dispose();
+  }
+
+  #fit(w: number, h: number): void {
+    const { renderer } = this.stage;
+    if (renderer.domElement.width !== w || renderer.domElement.height !== h) renderer.setSize(w, h, false);
+  }
+
+  /** Only how near everything is, and nothing to see. */
+  #hide(): void {
+    const show = (on: boolean): void => {
+      this.#sky.visible = on;
+      for (const { kind, mesh } of this.#pieces) {
+        mesh.material.colorWrite = on;
+        if (!on && BEHIND.has(kind)) mesh.visible = false;
+      }
+    };
+    show(false);
+    this.stage.renderer.render(this.#scene, this.#camera);
+    show(true);
   }
 
   /** Camera, air and light for a place and an hour. */

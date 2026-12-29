@@ -44,6 +44,8 @@ const wrapAngle = (now: number, period: number): number => Math.sin((now / perio
 
 /** How long a perched or sleeping Tip breathes before it comes to rest. After that it costs nothing. */
 const BREATHS = 4;
+/** Breathing is slow enough for a picture every so many milliseconds. Below this speed nothing but his breath moves. */
+const EASY = 30, SLOW = 0.05;
 
 /**
  * Tip, the flying squirrel. One bank of springs drives every shape, so any phase or gesture can
@@ -65,6 +67,8 @@ export class Tip {
   #look: Point | null = null;
   #level = 0;
   #heard = 0;
+  #breathes = false;
+  #calm = false;
   #act: { gesture: Gesture; options: PlayOptions; score: Score; start: number; next: number; done: () => void; frame: Partly; prop: Prop | null; leap: Flight | null } | null = null;
   #offset = { x: 0, y: 0, scale: 1 };
   #raf = 0;
@@ -117,6 +121,11 @@ export class Tip {
 
   get phase(): TipPhase {
     return this.#phase;
+  }
+
+  /** True while he only breathes, and is drawn less often. */
+  get calm(): boolean {
+    return this.#calm;
   }
 
   /** The box Tip is drawn in. */
@@ -276,11 +285,12 @@ export class Tip {
     if (getComputedStyle(this.#host).position === "static") this.#host.style.position = "relative";
     this.#host.append(ghost);
     element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE });
-    const out = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE, fill: "forwards" });
-    out.onfinish = out.oncancel = () => {
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE, fill: "forwards" });
+    // By the clock and not by the animation, which stands still in a window that nobody can see.
+    setTimeout(() => {
       ghost.remove();
       this.#ghosts.delete(ghost);
-    };
+    }, FADE);
   }
 
   #haste = { until: 0, rate: 1 };
@@ -322,6 +332,7 @@ export class Tip {
   }
 
   #wake(): void {
+    this.#calm = false;
     if (this.#raf || this.#dead || this.#hidden || document.hidden || !this.#onScreen) return;
     if (this.#reduced) {
       this.settle();
@@ -335,11 +346,16 @@ export class Tip {
   #tick = (now: number): void => {
     this.#raf = 0;
     if (this.#dead || document.hidden || !this.#onScreen) return;
+    if (this.#calm && now - this.#last < EASY) {
+      this.#raf = requestAnimationFrame(this.#tick);
+      return;
+    }
     const dt = this.#last ? Math.max(0, Math.min(0.05, (now - this.#last) / 1000)) : 1 / 120;
     this.#last = now;
     const busy = this.#aim(performance.now(), false);
     const rate = performance.now() < this.#haste.until ? this.#haste.rate : 1;
     const moving = this.#springs.step(dt * rate);
+    this.#calm = this.#breathes && this.#springs.fastest < SLOW;
     this.#figure.write(this.#springs.value, this.#shown);
     if (busy || moving) this.#raf = requestAnimationFrame(this.#tick);
     else this.#rest();
@@ -362,6 +378,7 @@ export class Tip {
     target.set(this.#base);
     const add = (name: Param, amount: number): void => { target[INDEX[name]]! += amount; };
     let busy = false;
+    this.#breathes = false;
 
     const act = this.#act;
     if (act) {
@@ -457,6 +474,7 @@ export class Tip {
       const breath = (0.5 - 0.5 * Math.cos((age / period) * Math.PI * 2)) * ease;
       add("squash", breath * (this.#phase === "asleep" ? -0.035 : -0.018));
       add("hz", breath * 0.010);
+      this.#breathes = !busy;
       busy = true;
       // Awake, it also blinks while it breathes.
       if (this.#phase === "resting" && now > this.#blinkUntil + 3800) this.#blinkUntil = now + 90;
@@ -465,10 +483,12 @@ export class Tip {
     if (now < this.#blinkUntil && !facing) {
       target[INDEX.lidTop] = Math.max(target[INDEX.lidTop]!, 1);
       busy = true;
+      this.#breathes = false;
     }
     if (now < this.#flick) {
       add("earL", 20);
       busy = true;
+      this.#breathes = false;
     }
     return busy;
   }

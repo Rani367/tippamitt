@@ -2,7 +2,8 @@ import { add, clamp, cross, LAST, mix, NUMBERS, RAD, smooth, sub, trunkAt, UP, u
 
 /*
  * Tip's way up the tree. One number says how far he is, like the camera's: whole numbers are his seats, and in
- * between he runs up the bark. He always comes onto a bough from beside it and never through it.
+ * between he runs up the bark. He always comes onto a bough from beside it and never through it, and past a seat where
+ * he does not stop he stays on the bark, on the side where he goes on.
  */
 
 /** Heading of the climbing pose itself: it already turns his back to the camera. */
@@ -26,6 +27,10 @@ const WAYS: readonly { from: number; to: number; turns: number }[] = [
   { from: -50, to: -46, turns: 0 },
   { from: 50, to: -12, turns: 0 },
 ];
+
+/** Beside a seat where he only comes by, on the side where he goes on, but not so far that he leaves a narrow window. */
+const past = (seat: number): number => clamp(WAYS[seat]?.from ?? 0, -PASS, PASS);
+const PASS = 44;
 
 const degrees = (n: number): number => n / RAD;
 /** The same direction, as near as possible to another angle. */
@@ -56,13 +61,16 @@ export interface Way {
   yaw: number; up: V3;
   /** 1 while he holds on to the bark, 0 on a seat. */
   grip: number;
+  /** The height at which he holds on, or would without the hop. It only ever goes one way. */
+  held: number;
 }
 
-/** A place on the bark: angle, height, and the angle at which he runs. */
-function bark(leg: (typeof LEGS)[number], u: number): { angle: number; z: number } {
-  const [p, q, r, s] = leg.angles, z0 = leg.a.seat[2], z1 = leg.b.seat[2];
+/** A place on the bark: angle and height. `low` and `high`: how much he uses the seats at its two ends, 0 to 1. */
+function bark(i: number, u: number, low: number, high: number): { angle: number; z: number } {
+  const leg = LEGS[i]!, [from, q, on, to] = leg.angles, z0 = leg.a.seat[2], z1 = leg.b.seat[2], by = to + past(i + 1);
+  const p = mix(from + past(i), from, low), r = mix(by, on, high), s = mix(by, to, high);
   const angle = p + (q - p) * smooth(0, 0.34, u) + (r - q) * smooth(0.12, 0.84, u) + (s - r) * smooth(0.78, 0.96, u);
-  return { angle, z: mix(z0 + 0.10, z1 + 0.30, smooth(0.02, 0.90, u) * 0.4 + clamp((u - 0.04) / 0.82, 0, 1) * 0.6) };
+  return { angle, z: mix(z0 + 0.20 - 0.10 * low, z1 + 0.20 + 0.10 * high, smooth(0.02, 0.90, u) * 0.4 + clamp((u - 0.04) / 0.82, 0, 1) * 0.6) };
 }
 
 /**
@@ -71,9 +79,10 @@ function bark(leg: (typeof LEGS)[number], u: number): { angle: number; z: number
  */
 const hopAt = (left: number, reach: number): number => clamp(Math.log(Math.max(left, SEATED) / SEATED) / Math.log(reach / SEATED), 0, 1);
 
-export function wayAt(place: number): Way {
-  const s = clamp(place, 0, LAST), i = Math.min(Math.floor(s), LAST - 1), u = s - i, leg = LEGS[i]!;
-  const air = Math.min(hopAt(u, OFF), hopAt(1 - u, 1 - ON)), grip = smooth(0, 1, air), { angle, z } = bark(leg, u), t = trunkAt(z), seat = u < 0.5 ? leg.a : leg.b;
+/** `rests`: for each seat 1 where he sits down and 0 where he only comes by. In between is for a change of mind on the way. */
+export function wayAt(place: number, rests?: ArrayLike<number>): Way {
+  const s = clamp(place, 0, LAST), i = Math.min(Math.floor(s), LAST - 1), u = s - i, leg = LEGS[i]!, low = rests?.[i] ?? 1, high = rests?.[i + 1] ?? 1;
+  const air = Math.min(mix(1, hopAt(u, OFF), low), mix(1, hopAt(1 - u, 1 - ON), high)), grip = smooth(0, 1, air), { angle, z } = bark(i, u, low, high), t = trunkAt(z), seat = u < 0.5 ? leg.a : leg.b;
   const dir: V3 = [Math.cos(angle * RAD), Math.sin(angle * RAD), 0], along: V3 = [-dir[1], dir[0], 0];
   // The rim of a hollow stands out from the trunk.
   const rim = 0.26 * Math.max(...[1, LAST].map((stop) => 1 - smooth(1.4, 2.4, Math.abs(z - NUMBERS.stops[stop]!.z - 1.0))));
@@ -82,12 +91,12 @@ export function wayAt(place: number): Way {
   const arc = air * (1 - air), hop = 1.4 * arc, out = 1.7 * arc;
   const at: V3 = [mix(seat.seat[0], held[0], grip) + dir[0] * out, mix(seat.seat[1], held[1], grip) + dir[1] * out, mix(seat.seat[2], held[2], grip) + hop];
   // Up is where the bark leads, and he leans into the way he runs.
-  const e = 0.01, before = bark(leg, Math.max(0, u - e)), after = bark(leg, Math.min(1, u + e));
+  const e = 0.01, before = bark(i, Math.max(0, u - e), low, high), after = bark(i, Math.min(1, u + e), low, high);
   const run = Math.atan2((after.angle - before.angle) * RAD * (t.radius + CLEAR), Math.max(0.06, after.z - before.z)) * 0.6 * grip;
-  const [low, high] = [trunkAt(z - 0.5), trunkAt(z + 0.5)], grain = unit([high.x - low.x, high.y - low.y, 1]);
+  const [below, above] = [trunkAt(z - 0.5), trunkAt(z + 0.5)], grain = unit([above.x - below.x, above.y - below.y, 1]);
   const up = unit(add([mix(0, grain[0], grip) * Math.cos(run), mix(0, grain[1], grip) * Math.cos(run), Math.cos(run)], along, Math.sin(run)));
   const climbing = angle - 90 - CLIMBING, sitting = near(seat.yaw, climbing);
-  return { at, yaw: mix(sitting, climbing, grip), up, grip };
+  return { at, yaw: mix(sitting, climbing, grip), up, grip, held: z };
 }
 
 /** Three rows of four numbers that put Tip there. */

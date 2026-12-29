@@ -5,6 +5,7 @@ import { Button } from "../shared/controls/index.tsx";
 import type { Climb } from "./climb.ts";
 import { type Notice, openHeadsUp } from "./heads-up.ts";
 import { Interrupted, Pointer } from "./pointer.ts";
+import { Onward } from "./stops.tsx";
 
 type Mode = "ready" | "moving" | "sending" | "sent" | "packing" | "yielded" | "packed";
 
@@ -167,29 +168,32 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
       from ??= { x: e.clientX, y: e.clientY };
       if (Math.hypot(e.clientX - from.x, e.clientY - from.y) >= NUDGE) letGo();
     };
+    const down = (): void => { if (performance.now() - began >= GRACE_MS) letGo(); };
     const key = (e: KeyboardEvent): void => {
+      // As on the desktop, Control or Shift alone is not a hand on the keyboard. With Control people silence VoiceOver.
+      if (["Control", "Alt", "Shift", "Meta", "CapsLock", "Fn"].includes(e.key)) return;
       if (e.repeat || performance.now() - began < GRACE_MS) return;
       e.preventDefault();
       letGo();
     };
     addEventListener("pointermove", move, { passive: true });
-    addEventListener("pointerdown", letGo);
+    addEventListener("pointerdown", down);
     addEventListener("keydown", key);
     return () => {
       removeEventListener("pointermove", move);
-      removeEventListener("pointerdown", letGo);
+      removeEventListener("pointerdown", down);
       removeEventListener("keydown", key);
     };
   }, [mode, comeBack, cancel]);
 
   const words: Record<Mode, string> = {
-    ready: "This window is ours to play with. I’ll move the picnic to Sunday and tell Sam.",
+    ready: "This is only practice, and nothing is really sent. I’ll move the picnic to Sunday and tell Sam. Just watch.",
     moving: doing,
-    sending: "Before I send something, you get a two-second heads-up. Then it goes.",
-    sent: `${sent ? "Sent." : "You stopped me, so nothing went out."} Now take over: while I pack the basket, move the mouse or press any key.`,
+    sending: "Before I send something, I show it to you for two seconds. Then it goes, unless you stop me.",
+    sent: `${sent ? "Sent." : "You stopped me, so nothing was sent."} Now the most important thing: you can always take over. While I pack the basket, move the mouse or press any key.`,
     packing: `${doing}. Move the mouse or press any key`,
-    yielded: "You have the mouse. It works like this everywhere: you move, I let go.",
-    packed: "All packed. Want to feel me let go? Pack again, and move the mouse.",
+    yielded: "The mouse is yours. It’s like this everywhere: you move it, I let go.",
+    packed: "All packed. Want to try taking over? Press “Pack again”, and move the mouse while I pack.",
   };
 
   return (
@@ -228,9 +232,9 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
       <div className="stop-actions">
         {mode === "ready" && <Button kind="primary" size="large" onClick={() => void start()}>Show me</Button>}
         {mode === "sent" && <Button ref={main} kind="primary" size="large" onClick={() => void pack()}>Pack the basket</Button>}
-        {(mode === "yielded" || mode === "packed") && <Button ref={main} kind={mode === "yielded" ? "primary" : "normal"} size="large" onClick={mode === "yielded" ? onNext : () => void pack()}>{mode === "yielded" ? "Climb on" : "Pack again"}</Button>}
-        {mode === "packed" && <Button size="large" onClick={onNext}>Climb on</Button>}
-        {(mode === "sent" || mode === "yielded") && <Button kind="plain" size="large" onClick={() => void start()}>Start again</Button>}
+        {(mode === "yielded" || mode === "packed") && <Onward ref={main} onClick={onNext} />}
+        {mode === "packed" && <Button size="large" onClick={() => void pack()}>Pack again</Button>}
+        {mode === "yielded" && <Button kind="plain" size="large" onClick={() => void start()}>Start again</Button>}
       </div>
     </>
   );

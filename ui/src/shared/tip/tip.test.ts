@@ -132,6 +132,27 @@ describe("Tip", () => {
     }
   });
 
+  it("breathes at a quarter of the frames of a fast screen, and moves at all of them", async () => {
+    let drawn = 0;
+    // The clock begins where the page is. From here on the first blink comes at once, and the next one after the test.
+    clock.advance(4000);
+    const seen = new Tip(host, { size: 230, reducedMotion: false, drawer: Promise.resolve({ joints: model.joints, ready: true, watch: () => () => {}, draw: () => void drawn++ }) });
+    await Promise.resolve();
+    await Promise.resolve();
+    clock.advance(1500);
+    drawn = 0;
+    clock.advance(1000);
+    expect(seen.calm).toBe(true);
+    expect(drawn).toBeGreaterThan(20);
+    expect(drawn).toBeLessThanOrEqual(31);
+    void seen.play("wave");
+    drawn = 0;
+    clock.advance(1000);
+    expect(seen.calm).toBe(false);
+    expect(drawn).toBeGreaterThan(110);
+    seen.destroy();
+  });
+
   it("follows the voice and is still in silence", () => {
     tip.setPhase("listening");
     clock.advance(3000);

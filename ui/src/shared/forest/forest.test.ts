@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { forestStill, LAST, NUMBERS, placeOf, project, SEATED, STOPS, unproject, type V3, view, wayAt } from "./index.ts";
+import { forestStill, LAST, NUMBERS, placeOf, PLACES, project, SEATED, STOPS, unproject, type V3, view, wayAt } from "./index.ts";
 import { trunkAt } from "./numbers.ts";
 import { readForest } from "./read.ts";
 
@@ -66,6 +66,20 @@ describe("the way up", () => {
     for (let s = 1; s < 2; s += 0.01) if (wayAt(s).at[1] > trunkAt(wayAt(s).at[2]).y + 1.2) behind++;
     expect(behind).toBeGreaterThan(5);
   });
+  it("goes past a seat on the bark, without a jump and beside the bough", () => {
+    for (const seat of [1, 2, 3, 4, 5]) {
+      const rests = Array.from({ length: STOPS }, (_, i) => (i === seat ? 0 : 1));
+      let last = wayAt(seat - 0.3, rests);
+      for (let s = seat - 0.3; s < seat + 0.3; s += 0.002) {
+        const way = wayAt(s, rests), t = trunkAt(way.at[2]);
+        expect(far(way.at, last.at)).toBeLessThan(0.12);
+        expect(Math.hypot(way.at[0] - t.x, way.at[1] - t.y)).toBeGreaterThan(t.radius + 0.2);
+        last = way;
+      }
+      expect(wayAt(seat, rests).grip).toBe(1);
+      expect(far(wayAt(seat, rests).at, NUMBERS.stops[seat]!.seat)).toBeGreaterThan(0.8);
+    }
+  });
   it("places Tip without stretching him", () => {
     const m = placeOf(wayAt(1.4), 0.5);
     for (const c of [0, 1, 2]) expect(Math.hypot(m[c]!, m[4 + c]!, m[8 + c]!)).toBeCloseTo(0.5);
@@ -74,7 +88,7 @@ describe("the way up", () => {
 
 describe("the files", () => {
   it("has a still for every stop and scheme", () => {
-    for (const scheme of ["dusk", "morning"] as const) for (let stop = 0; stop < STOPS; stop++) expect(forestStill(stop, scheme)).not.toBe("");
+    for (const scheme of ["dusk", "morning"] as const) for (const place of PLACES) expect(forestStill(place, scheme)).not.toBe("");
   });
   it("holds ten whole acorns in the store", () => {
     const file = readFileSync("../assets/forest/export/forest.glb"), pieces = readForest(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer);

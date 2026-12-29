@@ -1,7 +1,7 @@
 import type { Point } from "../bridge.ts";
 import { arm, both, GLIDE, leg, mirror, type Partly, poseOf, POSES, type Prop, REST, tail } from "./pose.ts";
 
-export type Gesture = "clap" | "wave" | "leap" | "peek" | "climb" | "let_go" | "hold_up";
+export type Gesture = "clap" | "wave" | "leap" | "peek" | "climb" | "let_go" | "hold_up" | "toss";
 export type Side = "left" | "right";
 
 export interface PlayOptions {
@@ -23,6 +23,9 @@ export interface PlayOptions {
 
 export interface Frame { at: number; pose: Partly; snap?: boolean }
 export interface Score { frames: Frame[]; length: number; still: Partly; hold: boolean; haste?: number; clip?: boolean; prop?: Prop }
+
+/** When a tossed acorn lies in the store, in milliseconds. */
+export const TOSSED = 640;
 
 /** One step up the trunk, seen from behind: one mitt and the other foot reach. */
 function reach(n: number): Partly {
@@ -85,6 +88,24 @@ export function score(gesture: Gesture, options: PlayOptions): Score {
     case "let_go": {
       const up = poseOf("yielded");
       return { frames: [{ at: 0, pose: up }], length: 900, still: up, hold, haste: 3.4 };
+    }
+    case "toss": {
+      // An acorn flies into the store beside him, and the next one comes out of his fur.
+      const eyes: Partly = { look: 20, gazeX: 0.85, gazeY: -0.1 };
+      const free: Partly = { ...eyes, ...arm("L", [0.62, -0.18, 0.72], [0.96, -0.32, 0.98], [0.70, -0.20, 0.66], [-0.10, -1, 0.1], 4, 14), lean: 4, grin: 0.6, browL: 0.9, browR: 0.7 };
+      const own: Partly = { px: 0, py: -0.74, pz: 0.50, pa: 0, pw: 6, pt: -8, ps: 0 };
+      return {
+        frames: [
+          { at: 0, pose: { ...eyes, ...arm("L", [0.58, -0.14, 0.44], [0.50, -0.46, 0.34], [0.30, -0.60, 0.60], [-0.4, 0.2, 1], 14, 10), px: 0.42, py: -0.70, pz: 0.44, pa: -20, squash: 0.06, lean: -3 } },
+          { at: 210, pose: { ...free, px: 1.35, py: -0.42, pz: 1.75, pa: -140, squash: -0.03 } },
+          { at: 350, pose: { ...free, px: 2.14, py: -0.03, pz: 1.35, pa: -260 } },
+          { at: 470, pose: { ...free, px: 2.14, py: -0.03, pz: 0.76, pa: -330 } },
+          { at: TOSSED, pose: { ...free, ps: 0, px: 2.14, py: -0.03, pz: 0.76, pa: -330 } },
+          { at: TOSSED + 160, pose: own, snap: true },
+          { at: TOSSED + 180, pose: { lidLow: 0.3, grin: 0.6, squash: 0.03 } },
+        ],
+        length: TOSSED + 700, still: {}, hold: false, prop: "acorn",
+      };
     }
     case "hold_up": {
       const empty = options.prop === undefined;

@@ -1,11 +1,15 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bridge, type Model, type PermissionKind, type Permissions } from "../shared/index.ts";
-import { clampStop } from "./climb.ts";
+import { PLACES, project, view } from "../shared/forest/index.ts";
+import { bridge, type DownloadProgress, type Hardware, type Model, type PermissionKind, type Permissions, type UiEvent } from "../shared/index.ts";
+import { type Act, clampStop, type Climb } from "./climb.ts";
+import { type Moment, onMoment, tell } from "./moments.ts";
 import { LATE_MS, nextOf, viewOf } from "./permission.ts";
 import { curve, Interrupted, Pointer } from "./pointer.ts";
-import { missing, PermissionStop } from "./stops.tsx";
+import { ACORNS, acornsOf, ears, type Facts, settle, type Settling, useSettle } from "./settle.ts";
+import { Hello, Home, missing, PermissionStop, SettlingIn } from "./stops.tsx";
+import { Travel } from "./travel.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const none: Permissions = { microphone: "unknown", screen: "unknown", control: "unknown", control_name: "System & App Protection Override", per_app_control: true };
@@ -13,7 +17,7 @@ const all: Permissions = { ...none, microphone: "granted", screen: "granted", co
 
 describe("the saved step", () => {
   it("always leads to a stop that exists", () => {
-    expect([0, 5, 6, 40, -3, Number.NaN].map(clampStop)).toEqual([0, 5, 6, 6, 0, 0]);
+    expect([0, 4, 5, 6, 40, -3, Number.NaN].map(clampStop)).toEqual([0, 4, 5, 5, 5, 0, 0]);
   });
 });
 
@@ -127,11 +131,290 @@ describe("permissions", () => {
 });
 
 describe("what is still missing at the end", () => {
-  const model = (state: Model["state"]): Model => ({ id: "m", kind: "agent", name: "M", source: "", license: "", download_bytes: 1, memory_gb: 1, recommended: true, fits: true, note: "", state, active: false });
-  it("counts a download on its way, but not one that failed", () => {
-    expect(missing([model("downloading")], { ...all, control: "some_apps" }, true)).toEqual([]);
-    expect(missing([model("failed")], all, true).map((m) => m.stop)).toEqual([2]);
-    expect(missing([model("ready")], none, true)).toMatchObject([{ stop: 3, words: "I still need the microphone, the screen and your apps." }]);
+  it("names the permissions that are off, and nothing else", () => {
+    expect(missing({ ...all, control: "some_apps" })).toBeNull();
+    expect(missing(none)).toBe("I still need your yes for the microphone, the screen and your apps.");
+  });
+});
+
+describe("settling in", () => {
+  const model = (state: Model["state"], more: Partial<Model> = {}): Model => ({ id: "a", kind: "agent", name: "Secret 35B", source: "secret.example", license: "Secret-1.0", download_bytes: 20e9, memory_gb: 20, recommended: true, fits: true, note: "secret", state, active: false, ...more });
+  const voice = (state: Model["state"]): Model => model(state, { id: "v", kind: "voice", download_bytes: 1e9, recommended: false });
+  const mac: Hardware = { chip: "Apple M5", memory_gb: 32, free_disk_gb: 400, macos: "27.3", supported: true, engine_modes: true, expectation: "secret" };
+  const facts = (state: Model["state"], more: Partial<Facts> = {}): Facts => ({ models: [model("available", { id: "b", recommended: false }), model(state), voice("available")], done: new Map(), mac, begun: false, cut: false, ...more });
+  const some = (bytes: number, rate = 0): Facts["done"] => new Map([["a", { bytes, rate }]]);
+
+  it("asks once, with the room for everything", () => {
+    expect(settle(facts("available"))).toEqual({ state: "new", room: "21 GB" });
+    expect(settle(facts("available", { begun: true }))).toMatchObject({ state: "coming", share: 0 });
+    expect(settle({ ...facts("available"), models: null })).toEqual({ state: "unknown" });
+  });
+  it("says how long it takes, and goes on in silence after a break or a broken file", () => {
+    expect(settle(facts("downloading", { done: some(10.5e9, 35e6) }))).toEqual({ state: "coming", share: 0.5, left: "about 5 minutes left", cut: false });
+    expect(settle(facts("failed", { done: some(10.5e9) }))).toMatchObject({ state: "coming", cut: false });
+    expect(settle(facts("failed", { done: some(10.5e9), cut: true }))).toMatchObject({ state: "coming", cut: true });
+  });
+  it("says how much room is missing, and leaves the ears out before it asks for more", () => {
+    // 20 GB to come, and the 10.7 that stay free for macOS.
+    expect(settle(facts("available", { mac: { ...mac, free_disk_gb: 9 } }))).toEqual({ state: "full", missing: "22 GB" });
+    expect(settle(facts("failed", { done: some(12e9), mac: { ...mac, free_disk_gb: 9 } }))).toEqual({ state: "full", missing: "10 GB" });
+    const tight = facts("available", { mac: { ...mac, free_disk_gb: 31 } });
+    expect(ears(tight)).toEqual([]);
+    expect(settle(tight)).toEqual({ state: "new", room: "20 GB" });
+  });
+  it("knows a Mac that is too small from one that is too old", () => {
+    const no = { models: [model("available", { recommended: false, fits: false })] };
+    expect(settle(facts("available", { ...no, mac: { ...mac, supported: false, memory_gb: 8 } }))).toEqual({ state: "unfit", old: false });
+    expect(settle(facts("available", { ...no, mac: { ...mac, supported: false, chip: "Intel Core i7" } }))).toEqual({ state: "unfit", old: true });
+  });
+  it("fills the store: one acorn at once, the last one when all is here", () => {
+    const at = (share: number): number => acornsOf({ state: "coming", share, left: null, cut: false });
+    expect([0, 0.5, 0.999, 1].map(at)).toEqual([1, 5, 9, 9]);
+    expect(acornsOf(settle(facts("ready")))).toBe(ACORNS);
+    expect(acornsOf({ state: "new", room: "" })).toBe(0);
+  });
+  it("shows one button and never what is inside", () => {
+    const host = document.createElement("div"), root = createRoot(host), begin = vi.fn();
+    for (const f of [facts("available"), facts("downloading", { done: some(1e9, 1e6) }), facts("ready"), facts("failed", { mac: { ...mac, free_disk_gb: 1 } }), facts("available", { models: null }), facts("available", { mac: { ...mac, supported: false } })]) {
+      act(() => root.render(<SettlingIn settling={{ now: settle(f), begin }} onNext={() => {}} />));
+      expect(host.querySelectorAll("button")).toHaveLength(1);
+      expect(host.textContent).not.toMatch(/secret|35B|model|licen|download/i);
+    }
+    act(() => root.unmount());
+  });
+  it("never blames the Mac when nothing is known about it", () => {
+    expect(settle(facts("available", { models: [], mac: { ...mac, chip: "Mac", memory_gb: 0, supported: false } }))).toEqual({ state: "unknown" });
+  });
+});
+
+describe("getting everything here", () => {
+  const mac: Hardware = { chip: "Apple M5", memory_gb: 32, free_disk_gb: 400, macos: "27.3", supported: true, engine_modes: true, expectation: "" };
+  let now: Model, asked: string[], tell: (p: DownloadProgress) => void, room: number;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    asked = [];
+    room = 400;
+    now = { id: "a", kind: "agent", name: "", source: "", license: "", download_bytes: 20e9, memory_gb: 20, recommended: true, fits: true, note: "", state: "available", active: false };
+    vi.spyOn(bridge, "models").mockImplementation(async () => [now]);
+    vi.spyOn(bridge, "hardware").mockImplementation(async () => ({ ...mac, free_disk_gb: room }));
+    vi.spyOn(bridge, "downloadModel").mockImplementation(async (id) => { asked.push(id); });
+    vi.spyOn(bridge, "onDownload").mockImplementation((handler) => { tell = handler; return () => {}; });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  const wait = (ms: number): Promise<void> => act(async () => void await vi.advanceTimersByTimeAsync(ms));
+  const report = async (state: Model["state"], done_bytes: number, bytes_per_second = 0): Promise<void> => {
+    now = { ...now, state };
+    act(() => tell({ id: "a", state, done_bytes, total_bytes: 20e9, bytes_per_second, error: null }));
+    await wait(0);
+  };
+  const follow = async () => {
+    const seen: { current: Settling | null } = { current: null };
+    const Probe = (): null => { seen.current = useSettle(); return null; };
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(<Probe />));
+    await wait(10);
+    return { seen, end: () => act(() => root.unmount()) };
+  };
+
+  it("fetches nothing before the person says yes", async () => {
+    const { seen, end } = await follow();
+    await wait(60_000);
+    expect(seen.current!.now.state).toBe("new");
+    expect(asked).toEqual([]);
+    act(() => seen.current!.begin());
+    await wait(10);
+    expect(asked).toEqual(["a"]);
+    end();
+  });
+  it("tries again by itself, later each time, and says so only when nothing comes for a while", async () => {
+    const { seen, end } = await follow();
+    act(() => seen.current!.begin());
+    await report("downloading", 5e9, 50e6);
+    expect(seen.current!.now).toMatchObject({ state: "coming", cut: false });
+    asked = [];
+    for (let i = 0; i < 4; i++) {
+      await report("failed", 5e9);
+      await wait(20_000);
+      // Reading what is here starts at nothing, which is not news for the person.
+      await report("queued", 0);
+      expect(seen.current!.now).toMatchObject({ share: 0.25 });
+    }
+    expect(asked.length).toBeGreaterThanOrEqual(3);
+    expect(asked.length).toBeLessThan(12);
+    expect(seen.current!.now).toMatchObject({ state: "coming", cut: true });
+    await report("downloading", 5.1e9, 50e6);
+    expect(seen.current!.now).toMatchObject({ state: "coming", cut: false });
+    end();
+  });
+  it("goes on by itself once there is room", async () => {
+    room = 9;
+    now = { ...now, state: "failed" };
+    const { seen, end } = await follow();
+    expect(seen.current!.now.state).toBe("full");
+    await wait(20_000);
+    expect(asked).toEqual([]);
+    room = 100;
+    await wait(6000);
+    expect(seen.current!.now.state).toBe("coming");
+    await wait(10);
+    expect(asked).toEqual(["a"]);
+    end();
+  });
+});
+
+describe("saying hello", () => {
+  it("cups his ear only while the microphone is really open", () => {
+    let send!: (event: UiEvent) => void;
+    vi.spyOn(bridge, "onEvent").mockImplementation((handler) => { send = handler; return () => {}; });
+    vi.spyOn(bridge, "send").mockImplementation(async () => {});
+    const acts: string[] = [], tip = { play: async () => {}, setSignal: () => {}, lookAt: () => {} };
+    const climb = { act: ({ phase }: Act) => void acts.push(phase), tip } as unknown as Climb;
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(<Hello climb={climb} microphone current onNext={() => {}} />));
+    const say = (committed: string, listening: boolean, done = false): void => act(() => send({ type: "practice", listening, committed, tentative: "", done }));
+    say("", true);
+    expect(acts).toEqual([]);
+    act(() => send({ type: "microphone", open: true }));
+    expect(acts).toEqual(["listening"]);
+    act(() => send({ type: "microphone", open: false }));
+    expect(acts).toEqual(["listening", "resting"]);
+    say("Hello", false, true);
+    // Open for something else, such as his name.
+    act(() => send({ type: "microphone", open: true }));
+    expect(acts).toEqual(["listening", "resting"]);
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+  });
+});
+
+describe("saying hello without luck", () => {
+  let send!: (event: UiEvent) => void, sent: string[], host: HTMLElement, end: () => void;
+  beforeEach(() => {
+    sent = [];
+    vi.spyOn(bridge, "onEvent").mockImplementation((handler) => { send = handler; return () => {}; });
+    vi.spyOn(bridge, "send").mockImplementation(async ({ type }) => void sent.push(type));
+    const climb = { act: () => {}, tip: { play: async () => {}, setSignal: () => {}, lookAt: () => {} } } as unknown as Climb;
+    host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(<Hello climb={climb} microphone current onNext={() => {}} />));
+    end = () => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); };
+  });
+  const press = (words: string): void => act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === words)!.click());
+  const hear = (committed: string, listening: boolean, done = false): void => act(() => send({ type: "practice", listening, committed, tentative: "", done }));
+
+  it("says so when nothing was heard, and reads nothing aloud into the open microphone", () => {
+    press("Start talking");
+    hear("", true);
+    act(() => send({ type: "microphone", open: true }));
+    expect(host.textContent).toContain("I’m listening");
+    expect(host.querySelector("[role=status]")!.textContent).toBe("");
+    hear("", false);
+    expect(host.querySelector("[role=status]")!.textContent).toContain("I didn’t hear anything");
+    end();
+  });
+  it("counts what was said before Stop was pressed", () => {
+    press("Start talking");
+    hear("Hello Tip", true);
+    press("Stop");
+    expect(sent).toEqual(["start_listening", "stop_listening"]);
+    hear("Hello Tip", false, true);
+    expect(host.textContent).toContain("Hello to you, too.");
+    end();
+  });
+  it("leads to the field when there is nothing to send", () => {
+    press("Send");
+    expect(document.activeElement).toBe(host.querySelector("input"));
+    end();
+  });
+});
+
+describe("the last stop", () => {
+  const show = (now: Settling["now"], keys: string | null, handsFree = false) => {
+    const host = document.createElement("div"), root = createRoot(host), went: string[] = [];
+    act(() => root.render(<Home shortcut="ctrl+opt+space" handsFree={handsFree} notch settling={{ now, begin: () => went.push("begin") }} keys={keys} current onGo={(stop) => went.push(stop)} onFinish={() => went.push("finish")} />));
+    return { host, went, buttons: () => [...host.querySelectorAll<HTMLButtonElement>(".stop-actions button")], end: () => act(() => root.unmount()) };
+  };
+  const main = (buttons: HTMLButtonElement[]): string[] => buttons.filter((b) => b.classList.contains("is-primary")).map((b) => b.textContent!);
+
+  it("puts what is still missing on the big button, one thing at a time", () => {
+    const keys = missing(none);
+    for (const [now, left, wanted] of [
+      [{ state: "new", room: "22 GB" }, keys, "Settle in"],
+      [{ state: "coming", share: 0.1, left: null, cut: false }, keys, "Turn on"],
+      [{ state: "here" }, null, "Finish"],
+    ] as const) {
+      const { buttons, end } = show(now, left);
+      expect(main(buttons())).toEqual([wanted]);
+      expect(buttons().at(-1)!.textContent).toBe("Finish");
+      end();
+    }
+  });
+  it("teaches Esc at the speed that really stops", () => {
+    vi.useFakeTimers();
+    const { host, end } = show({ state: "here" }, null);
+    const escape = (): void => act(() => void dispatchEvent(new KeyboardEvent("keydown", { code: "Escape" })));
+    escape();
+    expect(host.textContent).toContain("Now twice, quickly.");
+    vi.advanceTimersByTime(600);
+    escape();
+    expect(host.textContent).not.toContain("I stop.");
+    vi.advanceTimersByTime(200);
+    escape();
+    expect(host.textContent).toContain("I stop.");
+    end();
+    vi.useRealTimers();
+  });
+  it("says when to press the shortcut again", () => {
+    for (const free of [true, false]) {
+      const { host, end } = show({ state: "here" }, null, free);
+      expect(host.textContent!.includes("press again")).toBe(!free);
+      end();
+    }
+  });
+});
+
+describe("the climb", () => {
+  it("keeps Tip inside the window on every way, in every window", () => {
+    for (const [w, h] of [[860, 600], [1080, 720], [1720, 1080]] as const) for (const from of PLACES) for (const to of PLACES) {
+      if (from === to) continue;
+      const travel = new Travel(from);
+      travel.aspect = w / h;
+      travel.to(to);
+      for (let n = 0; travel.step(1 / 60) && n < 900; n++) {
+        const { at, grip } = travel.way, p = project(view(travel.camera, travel.aspect), at);
+        expect(p.y - 2.15 * p.unit).toBeGreaterThan(0);
+        expect(p.y + 0.4 * grip * p.unit).toBeLessThan(1);
+        expect(p.x - 0.9 * p.unit).toBeGreaterThan(0);
+        expect(p.x + 0.9 * p.unit).toBeLessThan(travel.aspect * 1.005);
+      }
+      expect([travel.camera, travel.tip]).toEqual([to, to]);
+    }
+  });
+  it("can change its mind anywhere without a jump", () => {
+    for (let after = 5; after < 150; after += 12) {
+      const travel = new Travel(0);
+      travel.to(5);
+      for (let n = 0; n < after; n++) travel.step(1 / 60);
+      let last = travel.way.at;
+      travel.to(2);
+      for (let n = 0; travel.step(1 / 60) && n < 900; n++) {
+        const { at } = travel.way;
+        expect(Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2])).toBeLessThan(2);
+        last = at;
+      }
+      expect(travel.tip).toBe(2);
+    }
+  });
+  it("tells what it is doing, and a late listener where it is", () => {
+    const heard: Moment[] = [];
+    tell({ type: "stop", stop: "hello" });
+    tell({ type: "button" });
+    const off = onMoment((m) => heard.push(m));
+    tell({ type: "leap" });
+    off();
+    tell({ type: "over" });
+    expect(heard).toEqual([{ type: "stop", stop: "hello" }, { type: "leap" }]);
   });
 });
 

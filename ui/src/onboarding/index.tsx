@@ -1,24 +1,24 @@
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import mittUrl from "../../../assets/tip/export/pointer/mitt@2x.png?url";
 import type { OnboardingProps } from "../window.tsx";
-import { useLoaded, useModels, usePermissions } from "../main/data.ts";
-import { share, shortWords } from "../main/format.ts";
+import { usePermissions } from "../main/data.ts";
+import { PLACES } from "../shared/forest/index.ts";
 import { bridge, type Notch, type Settings } from "../shared/index.ts";
 import { Button } from "../shared/controls/index.tsx";
 import { Climb, clampStop } from "./climb.ts";
+import { type StopName, tell, TOUR } from "./moments.ts";
 import { allowed } from "./permission.ts";
 import { Practice } from "./practice.tsx";
-import { Bar, Foot, Hello, Home, missing, ModelStop, PermissionStop, Stays } from "./stops.tsx";
+import { acornsOf, useSettle } from "./settle.ts";
+import { Foot, Hello, Home, missing, PermissionStop, SettlingIn, SettlingSign } from "./stops.tsx";
 import "./onboarding.css";
 
 // Helpers for looking at the page in a browser. Never part of the app.
 const asked = import.meta.env.DEV ? (await import("../main/dev.ts")).query.get("stop") : null;
 
-const NAMES = ["Start", "Stays here", "Model", "Permissions", "Say hello", "Try it", "Home"] as const;
-const MODEL = 2;
-const PERMISSIONS = 3;
-const HELLO = 4;
-const LAST = NAMES.length - 1;
+const NAMES: Record<StopName, string> = { start: "Start", settling: "Settling in", permissions: "Your yes", hello: "Say hello", try: "Try it", home: "Home" };
+const LAST = TOUR.length - 1;
+const at = (name: StopName): number => TOUR.indexOf(name);
 
 export default function Onboarding({ onDone }: OnboardingProps) {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -41,12 +41,8 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
   const over = useRef<HTMLDivElement>(null);
   const sections = useRef(new Map<number, HTMLElement>());
   const start = useRef(stop);
-  const moved = useRef(false);
 
-  const everything = useModels();
-  // The tour is about the model that thinks. The ones for listening are optional, and are offered under Models.
-  const models = useMemo(() => ({ ...everything, models: everything.models?.filter((m) => m.kind === "agent") ?? null }), [everything]);
-  const machine = useLoaded(() => bridge.hardware());
+  const settling = useSettle();
   const permissions = usePermissions();
 
   useLayoutEffect(() => {
@@ -64,16 +60,19 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
       return next;
     });
   }, []);
-  const next = useCallback(() => go(stop + 1), [go, stop]);
+  /** Where the person came from when something that was left out led them back down. From there the way goes back up to it. */
+  const [errand, setErrand] = useState<{ at: number; back: number } | null>(null);
+  const run = (name: StopName): void => { setErrand({ at: at(name), back: stop }); go(at(name)); };
+  const onwards = (index: number): void => go(errand?.at === index ? errand.back : index + 1);
+  useEffect(() => { if (errand && stop !== errand.at) setErrand(null); }, [errand, stop]);
 
   useEffect(() => {
     start.current = stop;
     // The permissions have something to hold up, and say so themselves.
-    if (stop !== PERMISSIONS) climb?.act({ phase: "resting" });
+    if (stop !== at("permissions")) climb?.act({ phase: "resting" });
   }, [climb, stop]);
   useEffect(() => {
     if (!climb || climb.stop === stop) return;
-    moved.current = true;
     climb.goTo(stop);
     void bridge.saveSettings({ onboarding_step: stop }).catch(() => {});
     sections.current.get(stop)?.querySelector("h1")?.focus({ preventScroll: true });
@@ -102,26 +101,33 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
     return () => clearTimeout(timer);
   }, [climb]);
 
-  // The store in the trunk holds one acorn for every tenth of the download that is really here.
-  const coming = models.models?.find((m) => ["downloading", "paused", "queued", "checking", "failed"].includes(m.state)) ?? models.models?.find((m) => m.state === "ready");
-  const progress = coming && models.progress.get(coming.id);
-  const part = coming?.state === "ready" || coming?.state === "checking" ? 1 : progress ? share(progress) : 0;
-  const acorns = Math.floor(part * 10);
+  // The store in the trunk shows how far he is.
+  const { now } = settling, acorns = acornsOf(now);
   useEffect(() => climb?.store(acorns), [climb, acorns]);
 
+  const waited = useRef(false);
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (now.state === "coming") waited.current = true;
+    if (now.state !== "here" || !waited.current) return;
+    waited.current = false;
+    setSettled(true);
+    tell({ type: "settled" });
+  }, [now.state]);
+
   // From "Say hello" on, whatever is said is practice, and the real panel stays closed.
-  const practising = stop >= HELLO && !leaving;
+  const practising = stop >= at("hello") && !leaving;
   useEffect(() => {
     if (!practising) return;
     void bridge.send({ type: "practice", on: true }).catch(() => {});
     return () => void bridge.send({ type: "practice", on: false }).catch(() => {});
   }, [practising]);
 
-  const finish = async (leap: boolean): Promise<void> => {
+  const finish = async (): Promise<void> => {
     setLeaving(true);
     setUnsaved(false);
     try {
-      if (leap) await climb?.leave();
+      await climb?.leave();
       await bridge.finishOnboarding();
       onDone();
     } catch {
@@ -132,27 +138,51 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
     }
   };
 
+  // As in every Mac window, Return presses the main button, unless the focus is on something else.
+  useEffect(() => {
+    if (leaving) return;
+    const key = (e: KeyboardEvent): void => {
+      if (e.key !== "Enter" || e.repeat || e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const el = document.activeElement;
+      if (el && el !== document.body && el.tagName !== "H1") return;
+      sections.current.get(stop)?.querySelector<HTMLButtonElement>(".is-primary:not([aria-disabled])")?.click();
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [stop, leaving]);
+
+  /** Many people double-click everything. The second click never presses something that has only just come under the pointer, and never marks the words there. */
+  const pressed = useRef<{ button: Element; words: string | null } | null>(null);
+  const press = (e: MouseEvent): void => {
+    const button = (e.target as Element).closest("button"), last = pressed.current;
+    if (!button) return;
+    if (e.detail > 1 && last && (last.button !== button || last.words !== button.textContent)) {
+      e.preventDefault();
+      return e.stopPropagation();
+    }
+    pressed.current = { button, words: button.textContent };
+    tell({ type: "button" });
+  };
+
   const panel = (index: number) => {
     const current = index === stop && !leaving;
-    switch (index) {
-      case 0: return <Foot onNext={next} />;
-      case 1: return <Stays models={models} onNext={next} />;
-      case 2: return <ModelStop models={models} machine={machine} onNext={next} />;
-      case 3: return <PermissionStop climb={climb} permissions={permissions} current={current} onNext={() => go(index + 1)} />;
-      case 4: return climb && <Hello climb={climb} microphone={permissions ? allowed(permissions.microphone) : false} current={current} onNext={next} />;
-      case 5: return climb && <><h1 tabIndex={-1}>Try it with me</h1><Practice climb={climb} over={over} onNext={next} /></>;
-      default: return <Home shortcut={settings.shortcut} notch={notch !== null} left={missing(models.models, permissions, machine.value?.supported ?? true)} current={current} onGo={go} onFinish={() => void finish(true)} />;
+    switch (TOUR[index]!) {
+      case "start": return <Foot onNext={() => onwards(index)} />;
+      case "settling": return <SettlingIn settling={settling} onNext={() => onwards(index)} />;
+      case "permissions": return <PermissionStop climb={climb} permissions={permissions} current={current} onNext={() => onwards(index)} />;
+      case "hello": return climb && <Hello climb={climb} microphone={permissions ? allowed(permissions.microphone) : false} current={current} onNext={() => onwards(index)} />;
+      case "try": return climb && <><h1 tabIndex={-1}>Try it with me</h1><Practice climb={climb} over={over} onNext={() => onwards(index)} /></>;
+      case "home": return <Home shortcut={settings.shortcut} handsFree={settings.hands_free} notch={notch !== null} settling={settling} keys={missing(permissions)} current={current} onGo={run} onFinish={() => void finish()} />;
     }
   };
 
   const shown = from === null ? [stop] : [from, stop];
-  const busy = coming && coming.state !== "ready" ? coming : null;
   return (
-    <div ref={root} className="climb" data-leaving={leaving || undefined} style={{ "--room": `var(--room-${stop}, 55vw)` } as CSSProperties}>
+    <div ref={root} className="climb" data-leaving={leaving || undefined} onClickCapture={press} onMouseDown={(e) => { if (e.detail > 1 && !(e.target as Element).closest("input")) e.preventDefault(); }} style={{ "--room": `var(--room-${stop}, 55vw)` } as CSSProperties}>
       <div className="climb-scene" aria-hidden="true" />
       <main className="climb-words">
         {shown.map((index) => (
-          <section key={index} ref={(el) => { if (el) sections.current.set(index, el); else sections.current.delete(index); }} className={`stop stop-${index}`} data-gone={index !== stop || undefined} data-coming={from !== null && from > index ? "below" : undefined} inert={index !== stop || leaving} aria-label={NAMES[index]} style={{ top: `calc(${-index} * var(--gap, 0px))`, "--room": `var(--room-${index}, 55vw)` } as CSSProperties}>
+          <section key={index} ref={(el) => { if (el) sections.current.set(index, el); else sections.current.delete(index); }} className={`stop stop-${index}`} data-gone={index !== stop || undefined} data-coming={from !== null && from > index ? "below" : undefined} inert={index !== stop || leaving} aria-label={NAMES[TOUR[index]!]} style={{ top: `calc(${-PLACES[index]!} * var(--gap, 0px))`, "--room": `var(--room-${index}, 55vw)` } as CSSProperties}>
             <div className="stop-column">{panel(index)}</div>
           </section>
         ))}
@@ -161,33 +191,29 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
       <div ref={over} className="climb-over" />
       <div className="climb-drag" data-tauri-drag-region="" />
 
+      <footer className="climb-foot" inert={leaving}>
+        <div className="climb-steps">
+          {stop > 0 && <Button onClick={() => go(stop - 1)}>Back</Button>}
+          {stop < LAST && <Button className="climb-skip" onClick={() => onwards(stop)}>Skip this</Button>}
+          {/* Nobody is dropped out of the tour: the last stop says how to wake Tip and what is still missing. */}
+          {stop < LAST && <Button kind="plain" onClick={() => go(LAST)}>Skip to the end</Button>}
+        </div>
+        {unsaved && <p role="alert">That did not work. Try again.</p>}
+        {!unsaved && stop > at("settling") && stop < LAST && <SettlingSign now={now} onGo={() => run("settling")} />}
+      </footer>
+
       <nav className="trail" aria-label="The climb" inert={leaving}>
         <ol>
-          {NAMES.map((name, i) => (
+          {TOUR.map((name, i) => (
             <li key={name}>
               <button tabIndex={0} type="button" aria-current={i === stop ? "step" : undefined} data-behind={i < stop || undefined} onClick={() => go(i)}>
-                <span>{name}</span>{i === stop ? <img src={mittUrl} alt="" draggable={false} /> : <i />}
+                <span>{NAMES[name]}</span>{i === stop ? <img src={mittUrl} alt="" draggable={false} /> : <i />}
               </button>
             </li>
           ))}
         </ol>
       </nav>
-
-      <footer className="climb-foot" inert={leaving}>
-        <div className="climb-steps">
-          <Button disabled={stop === 0} onClick={() => go(stop - 1)}>Back</Button>
-          <Button disabled={stop === LAST} onClick={next}>Skip this</Button>
-          <Button kind="plain" onClick={() => void finish(false)}>Leave the tour</Button>
-        </div>
-        {unsaved && <p role="alert">That did not work. Try again.</p>}
-        {busy && stop !== MODEL && !unsaved && (
-          <div className="climb-download">
-            <Bar value={part} label={`Download of ${busy.name}`} />
-            <p><button tabIndex={0} type="button" className="link" onClick={() => go(MODEL)}>{busy.name}</button> <span>{shortWords(busy, progress)}</span></p>
-          </div>
-        )}
-      </footer>
-      <p className="sr-only" role="status">{coming?.state === "ready" && moved.current ? `${coming.name} is ready.` : ""}</p>
+      <p className="sr-only" role="status">{settled ? "Tip has settled in." : ""}</p>
     </div>
   );
 }

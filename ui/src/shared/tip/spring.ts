@@ -3,6 +3,8 @@ export class Springs {
   readonly value: Float64Array;
   readonly target: Float64Array;
   readonly velocity: Float64Array;
+  /** The highest speed after the last step. */
+  fastest = 0;
   readonly #omega: Float64Array;
   readonly #zeta: Float64Array;
 
@@ -24,6 +26,7 @@ export class Springs {
   /** Moves everything `dt` seconds on. Returns false once nothing moves any more. */
   step(dt: number, epsilon = 0.0008): boolean {
     let moving = false;
+    this.fastest = 0;
     const { value, target, velocity } = this;
     for (let i = 0; i < value.length; i++) {
       const goal = target[i]!;
@@ -56,6 +59,7 @@ export class Springs {
       }
       value[i] = goal + x;
       velocity[i] = v;
+      this.fastest = Math.max(this.fastest, Math.abs(v));
     }
     return moving;
   }
@@ -64,5 +68,6 @@ export class Springs {
   settle(): void {
     this.value.set(this.target);
     this.velocity.fill(0);
+    this.fastest = 0;
   }
 }

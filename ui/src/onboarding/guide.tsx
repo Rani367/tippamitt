@@ -47,7 +47,7 @@ interface Step { words: ReactNode; screen: ReactNode }
 const PANE = "System & App Protection Override";
 
 const add: Step = {
-  words: <>Press <b>+</b>, then choose <b>Tippamitt</b> under Recently Requested.</>,
+  words: <>In System Settings, press <b>+</b>, then choose <b>Tippamitt</b>.</>,
   screen: (
     <Pane title={PANE}>
       <div className="mac-list"><p className="mac-note">Apps that can override system and app protections will appear here.</p><PlusMinus><Target className="is-plus">+</Target></PlusMinus></div>
@@ -75,7 +75,7 @@ const CHOSEN: Step[] = [
   add,
   { words: <>Press <b>Choose Apps</b>.</>, screen: sheet(false) },
   {
-    words: <>Pick the apps you want me in.</>,
+    words: <>Pick the apps where I may help.</>,
     screen: (
       <Pane title="Choose Apps for “Tippamitt” to Control">
         <div className="mac-grid">
@@ -86,7 +86,7 @@ const CHOSEN: Step[] = [
     ),
   },
   {
-    words: <>Set each one to <b>Always</b>, so that macOS doesn’t interrupt us.</>,
+    words: <>Set each one to <b>Always</b>, so that your Mac doesn’t keep asking.</>,
     screen: (
       <Pane title="Tippamitt">
         <p className="mac-note is-left">Choose when this app can control each app that appears here as you would.</p>
@@ -114,7 +114,7 @@ const WHOLE: Step[] = [
   add,
   { words: <>Press <b>Override System Protections</b>.</>, screen: sheet(true) },
   {
-    words: <>macOS lists five things I can do from then on. Press <b>OK</b> on each, then <b>Allow</b>.</>,
+    words: <>Your Mac lists five things I can do then. Press <b>OK</b> on each, then <b>Allow</b>.</>,
     screen: (
       <Pane>
         <div className="mac-review">
@@ -134,7 +134,7 @@ const WHOLE: Step[] = [
     ),
   },
   {
-    words: <>Confirm with Touch ID or your password. That’s it.</>,
+    words: <>Use Touch ID or your password. That’s it, and we go on here.</>,
     screen: (
       <Pane title={PANE}>
         <div className="mac-list">
@@ -146,18 +146,21 @@ const WHOLE: Step[] = [
   },
 ];
 
+/** Many people press what the mitt points at in the drawing. That brings the real thing to the front, as the button below does. */
+const Stage = ({ short, onOpen, children }: { short?: boolean; onOpen?: () => void; children: ReactNode }) => <div className={short ? "guide-stage is-short" : "guide-stage"} onClick={onOpen}>{children}</div>;
+
 /** The exact path through System Settings on macOS 27.3 and later, one drawing for each step. */
-export function OverrideGuide({ whole }: { whole: boolean }) {
+export function OverrideGuide({ whole, onOpen }: { whole: boolean; onOpen?: () => void }) {
   const steps = whole ? WHOLE : CHOSEN;
   const [at, setAt] = useState(0);
   const now = Math.min(at, steps.length - 1);
   return (
     <div className="guide">
-      <div className="guide-stage">{steps[now]!.screen}</div>
+      <Stage onOpen={onOpen}>{steps[now]!.screen}</Stage>
       <ol className="guide-steps">
         {steps.map((step, i) => (
           <li key={i}>
-            <button tabIndex={0} type="button" aria-current={i === now ? "step" : undefined} onClick={() => setAt(i)}>
+            <button tabIndex={0} type="button" aria-current={i === now ? "step" : undefined} aria-description="Shows a picture of this step" onClick={() => setAt(i)}>
               <span className="guide-number">{i === now ? <MittMark /> : `${i + 1}.`}</span>
               <span>{step.words}</span>
             </button>
@@ -169,15 +172,15 @@ export function OverrideGuide({ whole }: { whole: boolean }) {
 }
 
 /** One switch to turn on: microphone, screen recording, and Accessibility before macOS 27.3. */
-export function SwitchGuide({ pane }: { pane: string }) {
+export function SwitchGuide({ pane, onOpen }: { pane: string; onOpen?: () => void }) {
   return (
     <div className="guide">
-      <div className="guide-stage is-short">
+      <Stage short onOpen={onOpen}>
         <Pane title={pane}>
           <div className="mac-list"><Row icon={<OurIcon />} name="Tippamitt" end={<Target><span className="mac-switch" /></Target>} /></div>
         </Pane>
-      </div>
-      <p className="guide-one">In System Settings, open Privacy &amp; Security, then {pane}, and turn on <b>Tippamitt</b>.</p>
+      </Stage>
+      <p className="guide-one">Press <b>Open System Settings</b>, and turn on <b>Tippamitt</b> in the list.</p>
     </div>
   );
 }
