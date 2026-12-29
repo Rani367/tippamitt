@@ -1,0 +1,6 @@
+samples/
+bank/
+venv/
+.venv/
+__pycache__/
+scratch/
