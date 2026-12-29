@@ -1,0 +1,68 @@
+# Foot of the tree at dusk. Somebody small looks round the trunk, and comes out.
+title   Foot of the tree
+meter   4/4
+tempo   1=62  5~66  9=66  11~58  11.75+0.25  12~50
+lead    flute
+seed    4
+tail    6
+
+[piano.right] gain=-3
+pp r:4 | r:2 f#4:.5 a4 e5:1 |
+r:1 a4:.5 d5 f#4:2 | r:1 b4:.5 e5 [g4 c#5]:2 |
+p r:1 [f#4 a4]:1 r:1 [a4 d5]:1 | r:1 [b4 d5]:1 r:1 [a4 b4]:1 |
+r:1 [g4 b4]:1 r:1 [g4 c#5]:1 | r:1 [f#4 b4]:1 r:1 [g4 b4]:1 |
+r:1 [g4 b4]:1 r:1 [g4 a4]:1 | r:1 [f#4 a4]:1 [g4 a4 c#5]:2 |
+pp r:4 | r:1 a5:.5 d6:.5 [f#5 a5]:2 |
+
+[piano.left] gain=-5
+pp & d2:.5 a2 e3 f#3 a3:2 | & d2:.5 a2 f#3 a3 & g2:.5 d3 b3:1 |
+& b2:.5 f#3 a3 d4 a3:2 | & g2:.5 d3 b3:1 & a2:.5 e3 g3:1 |
+p & f#2:.5 d3 a3 d4 a3 d3 a3:1 | & g2:.5 d3 b3 d4 f#4 d4 b3:1 |
+& e2:.5 b2 g3 d4 & a2:.5 e3 g3:1 | & b2:.5 f#3 d4 a3 & g2:.5 d3 b3:1 |
+& e2:.5 b2 g3 d4 & a2:.5 e3 g3:1 | & d2:.5 a2 f#3:1 & a2:.5 e3 g3:1 |
+pp & g2:1 d3 b3 e4 | & /[d2 a2 e3 f#3]:4 |
+
+[harp] gain=-2
+pp r:4 | r:4 | r:2 r:.5 d5:.5 f#5 a5 | r:4 |
+r:4 | r:2 r:.5 b4:.5 d5 f#5 | r:4 | r:2 r:.5 d5:.5 g5 b5 |
+p /[e3 b3 g4 b4]:2 /[a3 e4 g4 c#5]:2 | /[d3 a3 f#4 a4]:2 a3:.25 c#4 e4 g4 a4 c#5 e5 g5 |
+pp r:4 | r:2 a5:.5 d6 a6:1 |
+
+[flute]
+pp r:4 | r:3 (a4:.5 c#5:.5 |
+p < d5:1.5 f#5:.5 a5:1 b5:1 | > a5:1.5 g5:.5 e5:2) , |
+p (f#5:1 a5:.5 b5:.5 mp d6:1.5 c#6:.5 | > {c#6}b5:2.5) , r:.5 p (a5:.5 b5 |
+g5:2 e5:1 f#5:1 | d5:3) , r:1 |
+< (e5:1 g5:.5 b5:.5 mp d6:1 c#6:1 | > a5:3) , r:1 |
+pp (b5:1.5 a5:.5 e5:2 | f#5:3) r:1 |
+
+[clarinet] gain=-1
+pp r:4 | r:4 | r:4 | r:4 |
+r:2 p (a4:1 f#4:1 | g4:3) , r:1 |
+< (b4:1.5 d5:.5 mp e5:1 c#5:1 | > d5:2 b4:2) , |
+p (g4:2 e4:2 | f#4:2 e4:2) , |
+pp (d4:2 c#4:1 b3:1 | a3:4) |
+
+[violin] gain=-2
+pp r:4 | r:4 | r:4 | r:4 |
+r:4 | r:4 | < (g4:4 | p f#4:2 d5:2 |
+e5:2 > c#5:2 | pp d5:2 c#5:2) , | (b4:4 | a4:4) |
+
+[viola] gain=-3
+pp r:4 | r:4 | r:4 | r:4 |
+(d4:4 | b3:4) , | (b3:2 e4:2 | d4:4) , |
+< (b3:2 p g4:2 | > f#4:2 e4:2) , | pp (d4:4 | d4:4) |
+
+[cello] gain=-1
+pp r:4 | r:4 | r:4 | r:4 |
+(f#3:4 | g3:4) , | < (e3:2 p a3:2 | b2:2 g2:2) , |
+(e3:2 a2:2 | > d3:2 a2:2) , | pp (g2:4 | d2:4) |
+
+[bass] gain=-1
+pp r:4 | r:4 | r:4 | r:4 |
+p f#1:2 r:2 | g1:2 r:2 | e1:2 a1:2 | b1:2 g1:2 |
+e1:2 a1:2 | d2:2 a1:2 | pp g1:4 | d2:4 |
+
+[glock]
+pp r:4 | r:4 | r:4 | r:4 | r:4 | r:4 | r:4 | r:4 |
+r:4 | r:4 | r:4 | r:1.5 f#6:.5 a6:2 |
