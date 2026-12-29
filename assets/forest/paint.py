@@ -47,9 +47,11 @@ MOSS_LOW, MOSS, MOSS_TIP = lin('#2A4654'), lin('#43787A'), lin('#A3C4AE')
 def materials():
     AIR['sky'] = sky_group(); AIR['air'] = air_group(AIR['sky']); bark = look.image('bark', BARK, True); spray = look.image('spray', spray_map(), True)
     def wood(name, near):
-        t = Paint(name); im = t.n('ShaderNodeTexImage', {'Vector': t.n('ShaderNodeUVMap')}, image=bark, interpolation='Cubic'); h, tint, fibre = t.split(im)[:3]; h = t.mix(t.m('MULTIPLY', t.attr('calm'), .8), t.n('ShaderNodeCombineColor', {0: h, 1: h, 2: h}), (.66, .66, .66)); h = t.split(h)[0]; big = t.noise(.55); fine = t.noise(34., 3.)
-        c = t.mix(t.step(.02, .72, h), lin('#2B2C47'), t.mix(tint, lin('#605C74'), lin('#70687A'))); c = t.mix(t.m('MULTIPLY', t.step(.62, .98, h), .45), c, lin('#A0979F')); c = t.mix(t.m('MULTIPLY', t.step(.40, .72, big), .45), c, lin('#4A5880')); c = t.mix(t.m('MULTIPLY', fibre, .22), c, lin('#33365A'))
-        mid = t.noise(6., 3.); m = t.step(.34, .62, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .9))); c = t.mix(t.m('MULTIPLY', m, .92), c, t.mix(t.step(.20, .80, mid), t.mix(.35, MOSS_LOW, MOSS), MOSS)); c = t.mix(t.step(.02, .30, t.attr('dark')), c, (.0012, .0014, .0026))
+        t = Paint(name); im = t.n('ShaderNodeTexImage', {'Vector': t.n('ShaderNodeUVMap')}, image=bark, interpolation='Cubic')
+        if near: w = t.n('ShaderNodeSeparateXYZ', {0: t.attr('along', True)}, out=2); im = t.mix(t.step(.15, .85, w), im, t.n('ShaderNodeTexImage', {'Vector': t.attr('along', True)}, image=bark, interpolation='Cubic'))
+        h, tint, fibre = t.split(im)[:3]; h = t.mix(t.m('MULTIPLY', t.attr('calm'), .95), t.n('ShaderNodeCombineColor', {0: h, 1: h, 2: h}), (.66, .66, .66)); h = t.split(h)[0]; big = t.noise(.55); fine = t.noise(34., 3.)
+        c = t.mix(t.step(.02, .72, h), lin('#332E47'), t.mix(tint, lin('#6B5F6B'), lin('#84736F'))); c = t.mix(t.m('MULTIPLY', t.step(.62, .98, h), .55), c, lin('#B5A296')); c = t.mix(t.m('MULTIPLY', t.step(.46, .76, big), .40), c, lin('#535A7C')); c = t.mix(t.m('MULTIPLY', fibre, .22), c, lin('#3B3650'))
+        mid = t.noise(6., 3.); m = t.step(.34, .62, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), 1.3))); c = t.mix(t.m('MULTIPLY', m, .92), c, t.mix(t.step(.20, .80, mid), t.mix(.35, MOSS_LOW, MOSS), MOSS)); c = t.mix(t.step(.02, .30, t.attr('dark')), c, (.0012, .0014, .0026))
         n = None
         if near: n = t.n('ShaderNodeBump', {'Strength': .85, 'Distance': RELIEF * .95, 'Height': t.mix(m, t.m('MULTIPLY_ADD', fine, .10, h), t.m('MULTIPLY_ADD', fine, .22, t.m('MULTIPLY_ADD', h, .35, .45)))})
         MATS[name] = t.done(t.n('ShaderNodeMixShader', {0: t.step(.35, .85, t.attr('dark')), 1: t.aired(t.bsdf(c, rough=.92, spec=.12, sheen=t.m('MULTIPLY', t.m('SUBTRACT', 1., t.attr('dark')), .30), sheen_col=(.86, .88, 1.), normal=n)), 2: t.n('ShaderNodeEmission', {'Color': (.0010, .0012, .0022, 1)})}))      # the hollow is black, like the notch, whatever the air does
@@ -68,12 +70,12 @@ def materials():
     c = t.mix(t.step(.25, .95, form), t.mix(1., c, (.26, .32, .48), 'MULTIPLY'), c); c = t.mix(t.m('MULTIPLY', t.step(.55, 1., form), t.m('MULTIPLY', t.step(.60, .0, low), .55)), c, lin('#9CCBB2')); c = t.mix(t.m('MULTIPLY', t.step(.30, 1., low), .80), c, t.mix(1., c, (.24, .30, .50), 'MULTIPLY'))
     n = t.n('ShaderNodeBump', {'Strength': .55, 'Distance': .12, 'Height': form, 'Normal': t.attr('soft', True)}); sh = t.n('ShaderNodeMixShader', {0: .13, 1: t.bsdf(c, rough=.95, spec=.05, sheen=.35, sheen_col=(.86, .95, .95), normal=n), 2: t.n('ShaderNodeBsdfTranslucent', {'Color': c})})
     MATS['spray'] = t.done(t.n('ShaderNodeMixShader', {0: t.m('GREATER_THAN', line, .5), 1: t.n('ShaderNodeBsdfTransparent'), 2: t.aired(sh)}))
-    t = Paint('inside'); MATS['inside'] = t.end(t.bsdf(lin('#14283A'), rough=1., spec=0.))
+    t = Paint('inside'); MATS['inside'] = t.end(t.bsdf(lin('#1E424C'), rough=1., spec=0.))
 
     def mossy(name, shell):
         t = Paint(name); big = t.noise(1.1); mid = t.noise(6., 3.); c = t.mix(t.step(.20, .80, mid), t.mix(.45, MOSS_LOW, MOSS), MOSS); c = t.mix(t.m('MULTIPLY', t.step(.40, .75, big), .7), c, lin('#456480'))
-        if name in ('ground', 'lawn shells'): c = t.mix(t.step(.62, .30, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .7))), c, lin('#2F4058'))
-        if name in ('ground', 'lawn shells'): c = t.mix(1., c, (.74, .78, .84), 'MULTIPLY')
+        if name in ('ground', 'lawn shells'): c = t.mix(t.step(.62, .30, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .7))), c, lin('#2C4A55'))
+        if name in ('ground', 'lawn shells'): c = t.mix(1., c, (.62, .86, .74), 'MULTIPLY')
         dew = t.t.nodes.new('ShaderNodeValue')
         if name not in ('ground', 'lawn shells'): dew.outputs[0].default_value = 0.
         else: SKY.setdefault('dew', []).append(dew.outputs[0])

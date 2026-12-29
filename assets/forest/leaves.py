@@ -6,13 +6,13 @@ from wood import UP, Limb, rad, wob
 
 def leaf(fine=True):
     """One leaf, 1 long, growing along +y with its face to +z. tint.x runs along it, tint.y across."""
-    if fine: y, w, a = [0, .10, .26, .46, .66, .84, .96], [.028, .040, .130, .235, .275, .215, .085], [(-1, 0), (-.55, 1), (0, .52), (.55, 1), (1, 0), (0, -.75)]
-    else: y, w, a = [0, .22, .50, .74, .95], [.03, .11, .255, .270, .10], [(-1, 0), (0, .85), (1, 0), (0, -.6)]
+    y = [0, .08, .22, .38, .55, .71, .84, .935, .985] if fine else [0, .14, .34, .56, .75, .90, .98]; w = np.interp(y, [0, .08, .22, .38, .55, .68, .78, .87, .935, .985], [.030, .036, .100, .188, .252, .275, .262, .210, .140, .058])
+    a = [(-1, 0), (-.55, 1), (0, .52), (.55, 1), (1, 0), (0, -.75)] if fine else [(-1, 0), (0, .85), (1, 0), (0, -.6)]
     V, at = [], []
     for y_, w_ in zip(y, w):
         th = .034 + .020 * min(1, w_ / .2)
         for x, z in a: V.append((x * w_, y_, z * th + .55 * w_ * abs(x) ** 2 * .5 - .26 * y_ ** 2)); at.append((y_, abs(x), 0))
-    n, k = len(y), len(a); V += [(0, 1.0, -.262)]; at += [(1, .6, 0)]; Q = grid_faces(n, k, False, True)[:, ::-1]; b = (n - 1) * k; i = np.arange(k); T = np.stack([b + (i + 1) % k, b + i, i * 0 + len(V) - 1], -1)[:, ::-1]
+    n, k = len(y), len(a); V += [(0, 1.0, -.255)]; at += [(1, .6, 0)]; Q = grid_faces(n, k, False, True)[:, ::-1]; b = (n - 1) * k; i = np.arange(k); T = np.stack([b + (i + 1) % k, b + i, i * 0 + len(V) - 1], -1)[:, ::-1]
     m = fix_winding(M(V, Q, T)); m.at['tint'] = np.array(at, float); return m
 
 SHADES = [lin(c) for c in ('#23565C', '#2B7369', '#2F8F7A', '#3E8E8C', '#4C7A94', '#73AE97')]
@@ -49,17 +49,17 @@ class Cards:
     def __init__(s, seed=8): s.r = np.random.default_rng(seed); s.V, s.N, s.C, s.L = [], [], [], []
     def card(s, at, face, size, soft, colour, low):
         z = unit(face); x = unit(np.cross(z, unit(s.r.normal(size=3)))); y = np.cross(z, x); h = size / 2
-        s.V.append(np.stack([at - x * h - y * h, at + x * h - y * h, at + x * h + y * h, at - x * h + y * h])); s.N.append(soft); s.C.append(colour); s.L.append(low)
+        s.V.append(np.stack([at - x * h - y * h, at + x * h - y * h, at + x * h + y * h, at - x * h + y * h])); s.N.append(unit(soft + z * max(0, .45 - float(soft @ z)))); s.C.append(colour); s.L.append(low)
     def puff(s, c, r, leaf, colour, flat=.82, much=1., back=.5, whole=None, turn=.45):
         """One cushion. turn: how far the cards look towards the camera, which fills the shape with fewer of them. whole: middle and radius of the crown it belongs to, for shade that runs across all of it. Returns its dark inside."""
         c = np.asarray(c, float); size = leaf * 2.15; n = max(5, int(much * 4 * math.pi * r * r * flat / (size * size) * 3.1)); i = np.arange(n) + .5; z = 1 - 1.86 * i / n; q = np.sqrt(1 - z * z); g = i * 2.39996 + s.r.uniform(0, 6)
         for d in np.stack([q * np.cos(g), q * np.sin(g), z], -1):
             d = unit(d + s.r.normal(size=3) * .16)
             if d[1] > back: continue
-            p = c + d * A(1, 1, flat) * r * s.r.uniform(.80, 1.04); f = unit(d + A(0, -1, .1) * turn + s.r.normal(size=3) * .34); w = .5 - .5 * d[2]
+            p = c + d * A(1, 1, flat) * r * s.r.uniform(.80, 1.04); f = unit(d + A(0, -1, .1) * turn + s.r.normal(size=3) * .34); f = unit(A(f[0], min(f[1], -.22), f[2])); w = .5 - .5 * d[2]
             if whole: w = .45 * w + .55 * np.clip(.5 - .62 * (p[2] - whole[0][2]) / whole[1], 0, 1)
             s.card(p, f, size * s.r.uniform(.82, 1.18), unit(d * A(1, 1, 1 / flat) + f * .22), colour * s.r.uniform(.88, 1.12), w)
-        return c, r * .80, flat
+        return c, r * .74, flat
     def bunch(s, c, r, leaf, colour, flat=.80, much=1., back=.5, extra=5, turn=.45):
         """A crown of several cushions that lean on each other."""
         c = np.asarray(c, float); out_ = [s.puff(c + UP * r * .16, r * .66, leaf, colour, flat, much, back, (c, r), turn)]; g = s.r.uniform(0, 6)

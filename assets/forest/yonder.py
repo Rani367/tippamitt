@@ -18,10 +18,10 @@ def lawn(m, centre, reach):
     """How mossy the ground is right around a place."""
     return np.clip(m.at['moss'] * 1.25, 0, 1) * sstep(reach, reach * .5, np.linalg.norm(m.V[:, :2] - np.asarray(centre)[:2], axis=1))
 
-def neighbour(x, y, r, tall, seed, sides=10):
-    g = np.random.default_rng(seed); z0 = float(height(np.array([x]), np.array([y]))[0]) - .3; lean = g.uniform(-.045, .045, 2); zs = np.r_[0, .35, .9, 1.8, 3.6, tall * .35, tall * .6, tall * .85, tall]
-    R = r * np.interp(zs, [0, .35, .9, 1.8, 3.6, tall], [2.1, 1.65, 1.28, 1.08, 1., .42]); ph = g.uniform(0, 6, 2); C = np.stack([x + lean[0] * zs + .25 * r * np.sin(zs / 5 + ph[0]), y + lean[1] * zs + .25 * r * np.cos(zs / 6 + ph[1]), z0 + zs], -1)
-    m = fix_winding(tube(C, R, sides, up=A(0, 1, 0))); k = np.arange(sides); a = np.r_[np.tile(k / sides * 3, len(zs)), 0, 0]; v = np.r_[np.repeat(zs, sides), zs[0], zs[-1]] / (2 * TILE); q = np.arange(len(zs) * sides); w = 1 + .16 * np.cos(3 * k[q % sides] / sides * 2 * math.pi + ph[0]) * np.exp(-zs[q // sides] / 1.2)
+def neighbour(x, y, r, tall, seed, sides=14):
+    g = np.random.default_rng(seed); z0 = float(height(np.array([x]), np.array([y]))[0]) - .5; lean = g.uniform(-.045, .045, 2); zs = np.r_[0, .45, .95, 1.7, 3.4, tall * .35, tall * .6, tall * .85, tall]
+    R = r * np.interp(zs, [0, .45, .95, 1.7, 3.4, tall], [2.9, 1.95, 1.42, 1.14, 1., .42]); ph = g.uniform(0, 6, 2); C = np.stack([x + lean[0] * zs + .25 * r * np.sin(zs / 5 + ph[0]), y + lean[1] * zs + .25 * r * np.cos(zs / 6 + ph[1]), z0 + zs], -1)
+    m = fix_winding(tube(C, R, sides, up=A(0, 1, 0))); k = np.arange(sides); a = np.r_[np.tile(k / sides * 3, len(zs)), 0, 0]; v = np.r_[np.repeat(zs, sides), zs[0], zs[-1]] / (2 * TILE); q = np.arange(len(zs) * sides); f_ = k[q % sides] / sides * 2 * math.pi; w = 1 + (.20 * np.cos(3 * f_ + ph[0]) + .16 * np.cos(5 * f_ + ph[1])) * np.exp(-zs[q // sides] / 1.1)
     c = C[q // sides]; m.V[q] = c + (m.V[q] - c) * w[:, None]; m.at.update(uv=np.stack([a, v], -1), dark=0 * a, calm=0 * a, moss=np.clip(np.exp(-v * 2 * TILE / 1.6) * 1.1 - .1, 0, 1)); return m, C[-1]
 
 MIST = [lin(c) for c in ('#2A5A66', '#33706F', '#3B7F7C', '#47788C', '#4E7898', '#4F8C88')]
@@ -41,7 +41,7 @@ def woods():
     """Trunks and crowns of the neighbours."""
     T, C, B = [], Cards(21), []; g = np.random.default_rng(77)
     for i, (x, y, r, tall) in enumerate(TREES):
-        m, top = neighbour(x, y, r, tall, i, 10 if y < 30 else 7); T.append(m); w = (8.2 + 2.6 * r * g.uniform(.8, 1.2)) * .58; c = MIST[g.integers(6)]; leaf = 1.05 + y * .012; B += C.bunch(top - UP * .6, w, leaf, c, .78, .55, .3, 5 if y < 24 else 4, 1.1)
+        m, top = neighbour(x, y, r, tall, i, 15 if y < 30 else 9); T.append(m); w = (8.2 + 2.6 * r * g.uniform(.8, 1.2)) * .58; c = MIST[g.integers(6)]; leaf = 1.05 + y * .012; B += C.bunch(top - UP * .6, w, leaf, c, .78, .55, .3, 5 if y < 24 else 4, 1.1)
         for j in range(2 if y < 24 else 1): a = g.uniform(3.4, 6.0); q = w * g.uniform(.34, .50); B += C.bunch(top + A(math.cos(a) * w * .95, math.sin(a) * w * .7, -w * g.uniform(.75, 1.25)), q, leaf, c * .92, .74, .55, .3, 3, 1.1)
     t = join(T); t.name = 'neighbours'; return t, C, B
 
@@ -58,4 +58,4 @@ def canopy(C, B):
 
 def acorn(sides=7):
     """One acorn for the store in the trunk."""
-    P = [(0, -.03), (.03, 0), (.115, .09), (.150, .23), (.182, .235), (.165, .33), (.025, .385), (.02, .46), (0, .465)]; a = np.arange(sides) / sides * 2 * math.pi; V = np.array([(r * math.cos(t), r * math.sin(t), z) for r, z in P for t in a]); m = outward(M(V, grid_faces(len(P), sides, False, True)), V * A(1, 1, 0) + 1e-6); m.at['base'] = np.where(V[:, 2:] < .232, lin('#A98A6E'), lin('#5E4C5C')); return m
+    P = [(0, -.03), (.03, 0), (.115, .09), (.150, .23), (.182, .235), (.165, .33), (.025, .385), (.02, .46), (0, .465)]; a = np.arange(sides) / sides * 2 * math.pi; V = np.array([(r * math.cos(t), r * math.sin(t), z) for r, z in P for t in a]); m = outward(M(V, grid_faces(len(P), sides, False, True)), V * A(1, 1, 0) + 1e-6); m.at['base'] = np.where(V[:, 2:] < .232, lin('#C09A6C'), lin('#7B5A4C')); return m

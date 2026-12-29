@@ -60,6 +60,8 @@ struct Clause {
 enum Wish {
     Asks,
     Forbids,
+    /// They speak of doing it at some other time.
+    Later,
 }
 
 impl Wishes {
@@ -115,21 +117,31 @@ impl Wishes {
     /// The last word counts: "reply to Dana, but don't send it yet", and later "ok, send it".
     fn last_wish(&self, kind: Kind) -> Option<Wish> {
         let mut last = None;
-        let mut spilled = false;
+        let (mut spilled, mut is_for_later, mut before) = (false, false, "");
         for clause in &self.clauses {
             if clause.is_plain_no {
                 last = Some(Wish::Forbids);
                 continue;
             }
-            let wish = ways_to_say(kind)
+            let is_reminder =
+                is_about_later(before, before.len() + 1) && before.split(' ').count() <= 2;
+            before = &clause.text;
+            let hits: Vec<(usize, Wish)> = ways_to_say(kind)
                 .iter()
                 .filter_map(|k| ASKS.get(k))
                 .flatten()
                 .flat_map(|ask| uses(ask, &clause.text))
                 // "Do not, please, send it" is one thought with commas in it.
-                .chain(takes_out(kind, &clause.text))
-                .map(|(at, wish)| (at, if spilled { Wish::Forbids } else { wish }))
-                .max_by_key(|(at, wish)| (*at, *wish == Wish::Forbids));
+                .chain(in_parts(kind, &clause.text))
+                .map(|(at, wish)| match wish {
+                    _ if spilled => (at, Wish::Forbids),
+                    _ if is_reminder => (at, Wish::Later),
+                    wish => (at, wish),
+                })
+                .collect();
+            is_for_later |= hits.iter().any(|(_, w)| *w == Wish::Later);
+            let now = hits.into_iter().filter(|(_, w)| *w != Wish::Later);
+            let wish = now.max_by_key(|(at, wish)| (*at, *wish == Wish::Forbids));
             match wish {
                 // What not to do otherwise does not take back what to do.
                 Some((_, Wish::Forbids)) if clause.is_conditional => {}
@@ -140,29 +152,147 @@ impl Wishes {
             spilled = is_open_refusal(&clause.text)
                 || (spilled && clause.text.split(' ').all(|w| COURTESIES.contains(&w)));
         }
-        last
+        // Nor does the name of a button ask for it then.
+        last.or(is_for_later.then_some(Wish::Forbids))
     }
 }
 
-/// "Take the lesson out of my calendar" deletes, although the verb comes in two parts.
-fn takes_out(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
-    const PARTS: &[(&str, &[&str])] = &[
-        ("take", &["out", "off", "away"]),
-        ("throw", &["out", "away"]),
-        ("nimm", &["raus", "heraus", "weg"]),
-        ("wirf", &["raus", "weg"]),
-        ("mach", &["weg"]),
+/// Wishes whose words stand apart, as in "take the lesson out", "let Dana know" or "give Sam access".
+fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
+    type Parts = (&'static [&'static str], &'static [&'static str]);
+    const OUT: Parts = (
+        &["take", "throw", "nimm", "wirf", "mach"],
+        &["out", "off", "away", "raus", "heraus", "weg"],
+    );
+    const TO_SOMEONE: &[Parts] = &[
+        (&["let"], &["know"]),
+        (
+            &["write", "compose", "shoot", "drop", "fire off", "give"],
+            &[
+                "email",
+                "e mail",
+                "mail",
+                "message",
+                "text",
+                "line",
+                "letter to",
+                "shout",
+                "ring",
+            ],
+        ),
+        (
+            &["schreib", "schreibe"],
+            &["dass", "mail", "e mail", "nachricht", "sms", "brief an"],
+        ),
+        (
+            &[
+                "ask",
+                "thank",
+                "wish",
+                "congratulate",
+                "greet",
+                "remind",
+                "say",
+            ],
+            &[""],
+        ),
     ];
-    if kind != Kind::Delete {
-        return None;
-    }
-    PARTS.iter().find_map(|(verb, ends)| {
-        let at = phrase_at(clause, verb)?;
-        let rest = &clause[at + verb.len()..];
-        let is_split = ends.iter().any(|e| has_phrase(rest, e));
-        let forbids = negated_within(clause, at, at + verb.len(), NEGATION);
-        is_split.then_some((at, if forbids { Wish::Forbids } else { Wish::Asks }))
+    const BOOKED: Parts = (
+        &[
+            "get me",
+            "get us",
+            "find me",
+            "find us",
+            "hol mir",
+            "besorg mir",
+        ],
+        &[
+            "ticket", "tickets", "table", "room", "seat", "seats", "flight", "taxi", "cab", "ride",
+            "karten", "tisch",
+        ],
+    );
+    const ACCESS: Parts = (
+        &["give", "grant", "gib", "da", "dale", "donne", "dai", "let"],
+        &["access", "zugriff", "acceso", "acces", "accesso", "edit"],
+    );
+    let all: &[Parts] = match kind {
+        Kind::Delete => &[OUT],
+        Kind::Send | Kind::Publish | Kind::Submit => TO_SOMEONE,
+        Kind::Pay => &[BOOKED],
+        Kind::Share => &[ACCESS],
+        _ => &[],
+    };
+    all.iter().find_map(|(verbs, rest)| {
+        let (at, verb) = verbs.iter().find_map(|v| {
+            phrase_at(clause, v)
+                .filter(|at| begins_a_wish(clause, *at))
+                .map(|at| (at, v))
+        })?;
+        let after = clause[at + verb.len()..].trim_start();
+        let next = after.split(' ').next().unwrap_or_default();
+        // "Let me know" and "ask me first" are about the person at the Mac.
+        let is_for_them = kind != Kind::Pay && NOT_AN_ERRAND.contains(&next);
+        // The rest follows a comma: "schreib Dana, dass ich später komme".
+        let is_name =
+            verb.starts_with("schreib") && (1..=2).contains(&after.split_whitespace().count());
+        let is_whole = is_name
+            || rest
+                .iter()
+                .any(|r| has_phrase(after, r) || (r.is_empty() && !after.is_empty()));
+        if !is_whole || is_for_them {
+            return None;
+        }
+        let forbids = negated_within(clause, at, at + verb.len(), NEGATION)
+            || is_left_to_the_person(clause, at);
+        Some((at, if forbids { Wish::Forbids } else { Wish::Asks }))
     })
+}
+
+fn begins_a_wish(clause: &str, at: usize) -> bool {
+    let before = clause[..at].split_whitespace().rev();
+    let mut earlier = before.skip_while(|w| COURTESIES.contains(w) && !JOINS.is(w));
+    earlier.next().is_none_or(|w| JOINS.is(w))
+}
+
+/// "Remind me to buy milk" buys nothing, and neither does "how do I buy one".
+fn is_about_later(clause: &str, at: usize) -> bool {
+    const MARKS: &[&str] = &[
+        "remind me",
+        "a reminder",
+        "reminder to",
+        "how do i",
+        "how can i",
+        "how to",
+        "how would i",
+        "erinnere mich",
+        "erinner mich",
+        "wie kann ich",
+        "recuerdame",
+        "recordatorio",
+        "como puedo",
+        "rappelle moi",
+        "un rappel",
+        "ricordami",
+        "come posso",
+        "lembra me",
+        "lembrete",
+    ];
+    const DENSE: &[&str] = &[
+        "リマインド",
+        "リマインダー",
+        "思い出させて",
+        "提醒我",
+        "怎么",
+        "怎麼",
+        "ذكرني",
+        "كيف",
+        "תזכיר לי",
+        "איך",
+    ];
+    MARKS
+        .iter()
+        .any(|m| phrase_at(clause, m).is_some_and(|m| m < at))
+        || DENSE.iter().any(|m| clause.contains(&normalise(m)))
 }
 
 /// Every place where these words ask for it, or say not to.
@@ -180,7 +310,12 @@ fn uses(ask: &Ask, clause: &str) -> Vec<(usize, Wish)> {
             };
             let forbids =
                 negated_within(clause, at, end, reach) || is_left_to_the_person(clause, at);
-            (at, if forbids { Wish::Forbids } else { Wish::Asks })
+            let wish = match () {
+                () if is_about_later(clause, at) => Wish::Later,
+                () if forbids => Wish::Forbids,
+                () => Wish::Asks,
+            };
+            (at, wish)
         })
         .collect()
 }
@@ -284,7 +419,7 @@ fn is_verb(clause: &str, at: usize, term: &str) -> bool {
     ];
     const SAYING: &[&str] = &["that", "saying", "say", "dass", "que", "che"];
     const PLAIN_VERBS: &[&str] = &["tell", "notify", "inform", "invite", "forward"];
-    let before = clause[..at].split_whitespace().rev();
+    let owner = clause[..at].split_whitespace().next_back();
     let after: Vec<&str> = clause[at + term.len()..]
         .split_whitespace()
         .take(4)
@@ -293,13 +428,11 @@ fn is_verb(clause: &str, at: usize, term: &str) -> bool {
     let is_own = FOR_ONESELF.contains(&term);
     if (NAMING.contains(&term) && NAMED.contains(&next))
         || (!is_own && NOT_AN_ERRAND.contains(&next))
-        || before.clone().next().is_some_and(|w| OWNERS.contains(&w))
+        || owner.is_some_and(|w| OWNERS.contains(&w))
     {
         return false;
     }
-    let mut earlier = before.skip_while(|w| COURTESIES.contains(w) && !JOINS.is(w));
-    let begins = earlier.next().is_none_or(|w| JOINS.is(w));
-    begins
+    begins_a_wish(clause, at)
         || OBJECTS.contains(&next)
         || next.starts_with(|c: char| c.is_ascii_digit())
         || (PLAIN_VERBS.contains(&term) && !next.is_empty())
@@ -497,6 +630,20 @@ mod tests {
                     "ok that one's ready, the mail to sam, off it goes",
                     "let Dana know, tell her it is off",
                     "oh no, tell Priya that I am late",
+                    "let Dana know the meeting moved",
+                    "ask Tom whether he can come",
+                    "write Dana an email saying I'm late",
+                    "shoot Sam an email about lunch",
+                    "say hi to Dana in Slack",
+                    "wish Miriam a happy birthday",
+                    "frag Tom, ob er kommt",
+                    "schreib Dana, dass ich später komme",
+                    "pregunta a Tom si viene",
+                    "demande à Tom s'il vient",
+                    "scrivi a Dana che arrivo tardi",
+                    "トムに来るか聞いて、トムに聞いて",
+                    "问一下汤姆来不来",
+                    "תשאל את טום אם הוא בא",
                     "schick Sam die Datei",
                     "sag Sam, dass es ausfällt",
                     "mándale un correo a Sam",
@@ -519,6 +666,7 @@ mod tests {
                     "check out my basket and place the order",
                     "on the shop page order the kettle",
                     "buy me a kettle",
+                    "get me two tickets for the film",
                     "my library book, it's nearly due, renew it",
                     "Order it, but only if it is £49. If it is anything else, do not order",
                     "bestelle zwei Kessel",
@@ -611,6 +759,12 @@ mod tests {
                     "open the mail from Dana",
                     "find the sender's address",
                     "add Call Tom at 12:00 to the list",
+                    "ask me before you do anything",
+                    "let me know what Tom wrote",
+                    "write a poem about autumn",
+                    "write the total in a note",
+                    "sum up the mail Dana sent me",
+                    "set a reminder to call Tom",
                     "tell me when the mail from Tom is there",
                     "add what Tom wants me to bring to the Work list",
                     "メールを送らないで、送信しない",
@@ -626,6 +780,8 @@ mod tests {
                     "put it all in the basket, but no buying yet",
                     "hey Tip, open my notes",
                     "find the invoice for the last payment",
+                    "remind me to buy milk",
+                    "erinnere mich, Milch zu kaufen",
                     "reply to Dana that Thursday works",
                 ],
             ),
@@ -636,6 +792,7 @@ mod tests {
                     "move the old installer to the bin",
                     "tidy up, but delete nothing",
                     "select it, but do not delete it",
+                    "how do I delete a branch",
                     "send the report to Sam",
                 ],
             ),
@@ -656,6 +813,10 @@ mod tests {
 
     #[test]
     fn every_part_of_a_task_counts_by_itself() {
+        assert!(asks(
+            "text Tom that I am late and remind me to call Sam",
+            Kind::Send
+        ));
         let words = "Delete the review, move the haircut, put two kettles in the basket, do not order, and mail Dana that it is off";
         assert!(asks(words, Kind::Delete) && asks(words, Kind::Send) && !asks(words, Kind::Pay));
         let mut later = Wishes::default();

@@ -387,6 +387,10 @@ const LATER: &[(&str, &[&str])] = &[
 
 /// Signing in, agreeing, printing and the like change something, and none of it is final.
 const NOT_FINAL: &[&str] = &[
+    "Payment methods",
+    "Order history",
+    "Refund policy",
+    "Sort by order",
     "Accept All",
     "I agree",
     "Unsubscribe",

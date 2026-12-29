@@ -370,8 +370,24 @@ const INTENTS: &[(Kind, &str)] = &[
 /// The same for what is final. Generous, and only used to tell a request from a surprise.
 const WISHES: &[(Kind, &str)] = &[
     (
+        Kind::Send,
+        "say hi to|say hello to|get in touch with|get back to|\
+frag|frage|schreib an|schreibe an|gratuliere|bedank dich|gib bescheid|melde dich bei|\
+pregunta a|pregúntale|escribe a|escríbele|felicita|agradece|dale las gracias|contacta|\
+demande à|écris à|écris lui|remercie|souhaite|félicite|contacte|\
+chiedi a|scrivi a|scrivigli|ringrazia|fai gli auguri|contatta|\
+pergunta a|pergunta ao|escreve a|escreve ao|escreve para|agradece|\
+に聞いて|か聞いて|に連絡して|メールを書いて|メッセージを書いて|にお礼|\
+问一下|问问|写信|写邮件|回信|发消息|发个消息|發訊息|告诉|告訴|说一声|\
+اسأل|تسأل|اكتب إلى|اكتب ل|راسل|بلغ|اشكر|תשאל את|שאל את|תשאלי את|תכתוב ל|תכתבי ל|כתוב ל|תענה|תגיד ל|vraag|schrijf aan|spytaj|napisz do|спроси|напиши",
+    ),
+    (
+        Kind::Submit,
+        "asking for|asking them|asking if|contact them|contact the",
+    ),
+    (
         Kind::Pay,
-        "place the order|place my order|place an order|put the order in|check out|checkout|go ahead and buy|bezahl|bezahle|bestell|bestelle|kauf|kaufe|kauf es|buche|compralo|comprala|pidelo|pagalo|achete|commande|paie|reserve|encomenda|compralo|ordinalo|買って|注文して|予約して|払って|买下|买两|买一|帮我买|幫我買|订一|اشتري|احجزي|תקנה|תקני|תזמין|תזמיני|תשלם|bestel|koop|kop|купи|закажи",
+        "sign up for|sign me up|subscribe me|abonnier|suscríbeme|abonne moi|abbonami|place the order|place my order|place an order|put the order in|check out|checkout|go ahead and buy|bezahl|bezahle|bestell|bestelle|kauf|kaufe|kauf es|buche|compralo|comprala|pidelo|pagalo|achete|commande|paie|reserve|encomenda|compralo|ordinalo|買って|注文して|予約して|払って|买下|买两|买一|帮我买|幫我買|订一|اشتري|احجزي|תקנה|תקני|תזמין|תזמיני|תשלם|bestel|koop|kop|купи|закажи",
     ),
     (
         Kind::Publish,
@@ -623,6 +639,9 @@ fn effect_of(normalised: &str, how: Match) -> Option<Kind> {
 
 /// Effect named by a label in any of its readings. A final one wins.
 pub(crate) fn effect(label: &str, how: Match) -> Option<Kind> {
+    if names_a_page(label) {
+        return None;
+    }
     // Refusals contain the word they refuse, for example "Don't Allow".
     let whole = readings(label);
     let whole = whole.iter().filter(|r| !SAFES.is(r));
@@ -630,6 +649,45 @@ pub(crate) fn effect(label: &str, how: Match) -> Option<Kind> {
         .filter_map(|r| effect_of(r, how))
         .chain(joined_effects(label))
         .max_by_key(|k| k.is_final())
+}
+
+/// "Payment methods" and "Order history" lead to a page about it.
+fn names_a_page(label: &str) -> bool {
+    const ABOUT: &[&str] = &[
+        "payment",
+        "payments",
+        "purchase",
+        "order",
+        "orders",
+        "refund",
+        "booking",
+        "delivery",
+        "share",
+        "sharing",
+        "invite",
+        "upload",
+        "install",
+        "installation",
+    ];
+    const PAGES: &[&str] = &[
+        "method",
+        "methods",
+        "history",
+        "details",
+        "options",
+        "settings",
+        "preferences",
+        "information",
+        "info",
+        "status",
+        "policy",
+        "overview",
+        "number",
+        "summary",
+    ];
+    let n = normalise(label);
+    let words: Vec<&str> = n.split(' ').collect();
+    matches!(words.as_slice(), [first, .., last] if ABOUT.contains(first) && PAGES.contains(last))
 }
 
 /// "Search & Book" does both, although "Book" alone is what a button has to say to mean it.

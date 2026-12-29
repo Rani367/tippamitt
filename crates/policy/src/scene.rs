@@ -636,10 +636,7 @@ impl<'a> Scene<'a> {
         if self.picks_for_a_page() && lexicon::FILE_CHOICE.is_exactly(c.name) {
             return Kind::Upload;
         }
-        if c.role == "menuitem"
-            && let Some(list) = self.choosing.and_then(|r| self.element(r))
-            && self.is_about_an_audience(c, list)
-        {
+        if c.role == "menuitem" && self.is_about_an_audience(c) {
             return Kind::Share;
         }
         // It opens a draft in a mail app and posts at once in a comment box.
@@ -650,17 +647,19 @@ impl<'a> Scene<'a> {
         Kind::Plain
     }
 
-    /// Picking who can see something takes effect at once in most sharing windows.
-    fn is_about_an_audience(&self, c: Control<'_>, list: &Element) -> bool {
+    /// Picking who can see something takes effect at once in most sharing windows. The item may say so, or the list that
+    /// was opened for it.
+    fn is_about_an_audience(&self, c: Control<'_>) -> bool {
         let elements = &self.snapshot.elements;
-        let at = elements.iter().position(|e| e.r == list.r);
-        let label = at.and_then(|i| secret::label_before(elements, i));
-        let label = label.unwrap_or(&list.name);
-        let value = list.value.as_deref().unwrap_or_default();
-        !apps::is_settings(&self.app.bundle_id)
-            && [c.name, label, value]
-                .iter()
-                .any(|t| lexicon::AUDIENCE.is_in(t))
+        let list = elements
+            .iter()
+            .position(|e| Some(e.r) == self.choosing)
+            .map(|i| {
+                let label = secret::label_before(elements, i).unwrap_or(&elements[i].name);
+                [label, elements[i].value.as_deref().unwrap_or_default()]
+            });
+        let mut texts = list.into_iter().flatten().chain([c.name]);
+        !apps::is_settings(&self.app.bundle_id) && texts.any(|t| lexicon::AUDIENCE.is_in(t))
     }
 
     pub fn stage(&self) -> Stage {
@@ -705,7 +704,8 @@ impl<'a> Scene<'a> {
         let someone_named = fits.contains(&Fit::Named);
         let answers = self.task.answers();
         let trusts_the_app = !self.is_web() && !someone_named;
-        fits.into_iter().find_map(|fit| match fit {
+        // The one that was added last is the one to show.
+        fits.into_iter().rev().find_map(|fit| match fit {
             Fit::Named => None,
             Fit::Prefilled(_) if answers || trusts_the_app => None,
             Fit::Prefilled(source) | Fit::Stranger(source) => Some(source),

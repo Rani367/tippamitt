@@ -760,6 +760,17 @@ fn a_choice_that_does_more_than_that_asks() {
     }
 }
 
+/// The name of the list counts only while it is the one that was just opened. The item speaks for itself.
+#[test]
+fn a_list_speaks_only_for_what_is_picked_from_it() {
+    let item = |label: &str, name| list_and_menu(&safari(), label, "Choose", &[name], &[]);
+    let team = item("Visibility", "Team");
+    assert_eq!(pick("fill it in", &team), Asks);
+    assert_eq!(way_of("fill it in", &team, press(10, &team)), Runs);
+    let anyone = item("Link", "Anyone with the link");
+    assert_eq!(way_of("fill it in", &anyone, press(10, &anyone)), Asks);
+}
+
 // ---- Apps ----
 
 fn first_use(g: &mut Gate, s: &Snapshot, input: Input, receiver: Option<&AppInfo>) -> Verdict {
