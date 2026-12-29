@@ -7,23 +7,38 @@ use sha2::{Digest, Sha256};
 /// It is neither `Clone` nor deserialisable, and executing it consumes it.
 ///
 /// ```compile_fail
-/// let p = policy::Permit { input: todo!(), epoch: todo!(), digest: todo!() };
+/// let p = policy::Permit { input: todo!(), epoch: todo!(), digest: todo!(), note: todo!() };
 /// ```
 #[derive(Debug)]
 pub struct Permit {
     input: Input,
     epoch: Epoch,
     digest: [u8; 32],
+    note: Note,
+}
+
+/// What is known about a permitted input, for an honest report of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Note {
+    /// It may reach other people or cost money, so it must not be done twice.
+    pub goes_out: bool,
+    /// What goes along with it, such as the text of a letter.
+    pub details: Vec<(String, String)>,
 }
 
 impl Permit {
-    pub(crate) fn issue(input: Input, epoch: Epoch) -> Self {
+    pub(crate) fn issue(input: Input, epoch: Epoch, note: Note) -> Self {
         let digest = digest(&input, epoch);
         Self {
             input,
             epoch,
             digest,
+            note,
         }
+    }
+
+    pub fn note(&self) -> &Note {
+        &self.note
     }
 
     pub fn epoch(&self) -> Epoch {
@@ -72,7 +87,10 @@ mod tests {
         assert_eq!(base, digest(&key("cmd+s"), Epoch(1)));
         assert_ne!(base, digest(&key("cmd+w"), Epoch(1)));
         assert_ne!(base, digest(&key("cmd+s"), Epoch(2)));
-        assert_eq!(Permit::issue(key("cmd+s"), Epoch(1)).digest(), base);
+        assert_eq!(
+            Permit::issue(key("cmd+s"), Epoch(1), Note::default()).digest(),
+            base
+        );
         let elsewhere = Input::Key {
             app: app("Mail"),
             keys: "cmd+s".into(),

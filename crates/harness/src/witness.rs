@@ -128,7 +128,7 @@ pub enum Reach {
 #[derive(Clone, Debug)]
 struct Landed {
     label: String,
-    /// What was typed, and the card that the person agreed to.
+    /// What was typed, and what went along with something that was sent.
     said: Vec<String>,
     sent: bool,
     outcome: Outcome,
@@ -157,7 +157,7 @@ struct Change {
 pub struct Input<'a> {
     pub label: &'a str,
     pub said: Vec<String>,
-    /// It may have reached other people or cost money, and the person agreed to that on a card.
+    /// It may have reached other people or cost money.
     pub sent: bool,
     pub effect: &'a Effect,
     pub reach: Reach,
@@ -349,7 +349,7 @@ impl Witness {
     pub fn landed(&mut self, input: Input<'_>) {
         let outcome = match input.effect {
             Effect::Confirmed { detail } if input.sent => {
-                Outcome::Confirmed(format!("{detail}, and the person agreed to it on a card"))
+                Outcome::Confirmed(format!("{detail}, and with that it is out"))
             }
             Effect::Confirmed { detail } => Outcome::Confirmed(detail.clone()),
             Effect::Unknown => Outcome::Unseen,
@@ -386,7 +386,7 @@ impl Witness {
         self.landed.iter().any(|l| !l.scrolls())
     }
 
-    /// Something was sent or paid for, with a card that the person agreed to.
+    /// Something was sent or paid for.
     pub fn has_sent(&self) -> bool {
         self.landed.iter().any(|l| l.sent)
     }

@@ -2,7 +2,7 @@
 //!
 //! Functions called `request_*` can show a system prompt. Nothing else here does, so status can
 //! be polled at any time. Ask for one permission at a time: macOS may drop a second prompt that
-//! follows the first at once.
+//! follows the first at once. Apple events need a permission of their own for every app, so they are not used.
 
 use crate::sys;
 use block2::RcBlock;
@@ -14,7 +14,7 @@ use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAud
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, CFType};
 use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 use objc2_foundation::{NSProcessInfo, NSString, NSURL};
-use std::{ffi::c_void, sync::OnceLock};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grant {
@@ -40,7 +40,6 @@ pub enum Pane {
     Control,
     ScreenRecording,
     Microphone,
-    Automation,
 }
 
 /// Major, minor.
@@ -95,12 +94,16 @@ pub fn control_scope() -> ControlScope {
     }
 }
 
-/// Whether this app may be read and operated right now. Advisory: the app itself can still refuse,
-/// which surfaces as `ControlError::PermissionDenied`.
+/// Whether this app may be read and operated right now. Access to the whole Mac is the usual case, so that is asked
+/// first, and the single app only without it. Advisory: the app itself can still refuse, which surfaces as
+/// `ControlError::PermissionDenied`.
 pub fn can_control(bundle_id: &str) -> bool {
     match target_constants() {
-        Some((key, all)) if bundle_id.is_empty() => trusted_for(all, key, false),
-        Some((key, _)) => trusted_for(&CFString::from_str(bundle_id), key, false),
+        Some((key, all)) => {
+            trusted_for(all, key, false)
+                || (!bundle_id.is_empty()
+                    && trusted_for(&CFString::from_str(bundle_id), key, false))
+        }
         // SAFETY: no arguments and no side effects.
         None => unsafe { AXIsProcessTrusted() },
     }
@@ -160,78 +163,6 @@ pub fn request_microphone(answer: impl Fn(bool) + Send + 'static) {
     unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &block) };
 }
 
-/// Whether we may send Apple events to an app. Silent.
-pub fn automation(bundle_id: &str) -> Grant {
-    apple_event::permission(bundle_id, false)
-}
-
-/// Shows the prompt for one app, which must be running. Blocks until the person answers, so call
-/// it from a background thread.
-pub fn request_automation(bundle_id: &str) -> Grant {
-    apple_event::permission(bundle_id, true)
-}
-
-mod apple_event {
-    use super::{Grant, c_void};
-
-    /// `AEDesc`, which the header packs to two bytes.
-    #[repr(C, packed(2))]
-    struct Descriptor {
-        kind: u32,
-        handle: *mut c_void,
-    }
-
-    const BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
-    const ANY: u32 = u32::from_be_bytes(*b"****");
-
-    #[link(name = "CoreServices", kind = "framework")]
-    unsafe extern "C" {
-        fn AECreateDesc(kind: u32, data: *const c_void, size: isize, out: *mut Descriptor) -> i16;
-        fn AEDisposeDesc(d: *mut Descriptor) -> i16;
-        fn AEDeterminePermissionToAutomateTarget(
-            target: *const Descriptor,
-            class: u32,
-            id: u32,
-            ask: u8,
-        ) -> i32;
-    }
-
-    pub(super) fn permission(bundle_id: &str, ask: bool) -> Grant {
-        let mut target = Descriptor {
-            kind: 0,
-            handle: std::ptr::null_mut(),
-        };
-        // SAFETY: the pointer and length describe `bundle_id`, which is copied into `target`.
-        if unsafe {
-            AECreateDesc(
-                BUNDLE_ID,
-                bundle_id.as_ptr().cast(),
-                bundle_id.len() as isize,
-                &mut target,
-            )
-        } != 0
-        {
-            return Grant::Unknown;
-        }
-        // SAFETY: `target` was initialised above and is disposed exactly once.
-        let status = unsafe {
-            let status = AEDeterminePermissionToAutomateTarget(&target, ANY, ANY, ask.into());
-            AEDisposeDesc(&mut target);
-            status
-        };
-        meaning(status)
-    }
-
-    pub(super) fn meaning(status: i32) -> Grant {
-        match status {
-            0 => Grant::Granted,
-            -1743 => Grant::Denied,
-            -1744 => Grant::NotAsked,
-            _ => Grant::Unknown,
-        }
-    }
-}
-
 /// Deep link to a pane of System Settings.
 pub fn settings_url(pane: Pane) -> String {
     let anchor = match pane {
@@ -239,7 +170,6 @@ pub fn settings_url(pane: Pane) -> String {
         Pane::Control => "Privacy_Accessibility",
         Pane::ScreenRecording => "Privacy_ScreenCapture",
         Pane::Microphone => "Privacy_Microphone",
-        Pane::Automation => "Privacy_Automation",
     };
     format!("x-apple.systempreferences:com.apple.preference.security?{anchor}")
 }
@@ -283,20 +213,6 @@ mod tests {
             assert!(target_constants().is_some());
         }
         let _ = (can_record_screen(), microphone());
-    }
-
-    #[test]
-    fn automation_answers_are_told_apart() {
-        assert_eq!(
-            [0, -1743, -1744, -600].map(apple_event::meaning),
-            [
-                Grant::Granted,
-                Grant::Denied,
-                Grant::NotAsked,
-                Grant::Unknown
-            ]
-        );
-        assert_eq!(automation("com.example.not.running"), Grant::Unknown);
     }
 
     #[test]

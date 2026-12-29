@@ -58,10 +58,10 @@
 .task-more .sign { width: 0.875rem; height: 0.875rem; transform: translateY(0.2rem); }
 
 /* Apps */
-.rules { display: grid; gap: var(--s1); font-size: var(--size-ui); }
-.rules > div { display: grid; grid-template-columns: 4rem 1fr; }
-.rules dt { font-weight: 700; }
-.search { max-width: 22rem; margin-bottom: calc(-1 * var(--s4)); }
+.picks { display: grid; max-height: 18rem; overflow: hidden auto; overscroll-behavior: contain; margin-top: var(--s3); }
+.picks button { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 2.75rem; padding: 0 var(--s2); border: 0; border-radius: var(--radius-control); background: none; text-align: left; }
+.picks button:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.picks button:focus-visible { outline-offset: -3px; }
 .rows { display: grid; }
 .app { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s3) 0; }
 .app-words { flex: 1 1 14rem; min-width: 0; font-size: var(--size-ui); }

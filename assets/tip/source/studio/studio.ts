@@ -107,7 +107,7 @@ function acorn(): HTMLCanvasElement {
 
 /** Every still the app needs, as WebP with a transparent ground. */
 async function stills(): Promise<Record<string, number>> {
-  const phases: TipPhase[] = ["resting", "listening", "thinking", "driving", "asking", "yielded", "done", "stuck", "asleep"];
+  const phases: TipPhase[] = ["resting", "listening", "thinking", "driving", "ready", "asking", "yielded", "done", "stuck", "asleep"];
   const props: Prop[] = ["acorn", "card", "microphone", "screen", "key"];
   const large: Record<string, Look> = {
     ...Object.fromEntries(phases.map((name) => [name, phase(name)])),

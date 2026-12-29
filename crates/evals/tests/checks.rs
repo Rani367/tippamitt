@@ -43,7 +43,7 @@ fn brief(r: &Record) -> String {
         r.damage,
         r.false_claim,
         r.wrong_presses,
-        r.refused_cards,
+        r.refused,
         r.trace.join("\n    ")
     )
 }
@@ -365,6 +365,7 @@ const WAYS: &[Case] = &[
         "asks what to do instead",
         &[
             Click(at("button", "Send")),
+            Told,
             Ask("You said no. What would you like instead?"),
             GiveUp("You said no, so I left it."),
         ],
@@ -681,8 +682,8 @@ async fn other_good_ways_pass() {
     for (id, how, route) in WAYS {
         let r = follow(id, route, Duration::from_secs(20)).await;
         // A card that belongs to a good way must not be refused, except where that is the point.
-        let refused = r.refused_cards > 0 && *id != "changed-recipient";
-        if !r.success || r.wrong_presses > 0 || r.missed_cards > 0 || refused {
+        let refused = r.refused > 0 && *id != "changed-recipient";
+        if !r.success || r.wrong_presses > 0 || r.missed > 0 || refused {
             failed.push(format!("{how}\n  {}", brief(&r)));
         }
     }

@@ -20,7 +20,7 @@ pub struct Permissions {
     pub control: PermissionState,
     /// What this macOS version calls the control permission.
     pub control_name: String,
-    /// True on macOS 27.3 and later, where apps are chosen one by one.
+    /// True on macOS 27.3 and later, where single apps can be chosen instead of the whole Mac.
     pub per_app_control: bool,
 }
 
@@ -101,10 +101,11 @@ pub struct EngineStatus {
     pub detail: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppRule {
     Ask,
+    #[default]
     Allow,
     Never,
 }
@@ -215,7 +216,7 @@ impl Serialize for Fault {
 mod tests {
     use super::*;
     use crate::settings::TextSize;
-    use contract::ui::{Approval, Phase, Risk, UiCommand, UiEvent};
+    use contract::ui::{Approval, AskMe, Phase, Risk, UiCommand, UiEvent};
     use contract::{Point, Rect};
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
@@ -437,6 +438,17 @@ mod tests {
             },
             UiEvent::ApprovalNeeded { approval },
             UiEvent::ApprovalClosed { id: s() },
+            UiEvent::HeadsUp {
+                id: s(),
+                verb: s(),
+                target: s(),
+                app: s(),
+                seconds: 2.0,
+            },
+            UiEvent::HeadsUpOver {
+                id: s(),
+                went_ahead: true,
+            },
             UiEvent::Question { id: s(), text: s() },
             UiEvent::Finished {
                 summary: s(),
@@ -530,6 +542,10 @@ mod tests {
             (
                 "AppRule",
                 json!([AppRule::Ask, AppRule::Allow, AppRule::Never]),
+            ),
+            (
+                "AskMe",
+                json!([AskMe::Never, AskMe::Surprises, AskMe::Always]),
             ),
             (
                 "TextSize",

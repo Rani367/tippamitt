@@ -15,12 +15,12 @@ use crate::{
     process::ProcessId,
     protected,
     refs::{Owner, Proof, Refs, Spot},
-    text, windows,
+    takeover, text, windows,
     windows::{WindowId, WindowTable},
 };
 use contract::{
-    AppInfo, ControlError, Effect, Element, Epoch, Frame, Guard, Input, Perceive, Point, Rect, Ref,
-    Snapshot, Source, States, Target, WindowInfo, WindowRef,
+    AppInfo, ControlError, Effect, Element, Entry, Epoch, Frame, Guard, Input, Perceive, Point,
+    Rect, Ref, Snapshot, Source, States, Target, WindowInfo, WindowRef,
 };
 use objc2::MainThreadMarker;
 use policy::{Execute, Permit};
@@ -103,7 +103,7 @@ impl Control {
         self.reachable(front)
     }
 
-    /// Refuses a locked screen, system prompts and password managers, then apps that macOS does not let us control.
+    /// Refuses a locked screen and system prompts, then apps that macOS does not let us control.
     fn reachable(&self, app: AppInfo) -> Result<AppInfo, ControlError> {
         protected::refuse_locked_screen()?;
         protected::refuse_protected(app.pid)?;
@@ -520,6 +520,15 @@ impl Perceive for Control {
 
     fn app_for_url(&self, url: &str) -> Result<AppInfo, ControlError> {
         act::app_for_url(url)
+    }
+
+    fn entry(&self) -> Entry {
+        let (since_key, since_touch) = takeover::stillness();
+        Entry {
+            protected: protected::secure_input_active() || protected::screen_is_locked(),
+            since_key,
+            since_touch,
+        }
     }
 }
 

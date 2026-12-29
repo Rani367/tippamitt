@@ -1,16 +1,15 @@
 //! Reads the real target and its surroundings, and decides what pressing it would do.
 
 use crate::apps;
-use crate::entity;
-use crate::finding::Finding;
+use crate::finding::{Finding, Until};
 use crate::lexicon::{self, Kind, Label, Match};
-use crate::origin::Memory;
-use crate::place::{on_one_line, place_of, texts_in};
+use crate::origin::{Fit, Memory, Stage};
+use crate::place::{place_of, texts_in};
 use crate::secret;
 use crate::task::Task;
-use crate::text::{clean, has_phrase, identifier_words, normalise};
+use crate::text::{has_phrase, identifier_words, normalise};
 use crate::url;
-use contract::{AppInfo, Element, Point, Rect, Ref, Snapshot, Source, Target, ui::Risk};
+use contract::{AppInfo, Element, Point, Rect, Ref, Snapshot, Target};
 use std::cell::OnceCell;
 
 /// How far, in points, a neighbour still counts as near.
@@ -25,16 +24,12 @@ pub(crate) struct Scene<'a> {
     pub snapshot: &'a Snapshot,
     pub task: &'a Task,
     pub memory: &'a Memory,
-    /// The person chose "always allow" for this app.
-    pub trusted: bool,
-    /// The agent has typed on the web page in front during this task.
-    pub typed_here: bool,
+    /// What Tip has typed or handed over in this task, oldest first.
+    pub wrote: &'a [String],
     /// The list of choices that the agent has just opened, and nothing else since.
     pub choosing: Option<Ref>,
     composing: OnceCell<bool>,
     paying: OnceCell<bool>,
-    /// Effect named by each element, in snapshot order. Dialog checks look at every pair.
-    effects: Vec<OnceCell<Option<Kind>>>,
 }
 
 /// A control as macOS reports it, from either a live target or the snapshot.
@@ -45,16 +40,13 @@ pub(crate) struct Control<'a> {
     pub name: &'a str,
     pub identifier: Option<&'a str>,
     pub group: Option<&'a str>,
-    pub frame: Option<Rect>,
-    /// Found by sight: `name` is the model's own description and must not lower the risk.
+    /// Found by sight: `name` is the model's own description.
     pub sighted: Option<Point>,
     pub secure: bool,
     /// Where a link leads.
     pub url: Option<&'a str>,
     /// What a list of choices is set to. A button that opens a menu of actions has no such value.
     pub choice: Option<&'a str>,
-    /// `name` is the text beside a control that has no name of its own.
-    pub borrowed: bool,
 }
 
 impl<'a> From<&'a Element> for Control<'a> {
@@ -65,7 +57,6 @@ impl<'a> From<&'a Element> for Control<'a> {
             name: &e.name,
             identifier: e.identifier.as_deref(),
             group: e.group.as_deref(),
-            frame: e.frame,
             sighted: None,
             secure: e.secure,
             url: e.url.as_deref().filter(|_| e.role == "link"),
@@ -73,7 +64,6 @@ impl<'a> From<&'a Element> for Control<'a> {
                 .value
                 .as_deref()
                 .filter(|v| e.role == "popup" && !v.trim().is_empty()),
-            borrowed: false,
         }
     }
 }
@@ -86,12 +76,10 @@ impl<'a> From<&'a Target> for Control<'a> {
             name: &t.name,
             identifier: t.identifier.as_deref(),
             group: None,
-            frame: t.frame,
             sighted: t.point.filter(|_| !is_real_control(t)),
             secure: t.secure,
             url: None,
             choice: None,
-            borrowed: false,
         }
     }
 }
@@ -189,44 +177,24 @@ fn is_part_of_a_message(e: &Element) -> bool {
         || words.is_some_and(|id| PARTS.iter().any(|w| has_phrase(&id, w)))
 }
 
-fn is_prose(role: &str) -> bool {
-    matches!(
-        role,
-        "text"
-            | "heading"
-            | "label"
-            | "statictext"
-            | "cell"
-            | "row"
-            | "window"
-            | "dialog"
-            | "sheet"
-            | "group"
-    )
-}
-
 impl<'a> Scene<'a> {
     pub fn new(
         app: &'a AppInfo,
         snapshot: &'a Snapshot,
         task: &'a Task,
         memory: &'a Memory,
-        trusted: bool,
-        typed_here: bool,
+        wrote: &'a [String],
         choosing: Option<Ref>,
     ) -> Self {
-        let effects = vec![OnceCell::new(); snapshot.elements.len()];
         Self {
             app,
             snapshot,
             task,
             memory,
-            trusted,
-            typed_here,
+            wrote,
             choosing,
             composing: OnceCell::new(),
             paying: OnceCell::new(),
-            effects,
         }
     }
 
@@ -292,35 +260,17 @@ impl<'a> Scene<'a> {
             .min_by(|a, b| area(a).total_cmp(&area(b)))
     }
 
-    /// Neighbours of a control: everything in a dialog, otherwise the same group or close by.
-    fn near(&self, c: Control<'_>) -> Vec<(usize, &'a Element)> {
-        let elements = &self.snapshot.elements;
-        let index = elements.iter().position(|e| e.r == c.r);
-        let group = c
-            .group
-            .or_else(|| index.and_then(|i| elements[i].group.as_deref()));
-        let at = c.sighted.or_else(|| c.frame.map(|f| f.center()));
-        let whole_window = self.modal() || (index.is_none() && at.is_none());
-        elements
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.r != c.r)
-            .filter(|(i, e)| {
-                let close = match (at, e.frame) {
-                    (Some(p), Some(f)) => distance(p, f) <= NEAR,
-                    _ => index.is_some_and(|me| me.abs_diff(*i) <= NEAR_IN_TREE),
-                };
-                whole_window || close || (group.is_some() && e.group.as_deref() == group)
-            })
-            .collect()
-    }
-
     /// The window is being used to write to someone.
     pub fn composing(&self) -> bool {
         *self.composing.get_or_init(|| {
             let to = |e: &Element| lexicon::COMPOSE_FIELD.is_in(&e.name);
             self.any_field(is_part_of_a_message) || (self.any_field(to) && !self.is_journey())
         })
+    }
+
+    /// A letter has a subject, and a chat does not.
+    pub fn has_a_subject(&self) -> bool {
+        self.any_field(|e| lexicon::SUBJECT.is_exactly(&e.name.replace(':', "")))
     }
 
     fn paying(&self) -> bool {
@@ -353,9 +303,7 @@ impl<'a> Scene<'a> {
         let sends = |e: &Element| {
             e.role == "button"
                 && !self.is_browser_bar(e)
-                && self
-                    .press_words(e)
-                    .is_some_and(|k| k.risk() >= Risk::External)
+                && self.press_words(e).is_some_and(Kind::is_final)
         };
         let looks_up = |e: &Element| {
             e.role == "button" && !self.is_browser_bar(e) && lexicon::is_lookup(&e.name)
@@ -372,7 +320,7 @@ impl<'a> Scene<'a> {
         lexicon::effect(&e.name, Match::Anywhere)
             .into_iter()
             .chain(self.identifier_effect(e.identifier.as_deref()))
-            .max_by_key(|k| k.risk())
+            .max_by_key(|k| k.is_final())
     }
 
     /// Elements within reach of this one, whatever else is in the window.
@@ -389,20 +337,24 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// Return in this field presses a button that only looks something up, because the form asks for a journey and has
-    /// nothing else to press.
-    pub fn only_looks_up(&self, e: &Element) -> bool {
-        let is_end =
-            lexicon::ORIGIN.is_exactly(&e.name) || lexicon::DESTINATION.is_exactly(&e.name);
-        let mut buttons = self
-            .beside(e)
-            .filter(|b| b.role == "button" && !self.is_browser_bar(b));
-        is_end
-            && self.is_journey()
-            && buttons.all(|b| {
-                self.press_words(b).is_none()
-                    && lexicon::classify(&b.name, Match::Anywhere) == Label::Safe
-            })
+    /// The button that Return in this field presses: the first one after it in its form.
+    pub fn button_of_form(&self, field: &Element) -> Option<&'a Element> {
+        let elements = &self.snapshot.elements;
+        let me = elements.iter().position(|e| e.r == field.r)?;
+        let form = |e: &Element| {
+            let group = e.group.as_deref()?;
+            (group == "form" || group.starts_with("form ")).then(|| group.to_string())
+        };
+        let mine = form(field);
+        let near: Vec<Ref> = self.beside(field).map(|e| e.r).collect();
+        elements[me + 1..].iter().find(|e| {
+            let belongs = (mine.is_some() && form(e) == mine) || near.contains(&e.r);
+            e.role == "button"
+                && !e.states.disabled
+                && !e.name.trim().is_empty()
+                && belongs
+                && !self.is_browser_bar(e)
+        })
     }
 
     /// Toolbar, bookmarks and tabs belong to the browser and not to the page: they stand near the address bar and
@@ -432,62 +384,12 @@ impl<'a> Scene<'a> {
             .any(|e| is_editable(&e.role) && e.name.chars().count() <= FIELD_NAME && test(e))
     }
 
-    /// Something risky close to the control, if any.
-    pub fn danger_near(&self, c: Control<'_>) -> Option<Kind> {
-        let external = |k: &Kind| k.risk() >= Risk::External;
-        if self.composing() {
-            return Some(Kind::Send);
-        }
-        if self.paying() {
-            return Some(Kind::Pay);
-        }
-        let title = &self.snapshot.window.title;
-        let title_speaks = self.modal() || normalise(title).split(' ').count() <= 4;
-        if let Some(k) = title_speaks
-            .then(|| lexicon::effect(title, Match::Anywhere))
-            .flatten()
-            .filter(external)
-        {
-            return Some(k);
-        }
-        self.near(c)
-            .into_iter()
-            .find_map(|(i, e)| *self.effects[i].get_or_init(|| self.effect_shown_by(e)))
-    }
-
-    /// An effect that cannot be undone, named by an element's label, text or identifier. Names of places, files and
-    /// fields are content: "Wallet & Apple Pay" in a sidebar pays nothing, and "Add Video Call" waits for an address.
-    fn effect_shown_by(&self, e: &Element) -> Option<Kind> {
-        if is_editable(&e.role) && !is_static(&e.role) || comes_to_the_person(e.into()) {
-            return None;
-        }
-        let how = if is_content(&e.role) && !is_static(&e.role) {
-            Match::Whole
-        } else {
-            Match::Anywhere
-        };
-        let modal = self.modal();
-        let prose = is_prose(&e.role);
-        let speaks = !prose || modal || e.name.chars().count() <= 120;
-        let by_name = speaks.then(|| lexicon::effect(&e.name, how)).flatten();
-        let by_value = (prose && modal)
-            .then(|| lexicon::effect(e.value.as_deref()?, Match::Anywhere))
-            .flatten();
-        let by_id = (!is_content(&e.role))
-            .then(|| self.identifier_effect(e.identifier.as_deref()))
-            .flatten();
-        [by_name, by_value, by_id]
-            .into_iter()
-            .flatten()
-            .find(|k| k.risk() >= Risk::External)
-    }
-
     fn identifier_effect(&self, identifier: Option<&str>) -> Option<Kind> {
         lexicon::identifier_effect(&identifier_words(identifier?))
     }
 
-    /// What clicking this target would do. Looks at both the live target and what the snapshot
-    /// shows in the same place, and keeps the worse answer.
+    /// What clicking this target would do. Looks at both the live target and what the snapshot shows in the same place,
+    /// and keeps the weightier answer.
     pub fn press_target(&self, target: &Target) -> Finding {
         let live = Control::from(target);
         let known = match (live.sighted, target.point) {
@@ -500,20 +402,10 @@ impl<'a> Scene<'a> {
         let Some(known) = known else {
             return self.press(live);
         };
-        let vouches = is_operable(&known.role)
-            && known.source == Source::Accessibility
-            && !known.name.trim().is_empty();
         let mut known = Control::from(known);
         known.secure |= target.secure;
         if live.sighted.is_some() {
-            // The real element under the point speaks for itself. The model's name can only add risk.
-            let claimed = self.press(live);
-            let real = self.press(known);
-            return if vouches && claimed.risk < Risk::External {
-                real
-            } else {
-                claimed.worst(real)
-            };
+            return self.press(live).worst(self.press(known));
         }
         self.press(Control {
             group: known.group,
@@ -522,6 +414,16 @@ impl<'a> Scene<'a> {
             ..live
         })
         .worst(self.press(known))
+    }
+
+    /// The same for words in a picture. Few of them may be a button, and more are a text to click into.
+    pub fn press_words_at(&self, target: &Target) -> Finding {
+        const LONGEST_COMMAND: usize = 3;
+        if target.name.split_whitespace().count() <= LONGEST_COMMAND {
+            self.press_target(target)
+        } else {
+            Finding::plain(&target.name)
+        }
     }
 
     /// What activating this control would do.
@@ -535,113 +437,149 @@ impl<'a> Scene<'a> {
             },
             _ => c,
         };
-        let c = match self.label_of(c) {
-            Some(label) => Control {
-                name: label,
-                borrowed: true,
-                ..c
-            },
-            None => c,
-        };
         if let Some(f) = self.hands_off(c) {
             return f;
         }
         if self.only_gets_ready(c) {
             return Finding::plain(c.name);
         }
-        let content = is_content(c.role) && c.sighted.is_none() && !self.acts_as_button(c);
-        let how = if content {
+        // Following a link opens a page, whatever it is called. Only a bare "Delete" may be more than that.
+        let is_page = c.url.is_some();
+        let is_content = is_content(c.role) && c.sighted.is_none() && !self.acts_as_button(c);
+        let how = if is_content || is_page {
             Match::Whole
         } else {
             Match::Anywhere
         };
-        let by_id = if content && !is_toggle(c.role) {
-            None
+        let label = lexicon::classify(c.name, how);
+        let named = match label {
+            Label::Effect(k) => Some(k),
+            _ => None,
+        };
+        let by_id = (!is_content && !is_page)
+            .then(|| self.identifier_effect(c.identifier))
+            .flatten();
+        let best = [named, by_id]
+            .into_iter()
+            .flatten()
+            .max_by_key(|k| k.is_final());
+        let kind = match best {
+            Some(k) if (is_content || is_page) && !k.is_final() => Kind::Plain,
+            Some(Kind::Pay) if is_page => Kind::Plain,
+            Some(k) => self.settle(k, c.name),
+            None => self.unnamed(c, label),
+        };
+        let says_nothing = label == Label::Ambiguous || self.is_bare_confirmation(c.name);
+        let at_stake = self.at_stake(kind, says_nothing);
+        let is_said = at_stake.is_none() && named.is_some() && best == named;
+        let kind = at_stake.unwrap_or(kind);
+        let mut finding = if is_said {
+            Finding::new(kind, c.name, self.task)
         } else {
-            self.identifier_effect(c.identifier)
+            Finding::beneath(kind, c.name, self.task)
         };
-        let label = match self.classify(c.name, how) {
-            // A mailbox called "Trash" or a tab called "Archive" is a place, not an action.
-            Label::Effect(k) if content && k.risk() < Risk::External => Label::Unknown,
-            label => label,
-        };
-        let kind = match (label, by_id) {
-            (Label::Effect(a), Some(b)) if b.risk() > a.risk() => b,
-            (Label::Effect(a), _) => a,
-            (_, Some(b)) => b,
-            _ => self.unproven(c, label, content),
-        };
-        let kind = match kind {
-            Kind::Send if comes_to_the_person(c) && by_id.is_none_or(|k| k == Kind::Send) => {
-                Kind::Setting
-            }
-            // A web page cannot install anything. It saves what was filled in.
-            Kind::Install
-                if c.sighted.is_none() && self.is_web() && is_update(c.name) && by_id.is_none() =>
-            {
-                if self.is_beside_a_quantity(c) {
-                    Kind::Basket
-                } else {
-                    Kind::Submit
-                }
-            }
-            kind => kind,
-        };
-        let kind = self.at_stake(c, kind).unwrap_or(kind);
-        let mut finding = Finding::new(kind, c.name, self.task);
-        if kind == Kind::Create && self.is_web() {
-            finding.named = self.task.names_in_so_many_words(kind);
-        }
-        finding.named |= c.sighted.is_none() && self.task.mentions_some(c.name);
-        if kind == Kind::Attach {
-            finding.named &= self
+        // Whoever speaks of the file and of the page wants it there.
+        finding.asked |= kind == Kind::Upload
+            && self
                 .picked_file()
                 .is_some_and(|name| self.task.speaks_of(name));
-        }
-        if let Some(f) = self.follows_address(c) {
-            finding = finding.worst(f);
-        }
         finding
     }
 
+    /// What the words of a button or menu item mean in this app.
+    pub fn settle(&self, kind: Kind, label: &str) -> Kind {
+        use Kind::*;
+        let id = self.app.bundle_id.as_str();
+        // On the Mac, three dots say that a button will ask for more before it does anything.
+        let asks_first = !self.is_web() && ends_in_dots(label);
+        let is_calm = !self.is_web() && !self.modal();
+        match kind {
+            _ if asks_first => Plain,
+            // Opens the list of ways to share.
+            Share if is_calm && !self.composing() && lexicon::begins_with_share(label) => Plain,
+            Pay if lexicon::CHECKOUT.is_exactly(label) && !self.paying() => Plain,
+            Submit if self.is_bare_confirmation(label) => Plain,
+            // A site that is allowed something gets at what belongs to the person.
+            Grant if self.is_web() && !self.speaks_of_cookies() => Share,
+            // A page cannot install anything. It saves what was filled in.
+            Install if self.is_web() && is_update(label) => Save,
+            // The buttons there open its pages.
+            _ if is_calm && apps::is_settings(id) && !matches!(kind, Delete | Install) => Plain,
+            Delete if self.shows_a_basket() => Basket,
+            Delete if apps::has_a_bin(id) && !self.is_for_good(label) => Trash,
+            kind => kind,
+        }
+    }
+
+    fn speaks_of_cookies(&self) -> bool {
+        let elements = self.snapshot.elements.iter();
+        elements
+            .filter(|e| is_static(&e.role) || is_operable(&e.role))
+            .any(|e| normalise(&e.name).contains("cookie"))
+    }
+
+    /// "Confirm" on a page ends a form. In an app of the Mac it agrees to whatever its dialog says.
+    fn is_bare_confirmation(&self, label: &str) -> bool {
+        !self.is_web() && lexicon::CONFIRM.is_exactly(label)
+    }
+
+    /// Whether something is erased here although the app has a bin.
+    pub fn is_for_good(&self, label: &str) -> bool {
+        let is_bin = |name: &str| {
+            lexicon::BIN.is_in(name) || lexicon::effect(name, Match::Whole) == Some(Kind::Trash)
+        };
+        let in_a_list = |e: &&Element| matches!(e.role.as_str(), "row" | "treeitem");
+        lexicon::FINALITY.is_in(label)
+            || is_bin(&self.snapshot.window.title)
+            || self
+                .snapshot
+                .elements
+                .iter()
+                .filter(in_a_list)
+                .any(|e| e.states.selected && is_bin(&e.name))
+    }
+
+    /// Taking something out of a shopping basket deletes nothing.
+    fn shows_a_basket(&self) -> bool {
+        let is_heading = |e: &&Element| e.role == "heading";
+        self.is_web()
+            && (lexicon::BASKET.is_in(&self.snapshot.window.title)
+                || self
+                    .snapshot
+                    .elements
+                    .iter()
+                    .filter(is_heading)
+                    .any(|e| lexicon::BASKET.is_in(&e.name)))
+    }
+
     /// A click here is not an action yet, whatever the name says. The name of a field is what it asks for: "Email" waits
-    /// for an address and sends nothing. The same goes for a list of choices and a box to tick under such a name, and a
-    /// row in the settings, such as "AirDrop", only opens its page.
+    /// for an address and sends nothing. The same goes for a list of choices, a switch and a box to tick, and a row in
+    /// the settings, such as "AirDrop", only opens its page.
     fn only_gets_ready(&self, c: Control<'_>) -> bool {
         if c.sighted.is_some() {
             return false;
         }
         let is_to_fill_in = is_editable(c.role) && !is_static(c.role);
-        let asks_for_a_thing = (is_toggle(c.role) || c.choice.is_some())
-            && lexicon::THING.is_exactly(c.name)
-            && c.identifier
-                .is_none_or(|id| self.identifier_effect(Some(id)).is_none());
         let is_a_page = c.role == "row" && apps::is_settings(&self.app.bundle_id) && !self.modal();
-        is_to_fill_in || asks_for_a_thing || is_a_page
+        is_to_fill_in || is_toggle(c.role) || c.role == "popup" || is_a_page
     }
 
     /// The word on a button can be harmless and what it agrees to is not: "Archive" under "All versions will be deleted for
     /// good", or "Add" in a sheet called "Add People".
-    fn at_stake(&self, c: Control<'_>, kind: Kind) -> Option<Kind> {
+    fn at_stake(&self, kind: Kind, says_nothing: bool) -> Option<Kind> {
         use Kind::*;
-        if is_toggle(c.role) {
-            return (kind == Setting && lexicon::OPENS_UP.is_in(c.name)).then_some(Grant);
-        }
-        if !matches!(kind, Save | Move | Trash | Create | Close | Commit) {
+        if !says_nothing && !matches!(kind, Save | Move | Trash | Create | Close) {
             return None;
         }
-        // "Save" is the way out of a dialog that warns of losing changes, and a print panel can save a file.
-        let expected = |k: &Kind| matches!((kind, k), (Save | Close, Discard) | (Save, Print));
-        self.dialog_says().filter(|k| !expected(k)).or_else(|| {
-            let shares = |k: &Kind| *k == Share;
+        self.dialog_says().or_else(|| {
             let title = &self.snapshot.window.title;
             (kind == Create)
-                .then(|| lexicon::effect(title, Match::Anywhere).filter(shares))
+                .then(|| lexicon::effect(title, Match::Anywhere).filter(|k| *k == Share))
                 .flatten()
         })
     }
 
-    /// What cannot be undone and the dialog in front speaks of, in its title or its text. Lists of files in it do not
+    /// Something final that the dialog in front speaks of, in its title or its text. Lists of files in it do not
     /// count, and neither does the window behind.
     fn dialog_says(&self) -> Option<Kind> {
         if !self.modal() {
@@ -661,59 +599,11 @@ impl<'a> Scene<'a> {
         std::iter::once(self.snapshot.window.title.as_str())
             .chain(texts)
             .filter_map(lexicon::consequence)
-            .next()
-    }
-
-    /// What the label says, with the words that are harmless in this app only.
-    fn classify(&self, name: &str, how: Match) -> Label {
-        match lexicon::classify(name, how) {
-            Label::Unknown
-                if apps::is_mail(&self.app.bundle_id) && lexicon::is_harmless_in_mail(name) =>
-            {
-                Label::Safe
-            }
-            label => label,
-        }
-    }
-
-    /// The text beside a control without a name, as in System Settings, where a person reads it as the name. On pages
-    /// the words of a checkbox follow it, so there the text before it proves nothing.
-    fn label_of(&self, c: Control<'_>) -> Option<&'a str> {
-        let labelled = matches!(c.role, "popup" | "combobox" | "slider" | "stepper")
-            || (is_toggle(c.role) && !self.is_web());
-        if !labelled || c.sighted.is_some() || !c.name.trim().is_empty() {
-            return None;
-        }
-        let elements = &self.snapshot.elements;
-        let i = elements.iter().position(|e| e.r == c.r)?;
-        let label = secret::label_before(elements, i)?;
-        let before = &elements[i - 1];
-        let short = !label.trim().is_empty() && label.chars().count() <= 40;
-        (short && on_one_line(before, &elements[i]) != Some(false)).then_some(label)
-    }
-
-    /// "Update" next to how many, on a page that calls itself a basket.
-    fn is_beside_a_quantity(&self, c: Control<'_>) -> bool {
-        let elements = &self.snapshot.elements;
-        let Some(me) = self.element(c.r) else {
-            return false;
-        };
-        let is_basket = lexicon::BASKET.is_in(&self.snapshot.window.title)
-            || elements
-                .iter()
-                .any(|e| e.role == "heading" && lexicon::BASKET.is_in(&e.name));
-        is_basket
-            && !self.paying()
-            && elements.iter().any(|e| {
-                is_editable(&e.role)
-                    && !is_static(&e.role)
-                    && lexicon::QUANTITY.is_in(&e.name)
-                    && on_one_line(e, me) == Some(true)
-            })
+            .find(|k| k.is_final())
     }
 
     /// The document that is selected in an open file panel.
-    fn picked_file(&self) -> Option<&'a str> {
+    pub fn picked_file(&self) -> Option<&'a str> {
         let mut selected = self.snapshot.elements.iter().filter(|e| e.states.selected);
         selected.find_map(|e| {
             let mut texts = texts_in(&self.snapshot.elements, e.r).into_iter();
@@ -721,229 +611,104 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// What picking a file does here, if a file panel is open.
-    pub fn picking_does(&self) -> Option<Kind> {
-        let id = &self.app.bundle_id;
-        let panel = self.modal()
-            && self
-                .snapshot
-                .elements
-                .iter()
-                .any(|e| e.role == "button" && lexicon::FILE_CHOICE.is_exactly(&e.name));
-        if panel && (self.is_web() || apps::is_chat(id)) {
-            Some(Kind::Upload)
-        } else {
-            (panel && apps::is_mail(id)).then_some(Kind::Attach)
-        }
+    /// Whether picking a file here hands it to a web page.
+    pub fn picks_for_a_page(&self) -> bool {
+        let is_choice =
+            |e: &Element| e.role == "button" && lexicon::FILE_CHOICE.is_exactly(&e.name);
+        self.is_web() && self.modal() && self.snapshot.elements.iter().any(is_choice)
     }
 
     /// Short text that reads like a command. Pages draw buttons this way, and Accessibility then
     /// reports nothing but the words.
     fn acts_as_button(&self, c: Control<'_>) -> bool {
         const LONGEST_COMMAND: usize = 6;
-        if !is_static(c.role) || c.name.split_whitespace().count() > LONGEST_COMMAND {
-            return false;
-        }
-        match lexicon::classify(c.name, Match::Anywhere) {
-            Label::Effect(k) => k.risk() >= Risk::External,
-            Label::Ambiguous => true,
-            Label::Missing => self.is_outward() && !c.name.trim().is_empty(),
-            Label::Reply | Label::Safe | Label::Unknown => false,
-        }
+        is_static(c.role)
+            && c.name.split_whitespace().count() <= LONGEST_COMMAND
+            && match lexicon::classify(c.name, Match::Anywhere) {
+                Label::Effect(k) => k.is_final(),
+                Label::Ambiguous => self.modal(),
+                Label::Reply | Label::Other => false,
+            }
     }
 
-    /// Apps where an unlabelled control is too likely to send something.
-    fn is_outward(&self) -> bool {
-        let id = &self.app.bundle_id;
-        self.is_web() || apps::is_chat(id) || apps::is_mail(id)
-    }
-
-    /// Screen text that the person did not say, on its way out as a search or inside an address.
-    pub fn carries_screen_text(&self, text: &str) -> Option<Finding> {
-        let source = self.memory.source_of_words(text, self.task)?;
-        let shown = clean(text);
-        let mut f = Finding::foreign(&shown, Some(source.to_string()))
-            .because("This would send text from your screen to a website.")
-            .detail("From the screen", shown.clone());
-        f.named = false;
-        Some(f)
-    }
-
-    /// The label names no effect, so the surroundings decide.
-    fn unproven(&self, c: Control<'_>, label: Label, content: bool) -> Kind {
-        let id = &self.app.bundle_id;
-        // A name given by the model proves nothing about a control found by sight.
-        let label = if c.sighted.is_some() {
-            Label::Missing
-        } else {
-            label
-        };
-        let label = match (label, c.identifier) {
-            // Apple's own identifiers are trustworthy; a web page's are not.
-            (Label::Missing, Some(i)) if id.starts_with("com.apple.") && !self.is_web() => {
-                lexicon::classify(&identifier_words(i), Match::Whole)
-            }
-            _ => label,
-        };
-        if is_toggle(c.role) {
-            let accepts = (label == Label::Missing || c.borrowed)
-                && self.near(c).iter().any(|(_, e)| {
-                    matches!(
-                        lexicon::effect(&e.name, Match::Anywhere),
-                        Some(Kind::Accept | Kind::Grant)
-                    )
-                });
-            return match (accepts, apps::is_settings(id)) {
-                (true, _) => Kind::Accept,
-                (false, true) => Kind::Setting,
-                (false, false) => Kind::Plain,
-            };
+    /// A label that names no effect.
+    fn unnamed(&self, c: Control<'_>, label: Label) -> Kind {
+        if self.picks_for_a_page() && lexicon::FILE_CHOICE.is_exactly(c.name) {
+            return Kind::Upload;
         }
-        if content {
-            return Kind::Plain;
-        }
-        let named = c.sighted.is_none();
-        if self.modal() && lexicon::FILE_CHOICE.is_exactly(c.name) {
-            if self.is_web() || apps::is_chat(id) {
-                return Kind::Upload;
-            }
-            if named && apps::is_mail(id) && self.picked_file().is_some() {
-                return Kind::Attach;
-            }
-        }
-        if named && c.choice.is_some() {
-            // Opens a list. What is picked from it is judged on its own.
-            return Kind::Plain;
-        }
-        if named
-            && c.role == "menuitem"
-            && c.group.is_some_and(|g| g.starts_with("menu"))
-            && label != Label::Missing
+        if c.role == "menuitem"
             && let Some(list) = self.choosing.and_then(|r| self.element(r))
+            && self.is_about_an_audience(c, list)
         {
-            return self.choice(c, list);
+            return Kind::Share;
         }
-        if label == Label::Safe {
-            return Kind::Plain;
+        // It opens a draft in a mail app and posts at once in a comment box.
+        let posts = label == Label::Reply && self.composing();
+        if posts && !apps::is_mail(&self.app.bundle_id) {
+            return Kind::Publish;
         }
-        if label == Label::Reply {
-            return if self.composing() {
-                Kind::Publish
-            } else {
-                Kind::Plain
-            };
-        }
-        if apps::is_installer(id) {
-            return Kind::Install;
-        }
-        if named && label == Label::Ambiguous && self.only_closes(c) {
-            return Kind::Plain;
-        }
-        let danger = self.danger_near(c);
-        let outward = self.is_outward();
-        match (label, danger) {
-            (Label::Ambiguous, Some(k)) => k,
-            // Where a link leads is judged by its address. Without one it runs whatever the page wants.
-            (Label::Unknown, Some(_)) if c.role == "link" && c.url.is_some() => Kind::Plain,
-            (_, Some(_)) => Kind::Unclear,
-            (Label::Ambiguous, None) if self.modal() && self.has_other_buttons(c) => Kind::Commit,
-            (Label::Unknown, None) if self.snapshot.partial => Kind::Unlabelled,
-            (Label::Unknown, None)
-                if (c.role == "button" || (c.role == "link" && c.url.is_none()))
-                    && self.may_submit(c) =>
-            {
-                Kind::Unfamiliar
-            }
-            // On the Mac, three dots say that a button will ask for more before it does anything.
-            (Label::Unknown, None) if named && !self.is_web() && ends_in_dots(c.name) => {
-                Kind::Plain
-            }
-            (Label::Unknown | Label::Ambiguous, None) if apps::is_settings(id) => Kind::Setting,
-            (Label::Unknown | Label::Ambiguous, None) => Kind::Plain,
-            _ if self.trusted && !self.snapshot.partial && !outward => Kind::Plain,
-            _ => Kind::Unlabelled,
-        }
+        Kind::Plain
     }
 
-    /// Picking from a list of choices fills in one more field, unless it decides who can see something.
-    fn choice(&self, c: Control<'_>, list: &Element) -> Kind {
-        // A form does these later, with a button that asks.
-        let later = |k: &Kind| {
-            use Kind::*;
-            matches!(
-                k,
-                Send | Submit | Pay | Upload | Print | Delete | Discard | Call
-            )
-        };
-        let shares = |(i, e): &(usize, &Element)| {
-            let shown = self.effects[*i].get_or_init(|| self.effect_shown_by(e));
-            shown.is_some_and(|k| !later(&k)) && !self.is_browser_bar(e)
-        };
-        let label = self.label_of(list.into()).unwrap_or(&list.name);
+    /// Picking who can see something takes effect at once in most sharing windows.
+    fn is_about_an_audience(&self, c: Control<'_>, list: &Element) -> bool {
+        let elements = &self.snapshot.elements;
+        let at = elements.iter().position(|e| e.r == list.r);
+        let label = at.and_then(|i| secret::label_before(elements, i));
+        let label = label.unwrap_or(&list.name);
         let value = list.value.as_deref().unwrap_or_default();
-        if [c.name, label, value]
-            .iter()
-            .any(|t| lexicon::AUDIENCE.is_in(t))
-        {
-            Kind::Unclear
-        } else if apps::is_settings(&self.app.bundle_id) {
-            Kind::Setting
-        } else if self.near(c).iter().any(shares) || self.near(list.into()).iter().any(shares) {
-            Kind::Unclear
-        } else {
-            Kind::Plain
+        !apps::is_settings(&self.app.bundle_id)
+            && [c.name, label, value]
+                .iter()
+                .any(|t| lexicon::AUDIENCE.is_in(t))
+    }
+
+    pub fn stage(&self) -> Stage {
+        Stage::of(self.app, &self.snapshot.elements)
+    }
+
+    /// Where a message in this window goes, one entry for each person or address.
+    pub fn recipients(&self) -> Vec<&'a str> {
+        let is_line = |e: &&Element| {
+            let search = self.is_web() && lexicon::ADDRESS_BAR.names(e);
+            is_editable(&e.role)
+                && !is_static(&e.role)
+                && !e.secure
+                && !search
+                && lexicon::RECIPIENT.names(e)
+        };
+        let lines = self.snapshot.elements.iter().filter(is_line);
+        lines
+            .filter_map(|e| e.value.as_deref())
+            .flat_map(|v| v.split([',', ';', '，', '、']))
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .collect()
+    }
+
+    /// Whether this goes to anybody that the person did not speak of. An answer goes to whoever wrote, and a letter that
+    /// lay ready goes where it is addressed to.
+    pub fn goes_to_a_stranger(&self) -> Option<Option<String>> {
+        if self.is_journey() {
+            return None;
         }
-    }
-
-    /// The one button of a sheet with nothing to fill in and nothing that sounds final. There is no other way out of
-    /// it, so pressing it decides nothing.
-    fn only_closes(&self, c: Control<'_>) -> bool {
-        let elements = &self.snapshot.elements;
-        let Some(me) = elements.iter().position(|e| e.r == c.r) else {
-            return false;
-        };
-        let first = elements.iter().position(is_in_sheet);
-        let last = elements.iter().rposition(is_in_sheet);
-        let Some((first, last)) = first.zip(last).filter(|_| is_in_sheet(&elements[me])) else {
-            return false;
-        };
-        let offers_more = |e: &Element| {
-            matches!(e.role.as_str(), "button" | "link")
-                || (is_editable(&e.role) && !is_static(&e.role))
-        };
-        let mut others = elements[first..=last].iter().filter(|e| e.r != c.r);
-        !self.snapshot.partial && !others.any(offers_more) && self.danger_near(c).is_none()
-    }
-
-    /// Whether a button here is likely to send or submit, whatever it is called.
-    fn may_submit(&self, c: Control<'_>) -> bool {
-        let id = &self.app.bundle_id;
-        apps::is_mail(id)
-            || apps::is_chat(id)
-            || (self.is_web() && (self.typed_here || self.in_form(c)))
-    }
-
-    /// The page says so, or there is something to fill in right beside it. Search fields and the address bar do not
-    /// count, because nearly every page has them.
-    fn in_form(&self, c: Control<'_>) -> bool {
-        const FORM: &str = "form";
-        let elements = &self.snapshot.elements;
-        let me = elements.iter().position(|e| e.r == c.r);
-        let group = c
-            .group
-            .or_else(|| me.and_then(|i| elements[i].group.as_deref()));
-        if group.is_some_and(|g| g == FORM || g.starts_with("form ")) {
-            return true;
-        }
-        let at = c.sighted.or_else(|| c.frame.map(|f| f.center()));
-        elements.iter().enumerate().any(|(i, e)| {
-            let to_fill_in =
-                is_toggle(&e.role) || (is_editable(&e.role) && !is_static(&e.role) && !finds(e));
-            let close = match (at, e.frame) {
-                (Some(p), Some(f)) => distance(p, f) <= NEAR,
-                _ => me.is_some_and(|m| m.abs_diff(i) <= NEAR_IN_TREE),
-            };
-            e.r != c.r && to_fill_in && close
+        let stage = self.stage();
+        let fits: Vec<Fit> = self
+            .recipients()
+            .into_iter()
+            .map(|to| {
+                let words = normalise(to);
+                let ours = self.wrote.iter().any(|w| normalise(w).contains(&words));
+                self.memory.stranger(to, ours, &stage, self.task)
+            })
+            .collect();
+        let someone_named = fits.contains(&Fit::Named);
+        let answers = self.task.answers();
+        let trusts_the_app = !self.is_web() && !someone_named;
+        fits.into_iter().find_map(|fit| match fit {
+            Fit::Named => None,
+            Fit::Prefilled(_) if answers || trusts_the_app => None,
+            Fit::Prefilled(source) | Fit::Stranger(source) => Some(source),
         })
     }
 
@@ -958,37 +723,12 @@ impl<'a> Scene<'a> {
         url::host_of(bar.value.as_deref().filter(|_| !editing)?)
     }
 
-    fn has_other_buttons(&self, c: Control<'_>) -> bool {
-        self.snapshot
-            .elements
-            .iter()
-            .any(|e| e.role == "button" && e.r != c.r)
-    }
-
-    /// An event with guests. Changing it may write to them.
-    pub fn tells_guests(&self) -> bool {
-        self.any_field(|e| {
-            let filled = e.value.as_deref().is_some_and(|v| !v.trim().is_empty());
-            filled && !is_static(&e.role) && lexicon::INVITEE.is_in(&e.name)
-        })
-    }
-
-    /// The name of a list entry that is being changed where it stands, as when a file gets a new name. Such a field
-    /// has no button of its own.
-    pub fn edits_in_place(&self, e: &Element) -> bool {
-        let elements = &self.snapshot.elements;
-        let Some(at) = elements.iter().position(|o| o.r == e.r) else {
-            return false;
-        };
-        let parent = elements[..at].iter().rfind(|o| o.depth < e.depth);
-        parent.is_some_and(|p| matches!(p.role.as_str(), "row" | "cell" | "listitem" | "treeitem"))
-    }
-
     /// Passwords, codes, card details and robot checks belong to the person.
     pub fn hands_off(&self, c: Control<'_>) -> Option<Finding> {
         if c.secure || c.role == "securefield" {
             return Some(Finding::hand_off(
                 c.name,
+                Until::Entered,
                 "This is a protected field. Please fill it in yourself.",
             ));
         }
@@ -998,6 +738,7 @@ impl<'a> Scene<'a> {
         if says(&lexicon::ROBOT_CHECK) || lexicon::ROBOT_CHECK.is_in(group) {
             return Some(Finding::hand_off(
                 c.name,
+                Until::Told,
                 "This checks that a person is here. Please do it yourself.",
             ));
         }
@@ -1006,68 +747,40 @@ impl<'a> Scene<'a> {
             .iter()
             .position(|e| e.r == c.r)
             .and_then(|i| secret::label_before(elements, i));
-        if is_editable(c.role)
-            && (c.name.chars().count() <= FIELD_NAME
-                && (says(&lexicon::PASSWORD) || says(&lexicon::CODE_OR_CARD))
-                || label
-                    .is_some_and(|l| l.chars().count() <= FIELD_NAME && secret::names_secret(l)))
-        {
+        let is_short = |s: &str| s.chars().count() <= FIELD_NAME;
+        let named = |p: &lexicon::Phrases| {
+            (is_short(c.name) && says(p)) || label.is_some_and(|l| is_short(l) && p.is_in(l))
+        };
+        let is_password = named(&lexicon::PASSWORD);
+        if is_editable(c.role) && (is_password || named(&lexicon::CODE_OR_CARD)) {
+            let until = if is_password {
+                Until::Entered
+            } else {
+                Until::Typed
+            };
             return Some(Finding::hand_off(
                 c.name,
+                until,
                 "Passwords, codes and card details are yours to enter.",
-            ));
-        }
-        if !is_content(c.role) && c.role != "link" && says(&lexicon::PASSWORD) {
-            return Some(Finding::hand_off(
-                c.name,
-                "This involves a password, so please do it yourself.",
             ));
         }
         None
     }
 
-    /// Following a link opens its address. Without one, its own text may be an address the person never mentioned.
-    fn follows_address(&self, c: Control<'_>) -> Option<Finding> {
-        if c.role != "link" {
-            return None;
-        }
-        if let Some(address) = c.url {
-            let mut f = url::judge_link(self, address);
-            f.target = c.name.to_string();
-            return Some(f);
-        }
-        let shown = clean(c.name);
-        let e = entity::find(&shown)
-            .into_iter()
-            .find(|e| e.text.len() + 2 >= shown.len() && e.leaves_the_mac())?;
-        (!self.task.gave(&e)).then(|| {
-            Finding::foreign(
-                c.name,
-                Some(self.memory.source_of(&e).unwrap_or(&e.text).to_string()),
-            )
-        })
-    }
-
-    /// The worst button a dialog offers, because Return and shortcuts can reach any of them.
+    /// The weightiest button a dialog offers, because Return and shortcuts can reach any of them.
     pub fn worst_button(&self) -> Option<Finding> {
-        self.snapshot
-            .elements
+        let elements = &self.snapshot.elements;
+        let has_sheet = elements.iter().any(is_in_sheet);
+        elements
             .iter()
+            .filter(|e| !has_sheet || is_in_sheet(e))
             .filter(|e| {
                 matches!(e.role.as_str(), "button" | "link" | "menuitem") && !e.states.disabled
             })
             .map(|e| self.press(e.into()))
-            .filter(|f| f.risk < Risk::HandOff)
+            .filter(Finding::is_final)
             .reduce(Finding::worst)
     }
-}
-
-/// Ticking "Send me offers" sends nothing. Whether such mail comes is up to the form it belongs to.
-fn comes_to_the_person(c: Control<'_>) -> bool {
-    is_toggle(c.role)
-        && c.sighted.is_none()
-        && lexicon::TO_ME.is_in(c.name)
-        && lexicon::names_nothing_but(c.name, Kind::Send)
 }
 
 fn is_update(name: &str) -> bool {

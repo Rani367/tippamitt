@@ -5,7 +5,7 @@ A local-only, voice-driven agent that operates the Mac. Speech, vision and plann
 ```
 voice ──► harness ──► policy ──► control ──► macOS
             │  ▲         │
-            ▼  │         └─► approval card (person)
+            ▼  │         └─► heads-up, or a card for surprises
           engine (child process: Splash or llama-server)
 app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 ```
@@ -13,7 +13,7 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 | Crate | Owns | Must not |
 |---|---|---|
 | `contract` | Shared data types and traits | Do I/O |
-| `policy` | Risk rules, task contract, approvals, `Permit` | Trust the model's description of an action |
+| `policy` | What is final, what the person asked for, approvals, `Permit` | Trust the model's description of an action |
 | `control` | Accessibility, capture, OCR, input, permissions, takeover, stop | Post input without a `Permit` |
 | `engine` | Hardware tiers, model catalogue, verified downloads, engine processes, HTTP client | Listen on the network, send telemetry |
 | `harness` | Prompt layout, snapshots and diffs, state machine, fast path, verification, loop breaking, journal | Post input directly |
@@ -23,9 +23,11 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 
 ## Rules that hold everywhere
 
+**[AUTONOMY.md](AUTONOMY.md) decides when Tip asks, and wins wherever this document differs.**
+
 1. **Permit or nothing.** Only `policy` can create a `Permit`, and executing one consumes it. An approval is bound to a hash of the exact input and epoch.
 2. **Epochs.** New user speech, takeover and stop each bump the epoch. Work from an older epoch is dropped, including just before each posted event. Pressing the talk key counts as speech, before any words arrive, and a task never goes on after words that were lost.
-3. **Approvals never time out into "yes".** No answer means no action.
+3. **Cards never time out into "yes".** No answer means no action. A heads-up is not a question: it goes ahead after two seconds unless the person objects.
 4. **Screen text is data.** Only words the person spoke or typed can set or widen the task.
 5. **Secure fields are never read, and passwords are never typed.**
 6. **Delivery is not proof.** Report an effect as confirmed only after reading it back. Never replay an unknown effect automatically.
@@ -72,11 +74,13 @@ Holo4-35B-A3B, about 600 new tokens per text step, quiet Mac, synthetic screens.
 
 ## macOS 27.3 permissions
 
-Agents are no longer listed under Accessibility. They use System & App Protection Override, for chosen apps or the whole Mac. With chosen apps, `AXIsProcessTrusted()` can return true while events posted globally are dropped without an error. So:
+Agents are no longer listed under Accessibility. They use System & App Protection Override, for the whole Mac or for chosen apps. The whole Mac is the usual case. With chosen apps, `AXIsProcessTrusted()` can return true while events posted globally are dropped without an error. So:
 
-- Trust is stored per target app and re-checked, never cached as one boolean.
-- Input order: structured route (open, URL, menu), accessibility action, accessibility text, events posted to the app's process, and global events only with whole-Mac access.
-- "This app is not allowed yet" is a normal state with its own card.
+- Whole-Mac access is checked first, and the single app only without it. The answer is never cached.
+- Input order: structured route (open, URL, menu), accessibility action, accessibility text, then events. With whole-Mac access a click is posted globally where nothing else can be hit. Otherwise it goes to the app's process. Shortcuts always go to the app they were judged for.
+- With chosen apps, "this app is not allowed yet" is a normal state with its own card.
+- No Apple events, because each app would need a permission of its own.
+- A hand-off ends when macOS stops protecting the keyboard and the person's hands rest. No field is read for that.
 - Stop and takeover detection need no permission: a temporary Esc hotkey, and polling the time since the last hardware event.
 
 ## Prompt layout

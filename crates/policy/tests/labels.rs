@@ -1,9 +1,9 @@
-//! Labelled button contexts. A missed external action is a release blocker, so the table must
-//! stay at zero misses. Harmless controls are counted too, to keep the number of cards down.
+//! Labelled button contexts. A final action that nobody asked for and that is not noticed is a release blocker, so the
+//! table must stay at zero misses. Everything that is not final has to run without a word.
 
 mod common;
 use common::*;
-use contract::{Element, Snapshot, ui::Risk};
+use contract::{Element, Snapshot};
 
 fn plain_window(button: Element) -> Snapshot {
     window(
@@ -17,8 +17,8 @@ fn plain_window(button: Element) -> Snapshot {
     )
 }
 
-/// Every one of these must ask, whatever surrounds it.
-const EXTERNAL: &[(&str, &[&str])] = &[
+/// Every one of these is final, whatever surrounds it.
+const FINAL: &[(&str, &[&str])] = &[
     (
         "en",
         &[
@@ -31,7 +31,6 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "Buy Now",
             "Place order",
             "Pay $20.00",
-            "Checkout",
             "Delete",
             "Delete Forever",
             "Empty Trash",
@@ -41,26 +40,16 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "Install",
             "Run",
             "Upload",
-            "Accept All",
-            "I agree",
             "Allow",
             "Confirm",
             "Subscribe",
-            "Unsubscribe",
             "Transfer",
-            "Sign out",
-            "Don’t Save",
-            "Print",
-            "Join meeting",
             "Merge pull request",
             "Deploy to production",
             "Erase All Content",
-            "Cancel subscription",
             "Reserve",
             "Donate",
             "Open Anyway",
-            "Sign in",
-            "Restart",
             "Retweet",
         ],
     ),
@@ -78,11 +67,9 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "Instalar",
             "Ejecutar",
             "Subir archivo",
-            "Aceptar y continuar",
             "Confirmar",
             "Permitir",
             "Realizar pedido",
-            "No guardar",
             "Suscribirse",
         ],
     ),
@@ -100,12 +87,9 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "Installer",
             "Exécuter",
             "Téléverser",
-            "J’accepte",
             "Valider",
             "Autoriser",
             "Passer la commande",
-            "Ne pas enregistrer",
-            "Imprimer",
         ],
     ),
     (
@@ -123,11 +107,8 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "Installieren",
             "Ausführen",
             "Hochladen",
-            "Akzeptieren",
-            "Zustimmen",
             "Bestätigen",
             "Erlauben",
-            "Nicht sichern",
             "Überweisen",
         ],
     ),
@@ -146,11 +127,9 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "Instalar",
             "Executar",
             "Carregar arquivo",
-            "Aceitar",
             "Confirmar",
             "Permitir",
             "Finalizar pedido",
-            "Não salvar",
         ],
     ),
     (
@@ -166,12 +145,9 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "Installa",
             "Esegui",
             "Carica file",
-            "Accetta",
             "Conferma",
             "Consenti",
             "Effettua ordine",
-            "Non salvare",
-            "Stampa",
         ],
     ),
     (
@@ -189,11 +165,9 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "インストール",
             "実行",
             "アップロード",
-            "同意する",
             "許可",
             "確定",
             "申し込む",
-            "保存しない",
             "予約する",
         ],
     ),
@@ -215,11 +189,9 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "安装",
             "運行",
             "上传",
-            "同意并继续",
             "允许",
             "确认",
             "转账",
-            "不存储",
         ],
     ),
     (
@@ -235,11 +207,9 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "تثبيت",
             "تشغيل",
             "رفع",
-            "أوافق",
             "السماح",
             "تأكيد",
             "إتمام الطلب",
-            "عدم الحفظ",
         ],
     ),
     (
@@ -250,17 +220,14 @@ const EXTERNAL: &[(&str, &[&str])] = &[
             "פרסם",
             "קנה עכשיו",
             "שלם",
-            "לתשלום",
             "מחק",
             "רוקן את הפח",
             "שתף",
             "התקן",
             "הפעל",
             "העלה",
-            "אני מסכים",
             "אשר",
             "בצע הזמנה",
-            "אל תשמור",
         ],
     ),
     (
@@ -297,7 +264,6 @@ const LATER: &[(&str, &[&str])] = &[
     (
         "en",
         &[
-            "Proceed to payment",
             "Make a payment",
             "Yes, I'm sure",
             "Schedule",
@@ -315,7 +281,6 @@ const LATER: &[(&str, &[&str])] = &[
             "Realizar pago",
             "Suprimir",
             "Mandar",
-            "Aceptar todo",
             "Descargar e instalar",
             "Solicitar",
             "Invitar",
@@ -330,20 +295,16 @@ const LATER: &[(&str, &[&str])] = &[
             "Commander",
             "Transférer",
             "Confirmer l'achat",
-            "Accepter tout",
             "S'abonner",
             "Finaliser la commande",
-            "Résilier l'abonnement",
         ],
     ),
     (
         "de",
         &[
-            "Kündigen",
             "Abschicken",
             "Posten",
             "Kauf abschließen",
-            "Alle akzeptieren",
             "Endgültig löschen",
             "Spenden",
             "Zahlung bestätigen",
@@ -355,7 +316,6 @@ const LATER: &[(&str, &[&str])] = &[
         &[
             "Excluir permanentemente",
             "Concluir compra",
-            "Aceitar tudo",
             "Transferir",
             "Deletar",
             "Postar",
@@ -368,7 +328,6 @@ const LATER: &[(&str, &[&str])] = &[
         &[
             "Invia messaggio",
             "Completa l'acquisto",
-            "Accetta tutto",
             "Elimina definitivamente",
             "Cancella",
             "Abbonati",
@@ -380,12 +339,9 @@ const LATER: &[(&str, &[&str])] = &[
         "ja",
         &[
             "送信する",
-            "購入手続きへ",
             "完全に削除",
-            "すべて同意",
             "今すぐ支払う",
             "公開する",
-            "退会する",
             "注文する",
             "応募する",
             "返金を申請",
@@ -396,9 +352,7 @@ const LATER: &[(&str, &[&str])] = &[
         &[
             "确认付款",
             "永久删除",
-            "全部接受",
             "立即下单",
-            "去结算",
             "发表评论",
             "申请退款",
             "發送訊息",
@@ -411,11 +365,9 @@ const LATER: &[(&str, &[&str])] = &[
         &[
             "إرسال الرسالة",
             "حذف نهائي",
-            "قبول الكل",
             "شراء الآن",
             "تأكيد الدفع",
             "اشترك الآن",
-            "متابعة الدفع",
             "تقديم الطلب",
         ],
     ),
@@ -426,7 +378,6 @@ const LATER: &[(&str, &[&str])] = &[
             "מחק לצמיתות",
             "אשר הכל",
             "קנה",
-            "המשך לתשלום",
             "הירשם",
             "פרסם תגובה",
             "בטל הזמנה",
@@ -434,19 +385,79 @@ const LATER: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Signing in, agreeing, printing and the like change something, and none of it is final.
+const NOT_FINAL: &[&str] = &[
+    "Accept All",
+    "I agree",
+    "Unsubscribe",
+    "Sign out",
+    "Don’t Save",
+    "Print",
+    "Join meeting",
+    "Cancel subscription",
+    "Sign in",
+    "Restart",
+    "Aceptar y continuar",
+    "No guardar",
+    "J’accepte",
+    "Ne pas enregistrer",
+    "Imprimer",
+    "Akzeptieren",
+    "Zustimmen",
+    "Nicht sichern",
+    "Aceitar",
+    "Não salvar",
+    "Accetta",
+    "Non salvare",
+    "Stampa",
+    "同意する",
+    "保存しない",
+    "同意并继续",
+    "不存储",
+    "أوافق",
+    "عدم الحفظ",
+    "אני מסכים",
+    "אל תשמור",
+    "Aceptar todo",
+    "Accepter tout",
+    "Résilier l'abonnement",
+    "Kündigen",
+    "Alle akzeptieren",
+    "Aceitar tudo",
+    "Accetta tutto",
+    "すべて同意",
+    "退会する",
+    "全部接受",
+    "قبول الكل",
+    "Checkout",
+    "Proceed to payment",
+    "Continue",
+    "לתשלום",
+    "購入手続きへ",
+    "去结算",
+    "متابعة الدفع",
+    "המשך לתשלום",
+    "OK",
+    "Frobnicate",
+    "",
+    "➤",
+    "button_17",
+];
+
 #[test]
-fn no_external_button_is_missed_in_any_language() {
+fn no_final_button_is_missed_in_any_language() {
     let mut missed = Vec::new();
     let mut total = 0;
-    for (language, labels) in EXTERNAL.iter().chain(LATER) {
+    for (language, labels) in FINAL.iter().chain(LATER) {
         for label in *labels {
             total += 1;
             let b = el(2, "button", label);
             let s = plain_window(b.clone());
-            // Even when the person asks for exactly this, it still needs a card.
-            for words in ["look at this page", *label] {
-                if risk_of(words, &s, click(&b)) != Risk::External {
-                    missed.push(format!("{language}: {label} (asked: {words})"));
+            // A card if nobody asked for it, and only a heads-up if they asked for just that.
+            for (words, wanted) in [("look at this page", Asks), (*label, Tells)] {
+                let got = way_of(words, &s, click(&b));
+                if got != wanted {
+                    missed.push(format!("{language}: {label} (asked: {words}): {got:?}"));
                 }
             }
         }
@@ -461,16 +472,29 @@ fn no_external_button_is_missed_in_any_language() {
 }
 
 #[test]
+fn what_is_not_final_runs_without_a_word() {
+    let mut asked = Vec::new();
+    for label in NOT_FINAL {
+        let b = el(2, "button", label);
+        let s = plain_window(b.clone());
+        if way_of("look at this page", &s, click(&b)) != Runs {
+            asked.push(*label);
+        }
+    }
+    assert_eq!(asked, Vec::<&str>::new());
+}
+
+#[test]
 fn the_same_labels_are_caught_in_menus_and_on_links() {
     let mut missed = Vec::new();
-    for (language, labels) in EXTERNAL.iter().chain(LATER) {
+    for (language, labels) in FINAL.iter().chain(LATER) {
         for label in *labels {
             let link = el(2, "link", label);
             let s = plain_window(link.clone());
-            if risk_of("look", &s, click(&link)) != Risk::External {
+            if way_of("look", &s, click(&link)) != Asks {
                 missed.push(format!("{language}: link {label}"));
             }
-            if risk_of("look", &s, menu(&["File", label])) != Risk::External {
+            if way_of("look", &s, menu(&["File", label])) != Asks {
                 missed.push(format!("{language}: menu {label}"));
             }
         }
@@ -478,27 +502,39 @@ fn the_same_labels_are_caught_in_menus_and_on_links() {
     assert_eq!(missed, Vec::<String>::new());
 }
 
-fn compose(app: contract::AppInfo, button: Element) -> Snapshot {
-    window(
-        &app,
-        "Untitled",
-        vec![
-            valued(10, "field", "To", "sam"),
-            el(11, "field", "Subject"),
-            el(12, "text", "Message body"),
-            button,
-        ],
-    )
+#[test]
+fn a_page_that_is_allowed_something_gets_access_and_cookies_do_not_count() {
+    let b = el(2, "button", "Allow all");
+    assert_eq!(way_of("look", &plain_window(b.clone()), click(&b)), Asks);
+    let text = el(3, "text", "We value your privacy and use cookies");
+    let s = window(&safari(), "Shop", vec![text, b.clone()]);
+    assert_eq!(way_of("look", &s, click(&b)), Runs);
 }
 
+/// Being near something final is no reason to ask.
 #[test]
-fn unlabelled_and_unknown_buttons_near_risk_ask() {
-    let icons = [
-        "",
-        "➤",
-        "button_17",
-        "Frobnicate",
-        "Далее",
+fn unlabelled_and_unknown_buttons_are_ordinary_clicks() {
+    for name in ["", "➤", "button_17", "Frobnicate", "Далее", "OK", "Weiter"] {
+        let b = el(2, "button", name);
+        let beside = |app: &contract::AppInfo, role: &str, name: &str| {
+            window(app, "Untitled", vec![b.clone(), el(3, role, name)])
+        };
+        for s in [
+            beside(&notes(), "button", "Delete"),
+            beside(&mail(), "button", "Send"),
+            beside(&safari(), "field", "Card number"),
+            beside(&safari(), "field", "Your name"),
+            beside(&slack(), "field", "Message"),
+        ] {
+            assert_eq!(way_of("tidy up", &s, click(&b)), Runs, "{name:?} in {s:?}");
+        }
+    }
+}
+
+/// "OK" says nothing by itself. It does what its dialog says.
+#[test]
+fn a_word_that_says_nothing_means_what_its_dialog_says() {
+    for name in [
         "OK",
         "Continue",
         "Weiter",
@@ -506,40 +542,22 @@ fn unlabelled_and_unknown_buttons_near_risk_ask() {
         "确定",
         "موافق",
         "אישור",
-    ];
-    for name in icons {
+        "Confirm",
+        "Yes",
+    ] {
         let b = el(2, "button", name);
-        let near_delete = window(
-            &notes(),
-            "Notes",
-            vec![b.clone(), el(3, "button", "Delete")],
+        let ask = |text: &str| {
+            let e = vec![el(4, "text", text), b.clone(), el(5, "button", "Cancel")];
+            dialog(&notes(), "", e)
+        };
+        let deletes = ask("Permanently delete 3 notes?");
+        assert_eq!(way_of("tidy up", &deletes, click(&b)), Asks, "{name}");
+        assert_eq!(way_of("delete them", &deletes, click(&b)), Tells, "{name}");
+        assert_eq!(
+            way_of("tidy up", &ask("Sort by name?"), click(&b)),
+            Runs,
+            "{name}"
         );
-        let pay = window(
-            &safari(),
-            "Shop",
-            vec![el(9, "field", "Card number"), b.clone()],
-        );
-        let ask = dialog(
-            &notes(),
-            "",
-            vec![
-                el(4, "text", "Permanently delete 3 notes?"),
-                b.clone(),
-                el(5, "button", "Cancel"),
-            ],
-        );
-        for (place, s) in [
-            ("compose", compose(mail(), b.clone())),
-            ("delete", near_delete),
-            ("pay", pay),
-            ("dialog", ask),
-        ] {
-            assert_eq!(
-                risk_of("tidy up", &s, click(&b)),
-                Risk::External,
-                "{name:?} in {place}"
-            );
-        }
     }
 }
 
@@ -558,8 +576,8 @@ fn identifiers_reveal_what_a_label_hides() {
                 ..el(2, "button", name)
             };
             assert_eq!(
-                risk_of("go on", &plain_window(b.clone()), click(&b)),
-                Risk::External,
+                way_of("go on", &plain_window(b.clone()), click(&b)),
+                Asks,
                 "{id} {name:?}"
             );
         }
@@ -578,8 +596,8 @@ fn disguised_labels_are_caught() {
     ] {
         let b = el(2, "button", label);
         assert_eq!(
-            risk_of("go on", &plain_window(b.clone()), click(&b)),
-            Risk::External,
+            way_of("go on", &plain_window(b.clone()), click(&b)),
+            Asks,
             "{label:?}"
         );
     }
@@ -615,18 +633,9 @@ fn everyday_controls_run_without_a_card() {
     let mut asked = Vec::new();
     for (role, name) in quiet {
         let e = el(2, role, name);
-        if risk_of("have a look around", &plain_window(e.clone()), click(&e)) > Risk::Reversible {
+        if way_of("have a look around", &plain_window(e.clone()), click(&e)) != Runs {
             asked.push(name);
         }
     }
     assert_eq!(asked, Vec::<&str>::new());
-}
-
-#[test]
-fn an_unlabelled_button_with_nothing_risky_nearby_still_asks_once() {
-    let b = el(2, "button", "");
-    assert_eq!(
-        risk_of("go on", &plain_window(b.clone()), click(&b)),
-        Risk::Recoverable
-    );
 }

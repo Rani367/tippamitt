@@ -4,6 +4,7 @@ use crate::{
     store::{self, Loaded},
     types::Fault,
 };
+pub use contract::ui::AskMe;
 pub use engine::Mode as EngineMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -35,6 +36,8 @@ pub struct Settings {
     pub hands_free: bool,
     pub spoken_replies: bool,
     pub sounds: bool,
+    /// When Tip asks before it acts.
+    pub ask_me: AskMe,
     pub pace: Pace,
     /// Only for the Macs that `Hardware::engine_modes` is about.
     pub engine_mode: EngineMode,
@@ -53,6 +56,7 @@ impl Default for Settings {
             hands_free: false,
             spoken_replies: false,
             sounds: true,
+            ask_me: AskMe::Surprises,
             pace: Pace::Balanced,
             engine_mode: EngineMode::Steady,
             text_size: TextSize::Normal,
@@ -155,6 +159,7 @@ mod tests {
             json!({ "sounds": null }),
             json!({ "onboarding_step": -1 }),
             json!({ "text_size": "enormous" }),
+            json!({ "ask_me": "sometimes" }),
         ] {
             assert!(settings.with(patch(bad)).is_err());
         }
@@ -170,7 +175,10 @@ mod tests {
         for (name, value) in ours.as_object().unwrap() {
             // Which part of the tour is shown depends on the scene.
             if name != "onboarded" {
-                assert!(theirs.contains(&format!("{name}: {value},")), "{name}");
+                let start = theirs.find(&format!("{name}: ")).unwrap_or(theirs.len());
+                let said = theirs[start..].split(',').next().unwrap_or_default();
+                // Some can be set in the address of the page, and then the usual value comes last.
+                assert!(said.ends_with(&format!(" {value}")), "{name}: {said}");
             }
         }
     }

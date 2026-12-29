@@ -82,6 +82,7 @@
 /* Drawn here, because the native one is fainter when it is chosen than when it is not. */
 .models input { appearance: none; width: 1.125rem; height: 1.125rem; margin: 0.2rem 0 0; border: 1.5px solid var(--text-quiet); border-radius: 50%; background: var(--ground-high); }
 .models input:checked { border: 0.3125rem solid var(--primary); }
+.choices { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s5); }
 .models-pick { margin-left: 0.6rem; font-size: var(--size-ui); font-weight: 600; color: var(--text-quiet); }
 .models-note { display: block; font-size: var(--size-ui); line-height: 1.45; }
 .bar { height: 0.375rem; border-radius: 0.1875rem; overflow: hidden; background: color-mix(in srgb, var(--text) 24%, transparent); }
@@ -99,7 +100,20 @@
 .learn > div { display: contents; }
 .left { display: grid; gap: var(--s1); font-size: var(--size-ui); }
 
-.stop-5 .stop-column { gap: 0.625rem; }
+.stop-0 .stop-text { max-width: 23rem; }
+.stop-3 .stop-column { gap: 0.75rem; }
+.link.is-small { font-size: var(--size-ui); }
+
+/* What macOS wants a yes for: a list, and one line once there is a drawing below it */
+.keys { display: grid; gap: var(--s3); }
+.keys li { display: grid; grid-template-columns: 1.5rem 1fr; align-items: center; gap: var(--s3); }
+.keys .mark, .keys svg.mitt { width: 1.375rem; height: 1.375rem; margin: 0; }
+.keys i { width: 0.875rem; height: 0.875rem; margin-left: 0.25rem; border: 2px solid var(--text-quiet); border-radius: 50%; }
+.keys [data-on] { color: var(--text-fern); }
+.keys[data-short] { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s5); font-size: var(--size-ui); }
+.keys[data-short] li { grid-template-columns: 1.125rem auto; gap: 0.375rem; }
+.keys[data-short] :is(.mark, svg.mitt) { width: 1.125rem; height: 1.125rem; }
+.keys[data-short] i { width: 0.75rem; height: 0.75rem; margin-left: 0.125rem; }
 
 /* The way up, bottom to top like the tree */
 .trail { position: absolute; right: 1.25rem; top: 50%; transform: translateY(-50%); }
@@ -162,7 +176,7 @@
 /* The hot spot is the one in pointer.json: 25.6 and 13.8 of 64. */
 .point-mitt img { position: absolute; left: -25.6px; top: -13.8px; width: 64px; height: 64px; max-width: none; }
 .point-mitt:not(.is-down) img + img, .point-mitt.is-down img:first-child { visibility: hidden; }
-.practice-card { pointer-events: auto; }
+.practice-notice { pointer-events: auto; }
 
 /* The words decide by their own width, so larger text reflows as a smaller window does. */
 @container words (max-width: 29rem) {

@@ -3,8 +3,8 @@ import { AppIcon } from "../main/app-icon.tsx";
 import { MITT_BOX, MITT_SVG } from "./tree.ts";
 import "./guide.css";
 
-/** Good first apps: useful, already on every Mac, and easy to undo mistakes in. */
-export const STARTERS = ["Finder", "Calendar", "Notes", "Safari"] as const;
+/** Apps for the drawings: on every Mac. */
+const STARTERS = ["Finder", "Calendar", "Notes", "Safari"] as const;
 
 export function MittMark({ className }: { className?: string }) {
   return <svg className={`mitt ${className ?? ""}`} viewBox={MITT_BOX} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MITT_SVG }} />;
@@ -24,10 +24,11 @@ function OurIcon({ size = 22 }: { size?: number }) {
   );
 }
 
-function Pane({ title, children }: { title: string; children: ReactNode }) {
+/** A page of System Settings, or without a title one of its sheets. */
+function Pane({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <div className="mac" aria-hidden="true">
-      <div className="mac-bar"><span className="mac-back" />{title}</div>
+      {title && <div className="mac-bar"><span className="mac-back" />{title}</div>}
       <div className="mac-body">{children}</div>
     </div>
   );
@@ -71,7 +72,7 @@ const CHOSEN: Step[] = [
   add,
   { words: <>Press <b>Choose Apps</b>.</>, screen: sheet(false) },
   {
-    words: <>Pick the apps I may use. {STARTERS.slice(0, -1).join(", ")} and {STARTERS.at(-1)} are a good start.</>,
+    words: <>Pick the apps you want me in.</>,
     screen: (
       <Pane title="Choose Apps for “Tippamitt” to Control">
         <div className="mac-grid">
@@ -82,12 +83,12 @@ const CHOSEN: Step[] = [
     ),
   },
   {
-    words: <>For each app, choose <b>Ask First</b> or <b>Always</b>. With Ask First, macOS checks with you each time.</>,
+    words: <>Set each one to <b>Always</b>, so that macOS doesn’t interrupt us.</>,
     screen: (
       <Pane title="Tippamitt">
         <p className="mac-note is-left">Choose when this app can control each app that appears here as you would.</p>
         <div className="mac-list">
-          {STARTERS.slice(0, 3).map((name, i) => <Row key={name} icon={<AppIcon name={name} png={null} size={22} />} name={name} end={i === 0 ? <Target><span className="mac-popup">Always</span></Target> : <span className="mac-popup">Ask First</span>} />)}
+          {STARTERS.slice(0, 3).map((name, i) => <Row key={name} icon={<AppIcon name={name} png={null} size={22} />} name={name} end={i === 0 ? <Target><span className="mac-popup">Always</span></Target> : <span className="mac-popup">Always</span>} />)}
         </div>
         <div className="mac-menu is-rule"><span>Ask First</span><span className="is-hot">Always</span></div>
       </Pane>
@@ -95,11 +96,42 @@ const CHOSEN: Step[] = [
   },
 ];
 
+/** The five things macOS lists, in its own words. Each has a lock and wants its own OK. */
+const REVIEW: readonly [string, string][] = [
+  ["Control Your Mac, Apps, and Settings", "Use your Mac and apps, and change any setting"],
+  ["Read and Monitor Everything", "See everything you type, which could reveal passwords, and every window and app, including ones in the background"],
+  ["Read, Change, Delete, and Export All Your Data", "Access your emails, your messages, and more, as well as anything added in the future and from other user accounts"],
+  ["View Hidden and Recently Deleted Photos", "Access and take action on your hidden photos, as well as any you hide or delete in the future"],
+  ["View History and Browse As You on Websites", "Access current and future browsing history, and take action on websites you’re signed in to now and any you sign in to later, including bank and medical accounts"],
+];
+
+const Lock = ({ open }: { open: boolean }) => <svg className="mac-lock" viewBox="0 0 16 16" aria-hidden="true"><path d={open ? "M5 7V4.6A3 3 0 0 1 10.8 3.6" : "M5 7V5A3 3 0 0 1 11 5V7"} /><rect x="3" y="7" width="10" height="7" rx="1.6" /></svg>;
+
 const WHOLE: Step[] = [
   add,
   { words: <>Press <b>Override System Protections</b>.</>, screen: sheet(true) },
   {
-    words: <>Read what macOS says, then allow it. It shows several strong warnings, and they are true: I could then use every app.</>,
+    words: <>macOS lists five things I can do from then on. Press <b>OK</b> on each, then <b>Allow</b>.</>,
+    screen: (
+      <Pane>
+        <div className="mac-review">
+          <p><b>Your Mac will not be able to protect your data from “Tippamitt”.</b><br />To continue, review what this app will be able to do.</p>
+          <ul>
+            {REVIEW.map(([title, detail], i) => (
+              <li key={title}>
+                <Lock open={i < 2} />
+                <span><b>{title}</b><span>{detail}</span></span>
+                {i === 2 ? <Target><span className="mac-button">OK</span></Target> : <span className={i < 2 ? "mac-button is-undo" : "mac-button"}>{i < 2 ? "Undo" : "OK"}</span>}
+              </li>
+            ))}
+          </ul>
+          <span className="mac-button">Allow System &amp; App Protection Override</span>
+        </div>
+      </Pane>
+    ),
+  },
+  {
+    words: <>Confirm with Touch ID or your password. That’s it.</>,
     screen: (
       <Pane title={PANE}>
         <div className="mac-list">
@@ -111,48 +143,9 @@ const WHOLE: Step[] = [
   },
 ];
 
-/** Tippamitt is in the list already, and one more app has to join it. */
-const more = (app: string): Step[] => [
-  {
-    words: <>Open <b>Tippamitt</b> in the list.</>,
-    screen: (
-      <Pane title={PANE}>
-        <div className="mac-list">
-          <Target className="is-row"><Row icon={<OurIcon />} name="Tippamitt" end={<span className="mac-dim">4 apps</span>} /></Target>
-          <PlusMinus><span className="mac-plus">+</span></PlusMinus>
-        </div>
-      </Pane>
-    ),
-  },
-  {
-    words: <>Press <b>+</b> and choose <b>{app}</b>.</>,
-    screen: (
-      <Pane title="Tippamitt">
-        <p className="mac-note is-left">Choose when this app can control each app that appears here as you would.</p>
-        <div className="mac-list">
-          {STARTERS.slice(0, 2).map((name) => <Row key={name} icon={<AppIcon name={name} png={null} size={22} />} name={name} end={<span className="mac-popup">Always</span>} />)}
-          <PlusMinus><Target className="is-plus">+</Target></PlusMinus>
-        </div>
-      </Pane>
-    ),
-  },
-  {
-    words: <>For {app}, choose <b>Ask First</b> or <b>Always</b>.</>,
-    screen: (
-      <Pane title="Tippamitt">
-        <p className="mac-note is-left">Choose when this app can control each app that appears here as you would.</p>
-        <div className="mac-list">
-          <Row icon={<AppIcon name={app} png={null} size={22} />} name={app} end={<Target><span className="mac-popup">Ask First</span></Target>} />
-          <Row icon={<AppIcon name="Finder" png={null} size={22} />} name="Finder" end={<span className="mac-popup">Always</span>} />
-        </div>
-      </Pane>
-    ),
-  },
-];
-
 /** The exact path through System Settings on macOS 27.3 and later, one drawing for each step. */
-export function OverrideGuide({ whole, add: app }: { whole: boolean; add?: string }) {
-  const steps = app ? more(app) : whole ? WHOLE : CHOSEN;
+export function OverrideGuide({ whole }: { whole: boolean }) {
+  const steps = whole ? WHOLE : CHOSEN;
   const [at, setAt] = useState(0);
   const now = Math.min(at, steps.length - 1);
   return (

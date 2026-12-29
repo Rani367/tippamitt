@@ -1,7 +1,7 @@
 import type { PermissionKind, UiCommand } from "../shared/bridge.ts";
 import { SHAPES } from "../shared/tip/geometry.ts";
 import { VoiceText } from "../shared/voice-text.ts";
-import { ARMING_MS, plain, result, type State, stuckWords, type View, wordsFor } from "./state.ts";
+import { ARMING_MS, headsUpWords, plain, result, type State, stuckWords, type View, wordsFor } from "./state.ts";
 
 /** Handles a view needs from the panel around it. */
 export interface Panel {
@@ -170,6 +170,22 @@ function driving(_: State, panel: Panel): Made {
   };
 }
 
+/** Tip says what is about to happen, holds out his mitt, and does it when the line has run down. */
+function headsUp(state: State, panel: Panel): Made {
+  const notice = state.headsUp!;
+  const line = h("i", {});
+  let running: Animation | null = null;
+  return {
+    element: section("heads-up", h("h1", { class: "clamp" }, headsUpWords(notice)), h("div", { class: "row" }, h("div", { class: "rundown", "aria-hidden": "true" }, line), stop(panel))),
+    width: 440,
+    update() {
+      // Started once it is on the page. With Reduce Motion it goes down in four steps.
+      running ??= line.animate?.([{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], { duration: notice.seconds * 1000, fill: "forwards", easing: panel.reduced() ? "steps(4)" : "linear" }) ?? null;
+    },
+    destroy: () => running?.pause(),
+  };
+}
+
 function approval(state: State, panel: Panel): Made {
   const card = state.approval!;
   const words = wordsFor(card);
@@ -185,7 +201,7 @@ function approval(state: State, panel: Panel): Made {
     panel.send({ type, id: card.id }).catch(() => {
       answered = false;
       for (const b of [no, yes]) b?.removeAttribute("aria-disabled");
-      lost.textContent = "Your answer did not get through. Please answer again.";
+      lost.textContent = "That did not reach me, so answer again.";
       panel.resized();
     });
   };
@@ -206,7 +222,7 @@ function approval(state: State, panel: Panel): Made {
     }
   }
   // Everything that will be sent must be seen to be readable, also when the scroll bar is hidden.
-  const more = h("p", { class: "more", "aria-hidden": "true", hidden: true }, "There is more. Scroll to read all of it.");
+  const more = h("p", { class: "more", "aria-hidden": "true", hidden: true }, "Scroll for the rest");
   const measure = (): void => {
     if (!details) return;
     more.hidden = details.scrollHeight <= details.clientHeight + 2;
@@ -217,7 +233,7 @@ function approval(state: State, panel: Panel): Made {
   const sheet = h("div", { class: "sheet" },
     card.from_screen !== null && h("div", { id: `${id}w`, class: "from-screen" },
       icon("screen"),
-      h("div", {}, h("strong", {}, "This came from the screen, not from you."), h("q", {}, plain(card.from_screen)))),
+      h("div", {}, h("strong", {}, "This came from the screen, not from you"), h("q", {}, plain(card.from_screen)))),
     details, more,
     h("p", { id: `${id}r`, class: "reason" }, card.reason));
   const element = h("section", { class: "view view-approval", role: "alertdialog", "aria-labelledby": `${id}t`, "aria-describedby": `${id}s ${id}w ${id}r` },
@@ -255,7 +271,7 @@ function yielded(_: State, panel: Panel): Made {
       const at = state.steps.find((s) => s.ok === null)?.label ?? state.doing;
       const reason = yieldedWords(state);
       title.textContent = reason.title;
-      words.textContent = reason.text ?? (at ? `I let go before I finished “${at}”.` : "I let go. Nothing moves until you say so.");
+      words.textContent = reason.text ?? (at ? `Next up: ${at}` : "Say the word and I’ll carry on.");
       again.hidden = !state.lost || state.handOff !== null;
       go.textContent = state.handOff ? "I’ve done it" : "Carry on";
     },
@@ -305,7 +321,7 @@ function stuck(_: State, panel: Panel): Made {
   };
 }
 
-export const VIEWS: Record<Exclude<View, "hidden">, (state: State, panel: Panel) => Made> = { listening, thinking, driving, approval, question, yielded, done, stuck };
+export const VIEWS: Record<Exclude<View, "hidden">, (state: State, panel: Panel) => Made> = { listening, thinking, driving, "heads-up": headsUp, approval, question, yielded, done, stuck };
 
 /** What VoiceOver says when the panel changes, whether or not it has the focus. */
 export function announce(state: State, view: View): string {
@@ -313,6 +329,7 @@ export function announce(state: State, view: View): string {
     case "listening": return state.phase === "listening" ? "Listening" : "";
     case "thinking": return state.said || "Working it out";
     case "driving": return state.doing;
+    case "heads-up": return `${headsUpWords(state.headsUp!)} in ${state.headsUp!.app}. Escape stops it.`;
     case "approval": {
       const card = state.approval!;
       const from = card.from_screen === null ? "" : " This came from the screen, not from you.";

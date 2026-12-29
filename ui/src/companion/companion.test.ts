@@ -8,9 +8,12 @@ let companion: Companion;
 let sent: UiCommand[];
 const sizes: [number, number][] = [];
 
-function open(phase: Parameters<MockAgent["hold"]>[0], scene: TaskScene, more: Partial<Bridge> = {}): MockAgent {
+type Held = Parameters<MockAgent["hold"]>[0] | "heads_up";
+
+function open(phase: Held, scene: TaskScene, more: Partial<Bridge> = {}): MockAgent {
   const agent = new MockAgent(scene);
-  agent.hold(phase, scene);
+  if (phase === "heads_up") agent.holdHeadsUp(scene);
+  else agent.hold(phase, scene);
   sent = [];
   const bridge: Bridge = {
     ...mockBridge,
@@ -77,6 +80,37 @@ describe("listening", () => {
   });
 });
 
+describe("a heads-up", () => {
+  const shown = (): string | null | undefined => companion.element.querySelector(".view:not([inert]) h1")?.textContent;
+
+  it("says what is about to happen, with nothing to answer but Stop", async () => {
+    open("heads_up", "reply");
+    await flush();
+    expect(companion.element.dataset.view).toBe("heads-up");
+    expect(shown()).toBe("Sending to Sam");
+    expect(buttons().map((b) => b.textContent)).toEqual(["Stop"]);
+    expect(companion.element.querySelector('.companion > [role="alert"]')?.textContent).toContain("Sending to Sam in Mail");
+    named("Stop").click();
+    expect(sent).toEqual([{ type: "stop" }]);
+  });
+
+  it("stops on Escape", async () => {
+    open("heads_up", "reply");
+    await flush();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(sent).toEqual([{ type: "stop" }]);
+  });
+
+  it("gives way to the work once it goes ahead", async () => {
+    const agent = open("heads_up", "reply");
+    await flush();
+    agent.events.emit({ type: "heads_up_over", id: "h-send-1", went_ahead: true });
+    await flush();
+    expect(companion.element.dataset.view).toBe("driving");
+    expect(shown()).toBe("Sending to Sam");
+  });
+});
+
 describe("approval", () => {
   it("starts on the safe choice", async () => {
     open("asking", "reply");
@@ -127,7 +161,7 @@ describe("when Tip cannot go on alone", () => {
     open("yielded", "password");
     await flush();
     expect(title()).toBe("Your turn");
-    expect(companion.element.textContent).toContain("I never read or type those");
+    expect(companion.element.textContent).toContain("Type it in");
     named("I’ve done it").click();
     expect(sent).toEqual([{ type: "resume" }]);
   });
@@ -136,7 +170,7 @@ describe("when Tip cannot go on alone", () => {
     const allowed: string[] = [];
     open("stuck", "stuck", { allowApp: async (id) => void allowed.push(id) });
     await flush();
-    expect(title()).toBe("macOS has not allowed Figma yet");
+    expect(title()).toBe("macOS keeps me out of Figma");
     named("Allow Figma").click();
     named("Try again").click();
     expect(allowed).toEqual(["com.figma.Desktop"]);

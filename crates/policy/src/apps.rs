@@ -1,25 +1,33 @@
 //! Which apps get special treatment, decided by bundle id.
 
+use crate::lexicon::Kind;
 use crate::text::{has_phrase, normalise};
 
-/// Apps the agent must never operate, with the reason shown to the person.
-pub(crate) fn off_limits(bundle_id: &str) -> Option<&'static str> {
+/// Prompts of macOS itself, which only the person answers.
+pub(crate) fn is_system_prompt(bundle_id: &str) -> bool {
+    starts_with_any(
+        bundle_id,
+        &[
+            "com.apple.securityagent",
+            "com.apple.usernotificationcenter",
+            "com.apple.accessibility.universalaccessauthwarn",
+            "com.apple.universalaccessauthwarn",
+            "com.apple.coreservices.uiagent",
+            "com.apple.localauthentication",
+            "com.apple.coreauth",
+            "com.apple.loginwindow",
+            "com.apple.tcc",
+            "com.apple.authorizationhost",
+            "com.apple.screensaver",
+            "com.apple.systempreferences.securityremoteservice",
+        ],
+    )
+}
+
+/// These start on "Never", because Tip has nothing to do there. The person can change that.
+pub(crate) fn is_password_manager(bundle_id: &str) -> bool {
     let id = bundle_id.to_ascii_lowercase();
-    const SYSTEM_PROMPTS: &[&str] = &[
-        "com.apple.securityagent",
-        "com.apple.usernotificationcenter",
-        "com.apple.accessibility.universalaccessauthwarn",
-        "com.apple.universalaccessauthwarn",
-        "com.apple.coreservices.uiagent",
-        "com.apple.localauthentication",
-        "com.apple.coreauth",
-        "com.apple.loginwindow",
-        "com.apple.tcc",
-        "com.apple.authorizationhost",
-        "com.apple.screensaver",
-        "com.apple.systempreferences.securityremoteservice",
-    ];
-    const PASSWORD_MANAGERS: &[&str] = &[
+    [
         "1password",
         "onepassword",
         "bitwarden",
@@ -39,14 +47,9 @@ pub(crate) fn off_limits(bundle_id: &str) -> Option<&'static str> {
         "com.apple.passwords",
         "authy",
         "authenticator",
-    ];
-    if SYSTEM_PROMPTS.iter().any(|p| id.starts_with(p)) {
-        Some("This is a macOS security prompt. Only you can answer it.")
-    } else if PASSWORD_MANAGERS.iter().any(|p| id.contains(p)) {
-        Some("Password managers are off limits.")
-    } else {
-        None
-    }
+    ]
+    .iter()
+    .any(|p| id.contains(p))
 }
 
 fn starts_with_any(bundle_id: &str, prefixes: &[&str]) -> bool {
@@ -190,15 +193,27 @@ pub(crate) fn is_settings(bundle_id: &str) -> bool {
     )
 }
 
-pub(crate) fn is_installer(bundle_id: &str) -> bool {
-    starts_with_any(
-        bundle_id,
-        &[
-            "com.apple.installer",
-            "com.apple.appstore",
-            "com.apple.softwareupdate",
-        ],
-    )
+/// Apps that put what is deleted into a bin of their own.
+pub(crate) fn has_a_bin(bundle_id: &str) -> bool {
+    is_mail(bundle_id)
+        || is_finder(bundle_id)
+        || starts_with_any(
+            bundle_id,
+            &["com.apple.notes", "com.apple.photos", "com.apple.freeform"],
+        )
+}
+
+/// Apps whose entries are records and not parts of a document, so that the Delete key is more than editing.
+pub(crate) fn keeps_records(bundle_id: &str) -> bool {
+    is_chat(bundle_id)
+        || starts_with_any(
+            bundle_id,
+            &[
+                "com.apple.ical",
+                "com.apple.reminders",
+                "com.apple.addressbook",
+            ],
+        )
 }
 
 /// Apps of macOS that keep what is typed on this Mac, or in the person's own account. Return in one of their fields
@@ -359,10 +374,9 @@ pub(crate) fn is_finder(bundle_id: &str) -> bool {
     bundle_id.eq_ignore_ascii_case("com.apple.finder")
 }
 
-/// Opening one of these runs code or installs something.
-pub(crate) fn is_executable_name(name: &str) -> bool {
-    const RUNNABLE: &[&str] = &[
-        "app",
+/// What opening a file with this name does, if that is more than showing it. Opening an app is only opening an app.
+pub(crate) fn opening_does(name: &str) -> Option<Kind> {
+    const RUNS: &[&str] = &[
         "command",
         "sh",
         "zsh",
@@ -375,89 +389,49 @@ pub(crate) fn is_executable_name(name: &str) -> bool {
         "workflow",
         "action",
         "shortcut",
-        "pkg",
-        "mpkg",
-        "dmg",
-        "iso",
         "jar",
         "py",
         "rb",
         "pl",
+        "exe",
+        "bat",
+    ];
+    const INSTALLS: &[&str] = &[
+        "pkg",
+        "mpkg",
+        "msi",
         "prefpane",
         "mobileconfig",
         "safariextz",
-        "webloc",
-        "inetloc",
-        "fileloc",
         "kext",
         "plugin",
         "saver",
-        "exe",
-        "msi",
-        "bat",
     ];
     let name = name.trim().trim_end_matches('/').to_lowercase();
-    name.rsplit_once('.')
-        .is_some_and(|(stem, ext)| !stem.is_empty() && RUNNABLE.contains(&ext))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Item {
-    Program,
-    /// A folder or a document.
-    Plain,
-    /// No ending and no kind. Finder hides the ending of apps, so this may be one.
-    Unclear,
-}
-
-/// What a file list says about an item. `texts` are its name and columns.
-pub(crate) fn item_kind(texts: &[&str]) -> Item {
-    const PROGRAM: &[&str] = &[
-        "application",
-        "unix executable file",
-        "shell script",
-        "installer package",
-        "disk image",
-    ];
-    const FOLDER: &[&str] = &[
-        "folder",
-        "carpeta",
-        "dossier",
-        "ordner",
-        "pasta",
-        "cartella",
-        "フォルダ",
-        "文件夹",
-        "檔案夾",
-        "مجلد",
-        "תיקייה",
-        "תיקיה",
-    ];
-    let normal: Vec<String> = texts.iter().map(|t| normalise(t)).collect();
-    let says = |words: &[&str]| {
-        let mut words = words.iter().map(|w| normalise(w));
-        words.any(|w| normal.iter().any(|t| has_phrase(t, &w)))
-    };
-    let mut parts = texts
-        .iter()
-        .flat_map(|t| std::iter::once(*t).chain(t.split_whitespace()));
-    if says(PROGRAM) || parts.clone().any(is_executable_name) {
-        Item::Program
-    } else if says(FOLDER) || parts.any(has_ending) {
-        Item::Plain
+    let (stem, ending) = name.rsplit_once('.')?;
+    if stem.is_empty() {
+        None
+    } else if RUNS.contains(&ending) {
+        Some(Kind::Run)
     } else {
-        Item::Unclear
+        INSTALLS.contains(&ending).then_some(Kind::Install)
     }
 }
 
-/// `report.pdf`, but not `v1.2 beta` or a size such as `4.5`.
-pub(crate) fn has_ending(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(stem, ending)| {
-        !stem.is_empty()
-            && (1..=8).contains(&ending.len())
-            && ending.chars().all(|c| c.is_ascii_alphanumeric())
-            && ending.contains(|c: char| c.is_ascii_alphabetic())
-    })
+/// The same for an item in a file list. `texts` are its name and columns, because the name may lack its ending.
+pub(crate) fn opening_item_does(texts: &[&str]) -> Option<Kind> {
+    const SCRIPTS: &[&str] = &["unix executable file", "shell script"];
+    let says = |words: &str| texts.iter().any(|t| has_phrase(&normalise(t), words));
+    let mut parts = texts
+        .iter()
+        .flat_map(|t| std::iter::once(*t).chain(t.split_whitespace()));
+    if SCRIPTS.iter().any(|w| says(w)) {
+        Some(Kind::Run)
+    } else if says("installer package") {
+        Some(Kind::Install)
+    } else {
+        parts.find_map(opening_does)
+    }
 }
 
 #[cfg(test)]
@@ -465,26 +439,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn protected_apps_are_recognised() {
+    fn prompts_and_password_managers_are_told_from_ordinary_apps() {
+        assert!(is_system_prompt("com.apple.SecurityAgent"));
         for id in [
-            "com.apple.SecurityAgent",
             "com.1password.1password",
             "com.bitwarden.desktop",
             "com.apple.Passwords",
             "com.apple.keychainaccess",
         ] {
-            assert!(off_limits(id).is_some(), "{id}");
+            assert!(is_password_manager(id) && !is_system_prompt(id), "{id}");
         }
         for id in ["com.apple.mail", "com.apple.Notes", "com.apple.Safari"] {
-            assert!(off_limits(id).is_none(), "{id}");
+            assert!(!is_password_manager(id) && !is_system_prompt(id), "{id}");
         }
     }
 
     #[test]
-    fn runnable_files_are_recognised() {
-        assert!(is_executable_name("setup.command"));
-        assert!(is_executable_name("Tool.PKG"));
-        assert!(!is_executable_name("report.pdf"));
-        assert!(!is_executable_name(".sh"));
+    fn scripts_run_installers_install_and_apps_only_open() {
+        assert_eq!(opening_does("setup.command"), Some(Kind::Run));
+        assert_eq!(opening_does("Tool.PKG"), Some(Kind::Install));
+        for name in [
+            "report.pdf",
+            ".sh",
+            "Notes.app",
+            "Sketchpad 4.2.dmg",
+            "Taxes",
+        ] {
+            assert_eq!(opening_does(name), None, "{name}");
+        }
+        assert_eq!(
+            opening_item_does(&["fix", "Yesterday 4 KB Terminal shell script"]),
+            Some(Kind::Run)
+        );
+        assert_eq!(opening_item_does(&["Notes", "Application"]), None);
     }
 }

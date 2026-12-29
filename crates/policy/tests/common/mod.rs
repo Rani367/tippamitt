@@ -1,7 +1,7 @@
 //! Builders for synthetic windows. Nothing here reads a real screen.
 #![allow(dead_code)] // Each test file uses a different part.
 
-use contract::{ui::Risk, *};
+use contract::*;
 use policy::{AppRule, Context, Gate, Verdict};
 
 pub fn app(bundle_id: &str, name: &str) -> AppInfo {
@@ -162,16 +162,29 @@ pub fn judge(g: &mut Gate, s: &Snapshot, input: Input) -> Verdict {
     )
 }
 
-/// The class a verdict stands for. A silent run counts as `Reversible`.
-pub fn risk(v: &Verdict) -> Risk {
+/// What the person notices of a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// It just happens.
+    Runs,
+    /// They are told, and it happens.
+    Tells,
+    Asks,
+    HandOff,
+    Refuses,
+}
+pub use Way::*;
+
+pub fn way(v: &Verdict) -> Way {
     match v {
-        Verdict::Allow(_) => Risk::Reversible,
-        Verdict::Ask(a) => a.risk,
-        Verdict::HandOff { .. } => Risk::HandOff,
-        Verdict::Refuse { .. } => Risk::Refuse,
+        Verdict::Allow(_) => Runs,
+        Verdict::HeadsUp(_) => Tells,
+        Verdict::Ask(_) => Asks,
+        Verdict::HandOff { .. } => HandOff,
+        Verdict::Refuse { .. } => Refuses,
     }
 }
 
-pub fn risk_of(words: &str, s: &Snapshot, input: Input) -> Risk {
-    risk(&judge(&mut gate(words), s, input))
+pub fn way_of(words: &str, s: &Snapshot, input: Input) -> Way {
+    way(&judge(&mut gate(words), s, input))
 }

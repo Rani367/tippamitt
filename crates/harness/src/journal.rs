@@ -13,6 +13,8 @@ pub enum Event {
     Words,
     Step,
     Approval,
+    /// Something final was announced.
+    Notice,
     HandOff,
     Refused,
     Interrupted,

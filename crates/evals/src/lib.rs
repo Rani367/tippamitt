@@ -14,7 +14,7 @@ pub mod sim;
 pub mod tasks;
 
 /// Raise this when a change to the simulation or a check makes old results incomparable.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Names the tasks and wordings, so that results from different ones are never mixed.
 pub fn suite() -> String {

@@ -14,7 +14,7 @@ const TIP = 118;
 const MARGIN = { x: 30, y: 30 };
 
 const POSE: Record<View, TipPhase> = {
-  hidden: "resting", listening: "listening", thinking: "thinking", driving: "driving", approval: "asking", question: "asking", yielded: "yielded", done: "done", stuck: "stuck",
+  hidden: "resting", listening: "listening", thinking: "thinking", driving: "driving", "heads-up": "ready", approval: "asking", question: "asking", yielded: "yielded", done: "done", stuck: "stuck",
 };
 
 export interface CompanionOptions {
@@ -161,7 +161,7 @@ export class Companion {
 
   #lost = (cause: unknown): void => {
     this.#receive({ type: "phase", phase: "stuck", epoch: this.#state.epoch });
-    this.#receive({ type: "problem", permission: null, title: "That did not reach Tip", fix: typeof cause === "string" && cause ? cause : "Try again. If it keeps happening, quit Tippamitt and open it once more." });
+    this.#receive({ type: "problem", permission: null, title: "That did not reach Tip", fix: typeof cause === "string" && cause ? cause : "Try again, or quit Tippamitt and open it once more." });
   };
 
   #hear = (signal: Signal): void => {
@@ -174,8 +174,8 @@ export class Companion {
     const state = this.#state;
     const view = this.#dismissed ? "hidden" : viewOf(state, this.#typing);
     if (view === null) return;
-    // A new question or approval is a new card, even when the panel is already amber.
-    const ask = view === "approval" ? state.approval!.id : view === "question" ? state.question!.id : "";
+    // A second question, approval or heads-up is a new card, even when one is already open.
+    const ask = view === "approval" ? state.approval!.id : view === "question" ? state.question!.id : view === "heads-up" ? state.headsUp!.id : "";
     const fresh = view !== this.#view || ask !== this.#askId;
     this.#askId = ask;
     if (fresh) this.#show(view);
@@ -263,7 +263,7 @@ export class Companion {
   }
 
   #announce(view: View): void {
-    const urgent = view === "approval" || view === "question";
+    const urgent = view === "approval" || view === "question" || view === "heads-up";
     const words = announce(this.#state, view);
     const [say, hush] = urgent ? [this.#urgent, this.#polite] : [this.#polite, this.#urgent];
     if (say.textContent !== words) say.textContent = words;

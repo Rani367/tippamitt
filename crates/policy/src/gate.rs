@@ -1,18 +1,16 @@
 use crate::apps;
-use crate::finding::Finding;
-use crate::keys;
-use crate::lexicon::{ADDRESS_BAR, Kind};
+use crate::finding::{Finding, Stance, Until};
 use crate::origin::Memory;
-use crate::permit::{Permit, digest};
+use crate::permit::{Note, Permit, digest};
 use crate::place::place_of;
 use crate::rules;
 use crate::scene::{Control, Scene, is_editable, is_static};
 use crate::task::Task;
-use crate::text::{clean, normalise, shorten};
+use crate::text::{clean, shorten};
 use crate::url;
 use contract::{
-    AppInfo, Button, Element, Epoch, Input, Ref, Snapshot, WindowRef,
-    ui::{Approval, Risk},
+    AppInfo, Button, Element, Epoch, Input, Ref, Snapshot,
+    ui::{Approval, AskMe, Risk},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,10 +20,10 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppRule {
-    /// Ask once per task before touching the app. Naming the app in the task answers this.
     #[default]
-    Ask,
     Allow,
+    /// Ask once per task before touching the app. Naming the app in the task answers this.
+    Ask,
     /// Never read, capture or control.
     Never,
 }
@@ -42,9 +40,25 @@ pub struct Context<'a> {
 #[derive(Debug)]
 pub enum Verdict {
     Allow(Permit),
+    /// Tell the person, and go ahead with [`Gate::approve_live`] if they do not object.
+    HeadsUp(HeadsUp),
     Ask(Approval),
-    HandOff { reason: String },
-    Refuse { reason: String },
+    HandOff {
+        reason: String,
+        until: Until,
+    },
+    Refuse {
+        reason: String,
+    },
+}
+
+/// Something final that is about to happen. `verb` and `target` read as one line: "Sending", "to Sam".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadsUp {
+    pub id: String,
+    pub verb: String,
+    pub target: String,
+    pub app: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -61,80 +75,45 @@ struct Pending {
     input: Input,
     epoch: Epoch,
     digest: [u8; 32],
-    /// Everything editable in the window when the card was shown.
-    content: [u8; 32],
+    /// Everything editable in the window when the card was shown. `None` for a heads-up, which nobody has to study: there
+    /// it is enough that the same thing goes to the same place.
+    content: Option<[u8; 32]>,
     card: Approval,
     /// Apps that approving this opens for the rest of the task.
     grants: Vec<String>,
+    note: Note,
     after: After,
 }
 
 /// What an input leaves behind for judging the next one.
 struct After {
-    typed: Option<TypedOn>,
+    /// What Tip has put somewhere with it.
+    wrote: Option<String>,
     /// It opened this list of choices.
     choosing: Option<Ref>,
 }
 
 impl After {
-    fn new(input: &Input, ctx: &Context<'_>, kind: Kind) -> Self {
+    fn new(input: &Input, ctx: &Context<'_>) -> Self {
         let list = match input {
             Input::Click {
                 target,
                 button: Button::Left,
                 count: 1,
-            } if matches!(kind, Kind::Plain | Kind::Setting) => {
+            } => {
                 let mut all = ctx.snapshot.elements.iter();
                 all.find(|e| e.r == target.r && Control::from(*e).choice.is_some())
             }
             _ => None,
         };
+        let wrote = match input {
+            Input::Type { text, .. } => Some(text.clone()),
+            _ => url::leads_to(input, ctx.app, ctx.snapshot).map(|u| url::contents(&u)),
+        };
         Self {
-            typed: TypedOn::after(input, ctx),
+            wrote,
             choosing: list.map(|e| e.r),
         }
-    }
-}
-
-/// A web page that the agent typed on.
-struct TypedOn {
-    app: String,
-    window: WindowRef,
-    title: String,
-    field: Ref,
-}
-
-impl TypedOn {
-    /// What this input would leave behind. The address bar belongs to the browser and not to the page.
-    fn after(input: &Input, ctx: &Context<'_>) -> Option<Self> {
-        let elements = &ctx.snapshot.elements;
-        let known = |r: Ref| elements.iter().find(|e| e.r == r);
-        let field = match input {
-            Input::Type { target, .. } => known(target.r)
-                .cloned()
-                .unwrap_or_else(|| rules::stand_in(target)),
-            Input::Key { keys, .. } if keys::enters_text(keys) => known(ctx.snapshot.focus?)
-                .filter(|e| is_editable(&e.role))?
-                .clone(),
-            _ => return None,
-        };
-        (apps::is_browser(&ctx.app.bundle_id) && !ADDRESS_BAR.names(&field)).then(|| Self {
-            app: ctx.app.bundle_id.clone(),
-            window: ctx.snapshot.window.window,
-            title: Self::title(ctx.snapshot),
-            field: field.r,
-        })
-    }
-
-    /// Counters such as "(3) Inbox" come and go on the same page.
-    fn title(s: &Snapshot) -> String {
-        normalise(&s.window.title.replace(char::is_numeric, ""))
-    }
-
-    fn shows_in(&self, s: &Snapshot) -> bool {
-        self.app == s.app.bundle_id
-            && self.window == s.window.window
-            && (self.title == Self::title(s) || s.elements.iter().any(|e| e.r == self.field))
     }
 }
 
@@ -148,10 +127,11 @@ pub struct Gate {
     issued: u64,
     /// Apps approved for this task.
     granted: HashSet<String>,
-    /// Pages the agent typed on in this task.
-    typed: Vec<TypedOn>,
+    /// What Tip has typed or handed over in this task.
+    wrote: Vec<String>,
     /// The list of choices that the last input opened.
     choosing: Option<Ref>,
+    ask_me: AskMe,
     rules: HashMap<String, AppRule>,
     known_apps: HashMap<String, AppInfo>,
     own_apps: HashSet<String>,
@@ -163,7 +143,7 @@ impl Gate {
         self.advance(epoch);
         self.pending.clear();
         self.granted.clear();
-        self.typed.clear();
+        self.wrote.clear();
         self.choosing = None;
         self.task = Task::default();
         self.task.add(words);
@@ -190,13 +170,23 @@ impl Gate {
         }
     }
 
-    /// Set the person's standing rule for an app. Without one, `Context::rule` decides.
+    /// When the person wants to be asked.
+    pub fn set_ask_me(&mut self, ask_me: AskMe) {
+        self.ask_me = ask_me;
+    }
+
+    /// Set the person's standing rule for an app.
     pub fn set_rule(&mut self, bundle_id: &str, rule: AppRule) {
         self.rules.insert(bundle_id.to_string(), rule);
     }
 
     pub fn rule_for(&self, bundle_id: &str) -> AppRule {
-        self.rules.get(bundle_id).copied().unwrap_or_default()
+        let start = if apps::is_password_manager(bundle_id) {
+            AppRule::Never
+        } else {
+            AppRule::default()
+        };
+        self.rules.get(bundle_id).copied().unwrap_or(start)
     }
 
     /// Mark a bundle id as ours, so that it can never be operated. Our own process always is.
@@ -218,7 +208,7 @@ impl Gate {
     /// Remember what the screen showed. `judge` does this for its own snapshot. Call it as well
     /// for snapshots and search results that are only read, so their addresses stay recognisable.
     pub fn observe(&mut self, app: &AppInfo, elements: &[Element]) {
-        self.memory.observe(&app.name, elements);
+        self.memory.observe(app, elements);
     }
 
     pub fn judge(&mut self, input: Input, ctx: &Context<'_>, epoch: Epoch) -> Verdict {
@@ -229,28 +219,64 @@ impl Gate {
             };
         }
         if ctx.app.bundle_id == ctx.snapshot.app.bundle_id {
-            self.memory.observe(&ctx.app.name, &ctx.snapshot.elements);
+            self.memory.observe(ctx.app, &ctx.snapshot.elements);
         }
-        let (finding, needs_grant) = match self.assess(&input, ctx) {
+        let assessed = match self.assess(&input, ctx) {
             Ok(found) => found,
             Err(reason) => return Verdict::Refuse { reason },
         };
-        match finding.risk {
-            Risk::Refuse => Verdict::Refuse {
-                reason: finding.reason,
-            },
-            Risk::HandOff => Verdict::HandOff {
-                reason: finding.reason,
-            },
-            _ if needs_grant.is_some() || needs_card(&finding) => {
-                self.ask(input, ctx, finding, needs_grant, epoch)
+        match assessed.finding.stance {
+            Stance::Refuse => {
+                return Verdict::Refuse {
+                    reason: assessed.finding.reason,
+                };
             }
-            _ => {
-                let named = opened_by(&input, ctx).filter(|_| self.asked_for_site(&input));
-                let grants = named.into_iter().collect();
-                let after = After::new(&input, ctx, finding.kind);
-                Verdict::Allow(self.issue(input, epoch, grants, after))
+            Stance::HandOff(until) => {
+                return Verdict::HandOff {
+                    reason: assessed.finding.reason,
+                    until,
+                };
             }
+            Stance::Go => {}
+        }
+        match self.answer(&assessed) {
+            Answer::Go => {
+                let opened = opened_by(&input, ctx).filter(|_| self.asked_for_site(&input));
+                let grants = opened.into_iter().collect();
+                let after = After::new(&input, ctx);
+                let note = assessed.note();
+                Verdict::Allow(self.issue(input, epoch, grants, note, after))
+            }
+            Answer::Tell => {
+                let id = self.hold(input, ctx, &assessed, false, epoch);
+                let (verb, target) = assessed.line;
+                let app = shorten(&ctx.app.name, 60);
+                Verdict::HeadsUp(HeadsUp {
+                    id,
+                    verb,
+                    target,
+                    app,
+                })
+            }
+            Answer::Ask => {
+                let id = self.hold(input, ctx, &assessed, true, epoch);
+                Verdict::Ask(self.pending[&id].card.clone())
+            }
+        }
+    }
+
+    /// The table of `docs/AUTONOMY.md`.
+    fn answer(&self, a: &Assessed) -> Answer {
+        if a.needs_grant.is_some() {
+            return Answer::Ask;
+        }
+        if !a.finding.is_final() {
+            return Answer::Go;
+        }
+        match (self.ask_me, a.finding.asked) {
+            (AskMe::Never, true) => Answer::Go,
+            (AskMe::Never, false) | (AskMe::Surprises, true) => Answer::Tell,
+            (AskMe::Surprises, false) | (AskMe::Always, _) => Answer::Ask,
         }
     }
 
@@ -262,8 +288,8 @@ impl Gate {
         Ok(self.redeem(p))
     }
 
-    /// Like `approve`, but first compares the live target and window with what the person saw.
-    /// A different target, recipient, text or amount voids the approval.
+    /// Like `approve`, but first compares the live target and window with what the person saw. A different target,
+    /// recipient, text or amount voids the approval. Also the way on after a heads-up.
     pub fn approve_live(
         &mut self,
         id: &str,
@@ -272,16 +298,22 @@ impl Gate {
         epoch: Epoch,
     ) -> Result<Permit, GateError> {
         let p = self.take(id, epoch)?;
-        if digest(live, epoch) != p.digest || content_of(ctx.snapshot, live) != p.content {
+        let now = p.content.map(|_| content_of(ctx.snapshot, live));
+        if digest(live, epoch) != p.digest || now != p.content {
             return Err(GateError::Changed);
         }
-        let (finding, grants) = self.assess(live, ctx).map_err(|_| GateError::Changed)?;
-        let mut card = self.card(live, ctx, &finding, grants.is_some());
+        let assessed = self.assess(live, ctx).map_err(|_| GateError::Changed)?;
+        let mut card = self.card(live, ctx, &assessed);
         card.id.clone_from(&p.card.id);
         if card != p.card {
             return Err(GateError::Changed);
         }
         Ok(self.redeem(p))
+    }
+
+    /// Whether this id belongs to a heads-up that is still on, and not to a card.
+    pub fn is_heads_up(&self, id: &str) -> bool {
+        self.pending.get(id).is_some_and(|p| p.content.is_none())
     }
 
     pub fn decline(&mut self, id: &str) {
@@ -306,14 +338,21 @@ impl Gate {
     }
 
     fn redeem(&mut self, p: Pending) -> Permit {
-        self.issue(p.input, p.epoch, p.grants, p.after)
+        self.issue(p.input, p.epoch, p.grants, p.note, p.after)
     }
 
-    fn issue(&mut self, input: Input, epoch: Epoch, grants: Vec<String>, after: After) -> Permit {
+    fn issue(
+        &mut self,
+        input: Input,
+        epoch: Epoch,
+        grants: Vec<String>,
+        note: Note,
+        after: After,
+    ) -> Permit {
         self.granted.extend(grants);
-        self.typed.extend(after.typed);
+        self.wrote.extend(after.wrote);
         self.choosing = after.choosing;
-        Permit::issue(input, epoch)
+        Permit::issue(input, epoch, note)
     }
 
     fn off_limits(&self, app: &AppInfo) -> Option<&'static str> {
@@ -322,16 +361,12 @@ impl Gate {
         if ours {
             Some("I cannot operate my own windows.")
         } else {
-            apps::off_limits(&app.bundle_id)
+            apps::is_system_prompt(&app.bundle_id)
+                .then_some("This is a macOS security prompt. Only you can answer it.")
         }
     }
 
-    /// The finding, and the app that still needs the person's go-ahead for this task.
-    fn assess(
-        &self,
-        input: &Input,
-        ctx: &Context<'_>,
-    ) -> Result<(Finding, Option<String>), String> {
+    fn assess(&self, input: &Input, ctx: &Context<'_>) -> Result<Assessed, String> {
         let (app, rule) = match input {
             Input::OpenApp { bundle_id } => {
                 let app = self
@@ -343,15 +378,15 @@ impl Gate {
                         name: String::new(),
                         pid: 0,
                     });
-                let rule = self.rules.get(bundle_id).copied();
+                let rule = self.rule_for(bundle_id);
                 let current = (*bundle_id == ctx.app.bundle_id).then_some(ctx.rule);
-                (Some(app), strictest(rule, current))
+                (Some(app), strictest(rule, current.unwrap_or_default()))
             }
-            // The site is judged instead, and the app that opens it below. Media keys touch no app.
+            // The app that opens an address is judged below. Media keys touch no app.
             Input::OpenUrl { .. } | Input::Media { .. } => (None, AppRule::Allow),
             _ => (
                 Some(ctx.app.clone()),
-                strictest(self.rules.get(&ctx.app.bundle_id).copied(), Some(ctx.rule)),
+                strictest(self.rule_for(&ctx.app.bundle_id), ctx.rule),
             ),
         };
         if let Some(app) = &app {
@@ -387,36 +422,45 @@ impl Gate {
             ctx.snapshot,
             &self.task,
             &self.memory,
-            rule == AppRule::Allow,
-            self.typed.iter().any(|t| t.shows_in(ctx.snapshot)),
+            &self.wrote,
             self.choosing,
         );
-        let mut finding = rules::assess(&scene, input);
-        if finding.from_screen.is_none() {
-            finding.from_screen = rules::foreign_recipient(&scene, &finding);
+        let mut finding = rules::check_target(&scene, rules::assess(&scene, input));
+        if finding.is_final() {
+            if finding.from_screen.is_none() {
+                finding.from_screen = rules::foreign_content(&scene);
+            }
+            if !matches!(input, Input::Type { .. }) {
+                finding
+                    .details
+                    .extend(rules::surroundings(&scene, &finding));
+            }
         }
-        if finding.risk >= Risk::Recoverable && !matches!(input, Input::Type { .. }) {
-            finding
-                .details
-                .extend(rules::surroundings(&scene, &finding));
-        }
-        if needs_card(&finding)
+        // Whoever names a site wants the browser for it.
+        let opens = ctx.receiver.filter(|r| {
+            matches!(input, Input::OpenUrl { .. })
+                && self.rule_for(&r.bundle_id) == AppRule::Ask
+                && !self.asked_for_site(input)
+        });
+        let needs_grant = app
+            .filter(|_| rule == AppRule::Ask)
+            .or(opens.cloned())
+            .filter(|a| !self.granted.contains(&a.bundle_id) && !self.task.names_app(a))
+            .map(|a| a.bundle_id);
+        if (finding.is_final() || needs_grant.is_some())
             && let Some(r) = rules::operated(&scene, input)
         {
             finding.place = place_of(&ctx.snapshot.elements, r).map(|p| p.to_string());
         }
-        let needs_grant = app
-            .filter(|a| {
-                rule == AppRule::Ask
-                    && !self.granted.contains(&a.bundle_id)
-                    && !self.task.names_app(a)
-            })
-            .map(|a| a.bundle_id);
-        if needs_grant.is_some() && !needs_card(&finding) {
-            let app = self.name_of(ctx, input);
-            finding = finding.because(&format!("You have not mentioned {app} in this task."));
+        if needs_grant.is_some() && !finding.is_final() {
+            finding.reason = format!("You want to be asked about {}.", self.name_of(ctx, input));
         }
-        Ok((finding, needs_grant))
+        let line = rules::announcement(&scene, &finding);
+        Ok(Assessed {
+            finding,
+            needs_grant,
+            line,
+        })
     }
 
     fn name_of(&self, ctx: &Context<'_>, input: &Input) -> String {
@@ -432,29 +476,21 @@ impl Gate {
             .map_or_else(|| shorten(id, 80), |a| shorten(&a.name, 60))
     }
 
-    fn card(
-        &self,
-        input: &Input,
-        ctx: &Context<'_>,
-        finding: &Finding,
-        first_use: bool,
-    ) -> Approval {
+    fn card(&self, input: &Input, ctx: &Context<'_>, assessed: &Assessed) -> Approval {
+        let finding = &assessed.finding;
         let app = self.name_of(ctx, input);
-        let verb = match (finding.kind, input) {
-            (
-                Kind::Plain | Kind::Foreign | Kind::Unclear | Kind::Unlabelled | Kind::Unfamiliar,
-                _,
-            ) => match input {
+        let verb = if finding.is_final() {
+            finding.kind.verb()
+        } else {
+            match input {
                 Input::Click { .. } => "Click",
                 Input::Type { .. } => "Type",
                 Input::Key { .. } | Input::Media { .. } => "Press",
                 Input::Scroll { .. } => "Scroll",
                 Input::Menu { .. } => "Choose",
-                Input::OpenApp { .. } => "Open",
-                Input::OpenUrl { .. } => "Open",
+                Input::OpenApp { .. } | Input::OpenUrl { .. } => "Open",
                 Input::FocusWindow { .. } => "Switch to",
-            },
-            (kind, _) => kind.verb(),
+            }
         };
         let target = match input {
             Input::OpenApp { .. } => app.clone(),
@@ -477,7 +513,7 @@ impl Gate {
             }
         };
         let mut details = finding.details.clone();
-        if first_use {
+        if assessed.needs_grant.is_some() {
             details.push((
                 "First use".into(),
                 format!("Approving also lets me use {app} for the rest of this task."),
@@ -485,7 +521,11 @@ impl Gate {
         }
         Approval {
             id: String::new(),
-            risk: finding.risk.max(Risk::Recoverable),
+            risk: if finding.is_final() {
+                Risk::External
+            } else {
+                Risk::Recoverable
+            },
             app,
             verb: verb.into(),
             target,
@@ -495,34 +535,67 @@ impl Gate {
         }
     }
 
-    fn ask(
+    /// Keep an input until the person has answered, or has let the heads-up pass.
+    fn hold(
         &mut self,
         input: Input,
         ctx: &Context<'_>,
-        finding: Finding,
-        grants: Option<String>,
+        assessed: &Assessed,
+        is_card: bool,
         epoch: Epoch,
-    ) -> Verdict {
+    ) -> String {
         let digest = digest(&input, epoch);
-        let content = content_of(ctx.snapshot, &input);
-        let mut card = self.card(&input, ctx, &finding, grants.is_some());
+        let mut card = self.card(&input, ctx, assessed);
         self.issued += 1;
-        card.id = format!(
-            "a{}-{:02x}{:02x}{:02x}{:02x}",
-            self.issued, digest[0], digest[1], digest[2], digest[3]
+        let id = format!(
+            "{}{}-{:02x}{:02x}{:02x}{:02x}",
+            if is_card { "a" } else { "u" },
+            self.issued,
+            digest[0],
+            digest[1],
+            digest[2],
+            digest[3]
         );
+        card.id.clone_from(&id);
+        let granted = assessed.needs_grant.clone();
         let pending = Pending {
             epoch,
             digest,
-            content,
-            card: card.clone(),
-            grants: grants.into_iter().chain(opened_by(&input, ctx)).collect(),
-            after: After::new(&input, ctx, finding.kind),
+            content: is_card.then(|| content_of(ctx.snapshot, &input)),
+            card,
+            grants: granted.into_iter().chain(opened_by(&input, ctx)).collect(),
+            note: assessed.note(),
+            after: After::new(&input, ctx),
             input,
         };
-        self.pending.insert(card.id.clone(), pending);
-        Verdict::Ask(card)
+        self.pending.insert(id.clone(), pending);
+        id
     }
+}
+
+/// Everything known about one input.
+struct Assessed {
+    finding: Finding,
+    /// The app that still needs the person's go-ahead for this task, because they want to be asked about it.
+    needs_grant: Option<String>,
+    /// How a heads-up would put it.
+    line: (String, String),
+}
+
+impl Assessed {
+    fn note(&self) -> Note {
+        Note {
+            goes_out: self.finding.kind.goes_out(),
+            details: self.finding.details.clone(),
+        }
+    }
+}
+
+enum Answer {
+    Go,
+    /// Say it, and go ahead.
+    Tell,
+    Ask,
 }
 
 /// The app that opens an address for the person. They asked for the page, so its browser needs no card of its own.
@@ -533,23 +606,13 @@ fn opened_by(input: &Input, ctx: &Context<'_>) -> Option<String> {
     Some(receiver.bundle_id.clone())
 }
 
-/// The safety table: what leaves the Mac always asks, and what changes saved state asks unless
-/// the person named it.
-fn needs_card(f: &Finding) -> bool {
-    f.risk >= Risk::External || (f.risk == Risk::Recoverable && !f.named)
-}
-
-fn strictest(a: Option<AppRule>, b: Option<AppRule>) -> AppRule {
+fn strictest(a: AppRule, b: AppRule) -> AppRule {
     let strictness = |r: &AppRule| match r {
         AppRule::Allow => 0,
         AppRule::Ask => 1,
         AppRule::Never => 2,
     };
-    [a, b]
-        .into_iter()
-        .flatten()
-        .max_by_key(strictness)
-        .unwrap_or_default()
+    std::cmp::max_by_key(a, b, strictness)
 }
 
 /// Hash of everything the person could have read before approving: fields, choices, title and

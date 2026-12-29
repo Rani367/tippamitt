@@ -128,15 +128,15 @@ impl Demo {
             apps: vec![
                 app("com.apple.iCal", "Calendar", AppRule::Allow, true),
                 app("com.apple.finder", "Finder", AppRule::Allow, true),
-                app("com.apple.mail", "Mail", AppRule::Ask, true),
-                app("com.apple.Notes", "Notes", AppRule::Ask, true),
-                app("com.apple.iWork.Numbers", "Numbers", AppRule::Ask, false),
-                app("com.apple.Safari", "Safari", AppRule::Ask, true),
+                app("com.apple.mail", "Mail", AppRule::Allow, true),
+                app("com.apple.Notes", "Notes", AppRule::Allow, true),
+                app("com.apple.iWork.Numbers", "Numbers", AppRule::Allow, true),
+                app("com.apple.Safari", "Safari", AppRule::Allow, true),
                 app(
                     "com.apple.keychainaccess",
                     "Keychain Access",
                     AppRule::Never,
-                    false,
+                    true,
                 ),
             ],
             engine: EngineStatus {
@@ -216,7 +216,7 @@ impl Backend for Demo {
                 shared.permissions = Permissions {
                     microphone: PermissionState::Granted,
                     screen: PermissionState::Granted,
-                    control: PermissionState::SomeApps,
+                    control: PermissionState::Granted,
                     ..shared.permissions.clone()
                 };
                 (shared.models[0].state, shared.models[0].active) = (ModelState::Ready, true);
@@ -266,7 +266,7 @@ impl Backend for Demo {
                     shared.permissions.microphone = PermissionState::Granted
                 }
                 PermissionKind::Screen => shared.permissions.screen = PermissionState::Granted,
-                PermissionKind::Control => shared.permissions.control = PermissionState::SomeApps,
+                PermissionKind::Control => shared.permissions.control = PermissionState::Granted,
             }
             hub.permissions(shared.permissions.clone());
         });
@@ -663,29 +663,10 @@ impl Player {
                 self.act("Open Mail", (806.0, 948.0), (782.0, 924.0, 48.0, 48.0))?;
                 self.act("Reply to Sam", (884.0, 118.0), (866.0, 104.0, 36.0, 28.0))?;
                 self.check("Write the reply")?;
-                let sent = self.ask(Approval {
-                    id: format!("demo-{}", self.epoch),
-                    risk: Risk::External,
-                    app: "Mail".into(),
-                    verb: "Send".into(),
-                    target: "Reply to Sam".into(),
-                    details: vec![
-                        ("To".into(), "sam@acme.test".into()),
-                        (
-                            "Text".into(),
-                            "Friday works for me. See you at three.".into(),
-                        ),
-                    ],
-                    reason: "It leaves your Mac and cannot be taken back.".into(),
-                    from_screen: None,
-                })?;
-                if sent {
-                    self.act("Send", (612.0, 164.0), (590.0, 150.0, 44.0, 28.0))?;
-                    self.check("Look for it in Sent")?;
-                    self.finish("Sent your reply to Sam", true);
-                } else {
-                    self.finish("Kept the reply as a draft. Nothing was sent.", true);
-                }
+                self.announce("Sending", "to Sam", "Mail")?;
+                self.act("Send", (612.0, 164.0), (590.0, 150.0, 44.0, 28.0))?;
+                self.check("Look for it in Sent")?;
+                self.finish("Sent your reply to Sam", true);
             }
             Script::Folder => {
                 self.phase(Phase::Driving);
@@ -759,11 +740,10 @@ impl Player {
                 self.step("Open Numbers", None);
                 self.wait(900)?;
                 self.step("Open Numbers", Some(false));
-                self.phase(Phase::Stuck);
-                self.hub.event(UiEvent::AppNotAllowed {
-                    bundle_id: "com.apple.iWork.Numbers".into(),
-                    name: "Numbers".into(),
-                });
+                self.stuck(
+                    "Numbers does not answer",
+                    "Quit it from the Apple menu with Force Quit, then try again.",
+                );
             }
         }
         Ok(())
@@ -817,6 +797,25 @@ impl Player {
         self.step(label, Some(true));
         self.steps += 1;
         self.wait(200)
+    }
+
+    /// Something final that was asked for. It goes ahead by itself.
+    fn announce(&mut self, verb: &str, target: &str, app: &str) -> Played {
+        const SECONDS: f32 = 2.0;
+        let id = format!("demo-{}", self.epoch);
+        self.hub.event(UiEvent::HeadsUp {
+            id: id.clone(),
+            verb: verb.into(),
+            target: target.into(),
+            app: app.into(),
+            seconds: SECONDS * self.pace,
+        });
+        let result = self.wait((SECONDS * 1_000.0) as u64);
+        self.hub.event(UiEvent::HeadsUpOver {
+            id,
+            went_ahead: result.is_ok(),
+        });
+        result
     }
 
     fn ask(&mut self, approval: Approval) -> Played<bool> {
@@ -1126,7 +1125,7 @@ mod tests {
     #[test]
     fn nothing_happens_until_the_person_approves_this_very_thing() {
         let stage = Stage::new();
-        stage.send(submit("Tell Sam yes"));
+        stage.send(submit("Answer the venue"));
         let asked = stage.until(|e| matches!(e, UiEvent::ApprovalNeeded { .. }));
         let Some(UiEvent::ApprovalNeeded { approval }) = asked.last() else {
             unreachable!()
@@ -1157,9 +1156,48 @@ mod tests {
     }
 
     #[test]
-    fn declining_sends_nothing() {
+    fn what_was_asked_for_goes_ahead_after_a_heads_up() {
         let stage = Stage::new();
         stage.send(submit("Tell Sam yes"));
+        let events = stage.until_phase(Phase::Done);
+        let at = |test: fn(&UiEvent) -> bool| events.iter().position(test).unwrap();
+        let told = at(|e| matches!(e, UiEvent::HeadsUp { .. }));
+        let over = at(|e| {
+            matches!(
+                e,
+                UiEvent::HeadsUpOver {
+                    went_ahead: true,
+                    ..
+                }
+            )
+        });
+        let sent = at(|e| matches!(e, UiEvent::Aim { label, .. } if label == "Send"));
+        assert!(told < over && over < sent);
+        let asked = |e: &UiEvent| matches!(e, UiEvent::ApprovalNeeded { .. });
+        assert!(!events.iter().any(asked));
+    }
+
+    #[test]
+    fn stop_calls_a_heads_up_off() {
+        let stage = Stage::with_pace(0.2);
+        stage.send(submit("Tell Sam yes"));
+        stage.until(|e| matches!(e, UiEvent::HeadsUp { .. }));
+        stage.send(UiCommand::Stop);
+        let rest = stage.until_phase(Phase::Resting);
+        assert!(matches!(
+            rest[0],
+            UiEvent::HeadsUpOver {
+                went_ahead: false,
+                ..
+            }
+        ));
+        assert_eq!(rest.len(), 2);
+    }
+
+    #[test]
+    fn declining_sends_nothing() {
+        let stage = Stage::new();
+        stage.send(submit("Answer the venue"));
         let asked = stage.until(|e| matches!(e, UiEvent::ApprovalNeeded { .. }));
         let Some(UiEvent::ApprovalNeeded { approval }) = asked.last() else {
             unreachable!()
@@ -1195,7 +1233,7 @@ mod tests {
     #[test]
     fn stop_closes_an_open_approval() {
         let stage = Stage::new();
-        stage.send(submit("Tell Sam yes"));
+        stage.send(submit("Answer the venue"));
         stage.until(|e| matches!(e, UiEvent::ApprovalNeeded { .. }));
         stage.send(UiCommand::Stop);
         let rest = stage.until_phase(Phase::Resting);
@@ -1273,7 +1311,7 @@ mod tests {
     #[test]
     fn shutdown_ends_the_performer_even_while_it_waits_for_an_answer() {
         let stage = Stage::new();
-        stage.send(submit("Tell Sam yes"));
+        stage.send(submit("Answer the venue"));
         stage.until(|e| matches!(e, UiEvent::ApprovalNeeded { .. }));
         stage.demo.shutdown(Duration::from_secs(1));
         assert!(stage.demo.send(UiCommand::Stop, Origin::Page).is_err());

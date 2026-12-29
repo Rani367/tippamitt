@@ -245,13 +245,11 @@ fn did_nothing(route: AxRoute, before: &Seen, seen: &Effect) -> bool {
     shows_its_effect && *seen == Effect::NoVisibleChange
 }
 
-/// System-wide events are the last resort: only for canvases, which often ignore events that are
-/// sent to the app, and only when nothing can go to the wrong place.
-fn event_route(app: Route, canvas: bool, scope: ControlScope, on_top: bool) -> Route {
+/// With access to the whole Mac, clicks take the way of a real mouse, which every app understands. That is only safe
+/// where nothing else can be hit. Otherwise they go straight to the app, which works for single apps as well.
+fn event_route(app: Route, scope: ControlScope, on_top: bool) -> Route {
     match app {
-        Route::App { in_front: true, .. }
-            if canvas && scope == ControlScope::WholeMac && on_top =>
-        {
+        Route::App { in_front: true, .. } if scope == ControlScope::WholeMac && on_top => {
             Route::System
         }
         _ => app,
@@ -373,7 +371,12 @@ fn click_with_events(
         }
     };
     still_there()?;
-    hand.click(at, button, count, app_route(s, place.window), &still_there)
+    let route = event_route(
+        app_route(s, place.window),
+        permissions::control_scope(),
+        is_on_top(&place, at, std::process::id() as i32),
+    );
+    hand.click(at, button, count, route, &still_there)
 }
 
 fn app_route(s: &Session, window: Option<(u32, Rect)>) -> Route {
@@ -577,7 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn system_wide_events_need_every_condition() {
+    fn clicks_go_system_wide_only_where_nothing_else_can_be_hit() {
         let app = |in_front| Route::App {
             pid: 1,
             window: None,
@@ -585,23 +588,13 @@ mod tests {
         };
         let front = app(true);
         assert_eq!(
-            event_route(front, true, ControlScope::WholeMac, true),
+            event_route(front, ControlScope::WholeMac, true),
             Route::System
         );
+        assert_eq!(event_route(front, ControlScope::ChosenApps, true), front);
+        assert_eq!(event_route(front, ControlScope::WholeMac, false), front);
         assert_eq!(
-            event_route(front, false, ControlScope::WholeMac, true),
-            front
-        );
-        assert_eq!(
-            event_route(front, true, ControlScope::ChosenApps, true),
-            front
-        );
-        assert_eq!(
-            event_route(front, true, ControlScope::WholeMac, false),
-            front
-        );
-        assert_eq!(
-            event_route(app(false), true, ControlScope::WholeMac, true),
+            event_route(app(false), ControlScope::WholeMac, true),
             app(false)
         );
     }

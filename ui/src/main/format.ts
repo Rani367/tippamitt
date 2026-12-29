@@ -45,8 +45,8 @@ export function downloadWords(model: Model, progress: DownloadProgress | undefin
       return rate > 0 && left ? `${amount} at ${size(rate)} a second, ${left}` : `${amount}, waiting for the connection`;
     }
     case "paused": return `Paused at ${amount}`;
-    case "checking": return "Downloaded. Checking that the file is exactly right";
-    case "failed": return progress?.error ?? "The download stopped before it was complete.";
+    case "checking": return "Downloaded. Checking the file";
+    case "failed": return progress?.error ?? "The download stopped halfway.";
     case "ready": return "On this Mac";
     case "available": return `${size(model.download_bytes)} to download`;
   }
@@ -101,9 +101,9 @@ export function facts(item: HistoryItem): string {
 
 /** What the outcome means for the person, where it needs saying. */
 export function advice(item: HistoryItem): string | null {
-  if (item.outcome === "unverified") return "I could not read the result back. Take a look before you rely on it.";
-  if (item.outcome === "stopped") return "What was already done has stayed done.";
-  if (item.outcome === "stuck") return "I stopped at the step I could not do.";
+  if (item.outcome === "unverified") return "I couldn’t read the result back, so have a quick look.";
+  if (item.outcome === "stopped") return "What was done up to there stays done.";
+  if (item.outcome === "stuck") return "This is as far as I got.";
   return null;
 }
 

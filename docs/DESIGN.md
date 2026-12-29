@@ -78,6 +78,10 @@ Main window, 1080 x 720, left aligned:
  └───────────────┴────────────────────────────────────────────┘
 ```
 
+## The heads-up
+
+Before something final that the person asked for, the companion shows one line, "Sending to Sam", and a tangerine line that runs down for two seconds, with Stop beside it. Tip holds out the mitt, ready to press. No amber, because nobody is being asked. Then it happens. Amber cards are rare: only for something final that the person did not ask for. See AUTONOMY.md.
+
 ## Onboarding: up the tree
 
 **The scene is 3D, in the same world as Tip.** The tree, branches, leaves, ground and forest are modelled in Blender and share Tip's light, softness and materials, so that he stands on a real branch, casts a shadow on it and can pass behind the trunk. A flat backdrop behind a 3D Tip is wrong. The scene is drawn live with three.js in the same WebGL context as Tip, with its lighting baked into textures, and the camera really climbs. Text, buttons, the trail and the drawings of System Settings stay flat and crisp, on calm areas of the scene where they are easy to read. The rule against gradients and glow is about interface surfaces. Natural light and shade in the scene are welcome, and light bloom, lens flare and sparkle are not.
@@ -87,9 +91,9 @@ One continuous scene, never a slideshow. A tall tree at dusk, with the camera cl
 1. **Foot of the tree.** Tip notices the pointer and follows it with its eyes. "Hi, I'm Tip. I can use your Mac for you." One button: "Climb up".
 2. **It stays here.** The network is off after setup. Shows the real model name, size and source before anything downloads.
 3. **A model for this Mac.** Reads the chip and memory, recommends one, and says what to expect in plain words. The download carries on in the background, with a real rate and time left. The climb never waits for it.
-4. **Three permissions, one mitt at a time.** Microphone, Screen Recording, and control of apps. Tip holds up a mitt with what each is for. On macOS 27.3 and later the third is System & App Protection Override: show an exact drawing of the buttons, recommend "Choose Apps" with a short starter set, and offer whole-Mac access as the second choice. Detect each grant live and move on without a click. If one is not detected after a while, say how to fix it.
+4. **One stop for what macOS insists on.** Microphone, screen and control of the Mac together at a single stop, with one button that walks through them in order. Whole-Mac access is the main route, with an exact drawing of the macOS 27.3 screens and its warnings, so that nothing surprises the person. Choosing single apps is a small link. Detect each grant live and move on without a click. See AUTONOMY.md.
 5. **Say hello.** The headline widens with the person's voice. Typing works just as well.
-6. **Try it.** A practice window inside ours. Tip does one small job, then shows a real approval card once, then the person moves the mouse and Tip lets go at once.
+6. **Try it.** A practice window inside ours. Tip does one small job, then sends a pretend message with a two-second heads-up, then the person moves the mouse and Tip lets go at once.
 7. **Home.** The person learns the shortcut and Esc twice to stop. Tip leaps out of the top of the window and lands in the notch.
 
 Every step can be skipped, repeated and left, works from the keyboard and VoiceOver, and picks up where it stopped.

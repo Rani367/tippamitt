@@ -22,7 +22,7 @@ const clock = new Clock();
 let ids = 0;
 const waiting: (() => Promise<void>)[] = [];
 
-const PHASES: TipPhase[] = ["resting", "listening", "thinking", "driving", "asking", "yielded", "done", "stuck", "asleep"];
+const PHASES: TipPhase[] = ["resting", "listening", "thinking", "driving", "ready", "asking", "yielded", "done", "stuck", "asleep"];
 const GROUNDS = ["light", "dark", "hollow", "amber"] as const;
 type Ground = (typeof GROUNDS)[number];
 
@@ -168,7 +168,7 @@ await section("strips", "Movement", "Frames at a fixed interval, left to right. 
   }
 });
 
-const COMPANIONS: [string, Phase, TaskScene, ((companion: Companion) => void)?][] = [
+const COMPANIONS: [string, Phase | "heads_up", TaskScene, ((companion: Companion) => void)?][] = [
   ["Listening", "listening", "move"],
   ["Listening, a long request", "listening", "long"],
   ["Typing instead", "listening", "reply", (companion) => {
@@ -178,11 +178,12 @@ const COMPANIONS: [string, Phase, TaskScene, ((companion: Companion) => void)?][
   }],
   ["Thinking", "thinking", "move"],
   ["Driving", "driving", "move"],
-  ["Asking, from the person", "asking", "reply"],
+  ["A heads-up", "heads_up", "reply"],
+  ["A longer one", "heads_up", "long"],
+  ["Asking, with “Before anything final”", "asking", "reply"],
   ["Asking, from the screen", "asking", "screen"],
   ["Asking, a long message", "asking", "long"],
   ["A password, so it is their turn", "yielded", "password"],
-  ["Asking, refused", "asking", "refuse"],
   ["A question", "asking", "question"],
   ["The person took over", "yielded", "takeover"],
   ["Done and checked", "done", "move"],
@@ -191,9 +192,10 @@ const COMPANIONS: [string, Phase, TaskScene, ((companion: Companion) => void)?][
 ];
 
 await section("companion", "The companion", "Every state on a light and a dark desktop, with a notch and once without.", (into) => {
-  const make = (kind: "light" | "dark", name: string, phase: Phase, scene: TaskScene, notch = true, after?: (companion: Companion) => void): void => {
+  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion) => void): void => {
     const agent = new MockAgent(scene);
-    agent.hold(phase, scene);
+    if (phase === "heads_up") agent.holdHeadsUp(scene);
+    else agent.hold(phase, scene);
     const desk = el("div", `desk desk-${kind}`, el("div", "desk-bar"));
     if (notch) desk.append(el("div", "desk-notch"));
     into.querySelector(`.desks-${kind}`)!.append(captioned(desk, name));
@@ -202,7 +204,13 @@ await section("companion", "The companion", "Every state on a light and a dark d
     pending.push(() => {
       after?.(companion);
       clock.advance(1500);
-      for (const animation of desk.getAnimations({ subtree: true })) animation.finish();
+      for (const animation of desk.getAnimations({ subtree: true })) {
+        // A line that runs down is shown on its way.
+        if ((animation.effect as KeyframeEffect).target?.parentElement?.className === "rundown") {
+          animation.pause();
+          animation.currentTime = 800;
+        } else animation.finish();
+      }
       desk.style.height = `${Math.max(230, companion.element.querySelector<HTMLElement>(".view")!.offsetHeight + 90)}px`;
     });
   };

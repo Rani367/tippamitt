@@ -16,6 +16,8 @@
   .climb { background: none; --half: 50vh; --foot: 57px; }
   #still { position: fixed; inset: 0; width: 100vw; height: 100vh; }
   .stop { top: 0; }
+  /* Over a picture the quiet words need the full ink. Size and weight still set them apart. */
+  .climb { --text-quiet: light-dark(#27324e, #dce5ef); }
 </style>
 <img id="still" alt="">
 <div class="climb">
@@ -31,11 +33,23 @@
   root.toggleAttribute("data-tight", tight); root.style.setProperty("--tree", `${Math.round(w * (tight ? 0.91 : 0.75))}px`);
   const go = (text) => `<div class="stop-actions"><button class="btn is-primary is-large">${text}</button></div>`;
   document.getElementById("words").innerHTML = {
-    start: `<h1 class="is-hero">Hi, I’m Tip.</h1><p class="stop-lead">I can use your Mac for you.</p><p class="stop-text">Say what you want done. I show you each move before I make it, and I stop the moment you touch the mouse.</p>${go("Climb up")}`,
-    permissions: `<h1>May I hear you?</h1><p class="stop-text">I listen only after you start me. Your words become text on this Mac, and the sound is thrown away.</p><p class="stop-note">Without it, you can type to me instead.</p>${go("Allow the microphone")}`,
+    start: `<h1 class="is-hero">Hi, I’m Tip.</h1><p class="stop-lead">I can use your Mac for you.</p><p class="stop-text">Say what you want done, and I do it. I stop the moment you touch the mouse.</p>${go("Climb up")}`,
+    permissions: `<h1>Three yeses for macOS</h1><p class="stop-text">macOS asks before I may help. One button takes you through all three, and then never again.</p><dl class="facts"><div><dt>Microphone</dt><dd>So that I hear you.</dd></div><div><dt>Screen</dt><dd>So that I see what I’m doing.</dd></div><div><dt>Whole Mac</dt><dd>So that I can click and type.</dd></div></dl><div class="stop-actions"><button class="btn is-primary is-large">Allow all three</button><button class="btn is-plain is-large">Choose single apps</button></div>`,
     home: `<h1>That’s my home, up there</h1><p class="stop-text">I live in the notch at the top of your screen. When there is nothing to do, you won’t see me. Two things to remember, and you can try them now.</p><dl class="learn"><div><dt><span class="keys"><kbd>⌥ Option</kbd><kbd>Space</kbd></span></dt><dd>Wakes me, in any app.</dd></div><div><dt><span class="keys"><kbd>Esc</kbd><kbd>Esc</kbd></span></dt><dd>Press Esc twice to stop me. Moving the mouse works, too.</dd></div></dl>${go("Finish")}`,
   }[q.get("words")] ?? "";
   const mitt = `<svg class="mitt" viewBox="-24 -47 56 58"><path class="mitt-hand" d="M-12 1C-18 -8 -21 -20 -18 -31C-14.5 -44 11 -46 15 -32C16.2 -28 16 -24.5 15.4 -21C19 -28.5 29 -28 29.6 -19.5C30 -10 20 -2 12 1C6 3 -6 3 -12 1Z"/><path class="mitt-cuff" d="M-13 -4.5C-6 -2.5 6 -2.5 13 -4.5C16.5 -4 17 4 14 6C6 8.6 -6 8.6 -14 6C-17 4 -16.5 -4 -13 -4.5Z"/></svg>`;
-  document.getElementById("trail").innerHTML = ["Start", "Stays here", "Model", "Microphone", "Screen", "Apps", "Say hello", "Try it", "Home"].map((name, i) => `<li><button ${i === stop ? 'aria-current="step"' : ""} ${i < stop ? "data-behind" : ""}><span>${name}</span>${i === stop ? mitt : "<i></i>"}</button></li>`).join("");
-  document.getElementById("back").disabled = stop === 0; document.getElementById("skip").disabled = stop === 8;
+  document.getElementById("trail").innerHTML = ["Start", "Stays here", "Model", "Permissions", "Say hello", "Try it", "Home"].map((name, i) => `<li><button ${i === stop ? 'aria-current="step"' : ""} ${i < stop ? "data-behind" : ""}><span>${name}</span>${i === stop ? mitt : "<i></i>"}</button></li>`).join("");
+  document.getElementById("back").disabled = stop === 0; document.getElementById("skip").disabled = stop === 6;
+  // For check.py: the lines of text that stand straight on the picture, with their colour
+  if (q.get("boxes")) document.fonts.ready.then(() => {
+    const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true }), found = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const from = walk.currentNode, box = from.parentElement;
+      if (!from.data.trim() || box.closest("kbd, .is-primary, :disabled") || getComputedStyle(box).opacity === "0") continue;
+      dot.clearRect(0, 0, 1, 1); dot.fillStyle = getComputedStyle(box).color; dot.fillRect(0, 0, 1, 1);
+      const range = document.createRange(); range.selectNodeContents(from);
+      for (const r of range.getClientRects()) found.push({ text: from.data, ink: [...dot.getImageData(0, 0, 1, 1).data].slice(0, 3), x: r.x, y: r.y, w: r.width, h: r.height });
+    }
+    const pre = document.createElement("pre"); pre.id = "boxes"; pre.textContent = JSON.stringify({ tall: innerHeight, found }); document.body.append(pre);
+  });
 </script>

@@ -198,7 +198,7 @@ async fn an_old_end_does_not_cancel_a_new_key_press() {
 async fn the_talk_key_closes_a_card() {
     let mut rig = rig(draft);
     rig.always(|v| steps(&[click(&v.r("Send"))]));
-    rig.say("mail this to sam");
+    rig.say("look over this draft");
     let card = rig.card().await;
     rig.handle.command(UiCommand::StartListening);
     rig.until("the card to close", |e| {

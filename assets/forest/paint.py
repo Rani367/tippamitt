@@ -52,7 +52,7 @@ def materials():
         mid = t.noise(6., 3.); m = t.step(.34, .62, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .9))); c = t.mix(t.m('MULTIPLY', m, .92), c, t.mix(t.step(.20, .80, mid), t.mix(.35, MOSS_LOW, MOSS), MOSS)); c = t.mix(t.step(.02, .30, t.attr('dark')), c, (.0012, .0014, .0026))
         n = None
         if near: n = t.n('ShaderNodeBump', {'Strength': .85, 'Distance': RELIEF * .95, 'Height': t.mix(m, t.m('MULTIPLY_ADD', fine, .10, h), t.m('MULTIPLY_ADD', fine, .22, t.m('MULTIPLY_ADD', h, .35, .45)))})
-        MATS[name] = t.end(t.bsdf(c, rough=.92, spec=.12, sheen=t.m('MULTIPLY', t.m('SUBTRACT', 1., t.attr('dark')), .30), sheen_col=(.86, .88, 1.), normal=n))
+        MATS[name] = t.done(t.n('ShaderNodeMixShader', {0: t.step(.35, .85, t.attr('dark')), 1: t.aired(t.bsdf(c, rough=.92, spec=.12, sheen=t.m('MULTIPLY', t.m('SUBTRACT', 1., t.attr('dark')), .30), sheen_col=(.86, .88, 1.), normal=n)), 2: t.n('ShaderNodeEmission', {'Color': (.0010, .0012, .0022, 1)})}))      # the hollow is black, like the notch, whatever the air does
     wood('bark', True); wood('far bark', False)
 
     def felt(name, colour):
@@ -65,14 +65,15 @@ def materials():
 
     # Foliage: the colour runs from deep dusk inside and below to pale fern on top. The light sees the cushion, not the card.
     t = Paint('spray'); im = t.n('ShaderNodeTexImage', {'Vector': t.n('ShaderNodeUVMap')}, image=spray, interpolation='Linear'); form, own, line = t.split(im)[:3]; base = t.attr('base', True); low = t.attr('low'); c = t.mix(t.m('MULTIPLY', own, .55), base, t.mix(.45, base, lin('#5F8FA6')))
-    c = t.mix(t.step(.25, .95, form), t.mix(1., c, (.26, .32, .48), 'MULTIPLY'), c); c = t.mix(t.m('MULTIPLY', t.step(.55, 1., form), t.m('MULTIPLY', t.step(.55, .0, low), .42)), c, lin('#9CCBB2')); c = t.mix(t.m('MULTIPLY', t.step(.30, 1., low), .80), c, t.mix(1., c, (.24, .30, .50), 'MULTIPLY'))
-    n = t.n('ShaderNodeBump', {'Strength': .55, 'Distance': .12, 'Height': form, 'Normal': t.attr('soft', True)}); sh = t.n('ShaderNodeMixShader', {0: .20, 1: t.bsdf(c, rough=.95, spec=.05, sheen=.35, sheen_col=(.86, .95, .95), normal=n), 2: t.n('ShaderNodeBsdfTranslucent', {'Color': c})})
+    c = t.mix(t.step(.25, .95, form), t.mix(1., c, (.26, .32, .48), 'MULTIPLY'), c); c = t.mix(t.m('MULTIPLY', t.step(.55, 1., form), t.m('MULTIPLY', t.step(.60, .0, low), .55)), c, lin('#9CCBB2')); c = t.mix(t.m('MULTIPLY', t.step(.30, 1., low), .80), c, t.mix(1., c, (.24, .30, .50), 'MULTIPLY'))
+    n = t.n('ShaderNodeBump', {'Strength': .55, 'Distance': .12, 'Height': form, 'Normal': t.attr('soft', True)}); sh = t.n('ShaderNodeMixShader', {0: .13, 1: t.bsdf(c, rough=.95, spec=.05, sheen=.35, sheen_col=(.86, .95, .95), normal=n), 2: t.n('ShaderNodeBsdfTranslucent', {'Color': c})})
     MATS['spray'] = t.done(t.n('ShaderNodeMixShader', {0: t.m('GREATER_THAN', line, .5), 1: t.n('ShaderNodeBsdfTransparent'), 2: t.aired(sh)}))
     t = Paint('inside'); MATS['inside'] = t.end(t.bsdf(lin('#14283A'), rough=1., spec=0.))
 
     def mossy(name, shell):
-        t = Paint(name); big = t.noise(1.1); mid = t.noise(6., 3.); c = t.mix(t.step(.20, .80, mid), t.mix(.45, MOSS_LOW, MOSS), MOSS); c = t.mix(t.m('MULTIPLY', t.step(.40, .75, big), .7), c, lin('#5B7C90'))
-        if name in ('ground', 'lawn shells'): c = t.mix(t.step(.62, .30, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .7))), c, lin('#2C3350'))
+        t = Paint(name); big = t.noise(1.1); mid = t.noise(6., 3.); c = t.mix(t.step(.20, .80, mid), t.mix(.45, MOSS_LOW, MOSS), MOSS); c = t.mix(t.m('MULTIPLY', t.step(.40, .75, big), .7), c, lin('#456480'))
+        if name in ('ground', 'lawn shells'): c = t.mix(t.step(.62, .30, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .7))), c, lin('#2F4058'))
+        if name in ('ground', 'lawn shells'): c = t.mix(1., c, (.74, .78, .84), 'MULTIPLY')
         dew = t.t.nodes.new('ShaderNodeValue')
         if name not in ('ground', 'lawn shells'): dew.outputs[0].default_value = 0.
         else: SKY.setdefault('dew', []).append(dew.outputs[0])
@@ -117,6 +118,7 @@ def hour(m, seat, right, back):
     for n, (x, b, z, size, power, colour) in m['lamps'].items(): o = LAMPS[n]; o.location = Vector(seat + right * x + back * b + A(0, 0, z)); toward(o, seat + A(0, 0, 1.)); o.data.size, o.data.energy, o.data.color = size, power, lin(colour)
     return sun
 
-def only(coll):
+def only(coll, sunlit):
     """Tip carries two lamps of his own, as he does in the app."""
     for n in ('tip key', 'tip rim'): LAMPS[n].light_linking.receiver_collection = coll
+    sunlit.children.link(coll)

@@ -27,7 +27,6 @@ fn press(
     let on_top = is_on_top(&place, spot.at, env.own_pid);
     let route = event_route(
         app_route(s, place.window),
-        true,
         permissions::control_scope(),
         on_top,
     );

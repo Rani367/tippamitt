@@ -17,7 +17,7 @@ export function Failed({ what, retry }: { what: string; retry: () => void }) {
   return (
     <div className="failed" role="alert">
       <h2>{what} could not be loaded</h2>
-      <p>Try again. If it keeps happening, quit Tippamitt and open it once more.</p>
+      <p>Try again, or quit Tippamitt and open it once more.</p>
       <Button onClick={retry}>Try again</Button>
     </div>
   );

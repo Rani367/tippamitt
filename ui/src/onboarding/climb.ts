@@ -15,7 +15,7 @@ export interface Spot {
   x: number;
   feet: number;
   size: number;
-  /** In front of what is laid over the scene, such as the approval card. */
+  /** In front of what is laid over the scene, such as the heads-up. */
   front?: boolean;
 }
 
@@ -211,7 +211,7 @@ export class Climb {
     const climbing = this.#travel && Math.abs(target[Y]! - value[Y]!) > 120;
     const { tight } = this.#size;
     // At the edge of a tight window Tip keeps clear of the trail, on the ground and in the hollow.
-    const aside = !tight ? 0 : this.#stop === 0 ? 48 : this.#stop === 1 ? -28 : 0;
+    const aside = !tight ? 0 : this.#stop === 0 ? 0 : this.#stop === 1 ? -28 : 0;
     target[X] = climbing ? middle(value[Y]! - 80) : seat.x + aside;
     target[S] = (climbing ? 0.72 : seat.size / SIZE) * (tight ? 0.72 : 1);
   }

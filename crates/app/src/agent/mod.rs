@@ -275,6 +275,8 @@ impl Core {
                     approval.verb, approval.target, approval.app
                 ));
             }
+            // Said and not asked, so there is no tap that calls for the person.
+            UiEvent::HeadsUp { verb, target, .. } => self.say(&format!("{verb} {target}.")),
             UiEvent::Question { text, .. } => {
                 self.tap(desk, Tap::NeedsYou);
                 self.say(text);
@@ -467,18 +469,17 @@ impl Core {
 
     /// Every app there is, with what the person and macOS say about it.
     fn apps(&self) -> Vec<AppEntry> {
-        let (gate, rules) = (self.gate(), self.rules.get());
+        let gate = self.gate();
         let apps = self.perceive.installed_apps().unwrap_or_default();
         apps.into_iter()
             .filter(|a| a.bundle_id != BUNDLE_ID && !a.bundle_id.is_empty())
             .map(|app| {
-                let chosen = rules.get(&app.bundle_id).copied().unwrap_or(AppRule::Ask);
                 AppEntry {
                     icon_png_base64: self.mac.icon(&app.bundle_id),
                     allowed_by_macos: self.mac.can_control(&app.bundle_id),
-                    // Password managers and system prompts are off limits whatever is chosen.
+                    // System prompts are off limits whatever is chosen.
                     rule: if gate.may_read(&app) {
-                        chosen
+                        shown_rule(gate.rule_for(&app.bundle_id))
                     } else {
                         AppRule::Never
                     },
@@ -543,6 +544,14 @@ fn policy_rule(rule: AppRule) -> policy::AppRule {
     }
 }
 
+fn shown_rule(rule: policy::AppRule) -> AppRule {
+    match rule {
+        policy::AppRule::Ask => AppRule::Ask,
+        policy::AppRule::Allow => AppRule::Allow,
+        policy::AppRule::Never => AppRule::Never,
+    }
+}
+
 impl Backend for Agent {
     fn start(&self, hub: Arc<Hub>, settings: Settings, data_dir: &Path) -> Result<(), Fault> {
         let parts = lock(&self.parts)
@@ -571,6 +580,7 @@ impl Backend for Agent {
 
         let mut config = parts.harness;
         config.own_apps.push(BUNDLE_ID.into());
+        config.ask_me = settings.ask_me;
         config.rules.extend(
             rules
                 .get()
@@ -682,6 +692,7 @@ impl Backend for Agent {
         let Ok(core) = self.core() else { return };
         let before = std::mem::replace(&mut *lock(&core.settings), settings.clone());
         core.paced.set(settings.pace);
+        core.harness.set_ask_me(settings.ask_me);
         if before.spoken_replies && !settings.spoken_replies {
             core.with_voice(VoiceSession::hush);
         }
@@ -794,9 +805,10 @@ impl Backend for Agent {
         };
         let mut gate = Gate::default();
         gate.protect(BUNDLE_ID);
+        gate.set_rule(bundle_id, policy_rule(rule));
         if rule != AppRule::Never && !gate.may_read(&app) {
             return Err(Fault::new(
-                "Tip never uses password managers or the security prompts of macOS.",
+                "Tip never uses its own window or the security prompts of macOS.",
             ));
         }
         core.rules.change(|rules| {

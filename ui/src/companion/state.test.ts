@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, UiEvent } from "../shared/bridge.ts";
-import { plain, reduce, result, START, type State, stuckWords, viewOf, wordsFor } from "./state.ts";
+import { headsUpWords, plain, reduce, result, START, type State, stuckWords, viewOf, wordsFor } from "./state.ts";
 
 const card: Approval = { id: "a", risk: "external", app: "Mail", verb: "Send", target: "Reply", details: [], reason: "", from_screen: null };
 const fold = (...events: UiEvent[]): State => events.reduce(reduce, START);
@@ -21,6 +21,17 @@ describe("reduce", () => {
     expect(reduce(open, { type: "approval_closed", id: "other" }).approval).toBe(card);
     expect(reduce(open, { type: "approval_closed", id: "a" }).approval).toBeNull();
     expect(reduce(open, { type: "phase", phase: "yielded", epoch: 2 }).approval).toBeNull();
+  });
+
+  it("drops a heads-up when anything else happens, and only for the right id", () => {
+    const notice: UiEvent = { type: "heads_up", id: "h", verb: "Sending", target: "to Sam", app: "Mail", seconds: 2 };
+    const open = fold({ type: "phase", phase: "driving", epoch: 1 }, notice);
+    expect(viewOf(open, false)).toBe("heads-up");
+    expect(viewOf(reduce(open, { type: "phase", phase: "driving", epoch: 1 }), false)).toBe("heads-up");
+    expect(viewOf(reduce(open, { type: "heads_up_over", id: "other", went_ahead: true }), false)).toBe("heads-up");
+    expect(viewOf(reduce(open, { type: "heads_up_over", id: "h", went_ahead: true }), false)).toBe("driving");
+    expect(reduce(open, { type: "phase", phase: "yielded", epoch: 2 }).headsUp).toBeNull();
+    expect(reduce(open, { type: "phase", phase: "driving", epoch: 2 }).headsUp).toBeNull();
   });
 
   it("starts clean when the person speaks again", () => {
@@ -65,6 +76,11 @@ describe("reduce", () => {
 });
 
 describe("words", () => {
+  it("says what is about to happen in one line", () => {
+    expect(headsUpWords({ verb: "Sending", target: "to Sam" })).toBe("Sending to Sam");
+    expect(headsUpWords({ verb: "Ordering", target: "" })).toBe("Ordering");
+  });
+
   it("uses the same verb in the question and on both buttons", () => {
     expect(wordsFor(card)).toEqual({ title: "Send this?", no: "Don’t send", yes: "Send" });
     expect(wordsFor({ ...card, verb: "Empty Trash" })).toEqual({ title: "Empty Trash?", no: "Don’t empty Trash", yes: "Empty Trash" });

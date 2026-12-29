@@ -1,4 +1,4 @@
-//! Apps the agent must never read, capture or operate, whatever the policy says.
+//! Prompts of macOS that the agent must never read, capture or operate, whatever the policy says.
 
 use crate::{apps, process};
 use contract::ControlError;
@@ -6,7 +6,7 @@ use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFTyp
 use objc2_core_graphics::CGSessionCopyCurrentDictionary;
 use std::path::Path;
 
-/// Consent prompts, login and password managers.
+/// Consent prompts and login.
 const BUNDLES: &[&str] = &[
     "com.apple.SecurityAgent",
     "com.apple.LocalAuthentication.UIAgent",
@@ -17,18 +17,6 @@ const BUNDLES: &[&str] = &[
     "com.apple.EscrowSecurityAlert",
     "com.apple.NetAuthAgent",
     "com.apple.loginwindow",
-    "com.apple.Passwords",
-    "com.apple.keychainaccess",
-    "com.1password.1password",
-    "com.agilebits.onepassword7",
-    "com.bitwarden.desktop",
-    "com.lastpass.LastPass",
-    "com.dashlane.Dashlane",
-    "com.keepersecurity.passwordmanager",
-    "com.markmcguill.strongbox.mac",
-    "in.sinew.Enpass-Desktop",
-    "me.proton.pass.electron",
-    "org.keepassxc.keepassxc",
 ];
 
 /// Processes without a usual bundle id. The last one draws the Privacy & Security pane inside
@@ -105,10 +93,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prompts_and_password_managers_are_protected_and_ordinary_apps_are_not() {
+    fn prompts_are_protected_and_apps_are_not() {
         assert!(is_protected_bundle("com.apple.securityagent"));
-        assert!(is_protected_bundle("com.1password.1password"));
-        assert!(!is_protected_bundle("com.apple.TextEdit"));
+        // Password managers follow the person's own rule, which the policy knows.
+        for id in ["com.1password.1password", "com.apple.TextEdit"] {
+            assert!(!is_protected_bundle(id), "{id}");
+        }
         assert!(!is_protected_bundle(""));
         let pane = "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/MacOS/SecurityPrivacyExtension";
         assert!(is_protected_executable(Path::new(pane)));

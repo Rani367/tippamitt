@@ -1,6 +1,6 @@
 /* A drawing of System Settings. It uses the system's own type and greys, so that people recognise it. */
 .guide { display: grid; gap: var(--s2); }
-.guide-stage { height: 13rem; }
+.guide-stage { height: 16.25rem; }
 .guide-stage.is-short { height: 7.5rem; }
 .mac {
   --mac-window: light-dark(#f3f3f5, #29292c);
@@ -43,6 +43,17 @@
 .mac-sheet { justify-self: center; display: grid; justify-items: center; gap: 0.4rem; max-width: 27rem; text-align: center; font-size: 0.75rem; line-height: 1.3; }
 .mac-sheet .mac-stack { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; margin-top: 0.3rem; }
 .mac-button { display: block; padding: 0.22rem 0.9rem; border-radius: 6px; background: color-mix(in srgb, var(--mac-text) 13%, var(--mac-window)); font-size: 0.8125rem; font-weight: 500; }
+.mac-review { display: grid; justify-items: center; gap: 0.4rem; margin: -0.15rem -0.4rem 0; font-size: 0.75rem; line-height: 1.25; }
+.mac-review > p { text-align: center; }
+.mac-review ul { width: 100%; border: 1px solid var(--mac-line); border-radius: 8px; background: var(--mac-list); }
+.mac-review li { display: grid; grid-template-columns: 0.9rem minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; padding: 0.12rem 0.6rem; }
+.mac-review li + li { border-top: 1px solid var(--mac-line); }
+.mac-review li > span:nth-child(2) > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mac-review li > span:nth-child(2) > span { color: var(--mac-dim); }
+.mac-review li .mac-button { min-width: 2.8rem; padding: 0.1rem 0.6rem; font-size: 0.75rem; text-align: center; }
+.mac-review .is-undo { background: none; color: var(--mac-dim); }
+.mac-lock { width: 0.9rem; height: 0.9rem; fill: var(--mac-dim); }
+.mac-lock path { fill: none; stroke: var(--mac-dim); stroke-width: 1.6; }
 .mac-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
 .mac-grid span { display: grid; justify-items: center; gap: 0.15rem; padding: 0.35rem 0.2rem 0.3rem; border-radius: 8px; font-size: 0.75rem; }
 .mac-grid .is-picked { background: color-mix(in srgb, var(--mac-hot) 26%, var(--mac-window)); }
@@ -57,8 +68,6 @@
 
 /* What Tip's mitt touches */
 .mac-target { position: relative; display: inline-block; border-radius: 6px; outline: 3px solid var(--tangerine); outline-offset: 2px; }
-.mac-target.is-row { display: block; }
-.mac-target.is-row .mac-mitt { right: 40%; bottom: -1.6rem; }
 .mac-target.is-plus { padding: 0 0.3rem; }
 .mac-mitt { position: absolute; z-index: 1; right: -1.35rem; bottom: -1.75rem; width: 2.125rem; height: 2.125rem; transform: rotate(-16deg); }
 :is(.mac-mitt, .point-mitt) path { stroke: #1c2233; stroke-width: 3.5; stroke-linejoin: round; paint-order: stroke; }

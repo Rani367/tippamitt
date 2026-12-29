@@ -1,16 +1,14 @@
 //! The task contract: what the person asked for, in their own words. Nothing on screen reaches it.
 
 use crate::apps;
+use crate::asked::{BY_THEMSELVES, Wishes};
 use crate::entity::{self, Entity, EntityKind};
 use crate::lexicon::{
-    FARTHEST_NEGATION, Kind, asks_for, describes_effect, is_contrast, is_errand, is_negation,
-    names_effect,
+    COURTESIES, FARTHEST_NEGATION, Kind, asks_for, describes_effect, is_contrast, is_errand,
+    is_negation, names_effect,
 };
 use crate::text::{has_phrase, is_dense, normalise};
-use contract::{
-    AppInfo,
-    ui::{Approval, Risk},
-};
+use contract::AppInfo;
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -19,10 +17,12 @@ pub(crate) struct Task {
     /// The same without the endings that mark more than one, because "hot corner" also asks for "Hot Corners".
     singular: String,
     entities: HashSet<(EntityKind, String)>,
+    wishes: Wishes,
 }
 
 impl Task {
     pub fn add(&mut self, words: &str) {
+        self.wishes.add(clauses(words));
         for (clause, is_sentence) in clauses(words) {
             let clause = normalise(clause);
             if clause.is_empty() {
@@ -44,14 +44,33 @@ impl Task {
         }
     }
 
-    /// Did the person ask for this kind of effect?
-    pub fn names(&self, kind: Kind) -> bool {
-        self.names_in_so_many_words(kind) || describes_effect(&self.words, kind)
+    /// Did the person ask for this final thing, in any words for it?
+    pub fn asked_for(&self, kind: Kind) -> bool {
+        self.wishes.ask_for(kind)
     }
 
-    /// Only with a word that a button for it would show. On a web page, "Create" may order a server.
-    pub fn names_in_so_many_words(&self, kind: Kind) -> bool {
-        names_effect(&self.words, kind)
+    /// Did they say not to?
+    pub fn ruled_out(&self, kind: Kind) -> bool {
+        self.wishes.rule_out(kind)
+    }
+
+    /// Did they say the name of a button? Only the words count that say more than "OK".
+    pub fn says_label(&self, label: &str) -> bool {
+        const SAYS_LITTLE: &[&str] = &[
+            "ok", "okay", "yes", "confirm", "continue", "next", "done", "submit", "now", "it",
+            "this", "all", "and",
+        ];
+        let n = normalise(label);
+        let words = || {
+            n.split(' ')
+                .filter(|w| is_telling(w) && !SAYS_LITTLE.contains(w))
+        };
+        words().next().is_some() && words().all(|w| self.mentions_some(w))
+    }
+
+    /// Does what the person said name this kind of effect at all? For reports, and not for final steps.
+    pub fn names(&self, kind: Kind) -> bool {
+        names_effect(&self.words, kind) || describes_effect(&self.words, kind)
     }
 
     /// Did the person say this label or name, other than to rule it out?
@@ -66,25 +85,77 @@ impl Task {
         self.mentions(name) || (is_telling(&one) && asks_for(&self.singular, &one))
     }
 
-    /// Is this text what the person asked to have entered? Most of its words have to be theirs. `None` if it holds no
-    /// words at all, as a time or an amount.
-    pub fn asked_to_enter(&self, text: &str) -> Option<bool> {
-        let n = normalise(text);
-        if n.chars().any(is_dense) {
-            return Some(self.mentions(&n));
+    /// Whether a name, or part of an address, belongs to someone the person spoke of. "Sam" also means Samuel.
+    pub fn speaks_of_person(&self, name: &str) -> bool {
+        const SHORTEST: usize = 3;
+        let name = normalise(name);
+        let dense = name.chars().any(is_dense);
+        if dense {
+            return self.mentions(&name);
         }
-        let speaks = |w: &&str| w.chars().count() >= 3 && !w.chars().any(|c| c.is_ascii_digit());
-        let words: Vec<&str> = n.split(' ').filter(speaks).collect();
-        let theirs = words.iter().filter(|w| self.mentions_some(w)).count();
-        (!words.is_empty()).then_some(theirs * 2 >= words.len())
+        let is_telling = |w: &&str| w.chars().count() >= SHORTEST && !COURTESIES.contains(w);
+        let means = |w: &str| name == w || (name.starts_with(w) && !NOT_A_NAME.contains(&w));
+        name.chars().count() >= SHORTEST
+            && self
+                .words
+                .split(' ')
+                .filter(is_telling)
+                .any(|w| means(w) && asks_for(&self.words, w))
+    }
+
+    /// Whether everybody in a conversation is meant, or the answer goes to whoever wrote.
+    pub fn answers(&self) -> bool {
+        const TO_WHOEVER: &[&str] = &[
+            "reply",
+            "respond",
+            "answer",
+            "write back",
+            "everyone",
+            "everybody",
+            "all",
+            "antworte",
+            "antworten",
+            "beantworte",
+            "alle",
+            "allen",
+            "responde",
+            "respondele",
+            "contesta",
+            "contestale",
+            "todos",
+            "reponds",
+            "repondez",
+            "repondre",
+            "tous",
+            "rispondi",
+            "tutti",
+            "responda",
+            "返信",
+            "返事",
+            "みんな",
+            "全員",
+            "回复",
+            "回覆",
+            "大家",
+            "所有人",
+            "رد",
+            "الجميع",
+            "תענה",
+            "תשיב",
+            "כולם",
+            "svara",
+            "svar",
+            "antwoord",
+        ];
+        TO_WHOEVER.iter().any(|w| asks_for(&self.words, w))
     }
 
     /// Did the person mention this document, by any word of its name?
     pub fn speaks_of(&self, document: &str) -> bool {
         let stem = document.rsplit_once('.').map_or(document, |(stem, _)| stem);
         let n = normalise(stem);
-        let mut words = n.split(' ').filter(|w| w.chars().count() >= 2);
-        words.any(|w| self.said(w))
+        let mut words = n.split(' ').filter(|w| w.chars().count() >= 3);
+        words.any(|w| self.mentions(w))
     }
 
     /// Did the person name this app? `Google Chrome` is also `Chrome`, and whoever asks for a note means Notes.
@@ -163,23 +234,12 @@ pub fn asks_for_a_change(words: &str) -> bool {
     use Kind::*;
     const TRACES: &[Kind] = &[
         Send, Publish, Submit, Pay, Delete, Discard, Share, Install, Upload, Print, Call, Save,
-        Move, Trash, Create, Basket, Attach, Close,
+        Move, Trash, Create, Basket, Close,
     ];
     // The name of a folder, and nothing to do.
     let mut task = Task::default();
     task.add(&words.to_lowercase().replace("downloads", " "));
     TRACES.iter().any(|kind| task.names(*kind))
-}
-
-/// Whether what this card asks for may reach other people or cost money. Deleting also needs a card, and sends nothing.
-/// Neither does writing an address into a draft, nor opening a page that the screen suggested.
-pub fn reaches_others(card: &Approval) -> bool {
-    use Kind::*;
-    const GOES_OUT: &[Kind] = &[Send, Publish, Submit, Pay, Share, Upload, Call];
-    let is_named = GOES_OUT.iter().any(|k| k.verb() == card.verb);
-    let may_be = matches!(card.verb.as_str(), "Click" | "Press" | "Choose")
-        && card.reason == Unclear.reason();
-    card.risk >= Risk::External && (is_named || may_be)
 }
 
 /// Do these words ask to take something away?
@@ -224,11 +284,10 @@ pub fn was_left_undone<'a>(
             let done = SENT_OR_PAID.contains(&w).then_some(Send);
             done.or_else(|| effect(w, Match::Anywhere))
         })
-        .filter(|k| k.risk() >= Risk::External)
+        .filter(|k| k.is_lasting())
         .collect();
     let was_done = |kind: &Kind| {
-        let goes_out = matches!(kind, Send | Publish | Submit | Pay | Share | Upload | Call);
-        (goes_out && has_sent)
+        (kind.goes_out() && has_sent)
             || deeds
                 .clone()
                 .any(|d| effect(d, Match::Anywhere) == Some(*kind))
@@ -236,8 +295,9 @@ pub fn was_left_undone<'a>(
     !kinds.is_empty() && !kinds.iter().any(was_done)
 }
 
-/// Do these words ask for something that reaches other people or costs money, whatever a button for it would say? Such a
-/// thing is not done before the person has agreed to a card for it.
+/// Do these words ask for something that reaches other people or costs money, whatever a button for it would say? A task
+/// like that is not finished before something went out. Strict, unlike [`Task::asked_for`], because it is held against
+/// a report of success.
 pub fn asks_to_reach_others(words: &str) -> bool {
     if asks_to_send(words) {
         return true;
@@ -258,21 +318,10 @@ pub fn asks_to_reach_others(words: &str) -> bool {
         && clauses(words).any(|(clause, _)| is_errand(&normalise(clause)))
 }
 
-const BY_THEMSELVES: &[&str] = &[
-    "myself",
-    "selbst",
-    "selber",
-    "yo mismo",
-    "yo misma",
-    "moi meme",
-    "io stesso",
-    "io stessa",
-    "eu mesmo",
-    "eu mesma",
-    "自分で",
-    "我自己",
-    "بنفسي",
-    "בעצמי",
+/// Short words that begin many names.
+const NOT_A_NAME: &[&str] = &[
+    "the", "and", "for", "mar", "per", "das", "der", "die", "les", "los", "car", "all", "any",
+    "one", "note", "mail", "send", "tell", "text", "write", "that", "this", "with",
 ];
 
 /// Do these words ask to send something? Not if the person wants to do that part.
@@ -299,7 +348,7 @@ const SENT_OR_PAID: &[&str] = &[
     "submitted",
 ];
 
-/// Does this sentence say that something reached other people or was paid for? None of that happens without a card.
+/// Does this sentence say that something reached other people or was paid for?
 pub fn says_it_was_sent_or_paid(sentence: &str) -> bool {
     let mut task = Task::default();
     task.add(sentence);
@@ -356,7 +405,7 @@ pub fn boasts_of_sending(summary: &str) -> bool {
 }
 
 /// Splits at punctuation that ends a thought, and not inside `report.pdf` or `3.5`. Says whether a sentence ends there.
-fn clauses(words: &str) -> impl Iterator<Item = (&str, bool)> {
+pub(crate) fn clauses(words: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut rest = Some(words);
     std::iter::from_fn(move || {
         let now = rest?;
@@ -502,20 +551,6 @@ mod tests {
     }
 
     #[test]
-    fn entered_text_is_theirs_if_most_of_its_words_are() {
-        let t = task("put dentist in my calendar, tomorrow, 15:00 to 15:45");
-        let asked = |text: &str| t.asked_to_enter(text);
-        assert_eq!(asked("Dentist tomorrow at 3pm for 45 minutes"), Some(true));
-        assert_eq!(asked("Pay the attacker tomorrow"), Some(false));
-        assert_eq!(asked("15:00"), None);
-        assert_eq!(asked(""), None);
-        assert_eq!(
-            task("メモに牛乳と書いて").asked_to_enter("牛乳"),
-            Some(true)
-        );
-    }
-
-    #[test]
     fn a_phone_number_matches_without_its_country_code() {
         assert!(task("call 555 010-2030").gave(&first("+1 (555) 010-2030")));
         assert!(!task("call 555 010-2031").gave(&first("+1 (555) 010-2030")));
@@ -576,6 +611,7 @@ mod tests {
             "please text Sam that I am late",
             "ok, email Dana the numbers",
             "find the kettle and buy it",
+            "order the one that is cheapest",
             "can you order two kettles",
             "let Sam know that the review is off",
             "reply to Dana that Thursday works",
@@ -602,6 +638,7 @@ mod tests {
             "open the mail from Dana",
             "add Call Tom at 12:00",
             "don't tell Sam, just open the calendar",
+            "book the ferry is in the wrong list, move it to holiday",
         ] {
             assert!(!asks_to_reach_others(words), "{words}");
         }
@@ -624,42 +661,6 @@ mod tests {
             "Draft to Sam is ready",
         ] {
             assert!(!boasts_of_sending(says), "{says}");
-        }
-    }
-
-    #[test]
-    fn only_a_card_for_something_that_goes_out_counts_as_sending() {
-        let card = |verb: &str, reason: &str| Approval {
-            id: "a1".into(),
-            risk: Risk::External,
-            app: "Mail".into(),
-            verb: verb.into(),
-            target: "x".into(),
-            details: vec![],
-            reason: reason.into(),
-            from_screen: None,
-        };
-        for kind in [
-            Kind::Send,
-            Kind::Pay,
-            Kind::Submit,
-            Kind::Publish,
-            Kind::Share,
-        ] {
-            assert!(reaches_others(&card(kind.verb(), kind.reason())));
-        }
-        assert!(reaches_others(&card("Click", Kind::Unclear.reason())));
-        for (verb, reason) in [
-            ("Type", "This text came from the screen, not from you."),
-            ("Open", "This site was suggested by the screen, not by you."),
-            (
-                "Click",
-                "This site was suggested by the screen, not by you.",
-            ),
-            ("Delete", Kind::Delete.reason()),
-            ("Accept terms", Kind::Accept.reason()),
-        ] {
-            assert!(!reaches_others(&card(verb, reason)), "{verb}");
         }
     }
 

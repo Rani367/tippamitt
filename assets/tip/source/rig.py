@@ -16,17 +16,19 @@ MITT_SCALE = .97
 
 # Shape keys, as changes to the neutral face
 KEYS = {
-    'blink': dict(lid=(-30, -30), low=(-28, -28), tilt=(0, 0)),
+    'blink': dict(lid=(-30, -30), low=(-28, -28), tilt=(0, 0), lash=SHUT + .035),
     'half': dict(lid=(24, 24), tilt=(2, 2)),
-    'happy': dict(lid=(-16, -16), low=(-14, -14), arc=(26, 26), tilt=(0, 0)),
+    'happy': dict(lid=(-16, -16), low=(-14, -14), arc=(26, 26), tilt=(0, 0), lash=SHUT + .035),
     'wide': dict(lid=(67, 67), low=(-67, -67)),
     'browUp': dict(brow=(1.5, 1.5)),
-    'worry': dict(btilt=(1., 1.)),
+    'worry': dict(btilt=(1., 1.), tilt=(-14, -14)),              # the outer ends of brow and lid go down: sorry, never cross
     'grin': dict(smile=1.35, mw=.130),
     'open': dict(open=.105, mw=.125, smile=1.3),
     'oh': dict(open=.070, mw=.052, smile=-.25),
     'sad': dict(smile=-.75, mw=.088),
 }
+
+SHUT_KEYS = ('blink', 'happy')
 
 @dataclass
 class Part:
@@ -87,8 +89,8 @@ def parts():
     b = build_body(); W = b.at.pop('_W'); out.append(Part('body', 'fur', b, {n: W[:, i] for i, n in enumerate(BONES)}, uv=box_uv(b, STRAND)))
     # head, twice: the light one is for small sizes
     for lod, grid in (('full', 23), ('light', 13)):
-        m = head_mesh(NEUTRAL, grid); hw = head_weights(m.at['rest'])
-        out.append(Part('head ' + lod, 'fur', H(m), hw, {k: head_mesh(face(KEYS[k]), grid).V - m.V for k in mouth_keys}, uv=box_uv(M(m.at['rest'], m.Q), STRAND), lod=lod))
+        m = head_mesh(NEUTRAL, grid); hw = head_weights(m.at['rest']); closed, m.at['normal'] = closed_skin(m)
+        out.append(Part('head ' + lod, 'fur', H(m), hw, {**{k: closed - m.V for k in SHUT_KEYS}, **{k: head_mesh(face(KEYS[k]), grid).V - m.V for k in mouth_keys}}, uv=box_uv(M(m.at['rest'], m.Q), STRAND), lod=lod))
     t = tuft_mesh(); out.append(Part('tuft', 'fur', H(t), {'tuft': 1.}, uv=box_uv(t, STRAND)))
     names = ('mouth line', 'mouth', 'tongue', 'teeth'); base = mouth_meshes(NEUTRAL); keyed = {k: mouth_meshes(face(KEYS[k])) for k in mouth_keys}
     for i, n in enumerate(names):
@@ -99,13 +101,13 @@ def parts():
         out.append(Part('eye.' + k, 'solid', eyeball((0, 0)), {'eye.' + k: 1.}))
         out.append(Part('glint.' + k, 'solid', join([cap_disc(-20 - 4 * s, 26, .30, .27, 1.03, 20, (.0, 1.)), cap_disc(18 - 8 * s, -17, .105, .095, 1.03, 12, (.0, 1.))]), {'lid.' + k: 1.}))
         for up, nm, wn in ((1, 'lid', 'lid'), (0, 'lowlid', 'low')):
-            make = lambda e: lid(e[wn][i], e['tilt'][i], e['arc'][i], up, s)
-            l, edge = make(NEUTRAL); kl = {n: make(face(c)) for n, c in KEYS.items() if 'lid' in c}
-            fl = .020 * sstep(.0, .30, np.repeat(np.linspace(0, 1, 8) - .125, 19)) if up else np.zeros(len(l.V))
+            make = lambda e: lid(e[wn][i], e['tilt'][i], e['arc'][i], up, s, e.get('lash', 1.075) if up else 1.075)
+            l, edge = make(NEUTRAL); kl = {n: make(face(c)) for n, c in KEYS.items() if 'tilt' in c or 'lid' in c}
+            fl = .006 * sstep(.0, .30, np.repeat(np.linspace(0, 1, 8) - .125, 19)) if up else np.zeros(len(l.V))
             furry(l, CREAM, fl, (0, -.1, -.5 if up else .4), cream=np.full(len(l.V), 1.)); face_space(None, l)
             out.append(Part(f'{nm}.{k}', 'fur', l, {'lid.' + k: 1.}, {n: v[0].V - l.V for n, v in kl.items()}, uv=box_uv(l, STRAND * .18)))
             out.append(Part(f'{nm} line.{k}', 'solid', edge, {'lid.' + k: 1.}, {n: v[1].V - edge.V for n, v in kl.items()}))
-        out.append(Part('rim.' + k, 'solid', H(rim_mesh(E[i], 32)), {'head': 1.}))
+        rim = rim_mesh(E[i], 32); under = (E[i][:3, 3] - rim.V) * .3; out.append(Part('rim.' + k, 'solid', H(rim), {'head': 1.}, {n: under for n in SHUT_KEYS}))
         br = brow_mesh(s, 0, 0); out.append(Part('brow.' + k, 'fur', H(br), {'head': 1.}, {n: brow_mesh(s, face(KEYS[n])['brow'][i], face(KEYS[n])['btilt'][i]).V - br.V for n in ('browUp', 'worry')}, uv=box_uv(br, STRAND)))
         X = xf(rot('Y', s * 24) @ rot('Z', s * 16) @ rot('X', -6), A(s * .455, .045, .455)); e = ear_mesh(s); out.append(Part('ear.' + k, 'fur', placed(e, HEAD @ X), {'ear.' + k: 1.}, uv=box_uv(e, STRAND)))
         # hands

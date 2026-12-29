@@ -23,7 +23,7 @@ use contract::{
     Ref, Request, Snapshot, Step, Target, WindowRef,
     ui::{Phase, UiEvent},
 };
-use policy::{Place, clean, normalise};
+use policy::{Place, Until, clean, normalise};
 use std::{fmt::Write, sync::Arc, time::Instant};
 use tokio::time::{sleep, timeout};
 
@@ -680,7 +680,7 @@ impl Session {
         Ok(match ran {
             Ran::Effect {
                 effect,
-                approved,
+                was_announced,
                 silence,
                 sent,
                 before,
@@ -688,8 +688,9 @@ impl Session {
                 let mut told = self.account_for(&step, &effect, silence, &before).await?;
                 if sent && told.moved {
                     // Mailboxes and orders often show up later, which must not lead to a second one.
-                    told.text
-                        .push_str(". The person agreed to it. Unless the window shows a problem, it is out, so do not do it again");
+                    told.text.push_str(
+                        ". Unless the window shows a problem, it is out, so do not do it again",
+                    );
                 }
                 log.moved |= told.moved;
                 log.push(told.ok, format!("{what} {}", told.text));
@@ -700,7 +701,7 @@ impl Session {
                 if moves_on {
                     *expected = None;
                 }
-                (!told.goes_on || approved).then_some(End::Batch)
+                (!told.goes_on || was_announced).then_some(End::Batch)
             }
             Ran::Moved => {
                 log.push(
@@ -729,7 +730,7 @@ impl Session {
                 log.moved = true;
                 log.push(
                     true,
-                    format!("{what} left to the person, who says it is done"),
+                    format!("{what} left to the person, who is done with it"),
                 );
                 Some(End::Batch)
             }
@@ -804,13 +805,14 @@ impl Session {
         }
         log.push(
             true,
-            "signing in was left to the person, who says it is done. Go on with the task".into(),
+            "signing in was left to the person, who is done with it. Go on with the task".into(),
         );
         log.acted = true;
         log.moved = true;
         log.full_screen = true;
         self.hand_over(
             "This page asks for a password. Please sign in yourself, and I will go on after that.",
+            Until::Entered,
         )
         .await?;
         Ok(End::Batch)

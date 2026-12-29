@@ -94,6 +94,11 @@
 .before span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .before .icon-check, .checked .icon { color: var(--text-fern); }
 
+/* Heads-up: what is about to happen, and the time until it does */
+.view-heads-up { gap: 0.75rem; }
+.rundown { flex: 1; height: 0.375rem; border-radius: 0.1875rem; overflow: hidden; background: color-mix(in srgb, var(--tangerine) 26%, #000); }
+.rundown i { display: block; height: 100%; border-radius: inherit; background: var(--tangerine); transform-origin: 0 0; }
+
 /* Asking */
 .view-approval { display: flex; flex-direction: column; align-items: stretch; gap: 0; max-height: var(--room); padding: 0.5rem 1.25rem 1.5rem; }
 .view-approval > * { flex: none; }

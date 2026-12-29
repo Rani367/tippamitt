@@ -112,9 +112,9 @@ async fn a_step_is_judged_after_the_wait_for_an_earlier_one() {
     rig.phase(Phase::Thinking).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     // The page moves the focus to a form that Return would send.
-    rig.mac.mac().windows[0].elements[1].name = "Your message".into();
+    rig.mac.mac().windows[0].elements[1].name = "Message".into();
     let card = rig.card().await;
-    assert_eq!(card.risk, contract::ui::Risk::External);
+    assert_eq!(card.verb, "Send");
     assert_eq!(rig.mac.inputs(), 0);
 }
 

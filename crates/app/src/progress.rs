@@ -19,6 +19,7 @@ pub struct Progress {
     aim: Option<UiEvent>,
     landed: Option<UiEvent>,
     approval: Option<UiEvent>,
+    heads_up: Option<UiEvent>,
     question: Option<UiEvent>,
     hand_off: Option<UiEvent>,
     /// What is in the way, and how it ended. Both can be there.
@@ -47,6 +48,8 @@ impl Progress {
                     self.approval = None;
                 }
             }
+            UiEvent::HeadsUp { .. } => self.heads_up = copy,
+            UiEvent::HeadsUpOver { .. } => self.heads_up = None,
             UiEvent::Question { .. } => self.question = copy,
             UiEvent::HandOff { .. } => self.hand_off = copy,
             UiEvent::Problem { .. } | UiEvent::AppNotAllowed { .. } => self.obstacle = copy,
@@ -71,7 +74,7 @@ impl Progress {
             (self.approval, self.question) = (None, None);
         }
         if phase != Phase::Driving {
-            (self.aim, self.landed) = (None, None);
+            (self.aim, self.landed, self.heads_up) = (None, None, None);
         }
         (self.phase, self.epoch) = (phase, epoch);
     }
@@ -90,6 +93,7 @@ impl Progress {
             &self.aim,
             &self.landed,
             &self.approval,
+            &self.heads_up,
             &self.question,
             &self.hand_off,
             &self.obstacle,
@@ -197,6 +201,28 @@ mod tests {
             [phase(Phase::Yielded)],
             "never offer a stale approval"
         );
+    }
+
+    #[test]
+    fn a_heads_up_is_replayed_only_while_it_is_on() {
+        let told = UiEvent::HeadsUp {
+            id: "u1".into(),
+            verb: "Sending".into(),
+            target: "to Sam".into(),
+            app: "Mail".into(),
+            seconds: 2.0,
+        };
+        let over = UiEvent::HeadsUpOver {
+            id: "u1".into(),
+            went_ahead: true,
+        };
+        let mut p = after(&[phase(Phase::Driving), told.clone()]);
+        assert_eq!(p.replay(), [phase(Phase::Driving), told.clone()]);
+        p.keep(&over);
+        assert_eq!(p.replay(), [phase(Phase::Driving)]);
+        p.keep(&told);
+        p.keep(&phase(Phase::Yielded));
+        assert_eq!(p.replay(), [phase(Phase::Yielded)]);
     }
 
     #[test]

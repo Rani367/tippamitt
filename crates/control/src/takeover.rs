@@ -93,15 +93,30 @@ impl Detector {
     }
 }
 
-fn sample() -> Sample {
-    let since = |kind| {
+/// Time since the hardware last produced an event of one of these kinds.
+fn latest(kinds: &[CGEventType]) -> Option<Duration> {
+    let since = |kind: &CGEventType| {
         let seconds = CGEventSource::seconds_since_last_event_type(
             CGEventSourceStateID::HIDSystemState,
-            kind,
+            *kind,
         );
         Duration::try_from_secs_f64(seconds).ok()
     };
-    let latest = |kinds: &[CGEventType]| kinds.iter().filter_map(|k| since(*k)).min();
+    kinds.iter().filter_map(since).min()
+}
+
+/// How long the person's hands have been still, first on the keys and then on the buttons and the wheel. Needs no
+/// permission and says nothing about what was pressed.
+pub(crate) fn stillness() -> (Duration, Duration) {
+    use CGEventType as E;
+    let touch = [E::LeftMouseDown, E::RightMouseDown, E::ScrollWheel];
+    (
+        latest(&[E::KeyDown]).unwrap_or(Duration::MAX),
+        latest(&touch).unwrap_or(Duration::MAX),
+    )
+}
+
+fn sample() -> Sample {
     use CGEventType as E;
     Sample {
         pressed: latest(&[

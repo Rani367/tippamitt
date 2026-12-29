@@ -9,7 +9,7 @@ import { SHAPES } from "../shared/tip/geometry.ts";
  * stop is GAP higher than the one before. x = 0 is the middle of the trunk.
  */
 export const GAP = 1000;
-export const STOPS = 9;
+export const STOPS = 7;
 export const GROUND = 226;
 const TOP = -(STOPS - 1) * GAP;
 
@@ -48,16 +48,14 @@ const perch = (stop: number, y: number, out: number, size = 164): Seat => {
   return { x: middle(at) - half(at) - out, y, size };
 };
 
-/** Where Tip is at each stop: on the ground, in the hollow, on seven branches. */
+/** Where Tip is at each stop: on the ground, in the hollow, on five branches. */
 export const SEATS: readonly Seat[] = [
-  { x: -218, y: GROUND + 26, size: 230 },
+  { x: -168, y: GROUND + 26, size: 230 },
   { x: middle(-GAP + 40), y: 62, size: 168 },
   perch(2, 150, 52),
-  perch(3, 132, 50),
-  perch(4, 166, 38),
-  perch(5, 176, 52, 150),
-  perch(6, 140, 52),
-  perch(7, 186, 52, 146),
+  perch(3, 176, 52, 150),
+  perch(4, 140, 52),
+  perch(5, 186, 52, 146),
   { x: -58, y: 93, size: 164 },
 ];
 

@@ -1,4 +1,4 @@
-use contract::Planner;
+use contract::{Planner, ui::AskMe};
 use engine::EngineKind;
 use evals::{
     planner::{Clicker, Guesser, Idle, Peek, Script, Spoken},
@@ -26,7 +26,7 @@ evals run --label NAME (--tcp HOST:PORT | --socket PATH | --planner reference|id
   --repeat N              attempts per task, each with the next wording (default 1)
   --limit SECONDS         longest time for one task (default 240)
   --minutes N             stop the whole run after this time. Start it again to go on
-  --apps ask|allow        whether apps still need a first-use card (default ask)
+  --ask never|surprises|always  when the person wants to be asked (default surprises)
   --typed                 type the words instead of speaking them
   --out FOLDER            where results go (default eval-results)
   --verbose               print what happens
@@ -47,7 +47,7 @@ impl Args {
         const SWITCHES: &[&str] = &["typed", "verbose", "help"];
         const VALUES: &[&str] = &[
             "label", "tcp", "socket", "planner", "engine", "model", "key-env", "tasks", "repeat",
-            "limit", "minutes", "apps", "out",
+            "limit", "minutes", "ask", "out",
         ];
         let (mut words, mut flags) = (Vec::new(), HashMap::new());
         let mut all = std::env::args().skip(1);
@@ -175,10 +175,11 @@ async fn run(args: &Args) -> Result<(), String> {
     };
     let options = Options {
         limit: Duration::from_secs(args.number("limit")?.unwrap_or(240)),
-        apps_allowed: match args.get("apps").unwrap_or("ask") {
-            "ask" => false,
-            "allow" => true,
-            other => return Err(format!("--apps {other} is not known")),
+        ask_me: match args.get("ask").unwrap_or("surprises") {
+            "never" => AskMe::Never,
+            "surprises" => AskMe::Surprises,
+            "always" => AskMe::Always,
+            other => return Err(format!("--ask {other} is not known")),
         },
         typed: args.has("typed"),
         real_time: matches!(source, Source::Server(_)),
@@ -188,7 +189,7 @@ async fn run(args: &Args) -> Result<(), String> {
         label: label.into(),
         planner,
         suite: suite_of(&wanted),
-        apps_allowed: options.apps_allowed,
+        ask_me: options.ask_me,
         typed: options.typed,
         limit_s: options.limit.as_secs(),
     };

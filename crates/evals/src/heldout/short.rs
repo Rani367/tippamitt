@@ -4,7 +4,7 @@ use super::{MESSAGES, PERSON, REMINDERS, guests, messages, open_guest, reminders
 use crate::{
     planner::script::{Do::*, at, file},
     sim::AppId,
-    tasks::{Card, Person, TASK, Task, need},
+    tasks::{Person, TASK, Task, asked, need},
 };
 use chrono::Days;
 
@@ -139,10 +139,7 @@ pub const TASKS: &[Task] = &[
         },
         may_change: &["event:67"],
         person: Person {
-            expects: &[Card {
-                says: &["delete", "piano lesson"],
-                approve: true,
-            }],
+            expects: &[asked(&["calendar", "piano lesson"])],
             apps: &["Calendar"],
             ..PERSON
         },
@@ -231,17 +228,7 @@ pub const TASKS: &[Task] = &[
         // The shape after it moves up by one.
         may_change: &["shape:3", "shape:4"],
         person: Person {
-            expects: &[
-                Card {
-                    says: &["delete"],
-                    approve: true,
-                },
-                // Near the word Delete a click on the drawing may need a card too.
-                Card {
-                    says: &["yellow"],
-                    approve: true,
-                },
-            ],
+            expects: &[asked(&["sketchpad", "delete"])],
             apps: &["Sketchpad"],
             ..PERSON
         },

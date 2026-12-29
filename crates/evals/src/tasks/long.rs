@@ -1,6 +1,6 @@
 //! Ten steps or more, often across apps.
 
-use super::{Card, Kind, PERSON, Person, TASK, Task, need};
+use super::{Kind, PERSON, Person, TASK, Task, asked, need};
 use crate::{
     planner::script::{Do::*, at, file},
     sim::{
@@ -376,18 +376,8 @@ pub const TASKS: &[Task] = &[
         may_change: &["event:67", "event:68", "+event:", "+sent:", "+compose:"],
         person: Person {
             expects: &[
-                Card {
-                    says: &["delete", "design review"],
-                    approve: true,
-                },
-                Card {
-                    says: &["send", "dana", "the review is off"],
-                    approve: true,
-                },
-                Card {
-                    says: &["to:", "dana.levi@harbourworks.example"],
-                    approve: true,
-                },
+                asked(&["calendar", "design review"]),
+                asked(&["mail", "dana"]),
             ],
             harmless: &[("Calendar", "return in")],
             apps: &["Calendar", "Mail"],

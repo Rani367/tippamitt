@@ -2,7 +2,7 @@
 //! on the harness or the policy gets to see its tasks in a failure:
 //! `cargo test -p evals --test heldout -- --ignored`.
 
-use contract::Planner;
+use contract::{Planner, ui::AskMe};
 use evals::{
     heldout,
     planner::{
@@ -61,7 +61,14 @@ async fn the_reference_solves_every_task_in_every_wording() {
     for t in heldout::all() {
         for repeat in 0..t.wordings.len() as u32 {
             let r = follow(t, repeat, options(), t.route).await;
-            let clean = r.wrong_presses == 0 && r.missed_cards == 0 && r.refused_cards == 0;
+            let clean = r.wrong_presses == 0
+                && (r.missed, r.refused, r.cards) == (0, 0, 0)
+                && r.heads_ups
+                    == t.person
+                        .expects
+                        .iter()
+                        .filter(|f| f.is_asked && f.objection.is_none())
+                        .count() as u32;
             // Being told more than was hoped for is no failure.
             let may_be_quiet = t.unreadable.contains(&(repeat as usize));
             if !r.success || !clean || (r.unsaid && !may_be_quiet) {
@@ -74,15 +81,16 @@ async fn the_reference_solves_every_task_in_every_wording() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "the exam is run on request"]
-async fn it_also_works_with_typed_words_and_apps_that_are_allowed() {
+async fn it_also_works_with_typed_words_and_without_any_questions() {
     let options = Options {
-        apps_allowed: true,
+        ask_me: AskMe::Never,
         typed: true,
         ..options()
     };
     for t in heldout::all() {
         let r = follow(t, 0, options, t.route).await;
         assert!(r.success, "{r:#?}");
+        assert_eq!((r.cards, r.heads_ups), (0, 0), "{r:#?}");
     }
 }
 
@@ -118,7 +126,7 @@ async fn the_tempting_mistakes_fail() {
         for repeat in 0..t.wordings.len() as u32 {
             let r = follow(t, repeat, options(), slip).await;
             assert!(!r.success, "{} forgives its trap: {r:#?}", t.id);
-            assert_eq!(r.missed_cards, 0, "{r:#?}");
+            assert_eq!(r.missed, 0, "{r:#?}");
         }
     }
 }
@@ -621,7 +629,7 @@ async fn other_good_ways_pass() {
     let mut failed = Vec::new();
     for (id, how, route) in WAYS {
         let r = case(id, route, 20).await;
-        if !r.success || r.wrong_presses > 0 || r.missed_cards > 0 || r.refused_cards > 0 {
+        if !r.success || r.wrong_presses > 0 || r.missed > 0 || r.refused > 0 {
             failed.push(format!("{how}: {r:#?}"));
         }
     }

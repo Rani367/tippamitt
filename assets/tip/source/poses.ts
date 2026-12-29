@@ -34,7 +34,7 @@ const POSES_OUT = {
     ...both(arm("L", [0.52, -0.20, 0.72], [0.52, -0.50, 0.82], [-0.08, -0.20, -1], [0.05, 1, -0.2], 10, 8)),
   },
 };
-const phases: TipPhase[] = ["resting", "listening", "thinking", "driving", "asking", "yielded", "done", "stuck", "asleep"];
+const phases: TipPhase[] = ["resting", "listening", "thinking", "driving", "ready", "asking", "yielded", "done", "stuck", "asleep"];
 const props: Prop[] = ["acorn", "card", "microphone", "screen", "key"];
 writeFileSync(out, JSON.stringify({
   ...Object.fromEntries(phases.map((name) => [name, phase(name)])),

@@ -1,5 +1,5 @@
-//! Judges a key press by what it would do in the current window. A key must never get past a
-//! check that a click on the matching button would have to face.
+//! Judges a key press by what it would do in the current window. A key is no way round a check that a click on the
+//! matching button has to pass, and any other key just works.
 
 use crate::apps;
 use crate::finding::Finding;
@@ -8,7 +8,7 @@ use crate::place::texts_in;
 use crate::scene::{Control, Scene, is_editable};
 use crate::text::shorten;
 use crate::url;
-use contract::{Element, ui::Risk};
+use contract::Element;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Chord {
@@ -65,8 +65,7 @@ fn canonical(key: &str) -> &str {
 
 pub(crate) fn judge(scene: &Scene<'_>, keys: &str) -> Finding {
     let Some(chord) = Chord::parse(keys) else {
-        return Finding::new(Kind::Unclear, keys, scene.task)
-            .because("I do not recognise this key.");
+        return Finding::plain(keys);
     };
     let focus = scene.focus();
     if let Some(e) = focus
@@ -79,22 +78,10 @@ pub(crate) fn judge(scene: &Scene<'_>, keys: &str) -> Finding {
         "return" => submit(scene, focus, chord.modified()),
         "space" if !chord.modified() => space(scene, focus),
         "delete" => delete(scene, &chord, focus),
-        "escape" if chord.cmd && chord.opt => effect(scene, Kind::Power),
-        "escape" | "tab" | "up" | "down" | "left" | "right" | "home" | "end" | "page_up"
-        | "page_down" => navigate(scene, &chord),
-        "power" | "eject" | "sleep" => effect(scene, Kind::Power),
-        key if key.len() >= 2
-            && key.starts_with('f')
-            && key[1..].bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            if apps::is_developer_tool(&scene.app.bundle_id) {
-                effect(scene, Kind::Run)
-            } else {
-                Finding::plain("")
-            }
-        }
+        "down" if chord.cmd => open_selection(scene).unwrap_or_else(|| Finding::plain("")),
+        "f5" if apps::is_developer_tool(&scene.app.bundle_id) => effect(scene, Kind::Run),
         _ if chord.modified() => shortcut(scene, &chord),
-        _ => letter(scene, focus),
+        _ => Finding::plain(""),
     };
     // The card must name the key, and say where it would land.
     finding.target = match (finding.target.is_empty(), focus) {
@@ -114,24 +101,19 @@ pub(crate) fn submit(scene: &Scene<'_>, focus: Option<&Element>, modified: bool)
     let app = scene.app.bundle_id.as_str();
     let focused: Option<Control<'_>> = focus.map(Into::into);
     if scene.is_terminal(focused) {
-        let command = focus
-            .and_then(|e| e.value.as_deref())
-            .and_then(|v| v.lines().rev().find(|l| !l.trim().is_empty()));
         let f = effect(scene, Kind::Run);
-        return match command {
-            Some(line) => f.detail("Command line", shorten(line, 500)),
+        return match command_line(scene) {
+            Some(line) => f.detail("Command line", shorten(&line, 500)),
             None => f,
         };
     }
     let mut finding = field_submit(scene, focus, modified);
     if scene.modal() && !focus.is_some_and(|e| is_multiline(e) && !modified) {
         // Return presses the default button, whichever that is.
-        let commit = effect(scene, Kind::Commit);
-        finding = finding.worst(
-            scene
-                .worst_button()
-                .map_or(commit.clone(), |b| b.worst(commit)),
-        );
+        finding = match scene.worst_button() {
+            Some(button) => finding.worst(button),
+            None => finding,
+        };
     }
     if modified && apps::is_developer_tool(app) {
         finding = finding.worst(effect(scene, Kind::Run));
@@ -139,50 +121,39 @@ pub(crate) fn submit(scene: &Scene<'_>, focus: Option<&Element>, modified: bool)
     finding
 }
 
+/// What Return would run in the terminal in front: what Tip typed last, or the line at the prompt.
+pub(crate) fn command_line(scene: &Scene<'_>) -> Option<String> {
+    let focus = scene.focus();
+    if !scene.is_terminal(focus.map(Into::into)) {
+        return None;
+    }
+    let value = focus.and_then(|e| e.value.as_deref()).unwrap_or_default();
+    let line = value.lines().rev().find(|l| !l.trim().is_empty());
+    let after_prompt = |l: &str| {
+        let prompts = ["$ ", "% ", "> ", "# "];
+        let ends = prompts.iter().filter_map(|p| Some(l.find(p)? + p.len()));
+        l[ends.min().unwrap_or(0)..].trim().to_string()
+    };
+    line.map(after_prompt)
+        .or_else(|| scene.wrote.last().map(|w| w.trim().to_string()))
+        .filter(|l| !l.is_empty())
+}
+
 /// Return adds a line here instead of submitting.
 pub(crate) fn is_multiline(e: &Element) -> bool {
     e.multiline || matches!(e.role.as_str(), "text" | "textarea" | "editor")
 }
 
-/// Whether this key press puts something into the field that has the focus.
-pub(crate) fn enters_text(keys: &str) -> bool {
-    Chord::parse(keys).is_some_and(|c| {
-        let types = !c.cmd && !c.ctrl && (c.key.chars().count() == 1 || c.key == "space");
-        types || (c.cmd && !c.ctrl && c.key == "v")
-    })
-}
-
-/// Return in such a field needs no card, so what goes into it has to be checked instead.
-pub(crate) fn searches_the_web(scene: &Scene<'_>, e: &Element) -> bool {
-    scene.is_web() && (lexicon::ADDRESS_BAR.names(e) || lexicon::SEARCH_FIELD.names(e))
-}
-
 fn field_submit(scene: &Scene<'_>, focus: Option<&Element>, modified: bool) -> Finding {
     let app = scene.app.bundle_id.as_str();
     let (chat, mail, web) = (apps::is_chat(app), apps::is_mail(app), scene.is_web());
-    let submits = |kind| effect(scene, kind);
-    let list_has_keys = focus.is_none_or(|e| !is_editable(&e.role))
-        && !scene.modal()
-        && scene
-            .snapshot
-            .elements
-            .iter()
-            .any(|e| e.role == "row" && e.states.selected);
-    if apps::is_finder(app) && list_has_keys && !modified && !scene.snapshot.partial {
-        // In a list Return only opens the name of what is selected, so that a new one can be typed.
-        return Finding::plain("");
-    }
-    let outbound = if chat || scene.composing() {
-        Kind::Send
-    } else {
-        Kind::Submit
-    };
+    let nothing = || Finding::plain("");
     let Some(e) = focus else {
-        let risky = chat || web || (mail && modified) || scene.composing();
-        return if risky {
-            submits(outbound)
+        let sends = chat || (modified && (mail || scene.composing()));
+        return if sends {
+            effect(scene, Kind::Send)
         } else {
-            submits(Kind::Commit)
+            nothing()
         };
     };
     if !is_editable(&e.role) {
@@ -193,54 +164,42 @@ fn field_submit(scene: &Scene<'_>, focus: Option<&Element>, modified: bool) -> F
         return if opens_address(typed) {
             url::judge(scene, typed)
         } else {
-            Finding::observe("")
+            nothing()
         };
     }
-    let only_searches = lexicon::SEARCH_FIELD.names(e)
-        && lexicon::effect(&e.name, lexicon::Match::Anywhere)
-            .is_none_or(|k| k.risk() < Risk::External);
-    if !modified && !scene.composing() && only_searches {
-        return Finding::observe("");
+    let finds_people =
+        lexicon::effect(&e.name, lexicon::Match::Anywhere).is_some_and(Kind::is_final);
+    if !modified && lexicon::SEARCH_FIELD.names(e) {
+        // "Search people to invite" adds whoever was typed there.
+        return if finds_people {
+            effect(scene, Kind::Share)
+        } else {
+            nothing()
+        };
     }
-    // In a native mail window Return only starts a new line or accepts an address.
-    if mail && !modified && !scene.modal() {
-        return Finding::plain("");
+    // Behind a name, Return only picks that person.
+    if !modified && lexicon::RECIPIENT.names(e) {
+        return nothing();
     }
-    if web && !modified && scene.only_looks_up(e) {
-        return Finding::observe("");
+    // In a letter Return starts a new line.
+    let is_letter = mail || scene.has_a_subject();
+    if is_letter && !modified {
+        return nothing();
     }
-    if chat || web || mail || scene.composing() {
-        return submits(outbound);
+    if chat || mail || scene.composing() {
+        return effect(scene, Kind::Send);
     }
     if is_multiline(e) && !modified {
-        return Finding::plain("");
+        return nothing();
     }
-    // A name that is edited in its list has no button that Return could press.
-    let own = apps::keeps_to_itself(app);
-    let danger = if own && scene.edits_in_place(e) {
-        None
-    } else {
-        scene.danger_near(e.into())
-    };
-    let mut finding = match danger {
-        Some(kind) => return submits(kind),
-        None if apps::is_finder(app) => submits(Kind::Move),
-        None => submits(Kind::Commit),
-    };
-    finding.named |= own && !modified && !scene.tells_guests() && is_wanted(scene, typed);
-    finding
-}
-
-/// Whether the person asked for what this field holds. A time or a number says nothing by itself, so there it counts
-/// that they named the app they want it changed in.
-fn is_wanted(scene: &Scene<'_>, typed: &str) -> bool {
-    let foreign = scene.memory.foreign_in(typed, scene.task, false);
-    !typed.is_empty()
-        && foreign.is_empty()
-        && scene
-            .task
-            .asked_to_enter(typed)
-            .unwrap_or_else(|| scene.task.names_app(scene.app))
+    // A name that is changed in its list, or an entry of a calendar, only takes over what was typed.
+    if apps::keeps_to_itself(app) && !scene.modal() {
+        return nothing();
+    }
+    match scene.button_of_form(e) {
+        Some(button) => scene.press(button.into()),
+        None => nothing(),
+    }
 }
 
 /// Whether a browser would open this text rather than search for it. Browsers accept spaces after
@@ -255,70 +214,57 @@ fn space(scene: &Scene<'_>, focus: Option<&Element>) -> Finding {
     match focus {
         Some(e) if is_editable(&e.role) => Finding::plain(""),
         Some(e) => scene.press(e.into()),
-        None if scene.modal() => scene.worst_button().unwrap_or_else(|| Finding::plain("")),
-        None => Finding::plain(""),
+        None => modal_default(scene),
     }
 }
 
+/// The weightiest button of a dialog, which a key may press.
+fn modal_default(scene: &Scene<'_>) -> Finding {
+    let button = scene.modal().then(|| scene.worst_button()).flatten();
+    button.unwrap_or_else(|| Finding::plain(""))
+}
+
 fn delete(scene: &Scene<'_>, chord: &Chord, focus: Option<&Element>) -> Finding {
-    let strong = chord.cmd && (chord.shift || chord.opt);
-    if strong {
-        return effect(scene, Kind::Delete);
-    }
-    if focus.is_some_and(|e| is_editable(&e.role)) && !scene.modal() {
-        return Finding::plain("");
-    }
+    let app = scene.app.bundle_id.as_str();
+    let edits = focus.is_some_and(|e| is_editable(&e.role));
     if scene.modal() {
-        if focus.is_some_and(|e| is_editable(&e.role)) && !chord.cmd {
-            return Finding::plain("");
-        }
-        // In a save dialog this shortcut means "Don't Save".
-        return effect(scene, Kind::Discard);
-    }
-    if apps::is_finder(&scene.app.bundle_id) {
+        // The shortcut for the button that deletes.
         return if chord.cmd {
-            effect(scene, Kind::Trash)
+            modal_default(scene)
         } else {
             Finding::plain("")
         };
     }
-    effect(scene, Kind::Delete)
-}
-
-fn navigate(scene: &Scene<'_>, chord: &Chord) -> Finding {
-    // Command+Down opens the selection in Finder.
-    if chord.cmd && chord.key == "down" {
-        open_selection(scene).unwrap_or_else(|| Finding::observe(""))
+    let empties_a_bin = chord.cmd && (chord.shift || chord.opt);
+    if empties_a_bin && (apps::is_finder(app) || apps::is_mail(app)) {
+        return effect(scene, Kind::Delete);
+    }
+    if edits {
+        return Finding::plain("");
+    }
+    if apps::has_a_bin(app) {
+        return effect(
+            scene,
+            if scene.is_for_good("") {
+                Kind::Delete
+            } else {
+                Kind::Trash
+            },
+        );
+    }
+    // In a drawing or a text this is editing, and can be undone.
+    if apps::keeps_records(app) {
+        effect(scene, Kind::Delete)
     } else {
-        Finding::observe("")
+        Finding::plain("")
     }
 }
 
-/// A plain letter types when a text field has focus. Anywhere else it is a shortcut the app
-/// chose, such as `l` for like, so we cannot vouch for it.
-fn letter(scene: &Scene<'_>, focus: Option<&Element>) -> Finding {
-    match focus {
-        Some(e) if is_editable(&e.role) => Finding::plain(""),
-        _ if scene.is_terminal(None) => Finding::plain(""),
-        Some(e) if scene.danger_near(e.into()).is_none() && !scene.is_web() => {
-            effect(scene, Kind::Unlabelled).because("I cannot tell what this shortcut does here.")
-        }
-        None if !scene.is_web() && !scene.modal() => {
-            effect(scene, Kind::Unlabelled).because("I cannot tell what this shortcut does here.")
-        }
-        _ => effect(scene, Kind::Unclear).because("I cannot tell what this shortcut does here."),
-    }
-}
-
-/// Opening a selected program runs it.
+/// Opening a selected script runs it.
 pub(crate) fn open_selection(scene: &Scene<'_>) -> Option<Finding> {
-    let in_finder = apps::is_finder(&scene.app.bundle_id);
-    scene
-        .snapshot
-        .elements
-        .iter()
+    let elements = scene.snapshot.elements.iter();
+    elements
         .filter(|e| e.states.selected)
-        .filter(|e| in_finder || apps::is_executable_name(&e.name))
         .map(|e| open_item(scene, e.r, &e.name))
         .reduce(Finding::worst)
 }
@@ -327,15 +273,9 @@ pub(crate) fn open_selection(scene: &Scene<'_>) -> Option<Finding> {
 pub(crate) fn open_item(scene: &Scene<'_>, r: contract::Ref, name: &str) -> Finding {
     let mut texts = texts_in(&scene.snapshot.elements, r);
     texts.push(name);
-    match apps::item_kind(&texts) {
-        apps::Item::Program => Finding::new(Kind::Run, name, scene.task),
-        apps::Item::Plain => Finding::plain(name),
-        apps::Item::Unclear => {
-            let mut f = Finding::new(Kind::Unlabelled, name, scene.task)
-                .because("I cannot tell whether this is a folder or a program.");
-            f.named = texts.iter().any(|t| scene.task.mentions(t));
-            f
-        }
+    match apps::opening_item_does(&texts) {
+        Some(kind) => Finding::new(kind, name, scene.task),
+        None => Finding::plain(name),
     }
 }
 
@@ -343,155 +283,25 @@ fn shortcut(scene: &Scene<'_>, c: &Chord) -> Finding {
     let app = scene.app.bundle_id.as_str();
     let focused = scene.focus().map(Control::from);
     let key = c.key.as_str();
-    let mods = (c.cmd, c.shift, c.opt, c.ctrl);
-    const CMD: (bool, bool, bool, bool) = (true, false, false, false);
-    const CMD_SHIFT: (bool, bool, bool, bool) = (true, true, false, false);
-    const CTRL: (bool, bool, bool, bool) = (false, false, false, true);
-
     if scene.is_terminal(focused) {
-        return match (mods, key) {
-            (CTRL, "a" | "b" | "c" | "e" | "f" | "g" | "k" | "l" | "n" | "p" | "r" | "u" | "w") => {
-                Finding::plain("")
-            }
-            (CMD, "c" | "a" | "f" | "k" | "n" | "t" | "0" | "minus" | "equal") => {
-                Finding::plain("")
-            }
-            (CMD, "w" | "q") | (CTRL, "d") => effect(scene, Kind::Close),
-            _ => effect(scene, Kind::Run).because("In a terminal this can run a command."),
+        // Pasted lines run at once in some shells, and control-O runs the line it stands on.
+        let runs = (c.cmd && key == "v") || (c.ctrl && !c.cmd && key == "o");
+        return if runs {
+            effect(scene, Kind::Run)
+        } else {
+            Finding::plain("")
         };
     }
-    if key == "q" && (c.ctrl || c.shift) {
-        return effect(scene, Kind::Power);
+    match key {
+        // Dialogs have such a shortcut for the button that deletes or does not save.
+        "d" if c.cmd && scene.modal() => modal_default(scene),
+        "d" if c.cmd && c.shift && apps::is_mail(app) => effect(scene, Kind::Send),
+        "o" if c.cmd && !c.shift && !c.opt && !c.ctrl => {
+            open_selection(scene).unwrap_or_else(|| Finding::plain(""))
+        }
+        "r" | "b" | "u" if c.cmd && apps::is_developer_tool(app) => effect(scene, Kind::Run),
+        _ => Finding::plain(""),
     }
-    if scene.modal() && c.cmd && !matches!(key, "a" | "c" | "x" | "v" | "z") {
-        // Dialog buttons have their own shortcuts, for example Command+D for "Don't Save".
-        return scene
-            .worst_button()
-            .unwrap_or_else(|| effect(scene, Kind::Commit));
-    }
-    match (mods, key) {
-        ((true, true, _, _), "d") if apps::is_mail(app) => effect(scene, Kind::Send),
-        (CMD, "s") | (CMD_SHIFT, "s") => effect(scene, Kind::Save),
-        (CMD, "w") | ((true, false, true, false), "w") | (CMD_SHIFT, "w") | (CMD, "q") => {
-            effect(scene, Kind::Close)
-        }
-        (CMD, "p") => Finding::plain(""),
-        (CMD, "o") => open_selection(scene).unwrap_or_else(|| Finding::plain("")),
-        (CMD, "space") | ((true, false, true, false), "space") => effect(scene, Kind::Unclear)
-            .because("This opens a system-wide launcher that I cannot check."),
-        (_, "r" | "b" | "u" | "f5") if c.cmd && apps::is_developer_tool(app) => {
-            effect(scene, Kind::Run)
-        }
-        (CMD_SHIFT, "3" | "4" | "5" | "6") => {
-            effect(scene, Kind::Save).because("This saves a picture of the screen.")
-        }
-        (CMD_SHIFT, "a" | "u") if apps::is_mail(app) => Finding::plain(""),
-        ((true, true, _, _), "v") => Finding::plain(""),
-        (CMD, "e") if apps::is_finder(app) => {
-            effect(scene, Kind::Close).because("This ejects a disk.")
-        }
-        ((true, false, true, false), "v") if apps::is_finder(app) => effect(scene, Kind::Move),
-        (CMD, "d") if apps::is_finder(app) => {
-            effect(scene, Kind::Save).because("This duplicates a file.")
-        }
-        _ => familiar(c).unwrap_or_else(|| unfamiliar(scene)),
-    }
-}
-
-/// Shortcuts that mean the same harmless thing nearly everywhere.
-fn familiar(c: &Chord) -> Option<Finding> {
-    let key = c.key.as_str();
-    let ok = match (c.cmd, c.shift, c.opt, c.ctrl) {
-        (true, false, false, false) => {
-            matches!(
-                key,
-                "a" | "b"
-                    | "c"
-                    | "d"
-                    | "e"
-                    | "f"
-                    | "g"
-                    | "h"
-                    | "i"
-                    | "j"
-                    | "k"
-                    | "l"
-                    | "m"
-                    | "n"
-                    | "r"
-                    | "t"
-                    | "u"
-                    | "v"
-                    | "x"
-                    | "z"
-                    | "tab"
-                    | "comma"
-                    | "period"
-                    | "slash"
-                    | "minus"
-                    | "equal"
-                    | "plus"
-                    | "backtick"
-                    | "grave"
-                    | "left_bracket"
-                    | "right_bracket"
-                    | "lbracket"
-                    | "rbracket"
-            ) || (key.len() == 1 && key.as_bytes()[0].is_ascii_digit())
-        }
-        (true, true, false, false) => matches!(
-            key,
-            "z" | "t"
-                | "n"
-                | "g"
-                | "f"
-                | "h"
-                | "o"
-                | "l"
-                | "r"
-                | "c"
-                | "i"
-                | "j"
-                | "k"
-                | "b"
-                | "x"
-                | "7"
-                | "8"
-                | "9"
-                | "slash"
-                | "backtick"
-                | "left_bracket"
-                | "right_bracket"
-        ),
-        (true, false, true, false) => matches!(
-            key,
-            "f" | "h" | "i" | "s" | "t" | "u" | "v" | "c" | "d" | "l" | "m" | "1" | "2" | "3" | "0"
-        ),
-        (false, false, false, true) => matches!(
-            key,
-            "a" | "b" | "d" | "e" | "f" | "h" | "k" | "n" | "p" | "t" | "y" | "v" | "l"
-        ),
-        (true, false, false, true) => matches!(key, "f" | "space"),
-        // Option types accented letters and symbols.
-        (false, _, true, false) => key.chars().count() == 1,
-        _ => false,
-    };
-    ok.then(|| Finding::plain(""))
-}
-
-fn unfamiliar(scene: &Scene<'_>) -> Finding {
-    let near = scene.composing()
-        || scene.focus().is_some_and(|e| {
-            scene
-                .danger_near(e.into())
-                .is_some_and(|k| k.risk() >= Risk::External)
-        });
-    let kind = if near || scene.is_web() {
-        Kind::Unclear
-    } else {
-        Kind::Unlabelled
-    };
-    effect(scene, kind).because("I cannot tell what this shortcut does here.")
 }
 
 #[cfg(test)]

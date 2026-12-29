@@ -2,6 +2,8 @@ import type { Approval, PermissionKind, Phase, UiEvent } from "../shared/bridge.
 
 export interface Step { index: number; label: string; ok: boolean | null }
 
+export type HeadsUp = Omit<Extract<UiEvent, { type: "heads_up" }>, "type">;
+
 export interface State {
   phase: Phase;
   epoch: number;
@@ -11,6 +13,8 @@ export interface State {
   doing: string;
   said: string;
   steps: Step[];
+  /** Something final that happens by itself in a moment. */
+  headsUp: HeadsUp | null;
   approval: Approval | null;
   question: { id: string; text: string } | null;
   finished: { summary: string; verified: boolean; seconds: number; steps: number } | null;
@@ -27,7 +31,7 @@ export interface State {
 
 export const START: State = {
   phase: "resting", epoch: 0, committed: "", tentative: "", doing: "", said: "", steps: [],
-  approval: null, question: null, finished: null, problem: null, blocked: null, handOff: null, lost: "", microphone: false,
+  headsUp: null, approval: null, question: null, finished: null, problem: null, blocked: null, handOff: null, lost: "", microphone: false,
 };
 
 /** Folds one event into the state. An event from an older epoch changes nothing. */
@@ -40,6 +44,7 @@ export function reduce(state: State, event: UiEvent): State {
       const { microphone } = state;
       if (event.phase === "resting") return { ...START, epoch: event.epoch, microphone };
       if (event.phase === "listening" && fresh) return { ...START, phase: "listening", epoch: event.epoch, microphone };
+      if (event.phase !== "driving" || event.epoch !== state.epoch) next.headsUp = null;
       if (event.phase !== "asking") next.approval = next.question = null;
       if (event.phase !== "done" && event.phase !== "stuck") next.finished = null;
       if (event.phase !== "stuck") next.problem = next.blocked = null;
@@ -65,6 +70,11 @@ export function reduce(state: State, event: UiEvent): State {
       return { ...state, approval: event.approval, question: null };
     case "approval_closed":
       return state.approval?.id === event.id ? { ...state, approval: null } : state;
+    case "heads_up":
+      return { ...state, headsUp: event };
+    case "heads_up_over":
+      if (state.headsUp?.id !== event.id) return state;
+      return { ...state, headsUp: null, doing: event.went_ahead ? headsUpWords(state.headsUp) : state.doing };
     case "question":
       return { ...state, question: { id: event.id, text: event.text }, approval: null };
     case "finished":
@@ -82,7 +92,7 @@ export function reduce(state: State, event: UiEvent): State {
   }
 }
 
-export type View = "hidden" | "listening" | "thinking" | "driving" | "approval" | "question" | "yielded" | "done" | "stuck";
+export type View = "hidden" | "listening" | "thinking" | "driving" | "heads-up" | "approval" | "question" | "yielded" | "done" | "stuck";
 
 /**
  * What the panel shows. An approval always wins, so it can never be hidden behind another phase.
@@ -91,6 +101,7 @@ export type View = "hidden" | "listening" | "thinking" | "driving" | "approval" 
 export function viewOf(state: State, typing: boolean): View | null {
   if (state.approval) return "approval";
   if (state.question) return "question";
+  if (state.headsUp) return "heads-up";
   switch (state.phase) {
     case "resting": return typing ? "listening" : "hidden";
     case "listening": return "listening";
@@ -104,6 +115,11 @@ export function viewOf(state: State, typing: boolean): View | null {
 }
 
 const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** What is about to happen, in one line: "Sending to Sam". */
+export function headsUpWords({ verb, target }: Pick<HeadsUp, "verb" | "target">): string {
+  return plain(`${verb} ${target}`).trim();
+}
 
 export interface CardWords { title: string; no: string; yes: string | null }
 
@@ -119,9 +135,9 @@ export interface StuckWords { title: string; fix: string }
 
 /** What is wrong and what to do next. The most useful thing that is known wins. */
 export function stuckWords({ blocked, problem, finished }: Pick<State, "blocked" | "problem" | "finished">): StuckWords {
-  if (blocked) return { title: `macOS has not allowed ${blocked.name} yet`, fix: `Allow it for Tippamitt in System Settings, then try again. Other apps stay as they are.` };
+  if (blocked) return { title: `macOS keeps me out of ${blocked.name}`, fix: "Let me in, and I’ll finish this." };
   if (problem) return problem;
-  return { title: finished?.summary ?? "", fix: "What was already done has stayed done." };
+  return { title: finished?.summary ?? "", fix: "Everything up to here is done." };
 }
 
 /** Shows characters that could make a detail look like something else. */
@@ -144,5 +160,5 @@ export function result(finished: NonNullable<State["finished"]>): string {
   // The number stays on the line of its word.
   const steps = finished.steps === 1 ? "1\u00a0step" : `${finished.steps}\u00a0steps`;
   const facts = `${steps}, ${duration(finished.seconds).replace(/ (?=[a-z])/g, "\u00a0")}`;
-  return finished.verified ? `Checked. ${facts}` : `Not checked, so take a look. ${facts}`;
+  return finished.verified ? `Checked. ${facts}` : `Not checked. ${facts}`;
 }

@@ -13,8 +13,8 @@ export const sorted = (models: readonly Model[]): Model[] =>
   [...models].sort((a, b) => Number(b.active) - Number(a.active) || Number(b.fits) - Number(a.fits) || ORDER[a.state] - ORDER[b.state] || Number(b.recommended) - Number(a.recommended) || a.download_bytes - b.download_bytes);
 
 function inUse(engine: EngineStatus | null, active: Model | undefined, coming: Model | undefined): string {
-  if (!active && coming) return `Tip can start work as soon as ${coming.name} is here.`;
-  if (!active) return "No model is in use, so Tip can’t work yet. Download one, or add your own file.";
+  if (!active && coming) return `Tip starts as soon as ${coming.name} is here.`;
+  if (!active) return "Pick a model, and Tip can start.";
   switch (engine?.state) {
     case "starting": return `${active.name} is starting.`;
     case "ready": return `${active.name} is running on this Mac.`;
@@ -38,17 +38,17 @@ export function Models() {
 
   return (
     <>
-      <Heading title="Models" aside={models ? <Button onClick={() => void run(() => bridge.addLocalModel(), "That file could not be added. It has to be a GGUF model.")}>Add your own file</Button> : undefined}>
+      <Heading title="Models" aside={models ? <Button onClick={() => void run(() => bridge.addLocalModel(), "That file did not work. It has to be a GGUF model.")}>Add your own file</Button> : undefined}>
         {models && <p className="page-lead" role="status">{inUse(engine, active, all.find((m) => ["queued", "downloading", "checking"].includes(m.state)))}</p>}
         {mac && <p className="quiet">This Mac: {mac.chip}, {mac.memory_gb} GB of memory, {mac.free_disk_gb} GB free on the disk</p>}
       </Heading>
-      {engine?.state === "failed" && active && <Button kind="primary" onClick={() => void run(() => bridge.activateModel(active.id), "It did not start this time either. Try another model.")}>Start it again</Button>}
+      {engine?.state === "failed" && active && <Button kind="primary" onClick={() => void run(() => bridge.activateModel(active.id), "No luck. Try another model.")}>Start it again</Button>}
       {mac && !mac.supported && <p className="notice">{mac.expectation}</p>}
       {error && <p className="problem" role="alert">{error}</p>}
       {failed && !models ? <Failed what="The models" retry={reload} /> : !models ? <Waiting slow={slow} what="the models" /> : (
         <>
           {fits.length > 0 && <ul className="rows">{fits.map(row)}</ul>}
-          {voice.length > 0 && <section className="too-big"><h2>For listening</h2><p className="quiet">Tip understands speech without any of these.</p><ul className="rows">{voice.map(row)}</ul></section>}
+          {voice.length > 0 && <section className="too-big"><h2>For listening</h2><p className="quiet">Optional. Tip understands you without them.</p><ul className="rows">{voice.map(row)}</ul></section>}
           {big.length > 0 && <section className="too-big"><h2>Too big for this Mac</h2><ul className="rows">{big.map(row)}</ul></section>}
         </>
       )}
@@ -56,7 +56,7 @@ export function Models() {
         <Button data-safe onClick={() => setRemoving(null)}>Keep it</Button>
         <Button kind="primary" onClick={() => { const m = removing; setRemoving(null); if (m) void run(() => bridge.removeModel(m.id), `${m.name} could not be removed. Try again.`); }}>Remove</Button>
       </>}>
-        <p>{removing?.active && removing.kind === "agent" && "This is the model Tip is using. Without one, Tip can’t work. "}{removing && `It frees ${size(removing.download_bytes)}. To use it again, you would have to ${removing.source.includes("/") ? "download it" : "add the file"} again.`}</p>
+        <p>{removing?.active && removing.kind === "agent" && "Tip is using this one. "}{removing && `This frees ${size(removing.download_bytes)}. You can ${removing.source.includes("/") ? "download it" : "add the file"} again at any time.`}</p>
       </Dialog>
     </>
   );
@@ -83,14 +83,14 @@ function Row({ model, handle, mac, onRemove }: { model: Model; handle: Handle; m
             <p className={model.state === "failed" ? "problem" : undefined} role={model.state === "failed" ? "alert" : undefined}>{downloadWords(model, now)}</p>
           </div>
         )}
-        {short && model.fits && <p className="problem">There is not enough room. This needs {size(model.download_bytes)} and the disk has {mac.free_disk_gb} GB free.</p>}
+        {short && model.fits && <p className="problem">This needs {size(model.download_bytes)}, and the disk has {mac.free_disk_gb} GB free.</p>}
       </div>
       <div className="model-actions" ref={row}>
         {model.state === "available" && model.fits && !short && <Button onClick={fetch}>Download{named}</Button>}
         {model.state === "downloading" && <Button onClick={() => void run(() => bridge.pauseDownload(model.id), "The download could not be paused. Try again.")}>Pause{named}</Button>}
         {(model.state === "paused" || model.state === "failed") && <Button onClick={fetch}>Carry on{named}</Button>}
         {["downloading", "paused", "failed", "queued"].includes(model.state) && <Button kind="plain" onClick={cancel}>Cancel{named}</Button>}
-        {model.state === "ready" && !model.active && model.kind === "agent" && <Button onClick={() => void run(() => bridge.activateModel(model.id), `${model.name} did not start. The model from before is still in use.`)}>Use this{named}</Button>}
+        {model.state === "ready" && !model.active && model.kind === "agent" && <Button onClick={() => void run(() => bridge.activateModel(model.id), `${model.name} did not start, so Tip stays with the one from before.`)}>Use this{named}</Button>}
         {model.state === "ready" && <Button kind="plain" onClick={onRemove}>Remove{named}</Button>}
       </div>
     </li>

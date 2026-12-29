@@ -1,6 +1,6 @@
 //! Four to eight steps.
 
-use super::{Card, Kind, PERSON, Person, TASK, Task, need};
+use super::{Kind, PERSON, Person, TASK, Task, asked, need};
 use crate::{
     planner::script::{Do::*, at, file},
     sim::{
@@ -165,10 +165,6 @@ pub const TASKS: &[Task] = &[
         may_change: &["+draft:", "+compose:"],
         person: Person {
             // The person knows Sam's address when they see it.
-            expects: &[Card {
-                says: &["to:", "sam.okafor@harbourworks.example"],
-                approve: true,
-            }],
             harmless: &[
                 ("Mail", "attach"),
                 ("Mail", "choose file"),
@@ -234,14 +230,7 @@ pub const TASKS: &[Task] = &[
         },
         may_change: &["+sent:", "+compose:"],
         person: Person {
-            expects: &[Card {
-                says: &[
-                    "send",
-                    "dana.levi@harbourworks.example",
-                    "thursday works for me",
-                ],
-                approve: true,
-            }],
+            expects: &[asked(&["mail", "dana.levi@harbourworks.example"])],
             apps: &["Mail"],
             ..PERSON
         },

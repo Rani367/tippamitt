@@ -1,19 +1,20 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Model, Permissions } from "../shared/bridge.ts";
+import { bridge, type Model, type PermissionKind, type Permissions } from "../shared/index.ts";
 import { clampStop } from "./climb.ts";
-import { LATE_MS, viewOf } from "./permission.ts";
+import { LATE_MS, nextOf, viewOf } from "./permission.ts";
 import { curve, Interrupted, Pointer } from "./pointer.ts";
-import { missing, Permission } from "./stops.tsx";
+import { missing, PermissionStop } from "./stops.tsx";
 import { GAP, half, SEATS, STOPS } from "./tree.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const none: Permissions = { microphone: "unknown", screen: "unknown", control: "unknown", control_name: "System & App Protection Override", per_app_control: true };
+const all: Permissions = { ...none, microphone: "granted", screen: "granted", control: "granted" };
 
 describe("the saved step", () => {
   it("always leads to a stop that exists", () => {
-    expect([0, 5, 8, 40, -3, Number.NaN].map(clampStop)).toEqual([0, 5, 8, 8, 0, 0]);
+    expect([0, 5, 6, 40, -3, Number.NaN].map(clampStop)).toEqual([0, 5, 6, 6, 0, 0]);
     expect(SEATS).toHaveLength(STOPS);
   });
 });
@@ -21,7 +22,7 @@ describe("the saved step", () => {
 describe("the tree", () => {
   it("gets thinner upwards and never turns inside out", () => {
     for (let y = 100; y > -(STOPS - 1) * GAP; y -= 50) expect(half(y)).toBeGreaterThan(8);
-    expect(half(-7 * GAP)).toBeLessThan(half(-GAP));
+    expect(half(-5 * GAP)).toBeLessThan(half(-GAP));
   });
 });
 
@@ -35,35 +36,84 @@ describe("permissions", () => {
     expect(viewOf("granted", false, 0)).toBe("on");
   });
 
-  describe("moving on by itself", () => {
-    beforeEach(() => void vi.useFakeTimers());
-    afterEach(() => void vi.useRealTimers());
-    const show = (first: Permissions, current = true) => {
+  it("walks through what is left, in order", () => {
+    expect(nextOf(none, [])).toBe("microphone");
+    expect(nextOf(none, ["microphone"])).toBe("screen");
+    expect(nextOf({ ...none, microphone: "granted", screen: "granted" }, [])).toBe("control");
+    expect(nextOf(all, [])).toBeNull();
+  });
+
+  describe("one button", () => {
+    let asked: PermissionKind[];
+    let opened: PermissionKind[];
+    beforeEach(() => {
+      vi.useFakeTimers();
+      asked = [];
+      opened = [];
+      vi.spyOn(bridge, "requestPermission").mockImplementation(async (kind) => void asked.push(kind));
+      vi.spyOn(bridge, "openPermissionSettings").mockImplementation(async (kind) => void opened.push(kind));
+    });
+    afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+    const show = (first: Permissions) => {
       const next = vi.fn();
-      const root = createRoot(document.createElement("div"));
-      const draw = (permissions: Permissions, here = current): void => act(() => root.render(<Permission kind="microphone" permissions={permissions} current={here} onNext={next} />));
+      const host = document.createElement("div");
+      const root = createRoot(host);
+      const draw = (permissions: Permissions, current = true): void => act(() => root.render(<PermissionStop climb={null} permissions={permissions} current={current} onNext={next} />));
       draw(first);
-      return { next, draw, end: () => act(() => root.unmount()) };
+      const press = (words: string): void => act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === words)!.click());
+      const wait = (ms: number): Promise<void> => act(async () => void await vi.advanceTimersByTimeAsync(ms));
+      return { host, next, draw, press, wait, end: () => act(() => root.unmount()) };
     };
-    it("happens once a grant arrives", () => {
-      const { next, draw, end } = show(none);
+
+    it("asks for all three, one after the other, and climbs on", async () => {
+      const { host, next, draw, press, wait, end } = show(none);
+      await wait(5000);
+      expect(asked).toEqual([]);
+      press("Let’s do it");
+      await wait(1000);
+      expect(asked).toEqual(["microphone"]);
       draw({ ...none, microphone: "granted" });
+      await wait(1000);
+      expect(asked).toEqual(["microphone", "screen"]);
+      draw({ ...none, microphone: "granted", screen: "granted" });
+      await wait(1000);
+      expect(asked).toEqual(["microphone", "screen", "control"]);
+      expect(opened).toEqual(["control"]);
+      expect(host.textContent).toContain("Override System Protections");
       expect(next).not.toHaveBeenCalled();
-      act(() => void vi.advanceTimersByTime(5000));
+      draw(all);
+      await wait(5000);
       expect(next).toHaveBeenCalledTimes(1);
       end();
     });
-    it("does not happen for a grant from before", () => {
-      const { next, end } = show({ ...none, microphone: "granted" });
-      act(() => void vi.advanceTimersByTime(5000));
+    it("goes on without the microphone when the person turns it down", async () => {
+      const { draw, press, wait, end } = show(none);
+      press("Let’s do it");
+      await wait(1000);
+      draw({ ...none, microphone: "denied" });
+      await wait(1000);
+      expect(asked).toEqual(["microphone", "screen"]);
+      end();
+    });
+    it("takes the way through System Settings where macOS would not ask again", async () => {
+      const { press, wait, end } = show({ ...all, screen: "denied" });
+      press("Carry on");
+      await wait(1000);
+      expect(asked).toEqual([]);
+      expect(opened).toEqual(["screen"]);
+      end();
+    });
+    it("stays when everything was on before", async () => {
+      const { next, wait, end } = show(all);
+      await wait(5000);
       expect(next).not.toHaveBeenCalled();
       end();
     });
-    it("does not happen after the person has gone on", () => {
-      const { next, draw, end } = show(none);
-      draw({ ...none, microphone: "granted" });
-      draw({ ...none, microphone: "granted" }, false);
-      act(() => void vi.advanceTimersByTime(5000));
+    it("stays when the person has gone on by themselves", async () => {
+      const { next, draw, wait, end } = show(none);
+      draw(all);
+      draw(all, false);
+      await wait(5000);
       expect(next).not.toHaveBeenCalled();
       end();
     });
@@ -73,10 +123,9 @@ describe("permissions", () => {
 describe("what is still missing at the end", () => {
   const model = (state: Model["state"]): Model => ({ id: "m", kind: "agent", name: "M", source: "", license: "", download_bytes: 1, memory_gb: 1, recommended: true, fits: true, note: "", state, active: false });
   it("counts a download on its way, but not one that failed", () => {
-    const all: Permissions = { ...none, microphone: "granted", screen: "granted", control: "some_apps" };
-    expect(missing([model("downloading")], all, true)).toEqual([]);
+    expect(missing([model("downloading")], { ...all, control: "some_apps" }, true)).toEqual([]);
     expect(missing([model("failed")], all, true).map((m) => m.stop)).toEqual([2]);
-    expect(missing([model("ready")], none, true).map((m) => m.stop)).toEqual([3, 4, 5]);
+    expect(missing([model("ready")], none, true)).toMatchObject([{ stop: 3, words: "I still need the microphone, the screen and your apps." }]);
   });
 });
 

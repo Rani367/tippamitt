@@ -11,7 +11,7 @@ use super::{
     ui::{Area, Node},
 };
 use contract::{
-    AppInfo, Button, ControlError, Direction, Effect, Element, Epoch, Frame, Guard, Input,
+    AppInfo, Button, ControlError, Direction, Effect, Element, Entry, Epoch, Frame, Guard, Input,
     Perceive, Point, Rect, Ref, Snapshot, Source, States, Target, TypeMode, WindowInfo, WindowRef,
 };
 use policy::{Execute, Permit};
@@ -19,7 +19,7 @@ use std::{
     collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
     thread::sleep,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long the pretend Mac takes. Zero for tests.
@@ -151,6 +151,8 @@ pub struct Sim {
     inner: Mutex<Inner>,
     epoch: Mutex<(u64, Hold)>,
     latency: Latency,
+    /// Whether the person is in a protected field, and when they last pressed a key.
+    entry: Mutex<(bool, Option<Instant>)>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -174,7 +176,13 @@ impl Sim {
             }),
             epoch: Mutex::new((0, Hold::Stopped)),
             latency,
+            entry: Mutex::default(),
         }
+    }
+
+    /// The person is typing something private, or has just finished with it.
+    pub fn types_a_secret(&self, is_at_it: bool) {
+        *lock(&self.entry) = (is_at_it, Some(Instant::now()));
     }
 
     /// Look at the state, or change it from outside, as another program or a person would.
@@ -860,6 +868,15 @@ impl Perceive for Sim {
 
     fn app_for_url(&self, _url: &str) -> Result<AppInfo, ControlError> {
         Ok(AppId::Safari.info())
+    }
+
+    fn entry(&self) -> Entry {
+        let (protected, last_key) = *lock(&self.entry);
+        Entry {
+            protected,
+            since_key: last_key.map_or(Duration::MAX, |t| t.elapsed()),
+            since_touch: Duration::MAX,
+        }
     }
 }
 

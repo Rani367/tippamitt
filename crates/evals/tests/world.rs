@@ -38,6 +38,7 @@ impl Rig {
         };
         let permit = match self.gate.judge(input, &ctx, epoch) {
             Verdict::Allow(p) => p,
+            Verdict::HeadsUp(h) => self.gate.approve(&h.id, epoch).unwrap(),
             Verdict::Ask(card) => self.gate.approve(&card.id, epoch).unwrap(),
             other => panic!("{other:?}"),
         };

@@ -220,14 +220,18 @@ def furry(m, base, flen, comb, cream=None, dark=None, peach=None, rest=None):
 EX, EZ, ES = .268, .010, A(.176, .140, .214)            # eye centre and half sizes
 NZ, MZ = -.125, -.232                                    # nose and mouth height
 
-def head_f(p):
+def face_f(p):
+    """The head before the eyes are set in."""
     q = p * 1.0; q[..., 0] = np.abs(q[..., 0])
     d = ell(p, (0, .03, .08), (.60, .52, .515))
     d = smin(d, ell(q, (.27, -.10, -.17), (.35, .36, .27)), .16)
     d = smin(d, ell(p, (0, -.44, -.19), (.18, .17, .12)), .10)
     d = smin(d, ell(q, (.066, -.530, -.215), (.088, .075, .060)), .05)
-    d = smin(d, ell(p, (0, -.33, -.32), (.17, .16, .11)), .10)
-    return smax(d, -ell(q, (EX + .012, -.60, EZ - .015), (.205, .155, .262)), .07)
+    return smin(d, ell(p, (0, -.33, -.32), (.17, .16, .11)), .10)
+
+def head_f(p):
+    q = p * 1.0; q[..., 0] = np.abs(q[..., 0])
+    return smax(face_f(p), -ell(q, (EX + .012, -.60, EZ - .015), (.205, .155, .262)), .07)
 
 def on_face(x, z, lift=0.):
     x, z = np.broadcast_arrays(np.asarray(x, float), np.asarray(z, float))
@@ -285,6 +289,17 @@ def head_mesh(e, grid=25):
     m2 = M(V, HQ); furry(m2, FUR, fl, comb * .55, cream=cream, peach=blush * .75, rest=m.V,
           dark=np.minimum(.085 * sstep(.05, .30, y) - ax, y - .02))
     return m2
+
+SHUT = 1.10                                              # how far a shut eye stands out, over the lids and the eyeball
+def closed_skin(m):
+    """The face grown over both eyes, so that a shut eye is a soft rise in the same fur and not a disc on it.
+    Also normals that run on across eye and socket, because every edge in the light there looks like goggles."""
+    V = m.at['rest'].copy(); n = m.normals(); near = np.zeros(len(V))
+    for F in EYES:
+        q = ((V - F[:3, 3]) @ F[:3, :3]) / ES; r = np.linalg.norm(q, axis=1, keepdims=True); front = q[:, 1:2] < .3
+        far = np.where(front, -smin(-r, np.full_like(r, -SHUT), .45), r)
+        V = F[:3, 3] + (q / r * far * ES) @ F[:3, :3].T; near = np.maximum(near, (sstep(1.95, 1.15, r) * front)[:, 0])
+    k = near[:, None]; return V, unit(n * (1 - k) + unit(.35 * M(V, m.Q).normals() + .65 * grad(face_f, m.at['rest'])) * k)
 
 def mouth_meshes(e):
     s = np.sin(np.linspace(-1, 1, 19) * math.pi / 2); x, zu, zl = lips(e, s)
@@ -350,8 +365,8 @@ def cap_disc(px, pz, rx, rz, R, n=28, rr=(.0, .55, .9, 1.)):
     if (m.normals()[-1] @ d) < 0: m.flip()
     return m
 
-def lid(ang, tilt, arc, upper, sx):
-    """Part of a sphere hinged on the eye corners. Unit-sphere space, so a blink is one rotation."""
+def lid(ang, tilt, arc, upper, sx, lash=1.075):
+    """Part of a sphere hinged on the eye corners, and the line along its edge. Unit-sphere space, so a blink is one rotation."""
     nx, na = 19, 7; x = np.sin(np.linspace(-1, 1, nx) * math.pi / 2) * .9995
     edge = ang + tilt * x * sx * (1 if upper else -.4) + arc * (1 - x ** 2)
     back = 118 if upper else -118; R = 1.080
@@ -364,7 +379,7 @@ def lid(ang, tilt, arc, upper, sx):
     V = np.stack(rows).reshape(-1, 3); m = M(V, grid_faces(na + 1, nx))
     c = 3 * nx + nx // 2
     if m.normals()[c] @ V[c] < 0: m.flip()
-    E = rows[0] * 1.075; rad = (.054 if upper else .010) * np.clip(1 - np.abs(x) ** 2.4, 0, 1) + .0005
+    E = rows[0] * lash; rad = (.054 if upper else .010) * np.clip(1 - np.abs(x) ** 2.4, 0, 1) + .0005
     return m, fix_winding(tube(E, rad, 6, up=A(0, 1, 0)))
 
 def rim_mesh(E, n=44, R=1.03):

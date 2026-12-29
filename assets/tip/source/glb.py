@@ -90,6 +90,7 @@ def gather(parts, shade, names):
     for p, ao in zip(parts, shade):
         src, uv, T = corners(p); uv = uv * A(1, -1) + A(0, 1); m = p.m; n = len(src); a = m.at; get = lambda k, d: a[k][src] if k in a else np.full(n, float(d)); base = p.name.split('.')[0]
         nrm = m.normals() if not p.name.startswith(('eye', 'lid', 'lowlid')) or 'line' in p.name else unit(m.V)
+        nrm = m.at.get('normal', nrm)
         if p.name in ('mouth', 'tongue', 'teeth'): nrm = m.copy(m.V + p.keys['open']).normals()      # shut, they are too flat to have any
         if p.layer == 'fur': rgb = a['base'][src]; mask = np.stack([get('cream', -1), get('dark', -1), get('peach', 0), get('glow', 0)], -1)
         else:

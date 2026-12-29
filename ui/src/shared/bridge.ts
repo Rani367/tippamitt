@@ -26,6 +26,13 @@ export type UiEvent =
   | { type: "step"; index: number; label: string; ok: boolean | null }
   | { type: "approval_needed"; approval: Approval }
   | { type: "approval_closed"; id: string }
+  /**
+   * Something final that the person asked for is about to happen, and goes ahead by itself after this many
+   * seconds. `verb` and `target` read as one line, such as "Sending" and "to Sam". The phase stays `driving`.
+   * `stop`, Esc, the mouse and speech cancel it.
+   */
+  | { type: "heads_up"; id: string; verb: string; target: string; app: string; seconds: number }
+  | { type: "heads_up_over"; id: string; went_ahead: boolean }
   | { type: "question"; id: string; text: string }
   | { type: "finished"; summary: string; verified: boolean; seconds: number; steps: number }
   /** With a permission, allowing it in System Settings solves the problem. */
@@ -66,7 +73,7 @@ export interface Permissions {
   control: PermissionState;
   /** What this macOS version calls the control permission. */
   control_name: string;
-  /** True on macOS 27.3 and later, where apps are chosen one by one. */
+  /** True on macOS 27.3 and later, where control can be for the whole Mac or for chosen apps. */
   per_app_control: boolean;
 }
 
@@ -111,6 +118,7 @@ export interface DownloadProgress {
 export type EngineState = "no_model" | "stopped" | "starting" | "ready" | "failed";
 export interface EngineStatus { state: EngineState; name: string; detail: string }
 
+/** `allow` is the rule for every app that has no other, also for apps installed later. */
 export type AppRule = "ask" | "allow" | "never";
 export interface AppEntry {
   bundle_id: string;
@@ -133,6 +141,8 @@ export interface HistoryItem {
 }
 
 export type TextSize = "normal" | "large" | "larger";
+/** `surprises`: only before something final that the person did not ask for. `always`: before anything final. */
+export type AskMe = "never" | "surprises" | "always";
 export type Page = "activity" | "apps" | "models" | "settings";
 
 export interface Settings {
@@ -141,6 +151,7 @@ export interface Settings {
   hands_free: boolean;
   spoken_replies: boolean;
   sounds: boolean;
+  ask_me: AskMe;
   pace: "deliberate" | "balanced" | "fast";
   /** How the model answers. A change starts the engine again, after the task in hand. */
   engine_mode: "steady" | "fast";
@@ -191,6 +202,7 @@ export interface Bridge {
   addLocalModel(): Promise<Model | null>;
   engine(): Promise<EngineStatus>;
 
+  /** Every app on this Mac, with its rule. */
   apps(): Promise<AppEntry[]>;
   setAppRule(bundleId: string, rule: AppRule): Promise<void>;
 

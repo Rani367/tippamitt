@@ -16,7 +16,7 @@ use crate::witness::Witness;
 use crate::world::World;
 use contract::{
     AppInfo, Epoch, Ref, Request, Snapshot, WindowInfo, WindowRef,
-    ui::{Permission, Phase, UiCommand, UiEvent},
+    ui::{AskMe, Permission, Phase, UiCommand, UiEvent},
     voice::{VoiceEvent, VoiceFailure},
 };
 use hear::Hearing;
@@ -50,6 +50,10 @@ pub struct Pace {
     /// After the microphone closes, how long to wait for the final words. Must be longer than speech recognition may
     /// take, or the task stops although they were on their way.
     pub final_words: Duration,
+    /// How long a heads-up is shown before the step goes ahead.
+    pub heads_up: Duration,
+    /// Somebody who has stopped typing for this long is done with it.
+    pub typing_pause: Duration,
     /// How long a prefill may still run once the words are known.
     pub prefill: Duration,
     /// How long to wait for an engine that is being started again, and how often to try. Loading a model of 20 GB takes
@@ -70,6 +74,8 @@ impl Default for Pace {
             launch: ms(8_000),
             silence: ms(8_000),
             final_words: ms(7_000),
+            heads_up: ms(2_000),
+            typing_pause: ms(1_500),
             prefill: ms(4_000),
             engine: ms(120_000),
             engine_poll: ms(500),
@@ -80,8 +86,9 @@ impl Default for Pace {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub locale: String,
-    /// The person's standing choices. Apps without one are asked about once per task.
+    /// The person's exceptions. Apps without one may be used.
     pub rules: HashMap<String, AppRule>,
+    pub ask_me: AskMe,
     /// Our own bundle ids, which must never be operated.
     pub own_apps: Vec<String>,
     /// `{}` is replaced by the encoded query.
@@ -98,6 +105,7 @@ impl Default for Config {
         Self {
             locale: "en".into(),
             rules: HashMap::new(),
+            ask_me: AskMe::default(),
             own_apps: Vec::new(),
             search_url: "https://duckduckgo.com/?q={}".into(),
             limits: Limits::default(),
@@ -131,6 +139,10 @@ impl Handle {
 
     pub fn set_rule(&self, bundle_id: &str, rule: AppRule) {
         self.send(Inbound::Rule(bundle_id.into(), rule));
+    }
+
+    pub fn set_ask_me(&self, ask_me: AskMe) {
+        self.send(Inbound::AskMe(ask_me));
     }
 
     pub fn journal(&self) -> Vec<Entry> {
@@ -280,6 +292,7 @@ impl Session {
             .rules
             .iter()
             .for_each(|(id, rule)| gate.set_rule(id, *rule));
+        gate.set_ask_me(config.ask_me);
         config.own_apps.iter().for_each(|id| gate.protect(id));
         Self {
             context: Context::new(&[], &config.locale),
@@ -339,6 +352,7 @@ impl Session {
     async fn idle(&mut self, input: Inbound) -> Option<String> {
         match input {
             Inbound::Rule(id, rule) => self.gate.set_rule(&id, rule),
+            Inbound::AskMe(ask_me) => self.gate.set_ask_me(ask_me),
             Inbound::Ui(UiCommand::StartListening) => {
                 self.forget_request();
                 self.phase(Phase::Listening);

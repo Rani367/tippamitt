@@ -108,7 +108,7 @@ fn control_state(scope: ControlScope, asked: bool) -> PermissionState {
     }
 }
 
-/// Since macOS 27.3, apps are chosen one by one.
+/// Since macOS 27.3, single apps can be chosen instead of the whole Mac.
 fn per_app(version: (isize, isize)) -> bool {
     version >= (27, 3)
 }
@@ -132,6 +132,12 @@ impl Mac for System {
     fn request(&self, kind: PermissionKind) -> Result<(), Fault> {
         match kind {
             PermissionKind::Microphone => permissions::request_microphone(|granted| {
+                // The recogniser of older systems needs a yes of its own. Asked here, it does not come up in the
+                // middle of the first request.
+                const NEEDS_NONE_SINCE: isize = 26;
+                if granted && permissions::os_version().0 < NEEDS_NONE_SINCE {
+                    voice::request_speech();
+                }
                 tracing::info!(
                     "the microphone was {}",
                     if granted { "allowed" } else { "refused" }
@@ -143,11 +149,8 @@ impl Mac for System {
             }
             PermissionKind::Control => {
                 self.note(|n| n.asked_for_control = true);
-                // Where apps are chosen one by one, asking without naming one would ask for the whole Mac. The person
-                // chooses in System Settings instead, or through `allow_app`.
-                if !per_app(permissions::os_version()) {
-                    permissions::request_control(None);
-                }
+                // For the whole Mac. Whoever prefers single apps chooses them in System Settings.
+                permissions::request_control(None);
             }
         }
         Ok(())
@@ -264,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn apps_are_chosen_one_by_one_from_27_3_on() {
+    fn single_apps_can_be_chosen_from_27_3_on() {
         assert!(per_app((27, 3)) && per_app((28, 0)));
         assert!(!per_app((27, 2)) && !per_app((26, 4)) && !per_app((15, 7)));
     }

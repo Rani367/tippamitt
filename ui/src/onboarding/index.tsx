@@ -4,27 +4,22 @@ import { useLoaded, useModels, usePermissions } from "../main/data.ts";
 import { share, shortWords } from "../main/format.ts";
 import { bridge, type Notch, type Settings } from "../shared/index.ts";
 import { Button } from "../shared/controls/index.tsx";
-import { type Act, Climb, clampStop } from "./climb.ts";
+import { Climb, clampStop } from "./climb.ts";
 import { MittMark } from "./guide.tsx";
-import { allowed, KINDS } from "./permission.ts";
+import { allowed } from "./permission.ts";
 import { Practice } from "./practice.tsx";
-import { Bar, Foot, Hello, Home, missing, ModelStop, Permission, Stays } from "./stops.tsx";
+import { Bar, Foot, Hello, Home, missing, ModelStop, PermissionStop, Stays } from "./stops.tsx";
 import { GAP, scenery, STOPS } from "./tree.ts";
 import "./onboarding.css";
 
 // Helpers for looking at the page in a browser. Never part of the app.
 const asked = import.meta.env.DEV ? (await import("../main/dev.ts")).query.get("stop") : null;
 
-const NAMES = ["Start", "Stays here", "Model", "Microphone", "Screen", "Apps", "Say hello", "Try it", "Home"] as const;
+const NAMES = ["Start", "Stays here", "Model", "Permissions", "Say hello", "Try it", "Home"] as const;
 const MODEL = 2;
-const HELLO = 6;
+const PERMISSIONS = 3;
+const HELLO = 4;
 const LAST = STOPS - 1;
-
-const ACTS: readonly Act[] = [
-  { phase: "resting" }, { phase: "resting" }, { phase: "resting" },
-  { phase: "resting", holds: "microphone" }, { phase: "resting", holds: "screen" }, { phase: "resting", holds: "key" },
-  { phase: "resting" }, { phase: "resting" }, { phase: "resting" },
-];
 
 const drawn = scenery();
 const html = (markup: string): { __html: string } => ({ __html: markup });
@@ -75,12 +70,11 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
   }, []);
   const next = useCallback(() => go(stop + 1), [go, stop]);
 
-  const live = permissions && stop >= 3 && stop <= 5 && allowed(permissions[KINDS[stop - 3]!]);
   useEffect(() => {
-    if (!climb) return;
     start.current = stop;
-    climb.act(live ? { phase: "done" } : ACTS[stop]!);
-  }, [climb, stop, live]);
+    // The permissions have something to hold up, and say so themselves.
+    if (stop !== PERMISSIONS) climb?.act({ phase: "resting" });
+  }, [climb, stop]);
   useEffect(() => {
     if (!climb || climb.stop === stop) return;
     moved.current = true;
@@ -150,9 +144,9 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
       case 0: return <Foot onNext={next} />;
       case 1: return <Stays models={models} onNext={next} />;
       case 2: return <ModelStop models={models} machine={machine} onNext={next} />;
-      case 3: case 4: case 5: return <Permission kind={KINDS[index - 3]!} permissions={permissions} current={current} onNext={() => go(index + 1)} />;
-      case 6: return climb && <Hello climb={climb} microphone={permissions ? allowed(permissions.microphone) : false} current={current} onNext={next} />;
-      case 7: return climb && <><h1 tabIndex={-1}>Try it with me</h1><Practice climb={climb} over={over} onNext={next} /></>;
+      case 3: return <PermissionStop climb={climb} permissions={permissions} current={current} onNext={() => go(index + 1)} />;
+      case 4: return climb && <Hello climb={climb} microphone={permissions ? allowed(permissions.microphone) : false} current={current} onNext={next} />;
+      case 5: return climb && <><h1 tabIndex={-1}>Try it with me</h1><Practice climb={climb} over={over} onNext={next} /></>;
       default: return <Home shortcut={settings.shortcut} notch={notch !== null} left={missing(models.models, permissions, machine.value?.supported ?? true)} current={current} onGo={go} onFinish={() => void finish(true)} />;
     }
   };
@@ -194,7 +188,7 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
           <Button disabled={stop === LAST} onClick={next}>Skip this</Button>
           <Button kind="plain" onClick={() => void finish(false)}>Leave the tour</Button>
         </div>
-        {unsaved && <p role="alert">The tour could not be closed. Try again.</p>}
+        {unsaved && <p role="alert">That did not work. Try again.</p>}
         {busy && stop !== MODEL && !unsaved && (
           <div className="climb-download">
             <Bar value={part} label={`Download of ${busy.name}`} />

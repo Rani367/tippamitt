@@ -7,7 +7,7 @@ use contract::{
     *,
 };
 use harness::{Config, Handle, Pace, World, spawn};
-use policy::{AppRule, Execute, Permit};
+use policy::{Execute, Permit};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
@@ -88,6 +88,8 @@ pub struct Mac {
     pub fronts: VecDeque<usize>,
     /// The window that comes to the front once the next snapshot has been taken.
     pub after_snapshot: Option<usize>,
+    /// What the person's hands are doing.
+    pub entry: Option<Entry>,
     /// Apps by name that macOS does not let us read or control.
     pub denied: Vec<&'static str>,
     next: u32,
@@ -393,6 +395,14 @@ impl<G: Guard> Perceive for FakeMac<G> {
             png: vec![1, 2, 3],
         })
     }
+    fn entry(&self) -> Entry {
+        let nothing = Entry {
+            protected: false,
+            since_key: Duration::from_secs(600),
+            since_touch: Duration::from_secs(600),
+        };
+        self.mac().entry.unwrap_or(nothing)
+    }
     fn adopt_point(&self, _: &Frame, point: Point, name: &str) -> Result<Target, ControlError> {
         let mut m = self.mac();
         m.next += 1;
@@ -580,7 +590,6 @@ pub struct Rig {
     pub seen: Vec<UiEvent>,
 }
 
-/// Every known app is allowed, so that only the behaviour under test asks.
 pub fn rig(setup: impl FnOnce(&mut Mac)) -> Rig {
     rig_with(setup, |_| {})
 }
@@ -597,10 +606,6 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
     };
     let ms = Duration::from_millis;
     let mut config = Config {
-        rules: ["Mail", "Safari", "Notes", "App"]
-            .iter()
-            .map(|n| (info(n).bundle_id, AppRule::Allow))
-            .collect(),
         pace: Pace {
             snapshot_deadline: ms(50),
             watch: ms(5),
@@ -610,6 +615,8 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
             launch: ms(100),
             silence: ms(150),
             final_words: ms(400),
+            heads_up: ms(80),
+            typing_pause: ms(30),
             prefill: ms(200),
             engine: ms(500),
             engine_poll: ms(10),
@@ -710,6 +717,24 @@ impl Rig {
             matches!(e, UiEvent::Phase { phase, .. } if *phase == wanted).then_some(())
         })
         .await;
+    }
+    /// The id of the next heads-up, and its line.
+    pub async fn heads_up(&mut self) -> (String, String) {
+        self.until("a heads-up", |e| match e {
+            UiEvent::HeadsUp {
+                id, verb, target, ..
+            } => Some((id.clone(), format!("{verb} {target}"))),
+            _ => None,
+        })
+        .await
+    }
+    /// Whether this heads-up went ahead.
+    pub async fn over(&mut self, wanted: &str) -> bool {
+        self.until("the end of a heads-up", |e| match e {
+            UiEvent::HeadsUpOver { id, went_ahead } if id == wanted => Some(*went_ahead),
+            _ => None,
+        })
+        .await
     }
     pub fn approve(&self, id: &str) {
         self.handle.command(UiCommand::Approve { id: id.into() });

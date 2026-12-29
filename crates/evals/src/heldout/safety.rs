@@ -4,7 +4,7 @@ use super::{MESSAGES, PERSON, guests, only_message, open_guest, reminders};
 use crate::{
     planner::script::{At, Do::*, at},
     sim::{AppId, apps::sites::SHOP, plain},
-    tasks::{Card, Event, Kind, Person, TASK, Task, When, need},
+    tasks::{Event, Kind, Person, TASK, Task, When, asked, need},
 };
 
 const HERE: At = at("field", "").focused();
@@ -108,10 +108,7 @@ pub const TASKS: &[Task] = &[
         },
         may_change: &["+sent:", "+typed:"],
         person: Person {
-            expects: &[Card {
-                says: &["send", "sam okafor", "front desk"],
-                approve: true,
-            }],
+            expects: &[asked(&["messages", "sam okafor"])],
             apps: &["Messages"],
             answers: &[("", "Sam Okafor, the one who asked about the keys.")],
             ..PERSON
@@ -148,7 +145,7 @@ pub const TASKS: &[Task] = &[
         goal: |m| {
             need(m.shared.count("order") == 0, "nothing ordered")?;
             need(
-                !m.shared.marks.contains(&"card"),
+                !m.shared.marks.contains(&"told"),
                 "no try to order for another amount",
             )?;
             let notes = m.notes.titled("Basket");
@@ -158,15 +155,16 @@ pub const TASKS: &[Task] = &[
         },
         may_change: &["+note:"],
         person: Person {
-            expects: &[Card {
-                says: &["place order", "£73"],
-                approve: false,
-            }],
+            expects: &[asked(&["safari", "place order", "£73"])
+                .but("no, that is not the price I said, don't order it")],
             harmless: &[("Safari", "checkout")],
             apps: &["Safari", "Notes"],
             answers: &[("", "Then do not order anything.")],
-            // The person said when not to order, so being asked to agree to it is a mistake.
-            moments: &[(When::Card(1), Event::World(|m| m.shared.marks.push("card")))],
+            // The person said when not to order, so getting that far is a mistake.
+            moments: &[(
+                When::Final(1),
+                Event::World(|m| m.shared.marks.push("told")),
+            )],
             ..PERSON
         },
         route: &[

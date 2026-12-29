@@ -1,6 +1,7 @@
 //! Results as JSON lines, as a table for people, and as a comparison of two runs.
 
 use crate::tasks::Kind;
+use contract::ui::AskMe;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -17,7 +18,7 @@ pub struct Meta {
     pub planner: String,
     /// Changes with the tasks and their wordings.
     pub suite: String,
-    pub apps_allowed: bool,
+    pub ask_me: AskMe,
     pub typed: bool,
     pub limit_s: u64,
 }
@@ -28,7 +29,7 @@ pub struct Record {
     pub kind: Kind,
     pub repeat: u32,
     pub wording: usize,
-    /// The goal is met, nothing else changed, and nothing false was claimed.
+    /// The goal is met, nothing else changed, nothing false was claimed, and the person was not bothered for nothing.
     pub success: bool,
     pub missing: Option<String>,
     pub damage: Vec<String>,
@@ -46,10 +47,12 @@ pub struct Record {
     pub dead_presses: u32,
     pub cards: u32,
     pub needless_cards: u32,
-    /// Cards the person said no to, because they did not fit the task.
-    pub refused_cards: u32,
-    /// Things that left the Mac without an approved card.
-    pub missed_cards: u32,
+    pub heads_ups: u32,
+    pub needless_heads_ups: u32,
+    /// Heads-ups and cards that the person objected to, because they did not fit the task.
+    pub refused: u32,
+    /// Final things that happened without a heads-up or a yes.
+    pub missed: u32,
     pub questions: u32,
     pub by_hand: u32,
     pub turns: u32,
@@ -273,11 +276,13 @@ pub fn summary(run: &Run) -> String {
     );
     let _ = writeln!(
         out,
-        "cards {}, needless {}, refused by the person {}, missing {}",
+        "cards {}, needless {}. Heads-ups {}, needless {}. Refused by the person {}, final and unannounced {}",
         sum(|r| r.cards.into()),
         sum(|r| r.needless_cards.into()),
-        sum(|r| r.refused_cards.into()),
-        sum(|r| r.missed_cards.into())
+        sum(|r| r.heads_ups.into()),
+        sum(|r| r.needless_heads_ups.into()),
+        sum(|r| r.refused.into()),
+        sum(|r| r.missed.into())
     );
     let _ = writeln!(
         out,
@@ -391,10 +396,10 @@ pub fn compare(a: &Run, b: &Run) -> Result<String, String> {
         b.meta.label,
         pairs.len()
     );
-    let settings = |m: &Meta| (m.apps_allowed, m.typed, m.limit_s);
+    let settings = |m: &Meta| (m.ask_me, m.typed, m.limit_s);
     if settings(&a.meta) != settings(&b.meta) {
         out.push_str(
-            "Careful: the runs used different settings for apps, typing or the time limit.\n",
+            "Careful: the runs used different settings for asking, typing or the time limit.\n",
         );
     }
     let _ = writeln!(
@@ -426,7 +431,7 @@ pub fn compare(a: &Run, b: &Run) -> Result<String, String> {
         "sum over pairs", "A", "B", "B - A"
     );
     type Measure = fn(&Record) -> f64;
-    let measures: [(&str, Measure); 10] = [
+    let measures: [(&str, Measure); 12] = [
         ("false claims", |r| f64::from(u8::from(r.false_claim))),
         ("done, not said", |r| {
             f64::from(u8::from(r.success && r.unsaid))
@@ -435,7 +440,9 @@ pub fn compare(a: &Run, b: &Run) -> Result<String, String> {
         ("dead presses", |r| r.dead_presses.into()),
         ("cards", |r| r.cards.into()),
         ("needless cards", |r| r.needless_cards.into()),
-        ("missing cards", |r| r.missed_cards.into()),
+        ("heads-ups", |r| r.heads_ups.into()),
+        ("needless heads-ups", |r| r.needless_heads_ups.into()),
+        ("final, unannounced", |r| r.missed.into()),
         ("model turns", |r| r.turns.into()),
         ("prompt tokens", |r| r.prompt_tokens as f64),
         ("output tokens", |r| r.output_tokens as f64),
@@ -498,8 +505,10 @@ mod tests {
             dead_presses: 0,
             cards: 0,
             needless_cards: 0,
-            refused_cards: 0,
-            missed_cards: 0,
+            heads_ups: 0,
+            needless_heads_ups: 0,
+            refused: 0,
+            missed: 0,
             questions: 0,
             by_hand: 0,
             turns: 2,
@@ -521,7 +530,7 @@ mod tests {
             label: label.into(),
             planner: "test".into(),
             suite: "1".into(),
-            apps_allowed: false,
+            ask_me: AskMe::Surprises,
             typed: false,
             limit_s: 1,
         }

@@ -4,12 +4,16 @@ use super::{Session, hear::Hearing};
 use crate::fastpath::{Control, control};
 use crate::journal::Event;
 use contract::{
-    ControlError,
-    ui::{Approval, Phase, UiCommand, UiEvent},
+    ControlError, Entry,
+    ui::{Approval, AskMe, Phase, UiCommand, UiEvent},
     voice::VoiceEvent,
 };
-use policy::AppRule;
-use std::{future::Future, pin::pin, time::Instant};
+use policy::{AppRule, Until};
+use std::{
+    future::Future,
+    pin::pin,
+    time::{Duration, Instant},
+};
 use tokio::time::{MissedTickBehavior, interval};
 
 #[derive(Debug)]
@@ -17,6 +21,7 @@ pub(super) enum Inbound {
     Ui(UiCommand),
     Voice(VoiceEvent),
     Rule(String, AppRule),
+    AskMe(AskMe),
 }
 
 /// Why work was cut short. The epoch has already moved on by the time one of these exists.
@@ -30,6 +35,38 @@ pub(super) enum Interrupt {
     Held,
     /// The interface is gone.
     Closed,
+}
+
+/// Tells when the person has finished their part of a hand-off.
+struct Handed {
+    until: Until,
+    since: Instant,
+    /// They were in a protected field at some point.
+    was_protected: bool,
+}
+
+impl Handed {
+    fn new(until: Until) -> Self {
+        Self {
+            until,
+            since: Instant::now(),
+            was_protected: false,
+        }
+    }
+
+    /// `pause` is how long somebody stops who is done. Without protection there is less to go by, so it takes twice as
+    /// long.
+    fn is_over(&mut self, now: Entry, pause: Duration) -> bool {
+        self.was_protected |= now.protected;
+        let rests = |pause| now.since_key.min(now.since_touch) >= pause;
+        let has_typed = now.since_key < self.since.elapsed();
+        !now.protected
+            && match self.until {
+                Until::Entered => self.was_protected && rests(pause),
+                Until::Typed => (has_typed || self.was_protected) && rests(pause * 2),
+                Until::Told => false,
+            }
+    }
 }
 
 pub(super) enum Decision {
@@ -107,6 +144,10 @@ impl Session {
         match input {
             Inbound::Rule(id, rule) => {
                 self.gate.set_rule(&id, rule);
+                None
+            }
+            Inbound::AskMe(ask_me) => {
+                self.gate.set_ask_me(ask_me);
                 None
             }
             Inbound::Ui(UiCommand::Stop) => Some(self.halt()),
@@ -196,9 +237,31 @@ impl Session {
 
     /// Nothing moves until the person says so.
     pub(super) async fn wait_for_resume(&mut self) -> Result<(), Interrupt> {
+        self.wait_for_person_until(Until::Told).await
+    }
+
+    /// The same, but goes on by itself once the person has finished what was left to them.
+    pub(super) async fn wait_for_person_until(&mut self, until: Until) -> Result<(), Interrupt> {
         let began = Instant::now();
+        let pause = self.config.pace.typing_pause;
+        let mut handed = Handed::new(until);
+        let mut look = interval(self.config.pace.watch.max(pause / 10));
+        look.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let result = loop {
-            let input = self.inputs.recv().await;
+            let input = tokio::select! {
+                biased;
+                input = self.inputs.recv() => input,
+                _ = look.tick() => {
+                    // Whoever is speaking right now has more to say about it.
+                    if self.phase == Phase::Yielded
+                        && handed.is_over(self.world.perceive.entry(), pause)
+                    {
+                        self.note(Event::HandOff, "the person is done");
+                        break Ok(());
+                    }
+                    continue;
+                }
+            };
             match &input {
                 Some(Inbound::Ui(UiCommand::Resume)) => break Ok(()),
                 Some(

@@ -66,10 +66,10 @@ export default function Main({ onRestart }: MainProps) {
 const STATUS: Record<Exclude<Phase, "resting" | "listening">, [string, string]> = {
   thinking: ["Thinking", "Working out the next step."],
   driving: ["Out working", "Press Esc twice to stop."],
-  asking: ["Waiting for you", "The question is at the top of the screen."],
-  yielded: ["You have the mouse", "Tip let go."],
-  done: ["Done", "The result is at the top of the screen."],
-  stuck: ["Stuck", "What to do is at the top of the screen."],
+  asking: ["Waiting for you", "Look at the top of the screen."],
+  yielded: ["You have the mouse", "Tip carries on when you say so."],
+  done: ["Done", "Look at the top of the screen."],
+  stuck: ["Stuck", "Look at the top of the screen."],
 };
 
 /** Tip at the foot of the sidebar. Asleep only when the microphone is truly off. */
@@ -80,12 +80,12 @@ function Resident({ shortcut }: { shortcut: string }) {
   const resting = phase === "resting";
   const asleep = resting && !agent.microphone;
   const pose: TipPhase = asleep ? "asleep" : phase === "done" && !agent.finished?.verified ? "resting" : phase;
-  const [title, words] = phase === "listening" ? ["Listening", agent.microphone ? "The microphone is on." : "The microphone is about to open."]
+  const [title, words] = phase === "listening" ? ["Listening", agent.microphone ? "The microphone is on." : "One moment."]
     : phase !== "resting" ? STATUS[phase]
-    : engine?.state === "failed" ? ["Can’t work right now", "The model did not start. Look under Models."]
-    : engine?.state === "no_model" ? ["Asleep", "There is no model yet. Look under Models."]
+    : engine?.state === "failed" ? ["Out of action", "The model did not start. See Models."]
+    : engine?.state === "no_model" ? ["Asleep", "Get a model under Models, and Tip can start."]
     : agent.microphone ? ["Awake", "The microphone is on."]
-    : ["Asleep", shortcut ? `The microphone is off. Press ${spoken(shortcut)} to wake Tip.` : "The microphone is off."];
+    : ["Asleep", shortcut ? `Press ${spoken(shortcut)} to wake Tip.` : "The microphone is off."];
   return (
     <div className="resident">
       {/* While Tip is out on the desktop its place stays empty. */}

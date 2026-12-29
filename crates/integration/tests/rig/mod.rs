@@ -13,7 +13,6 @@ use control::Liveness;
 use engine::{Client, EngineKind, client::Timeouts};
 use harness::{Config, Handle, Pace, World};
 use mac::{FakeMac, Mac};
-use policy::AppRule;
 use server::{Act, Fake, Seen, USAGE, chunk, delta, finish, stream_head};
 use std::{
     collections::VecDeque,
@@ -291,11 +290,6 @@ pub fn rig(setup: impl FnOnce(&mut Mac)) -> Rig {
         ..Config::default()
     };
     config.limits.turns = 10_000;
-    for app in ["Notes", "Mail"] {
-        config
-            .rules
-            .insert(mac::info(app).bundle_id, AppRule::Allow);
-    }
     let world = World {
         perceive: mac.clone(),
         execute: mac.clone(),

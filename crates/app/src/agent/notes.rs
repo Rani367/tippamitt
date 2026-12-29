@@ -80,7 +80,7 @@ impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned> Kept<T> {
     }
 }
 
-/// Rules by bundle id. Apps without one are asked about.
+/// Exceptions by bundle id. Every other app may be used.
 pub type Rules = BTreeMap<String, AppRule>;
 
 /// Where everything of this side is, inside the app's own folder.

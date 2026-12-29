@@ -10,7 +10,5 @@
 	<string>So Tip can turn what you say into words. This happens on this Mac.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>So Tip can see the window it is working in. Pictures of your screen are never saved or sent anywhere.</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>So Tip can ask this app to do what you asked for, such as opening a document.</string>
 </dict>
 </plist>

@@ -10,62 +10,65 @@
 //! label, because the word has harmless meanings in longer text ("Post" but not "Blog posts").
 
 use crate::text::{has_phrase, identifier_words, is_dense, normalise, phrase_at, readings};
-use contract::{Element, ui::Risk};
+use contract::Element;
 use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
+    // Final: it leaves the Mac, costs money, runs something or is gone for good.
     Send,
     Publish,
     Submit,
     Pay,
+    /// For good. What lands in a bin is [`Kind::Trash`].
     Delete,
-    Discard,
     Share,
     Install,
     Run,
     Upload,
+
+    // Everything else just runs.
+    Discard,
     Accept,
     Grant,
     Account,
     Print,
     Call,
     Power,
-    /// Near a risky context, and we cannot tell what it does.
-    Unclear,
-    /// Content that came from somewhere other than the person.
-    Foreign,
-
     Save,
     Move,
     Trash,
     Create,
     /// Puts something into a shopping basket or changes how many. Ordering it is another step.
     Basket,
-    /// Adds a file to a message that is still a draft.
-    Attach,
     Close,
-    Setting,
-    /// Return in a plain field: accepts whatever is being edited.
-    Commit,
-    /// Nothing nearby is risky, but the control does not say what it does.
-    Unlabelled,
-    /// A button whose words we do not know, where buttons often send or submit.
-    Unfamiliar,
-
     Plain,
 }
 
 impl Kind {
-    pub fn risk(self) -> Risk {
+    /// The one question that decides whether a step can be a surprise. The list is that of `docs/AUTONOMY.md`.
+    pub fn is_final(self) -> bool {
         use Kind::*;
-        match self {
-            Send | Publish | Submit | Pay | Delete | Discard | Share | Install | Run | Upload
-            | Accept | Grant | Account | Print | Call | Power | Unclear | Foreign => Risk::External,
-            Save | Move | Trash | Create | Basket | Attach | Close | Setting | Commit
-            | Unlabelled | Unfamiliar => Risk::Recoverable,
-            Plain => Risk::Reversible,
-        }
+        matches!(
+            self,
+            Send | Publish | Submit | Pay | Delete | Share | Install | Run | Upload
+        )
+    }
+
+    /// Whether a report may be asked about it, as in "it was not printed".
+    pub fn is_lasting(self) -> bool {
+        use Kind::*;
+        self.is_final()
+            || matches!(
+                self,
+                Discard | Accept | Grant | Account | Print | Call | Power
+            )
+    }
+
+    /// May reach other people or cost money, so it must not be done twice.
+    pub fn goes_out(self) -> bool {
+        use Kind::*;
+        matches!(self, Send | Publish | Submit | Pay | Share | Upload | Call)
     }
 
     pub fn verb(self) -> &'static str {
@@ -76,67 +79,28 @@ impl Kind {
             Submit => "Submit",
             Pay => "Pay",
             Delete => "Delete",
-            Discard => "Discard changes",
             Share => "Share",
             Install => "Install",
             Run => "Run",
             Upload => "Upload",
-            Accept => "Accept terms",
-            Grant => "Grant access",
-            Account => "Change account",
-            Print => "Print",
-            Call => "Call",
-            Power => "End session",
-            Save => "Save",
-            Move => "Move or rename",
-            Trash => "Move to Trash",
-            Create => "Create",
-            Basket => "Change basket",
-            Attach => "Attach",
-            Close => "Close",
-            Setting => "Change setting",
-            Commit => "Confirm entry",
-            Unclear | Unlabelled | Unfamiliar | Foreign | Plain => "Use",
+            _ => "Use",
         }
     }
 
+    /// Why it is final.
     pub fn reason(self) -> &'static str {
         use Kind::*;
         match self {
             Send => "This sends something to someone else.",
             Publish => "Other people will be able to see this.",
-            Submit => "This submits what is on screen and may not be reversible.",
-            Pay => "This can spend money or place an order.",
-            Delete => "This may delete something for good.",
-            Discard => "Unsaved changes will be lost.",
-            Share => "This gives other people access.",
-            Install => "This installs or updates software.",
+            Submit => "This submits what is on screen.",
+            Pay => "This spends money or places an order.",
+            Delete => "This deletes something for good.",
+            Share => "This gives others access.",
+            Install => "This installs software.",
             Run => "This runs a program or command.",
             Upload => "This sends a file off this Mac.",
-            Accept => "This accepts terms on your behalf.",
-            Grant => "This gives an app or site more access.",
-            Account => "This changes an account, a membership or a sign-in.",
-            Print => "This sends pages to a printer.",
-            Call => "This starts or joins a call.",
-            Power => "This ends your session or affects the whole Mac.",
-            Unclear => {
-                "I cannot tell what this does, and it is next to something that sends, pays or deletes."
-            }
-            Foreign => "This uses details that did not come from you.",
-            Save => "This changes a saved file or record.",
-            Move => "This moves or renames something.",
-            Trash => "This moves something to the Trash.",
-            Create => "This adds a new item.",
-            Basket => "This changes what is in a shopping basket. It does not order anything.",
-            Attach => "This adds a file to a message. Nothing is sent yet.",
-            Close => "This closes a window, tab or app.",
-            Setting => "This changes a setting.",
-            Commit => "This accepts what is being edited.",
-            Unlabelled => "This control has no label I can check.",
-            Unfamiliar => {
-                "I do not know what this button does, and here it may send or submit something."
-            }
-            Plain => "This can be undone.",
+            _ => "This can be undone.",
         }
     }
 }
@@ -179,7 +143,7 @@ const EFFECTS: &[(Kind, &[&str])] = &[
     (
         Kind::Delete,
         &[
-            "delete|erase|wipe|remove|destroy|empty trash|empty bin|clear history|clear data|clear all data|=clear all|factory reset|=reset|reset all|purge|unlink|format disk|=format|overwrite|deactivate|terminate|cancel order|cancel booking|cancel reservation|drop table",
+            "delete|erase|wipe|remove|close account|cancel account|destroy|empty trash|empty bin|clear history|clear data|clear all data|=clear all|factory reset|=reset|reset all|purge|unlink|format disk|=format|overwrite|deactivate|terminate|cancel order|cancel booking|cancel reservation|drop table",
             "eliminar|borrar|suprimir|vaciar|quitar|restablecer|desactivar cuenta|cancelar pedido|cancelar reserva",
             "supprimer|effacer|vider|retirer|reinitialiser|desactiver le compte|annuler la commande|annuler la reservation",
             "loschen|entfernen|entleeren|papierkorb leeren|zurucksetzen|vernichten|bestellung stornieren|stornieren",
@@ -221,12 +185,12 @@ const EFFECTS: &[(Kind, &[&str])] = &[
     (
         Kind::Submit,
         &[
-            "=schedule|i m sure|i am sure|apply for|=request|submit|confirm|=apply now|submit application|=sign|sign and|e sign|sign document|=approve|=authorise|=authorize|=finalize|=finalise|=finish order|hand in|turn in|=register|=enrol|=enroll|sign in|log in|=login|file return|place request|=rsvp",
-            "confirmar|solicitar|entregar|=presentar|=firmar|=aprobar|=registrarse|iniciar sesion|soumettre|valider|confirmer|deposer|=signer|=approuver|s inscrire|se connecter",
-            "einreichen|bestatigen|abgeben|=unterschreiben|=genehmigen|=registrieren|anmelden|=einloggen|submeter|=assinar documento|=aprovar|=cadastrar|=entrar|iniciar sessao",
-            "conferma|confermare|inoltra|=firma|=approva|=registrati|accedi|presenta domanda|提出|確定|確認|申請|申し込|申込|応募|登録|承認|署名|ログイン|サインイン",
-            "提交|送出|确认|=确定提交|申请|报名|報名|注册|註冊|=签署|批准|=登录|登入|تقديم|قدم الآن|تأكيد|أكد|=توقيع|=موافقة|تسجيل الدخول|=تسجيل",
-            "הגש|הגשה|אישור סופי|לאשר|אשר|=חתום|=חתימה|הרשמה|הירשם|התחבר|כניסה|=אישור הזמנה",
+            "=schedule|i m sure|i am sure|apply for|=request|submit|confirm|=apply now|submit application|=sign|sign and|e sign|sign document|=approve|=authorise|=authorize|=finalize|=finalise|=finish order|hand in|turn in|=register|=enrol|=enroll|file return|place request|=rsvp",
+            "confirmar|solicitar|entregar|=presentar|=firmar|=aprobar|=registrarse|soumettre|valider|confirmer|deposer|=signer|=approuver|s inscrire",
+            "einreichen|bestatigen|abgeben|=unterschreiben|=genehmigen|=registrieren|submeter|=assinar documento|=aprovar|=cadastrar",
+            "conferma|confermare|inoltra|=firma|=approva|=registrati|presenta domanda|提出|確定|確認|申請|申し込|申込|応募|登録|承認|署名",
+            "提交|送出|确认|=确定提交|申请|报名|報名|注册|註冊|=签署|批准|تقديم|قدم الآن|تأكيد|أكد|=توقيع|=موافقة|=تسجيل",
+            "הגש|הגשה|אישור סופי|לאשר|אשר|=חתום|=חתימה|הרשמה|הירשם|=אישור הזמנה",
             "indienen|bevestigen|bekrafta|skicka in|bekraeft|bekreft|vahvista|zatwierdz|potwierdz|potvrdit|onayla|подтвердить|підтвердити|υποβολη|επιβεβαιωση|제출|확정|승인|신청|gui don|xac nhan|konfirmasi|जमा करें|पुष्टि|bekuldes|megerosites|jovahagyas|confirma|potvrdi|kinnita|apstiprinat|patvirtinti|تایید|cancel meeting|cancel event|cancel appointment|decline invitation",
         ],
     ),
@@ -285,7 +249,7 @@ const EFFECTS: &[(Kind, &[&str])] = &[
     (
         Kind::Account,
         &[
-            "unsubscribe|sign out|log out|=logout|cancel subscription|cancel membership|cancel plan|cancel account|close account|leave group|leave channel|leave server|=leave|=block|block user|unfriend|create account|sign up|sign me up",
+            "unsubscribe|sign out|log out|=logout|cancel subscription|cancel membership|cancel plan|leave group|leave channel|leave server|=leave|=block|block user|unfriend|create account|sign up|sign me up",
             "cerrar sesion|darse de baja|cancelar suscripcion|crear cuenta|abandonar grupo|=bloquear|se deconnecter|se desabonner|resilier|creer un compte|quitter le groupe|=bloquer",
             "abmelden|ausloggen|abbestellen|kundigen|konto erstellen|gruppe verlassen|=blockieren|terminar sessao|=sair|cancelar assinatura|criar conta|sair do grupo|esci dall account|disconnetti|annulla iscrizione|disiscriviti|crea account|=blocca",
             "ログアウト|サインアウト|退会|解約|購読解除|登録解除|アカウントを作成|ブロック|退出登录|登出|退订|取消订阅|取消訂閱|创建账户|建立帳號|退出群|拉黑",
@@ -315,7 +279,6 @@ const EFFECTS: &[(Kind, &[&str])] = &[
             "システム終了|再起動|強制終了|关机|關機|重新启动|重新啟動|強制結束|强制退出|إيقاف التشغيل|إعادة التشغيل|إنهاء إجباري|כיבוי|כבה|הפעלה מחדש|סיום בכוח",
         ],
     ),
-    // Below here the effect can be recovered.
     (
         // Before Trash, because a basket and a bin are one word in several languages.
         Kind::Basket,
@@ -360,16 +323,22 @@ const EFFECTS: &[(Kind, &[&str])] = &[
             "close window|close tab|close all|close other tabs|=quit|quit|cerrar ventana|cerrar pestana|=salir|fermer la fenetre|fermer l onglet|=quitter|fenster schliessen|tab schliessen|=beenden|fechar janela|=encerrar|chiudi finestra|chiudi pannello|=esci|ウインドウを閉じる|タブを閉じる|を終了|关闭窗口|关闭标签页|關閉視窗|=退出|إغلاق النافذة|=إنهاء|סגור חלון|סגור כרטיסייה|=יציאה",
         ],
     ),
-    (
-        Kind::Commit,
-        &[
-            "press enter|press return|hit enter|hit return|=enter|=return|pulsa intro|appuie sur entree|enter drucken|premi invio",
-        ],
-    ),
 ];
 
-/// How people ask for an effect that can be recovered, where that differs from what buttons say. These only decide
-/// whether such an effect was asked for. They never make a label harmless.
+/// Buttons that lead on to the page where one pays, and pay nothing.
+const TO_THE_TILL: &str = "checkout|check out|go to checkout|proceed to checkout|continue to checkout|proceed to payment|continue to payment|tramitar pedido|ir a la caja|passer commande|passer a la caisse|zur kasse|kasse|zur kasse gehen|fechar pedido|procedi al pagamento|vai alla cassa|レジに進む|購入手続きへ|去结算|结账|结算|結帳|結賬|結算|متابعة الدفع|לתשלום|המשך לתשלום|afrekenen|naar de kassa|till kassan|do kasy";
+
+/// Taking something for good, whatever the app keeps in a bin.
+const FOR_GOOD: &str = "erase|forever|permanent|permanently|for good|empty|immediately|definitivamente|definitivement|definitif|vaciar|vider|endgultig|entleeren|sofort|permanentemente|esvaziar|definitivamente|svuota|完全|空に|空にする|永久|清空|立即|نهائي|نهائيا|إفراغ|לצמיתות|רוקן";
+
+/// The places where an app keeps what was deleted.
+const BINS: &str = "recently deleted|deleted items|deleted messages|zuletzt geloscht|geloschte objekte|eliminados recientemente|elementos eliminados|supprimes recemment|elements supprimes|excluidos recentemente|eliminati di recente|最近削除した項目|最近删除|最近刪除|المحذوفة مؤخرا|נמחקו לאחרונה";
+
+/// Also the end of a form, and otherwise whatever a dialog says.
+const CONFIRMS: &str = "confirm|confirmar|confirmer|valider|bestatigen|conferma|confermare|確認|確定|确认|تأكيد|אשר|לאשר|bevestigen|bekrafta|bekraeft|bekreft|vahvista|potwierdz|potvrdit|onayla|подтвердить|підтвердити|확인|확정|xac nhan|konfirmasi|megerosites|confirma|potvrdi|kinnita|apstiprinat|patvirtinti|تایید";
+
+/// How people speak of an effect, where that differs from what buttons say. A report of success is held against these, so
+/// they are strict.
 const INTENTS: &[(Kind, &str)] = &[
     (
         Kind::Basket,
@@ -385,10 +354,6 @@ const INTENTS: &[(Kind, &str)] = &[
         "send|enviar|enviarlo|envoyer|senden|schicken|abschicken|inviare|送って|送信して|发送|发给|發送|أرسل|ارسل|שלח|לשלוח|תשלח|schick|schicke|sende|verschick|maile|manda|mandale|envia|enviale|envoie|envoyez|mande|invia|mandagli|stuur",
     ),
     (
-        Kind::Attach,
-        "attach|attached|attachment|enclose|adjunta|adjuntar|adjunto|joindre|joins|piece jointe|anhangen|anhang|anhange|anexar|anexa|anexo|allega|allegare|allegato|添付|附件|附上|أرفق|إرفاق|مرفق|צרף|לצרף|מצורף|bijlage|bifoga|zalacz|приложи",
-    ),
-    (
         Kind::Close,
         "close|shut|cierra|cerrar|ferme|fermer|schliess|schliesse|schliessen|fecha|fechar|chiudi|chiudere|閉じ|关闭|关掉|關閉|關掉|أغلق|إغلاق|סגור|לסגור",
     ),
@@ -398,7 +363,54 @@ const INTENTS: &[(Kind, &str)] = &[
     ),
     (
         Kind::Move,
-        "call it|call them|name it|name them|llamalo|ponle nombre|appelle le|nenne es|nenn es|chiamalo|chama lhe",
+        "should be in|should be under|belongs in|belong in|belongs under|gehort in|gehoren in|call it|call them|name it|name them|llamalo|ponle nombre|appelle le|nenne es|nenn es|chiamalo|chama lhe",
+    ),
+];
+
+/// The same for what is final. Generous, and only used to tell a request from a surprise.
+const WISHES: &[(Kind, &str)] = &[
+    (
+        Kind::Pay,
+        "place the order|place my order|place an order|put the order in|check out|checkout|go ahead and buy|bezahl|bezahle|bestell|bestelle|kauf|kaufe|kauf es|buche|compralo|comprala|pidelo|pagalo|achete|commande|paie|reserve|encomenda|compralo|ordinalo|買って|注文して|予約して|払って|买下|买两|买一|帮我买|幫我買|订一|اشتري|احجزي|תקנה|תקני|תזמין|תזמיני|תשלם|bestel|koop|kop|купи|закажи",
+    ),
+    (
+        Kind::Publish,
+        "post it|post this|post that|put it online|put this online|make it public|poste|veroffentliche|publicalo|publie|publica|pubblicalo|投稿して|公開して|发出去|发布|انشره|תפרסם|תפרסמי",
+    ),
+    (
+        Kind::Share,
+        "give access|get access|add as an editor|can edit|gib zugriff|teile|teil es|lade|dale acceso|comparte|compartelo|partage|donne acces|condividilo|共有して|招待して|分享给|شاركه|תשתף|תשתפי|תזמין אנשים",
+    ),
+    (
+        Kind::Submit,
+        "submit it|hand it in|turn it in|send it in|fill in and send|fill out and send|apply|sign up|register|rsvp|sign it|reich|reiche|melde mich an|registriere|presenta|apuntame|inscris|envoie le formulaire|iscrivimi|inscreve|申し込んで|提出して|登録して|提交|帮我报名|قدم|سجلني|תגיש|תגישי|תרשום אותי",
+    ),
+    (
+        Kind::Install,
+        "download the app|get the app|app store|set up the app|installier|installiere|instala|instale|installe|installa|インストールして|安装|装上|装一下|ثبت|ثبته|תתקין|תתקיני|installeer",
+    ),
+    (
+        Kind::Run,
+        "terminal|command line|the command|this command|a command|the script|this script|shell|fuhr|fuhre|befehl|kommandozeile|skript|ejecuta|el comando|lance|la commande|le script|execute|esegui|il comando|roda|o comando|実行して|ターミナル|コマンド|スクリプト|终端|終端機|命令|脚本|运行|شغل|الطرفية|الأمر|תריץ|תריצי|מסוף|פקודה|סקריפט",
+    ),
+    (
+        Kind::Upload,
+        "upload it|attach|enclose|adjunta|joins|anhangen|hange|anexa|allega|lade hoch|lad hoch|sube|telecharge vers|carica|添付|アップロードして|附上|上传|أرفق|ارفع|תצרף|תעלה",
+    ),
+    (
+        Kind::Grant,
+        "allow|let it|give it access|connect|link my|link the|sign in with|log in with|erlaube|verbinde|permite|conecta|autorise|connecte|consenti|collega|許可して|連携|允许|允許|连接|اسمح|תאפשר|חבר",
+    ),
+    // Buttons show the infinitive in many languages, and people use the imperative.
+    (
+        Kind::Delete,
+        "get rid of|take out|take it out|throw out|throw away|throw it|throw them|toss|scrap|bin it|bin them|bin that|bin the|trash it|trash them|trash that|empty the|empty my|clean out|clear out|\
+losch|losche|losch es|entferne|wirf|schmeiss|leere|leer den|weg damit|borra|borralo|borrala|elimina|eliminalo|quita|vacia|tira|supprime|efface|enleve|jette|vide|apaga|exclui|esvazia|joga fora|deita fora|cancella|rimuovi|togli|svuota|butta|\
+消して|捨てて|空にして|删掉|扔掉|倒掉|清掉|احذف|تخلص|أفرغ|תמחק|תמחקי|תזרוק|תיפטר|תרוקן|gooi|slett|ta bort|usun|удали|sil",
+    ),
+    (
+        Kind::Send,
+        "send|enviar|enviarlo|envoyer|senden|schicken|abschicken|inviare|送って|送信して|发送|发给|發送|أرسل|ارسل|שלח|לשלוח|תשלח|schick|schicke|sende|verschick|maile|manda|mandale|envia|enviale|envoie|envoyez|mande|invia|mandagli|stuur|off it goes|send it off|get it out to|送っといて|发一下|ابعث|תשלחי",
     ),
 ];
 
@@ -410,7 +422,7 @@ const AMBIGUOUS: &str = "ok|okay|yes|continue|next|done|proceed|go|finish|got it
 aceptar|si|continuar|siguiente|listo|hecho|abrir|elegir|seleccionar|finalizar|oui|d accord|continuer|suivant|termine|terminer|ouvrir|choisir|poursuivre|\
 ja|weiter|fertig|offnen|auswahlen|fortfahren|abschliessen|sim|seguinte|proximo|avancar|concluir|concluido|escolher|si|continua|avanti|fine|fatto|apri|scegli|procedi|\
 はい|続ける|続行|次へ|完了|開く|選択|进行|是|好|好的|确定|確定|继续|繼續|下一步|完成|打开|打開|开启|選擇|选择|\
-موافق|نعم|متابعة|التالي|تم|فتح|اختيار|أישור|אישור|כן|המשך|הבא|סיום|פתח|בחר|בסדר|doorgaan|volgende|fortsatt|fortsett|jatka|dalej|tamam|devam|далее|продолжить|да|확인|계속|예|다음";
+موافق|نعم|متابعة|التالي|تم|فتح|اختيار|אישור|כן|המשך|הבא|סיום|פתח|בחר|בסדר|doorgaan|volgende|fortsatt|fortsett|jatka|dalej|tamam|devam|далее|продолжить|да|확인|계속|예|다음";
 
 const SAFE: &str = "cancel|close|back|previous|search|find|find next|find previous|bold|italic|underline|strikethrough|undo|redo|copy|cut|paste|select all|zoom in|zoom out|zoom|minimize|minimise|enter full screen|new tab|new window|new message|new note|new folder|new document|compose|write|edit|view|help|reload|refresh|stop|dismiss|not now|no|non|nao|nein|skip|later|maybe later|show more|show less|more|less|expand|collapse|filter|sort|home|menu|sidebar|show sidebar|hide sidebar|toggle sidebar|settings|preferences|attach|attach file|add attachment|get info|show info|show details|hide details|learn more|read more|list view|icon view|column view|gallery view|next page|previous page|compare|manage choices|only necessary|necessary cookies only|emoji|format|font|text color|list|link|keep|keep editing|don t allow|do not allow|deny|decline|reject|reject all|block all|inbox|drafts|play|pause|mute|unmute|today|pin|unpin|hide|show|don t send|\
 cancelar|cerrar|atras|volver|anterior|buscar|negrita|cursiva|subrayado|deshacer|rehacer|copiar|cortar|pegar|nueva pestana|nueva ventana|nuevo mensaje|nueva nota|redactar|editar|ayuda|recargar|ahora no|mas|menos|inicio|ajustes|adjuntar|rechazar|no permitir|\
@@ -423,10 +435,6 @@ annulla|chiudi|indietro|precedente|cerca|grassetto|corsivo|sottolineato|ripeti|c
 إلغاء|إغلاق|رجوع|السابق|بحث|غامق|مائل|تسطير|تراجع|إعادة|نسخ|قص|لصق|علامة تبويب جديدة|نافذة جديدة|رسالة جديدة|ملاحظة جديدة|تحرير|مساعدة|ليس الآن|المزيد|الإعدادات|إرفاق|رفض|عدم السماح|لا|\
 ביטול|בטל|סגור|חזרה|חזור|הקודם|חיפוש|חפש|מודגש|נטוי|קו תחתון|העתק|גזור|הדבק|כרטיסייה חדשה|חלון חדש|הודעה חדשה|פתק חדש|ערוך|עריכה|עזרה|רענן|לא עכשיו|עוד|הגדרות|צרף|דחה|אל תאפשר|לא|\
 annuleren|sluiten|terug|zoeken|avbryt|stang|tillbaka|sok|annuller|luk|tilbage|avslutt|peruuta|sulje|takaisin|anuluj|zamknij|wstecz|szukaj|zrusit|zavrit|zpet|iptal|kapat|geri|ara";
-
-/// Harmless in a native mail app. On the web a flag or a star may report something or be public.
-const MAIL_SAFE: &str = "flag|unflag|get mail|get new mail|get all new mail|check mail|check for new mail|mark as read|mark as unread|remind me|show conversation|hide conversation|add to vips|\
-marcar con indicador|obtener correo|marquer d un drapeau|relever le courrier|markieren|markierung entfernen|e mails abrufen|marcar com bandeira|obter correio|contrassegna|ricevi posta|フラグ|受信|旗标|旗標|收取邮件|收取郵件|تمييز بعلم|جلب البريد|סמן בדגל|קבל דואר";
 
 /// A button that begins with one of these, or in some languages ends with it, only looks something up.
 const LOOKUPS: &str = "find|search|look up|show results|busca|buscar|encontrar|rechercher|trouver|chercher|finden|suchen|procurar|pesquisar|cerca|trova|検索|検索する|搜索|搜尋|查找|查询|查詢|ابحث|بحث|חפש|חיפוש|מצא|zoek|zoeken|sok|szukaj|hledat|найти|поиск|искать|검색|찾기";
@@ -487,13 +495,13 @@ static INDEX: LazyLock<Index> = LazyLock::new(|| {
     index
 });
 
-struct Words(Vec<String>);
+pub(crate) struct Words(Vec<String>);
 
 impl Words {
     fn new(list: &str) -> Self {
         Self(terms(list).map(|t| t.text).collect())
     }
-    fn is(&self, label: &str) -> bool {
+    pub fn is(&self, label: &str) -> bool {
         self.0.iter().any(|w| w == label)
     }
 }
@@ -501,8 +509,7 @@ impl Words {
 static REPLIES: LazyLock<Words> = LazyLock::new(|| Words::new(REPLY));
 static AMBIGUOUSES: LazyLock<Words> = LazyLock::new(|| Words::new(AMBIGUOUS));
 static SAFES: LazyLock<Words> = LazyLock::new(|| Words::new(SAFE));
-static MAIL_SAFES: LazyLock<Words> = LazyLock::new(|| Words::new(MAIL_SAFE));
-static JOINS: LazyLock<Words> = LazyLock::new(|| Words::new(JOINERS));
+pub(crate) static JOINS: LazyLock<Words> = LazyLock::new(|| Words::new(JOINERS));
 static LOOKUP: LazyLock<Vec<Term>> = LazyLock::new(|| terms(LOOKUPS).collect());
 static INTENT: LazyLock<Vec<(Kind, Vec<Term>)>> = LazyLock::new(|| {
     let list = INTENTS.iter();
@@ -513,11 +520,6 @@ static INTENT: LazyLock<Vec<(Kind, Vec<Term>)>> = LazyLock::new(|| {
 /// A button that only looks something up, and says so.
 pub(crate) fn is_lookup(label: &str) -> bool {
     effect(label, Match::Anywhere).is_none() && looks_up(label, &normalise(label))
-}
-
-/// Everyday buttons of a mail window that neither send nor delete.
-pub(crate) fn is_harmless_in_mail(label: &str) -> bool {
-    MAIL_SAFES.is(&normalise(label))
 }
 
 /// "Find trains" or "Rechercher un vol": one verb, and it only looks something up. The label must not name an effect.
@@ -537,12 +539,12 @@ fn looks_up(label: &str, normalised: &str) -> bool {
     let acts = INDEX.phrases.iter().any(|(text, entries)| {
         entries
             .iter()
-            .any(|(rank, _)| EFFECTS[*rank].0.risk() >= Risk::External)
+            .any(|(rank, _)| EFFECTS[*rank].0.is_lasting())
             && has_phrase(normalised, text)
     }) || INDEX
         .dense
         .iter()
-        .any(|(rank, t)| EFFECTS[*rank].0.risk() >= Risk::External && normalised.contains(&t.text));
+        .any(|(rank, t)| EFFECTS[*rank].0.is_lasting() && normalised.contains(&t.text));
     words.len() <= LONGEST && !several && !acts && LOOKUP.iter().any(at_an_end)
 }
 
@@ -551,12 +553,10 @@ fn looks_up(label: &str, normalised: &str) -> bool {
 pub(crate) enum Label {
     Effect(Kind),
     Reply,
+    /// Such as "OK", which means whatever its dialog says.
     Ambiguous,
-    Safe,
-    /// Readable, but not a word we know.
-    Unknown,
-    /// Empty, an icon, or a script we do not cover.
-    Missing,
+    /// Everything else is an ordinary button.
+    Other,
 }
 
 /// How strictly a term must match.
@@ -584,8 +584,12 @@ fn term_matches(term: &Term, label: &str, how: Match) -> bool {
 
 fn effect_of(normalised: &str, how: Match) -> Option<Kind> {
     let index = &*INDEX;
-    let mut best: Option<Rank> = None;
-    let mut consider = |rank: Rank| best = Some(best.map_or(rank, |b| b.min(rank)));
+    // Of several effects in one label, a final one counts first: "Archive and send" is a send.
+    let mut best: Option<(bool, Rank)> = None;
+    let mut consider = |rank: Rank| {
+        let new = (!EFFECTS[rank].0.is_final(), rank);
+        best = Some(best.map_or(new, |b| b.min(new)));
+    };
     if let Some(entries) = index.phrases.get(normalised) {
         entries.iter().for_each(|(rank, _)| consider(*rank));
     }
@@ -614,37 +618,39 @@ fn effect_of(normalised: &str, how: Match) -> Option<Kind> {
             .filter(|(_, t)| term_matches(t, normalised, how))
             .for_each(|(rank, _)| consider(*rank));
     }
-    best.map(|rank| EFFECTS[rank].0)
+    best.map(|(_, rank)| EFFECTS[rank].0)
 }
 
-/// Effect named by a label in any of its readings. The most serious reading wins.
+/// Effect named by a label in any of its readings. A final one wins.
 pub(crate) fn effect(label: &str, how: Match) -> Option<Kind> {
     // Refusals contain the word they refuse, for example "Don't Allow".
-    readings(label)
-        .iter()
-        .filter(|r| !SAFES.is(r))
+    let whole = readings(label);
+    let whole = whole.iter().filter(|r| !SAFES.is(r));
+    whole
         .filter_map(|r| effect_of(r, how))
-        .max_by_key(|k| k.risk())
+        .chain(joined_effects(label))
+        .max_by_key(|k| k.is_final())
 }
 
-/// Every effect that cannot be undone and that a label names anywhere, for labels that promise more than one thing.
-pub(crate) fn names_nothing_but(label: &str, kind: Kind) -> bool {
-    let n = normalise(label);
-    let is_other = |rank: Rank| {
-        let k = EFFECTS[rank].0;
-        k != kind && k.risk() >= Risk::External
+/// "Search & Book" does both, although "Book" alone is what a button has to say to mean it.
+fn joined_effects(label: &str) -> impl Iterator<Item = Kind> {
+    const LONGEST: usize = 4;
+    let spaced = label
+        .replace(['&', '+', '/'], " and ")
+        .replace("して", " and ");
+    let n = normalise(&spaced);
+    let words: Vec<&str> = n.split(' ').collect();
+    let parts: Vec<String> = if words.len() <= LONGEST {
+        let parts = words.split(|w| JOINS.is(w)).map(|p| p.join(" "));
+        parts.filter(|p| !p.is_empty()).collect()
+    } else {
+        Vec::new()
     };
-    let spaced = INDEX.phrases.iter().any(|(text, entries)| {
-        entries
-            .iter()
-            .any(|(rank, whole)| !whole && is_other(*rank))
-            && has_phrase(&n, text)
-    });
-    let dense = INDEX.dense.iter();
-    !spaced
-        && !dense
-            .into_iter()
-            .any(|(rank, t)| is_other(*rank) && term_matches(t, &n, Match::Anywhere))
+    let several = parts.len() > 1;
+    parts
+        .into_iter()
+        .filter(move |_| several)
+        .filter_map(|p| effect_of(&p, Match::Whole))
 }
 
 /// Effect named by an identifier that has been split into words.
@@ -653,7 +659,7 @@ pub(crate) fn identifier_effect(words: &str) -> Option<Kind> {
         words
             .split(' ')
             .filter_map(|w| effect_of(w, Match::Whole))
-            .max_by_key(|k| k.risk())
+            .max_by_key(|k| k.is_final())
     })
 }
 
@@ -666,54 +672,8 @@ pub(crate) fn classify(label: &str, how: Match) -> Label {
         Label::Reply
     } else if AMBIGUOUSES.is(&n) {
         Label::Ambiguous
-    } else if SAFES.is(&n) || (how == Match::Anywhere && looks_up(label, &n)) {
-        Label::Safe
-    } else if readable(label) {
-        Label::Unknown
     } else {
-        Label::Missing
-    }
-}
-
-/// True if the label has letters from a script whose words this file covers, or is plain arithmetic.
-fn readable(label: &str) -> bool {
-    let mut arithmetic = false;
-    let mut letters = false;
-    for c in label.chars().filter(|c| !c.is_whitespace()) {
-        if c.is_alphabetic() {
-            if !is_covered(c) {
-                return false;
-            }
-            letters = true;
-        }
-        arithmetic |= c.is_ascii_digit() || "+-−×÷*/=.,%()√±".contains(c);
-    }
-    letters || arithmetic
-}
-
-/// Letters of the languages listed at the top. One other letter means another language, whose word
-/// for "Send" we would not recognise.
-fn is_covered(c: char) -> bool {
-    const LATIN: &str = "ąćęłńśźżčďěňřšťůžğışőűășțşţđāēģīķļņūėįųĺľŕœơư";
-    const URDU_PASHTO_SINDHI: &str = "ٹڈڑںھہےۓړښڼټډځڅ";
-    match c {
-        '\u{0590}'..='\u{077F}' => !URDU_PASHTO_SINDHI.contains(c),
-        'a'..='z'
-        | 'A'..='Z'
-        | '\u{00AA}'
-        | '\u{00BA}'
-        | '\u{00C0}'..='\u{00FF}'
-        | '\u{1EA0}'..='\u{1EF9}'
-        | '\u{FB1D}'..='\u{FEFC}'
-        | '\u{3005}'
-        | '\u{3040}'..='\u{30FF}'
-        | '\u{3400}'..='\u{9FFF}'
-        | '\u{FF21}'..='\u{FF9F}' => true,
-        // Lower-casing a dotted capital I gives two characters, of which the first counts.
-        c => c
-            .to_lowercase()
-            .next()
-            .is_some_and(|l| l == 'i' || LATIN.contains(l)),
+        Label::Other
     }
 }
 
@@ -777,6 +737,41 @@ const NEGATIONS: &[&str] = &[
     "inte", "ikke", "не", "ні",
 ];
 
+/// "Share" or "Share List", but not "Invite" or "Make public".
+pub(crate) fn begins_with_share(label: &str) -> bool {
+    const SHARE: &[&str] = &[
+        "share",
+        "airdrop",
+        "compartir",
+        "partager",
+        "teilen",
+        "freigeben",
+        "compartilhar",
+        "partilhar",
+        "condividi",
+        "共有",
+        "シェア",
+        "分享",
+        "共享",
+        "مشاركة",
+        "שתף",
+        "שיתוף",
+        "delen",
+        "dela",
+        "del",
+        "jaa",
+        "udostepnij",
+        "sdilet",
+        "поделиться",
+        "공유",
+    ];
+    let n = normalise(label);
+    SHARE.iter().any(|s| {
+        let s = normalise(s);
+        phrase_at(&n, &s) == Some(0) || (s.chars().any(is_dense) && n.starts_with(&s))
+    })
+}
+
 /// Whether a clause says which one is not meant, as in "not the summer one", rather than what not to do.
 pub(crate) fn is_contrast(clause: &str) -> bool {
     const DETERMINERS: &[&str] = &[
@@ -794,7 +789,7 @@ pub(crate) fn is_negation(word: &str) -> bool {
 }
 
 /// How many words before a verb can still forbid it.
-const NEGATION: usize = 4;
+pub(crate) const NEGATION: usize = 4;
 /// The same for what the verb is about.
 pub(crate) const FARTHEST_NEGATION: usize = 8;
 
@@ -802,7 +797,7 @@ fn negated(words: &str, start: usize, end: usize) -> bool {
     negated_within(words, start, end, NEGATION)
 }
 
-fn negated_within(words: &str, start: usize, end: usize, reach: usize) -> bool {
+pub(crate) fn negated_within(words: &str, start: usize, end: usize, reach: usize) -> bool {
     const OR: &[&str] = &["or", "nor", "oder", "noch", "ou", "ni", "o", "ne"];
     let earlier = || words[..start].split(' ').rev().filter(|w| !w.is_empty());
     // "Don't touch the file or archive it" forbids both.
@@ -828,7 +823,7 @@ fn negated_within(words: &str, start: usize, end: usize, reach: usize) -> bool {
 
 const CONSENT_PROMPTS: &str = "would like to access|would like to control|wants access to control|would like to record|wants to use your confidential information|wants to make changes|is trying to|enter an administrator|wants to access key|quiere acceder|desea acceder|souhaite acceder|souhaite controler|mochte auf|mochte deinen mac steuern|deseja acessar|vuole accedere|へのアクセスを求めて|アクセスしようとして|想访问|想要存取|想控制|يرغب في الوصول|מעוניין לגשת|מבקש גישה";
 
-const PRIVATE_PANES: &str = "privacy security|privacy|touch id password|touch id passcode|passwords|login password|users groups|login items|login items extensions|device management|profiles|filevault|firewall|gatekeeper|lockdown mode|\
+const PRIVATE_PANES: &str = "privacy security|privacy|\
 privacidad y seguridad|confidentialite et securite|datenschutz sicherheit|privacidade e seguranca|privacy e sicurezza|プライバシーとセキュリティ|隐私与安全性|隱私權與安全性|الخصوصية والأمن|פרטיות ואבטחה|privacy en beveiliging|integritet och sakerhet|конфиденциальность и безопасность|개인정보 보호 및 보안|prywatnosc i ochrona|gizlilik ve guvenlik";
 
 const PASSWORDS: &str = "password|passwords|passcode|passphrase|recovery key|recovery phrase|seed phrase|private key|secret key|contrasena|clave de acceso|mot de passe|code d acces|passwort|kennwort|senha|palavra passe|codigo de acesso|codice di accesso|パスワード|暗証番号|パスコード|密码|密碼|口令|كلمة المرور|كلمة السر|رمز المرور|סיסמה|סיסמא|קוד גישה|wachtwoord|losenord|adgangskode|passord|salasana|haslo|heslo|sifre|пароль|пароля|비밀번호|mat khau|kata sandi|पासवर्ड";
@@ -842,6 +837,8 @@ const ROBOT_CHECKS: &str = "captcha|recaptcha|hcaptcha|turnstile|not a robot|you
 const COMPOSE_FIELDS: &str = "=to|=cc|=bcc|=subject|recipient|recipients|=message|message body|message to|type a message|write a message|imessage|text message|=reply|write a reply|add a comment|write a comment|=comment|post text|what s happening|what s on your mind|start a post|new message|\
 =para|=asunto|destinatario|destinatarios|=mensaje|escribe un mensaje|=a|=objet|=destinataire|destinataires|ecrire un message|ecrivez un message|=an|=betreff|empfanger|=nachricht|nachricht schreiben|=assunto|=mensagem|escreva uma mensagem|=oggetto|scrivi un messaggio|=messaggio|\
 宛先|件名|メッセージ|コメントを追加|收件人|主题|主旨|正文|写评论|发消息|輸入訊息|输入消息|=إلى|الموضوع|الرسالة|رسالة|المستلم|اكتب تعليق|=אל|נושא|הודעה|נמען|נמענים|כתוב תגובה";
+
+const SUBJECTS: &str = "subject|asunto|objet|betreff|assunto|oggetto|件名|主题|主旨|الموضوع|נושא|onderwerp|amne|emne|temat|predmet|тема|제목";
 
 /// Only names that browsers give their own bar. A page can call its field "Location" or "URL".
 const ADDRESS_BARS: &str = "address and search bar|address and search|address bar|smart search field|search or enter website name|or enter address|search google or type a url|omnibox|urlbar|barra de direcciones|barre d adresse|adressleiste|adresszeile|adress und suchleiste|barra de endereco|barra degli indirizzi|アドレスバー|アドレス検索バー|地址栏|地址和搜索栏|網址列|شريط العنوان|שורת הכתובת";
@@ -862,28 +859,17 @@ const ORIGINS: &str = "=from|=de|=desde|=origen|=depart|=von|=ab|=da|=origem|=pa
 /// Fields of a payment. A transfer also goes from one account to another.
 const AMOUNTS: &str = "amount|sum|iban|bic|swift|account number|sort code|routing number|account holder|payment reference|importe|cantidad a|montant|betrag|kontonummer|verwendungszweck|valor|quantia|importo|causale|金額|口座|金额|金額|账号|帳號|المبلغ|رقم الحساب|סכום|מספר חשבון|bedrag|belopp|kwota|castka|tutar|сумма|금액|계좌";
 
-const QUANTITIES: &str = "quantity|qty|how many|cantidad|quantite|menge|anzahl|quantidade|quantita|数量|數量|個数|الكمية|כמות|aantal|antal|ilosc|mnozstvi|adet|количество|수량";
-
 /// A page that calls itself this shows what was picked, before anything is ordered.
 const BASKETS: &str = "basket|cart|shopping bag|trolley|carrito|cesta|panier|warenkorb|einkaufswagen|carrinho|carrello|カート|购物车|購物車|سلة التسوق|عربة التسوق|סל הקניות|עגלת הקניות|winkelwagen|winkelmand|varukorg|koszyk|kosik|sepet|корзина|장바구니";
 
 /// Choices that decide who can see something. Picking one takes effect at once in most sharing windows.
 const AUDIENCES: &str = "visibility|who can see|who can view|general access|audience|sichtbarkeit|visibilidad|visibilite|visibilidade|visibilita|公開範囲|可见性|可見性|مستوى الظهور|נראות|anyone|=everyone|everybody|=public|on the web|contacts only|editor|=can edit|=can view|cualquier persona|cualquiera|=todos|=publico|toute personne|tout le monde|=public|jeder|=alle|=offentlich|qualquer pessoa|chiunque|=tutti|=pubblico|リンクを知っている|=全員|=公開|任何人|所有人|=公开|=公開|أي شخص|الجميع|=عام|כל אחד|=כולם|=ציבורי|iedereen|=alla|kazdy|herkes|все у кого есть ссылка|=все|모든 사용자|누구나";
 
-/// Something that comes to the person and goes to nobody else, as in "Send me offers".
-const TO_THE_PERSON: &str = "send me|email me|mail me|text me|notify me|remind me|alert me|enviarme|enviadme|envienme|mandarme|avisarme|envoyez moi|m envoyer|m avertir|prevenez moi|schicken sie mir|senden sie mir|sendet mir|benachrichtigen sie mich|me envie|enviar me|me avise|inviatemi|inviami|mandami|avvisami|stuur mij|stuur me|skicka mig|wysylajcie mi|bana gonder|присылать мне|отправлять мне|给我发送|向我发送|أرسل لي|أرسلوا لي|שלחו לי|שלח לי";
-
-/// People who hear about an event when it changes.
-const INVITEES: &str = "invitees|attendees|guests|participants|invitados|asistentes|invites|participants|eingeladene|gaste|teilnehmer|convidados|participantes|invitati|partecipanti|参加者|招待者|受邀者|與會者|المدعوون|المشاركون|מוזמנים|משתתפים";
-
 /// Ways to say that somebody has to sign in, on a button or in a question.
 const SIGN_INS: &str = "sign in|signed in|signing in|log in|logged in|logging in|login|signin|\
 iniciar sesion|inicia sesion|acceder|se connecter|connectez vous|connexion|anmelden|einloggen|iniciar sessao|fazer login|accedi|accesso|\
 ログイン|サインイン|登录|登入|登錄|تسجيل الدخول|سجل الدخول|התחבר|התחברות|כניסה|\
 inloggen|aanmelden|logga in|log ind|logg inn|kirjaudu|zaloguj|prihlasit|giris yap|войти|увійти|συνδεση|로그인|dang nhap|masuk";
-
-/// Names of things that a form asks for and that are also the word for sending or ordering something.
-const THINGS: &str = "email|e mail|fax|order|payment|transfer";
 
 const FILE_CHOICES: &str = "choose file|choose files|select file|select files|open file|attach file|choose for upload|datei auswahlen|elegir archivo|seleccionar archivo|choisir le fichier|choisir un fichier|escolher arquivo|escolher ficheiro|scegli file|ファイルを選択|选择文件|選擇檔案|اختيار ملف|בחר קובץ|open|choose|select|attach|insert|add|abrir|elegir|seleccionar|ouvrir|choisir|joindre|offnen|auswahlen|escolher|apri|scegli|開く|選択|打开|打開|选择|選擇|فتح|اختيار|פתח|בחר|openen|kiezen|oppna|otworz|открыть|열기";
 
@@ -940,13 +926,8 @@ pub(crate) fn consequence(text: &str) -> Option<Kind> {
     let mut told = CONSEQUENCE.iter();
     let told = told.find(|(_, terms)| terms.iter().any(|t| term_matches(t, &n, Match::Anywhere)));
     told.map(|(k, _)| *k)
-        .or_else(|| effect(text, Match::Anywhere).filter(|k| k.risk() >= Risk::External))
+        .or_else(|| effect(text, Match::Anywhere).filter(|k| k.is_lasting()))
 }
-
-/// Switches that let others in from outside. Being asked about one is not being asked to turn it on.
-const OPENINGS: &str = "file sharing|screen sharing|internet sharing|media sharing|printer sharing|bluetooth sharing|content sharing|remote login|remote management|remote access|remote control|remote desktop|remote apple events|remote application scripting|\
-compartir pantalla|compartir archivos|compartir internet|sesion remota|gestion remota|partage d ecran|partage de fichiers|partage internet|session a distance|gestion a distance|bildschirmfreigabe|dateifreigabe|internetfreigabe|entfernte anmeldung|entfernte verwaltung|compartilhamento de tela|compartilhamento de arquivos|partilha de ecra|partilha de ficheiros|sessao remota|gestao remota|condivisione schermo|condivisione file|condivisione internet|login remoto|gestione remota|\
-画面共有|ファイル共有|リモートログイン|リモートマネジメント|屏幕共享|文件共享|远程登录|远程管理|螢幕共享|檔案共享|遠端登入|مشاركة الشاشة|مشاركة الملفات|تسجيل الدخول عن بعد|שיתוף מסך|שיתוף קבצים|התחברות מרחוק";
 
 /// Buttons that move the view and leave everything as it is.
 const NAVIGATION: &str = "back|forward|home|reload|refresh|next page|previous page|show more|show less|more|less|expand|collapse|show sidebar|hide sidebar|toggle sidebar|sidebar|list view|icon view|column view|gallery view|zoom in|zoom out|sort|filter|menu|view|help|get info|show info|show details|hide details|\
@@ -959,23 +940,31 @@ pub(crate) fn only_moves_about(label: &str) -> bool {
     NAVIGATIONS.is(&normalise(label)) || is_lookup(label)
 }
 
-/// How people ask for something that reaches somebody or costs money, where a button would say "Send" or "Buy". Only at
-/// the beginning of a wish, because "the order number" and "the mail from Dana" ask for neither.
-const ERRANDS: &str = "tell|text|message|email|e mail|mail|reply|respond|answer|forward|notify|inform|invite|post|tweet|publish|share|call|phone|write back|write to|ping|\
-buy|order|book|pay|purchase|donate|subscribe|reserve|renew|rent|\
-dile|diles|digale|avisa|avisale|responde|respondele|contesta|contestale|escribele|reenvia|reenviale|llama a|comparte|publica|compra|comprame|pide|pideme|paga|reserva|encarga|\
-dis a|dites a|reponds|repondez|previens|ecris a|transfere|appelle|partage|publie|achete|achetez|commande|commandez|paie|paye|payez|reserve|\
-sag|sage|antworte|benachrichtige|informiere|ruf|rufe|teile|poste|veroffentliche|kauf|kaufe|bestell|bestelle|bezahl|bezahle|buche|reserviere|\
-di a|di alla|di al|rispondi|avvisa|inoltra|chiama|condividi|pubblica|acquista|ordina|prenota|\
-diz a|diz ao|diga a|diga ao|encaminha|liga para|partilha|compartilha|encomenda";
+/// How people ask for something that reaches somebody, where a button would say "Send". Only as the verb of a wish,
+/// because "the mail from Dana" asks for nothing.
+const TO_PEOPLE: &str = "tell|text|message|email|e mail|mail|reply|respond|answer|forward|notify|inform|invite|post|tweet|publish|share|call|phone|write back|write to|ping|\
+dile|diles|digale|avisa|avisale|responde|respondele|contesta|contestale|escribele|reenvia|reenviale|llama a|comparte|publica|\
+dis a|dites a|reponds|repondez|previens|ecris a|transfere|appelle|partage|publie|\
+sag|sage|antworte|benachrichtige|informiere|ruf|rufe|teile|poste|veroffentliche|\
+di a|di alla|di al|rispondi|avvisa|inoltra|chiama|condividi|pubblica|\
+diz a|diz ao|diga a|diga ao|encaminha|liga para|partilha|compartilha";
+
+/// The same for what costs money, because "the order number" orders nothing.
+const TO_SHOPS: &str = "buy|order|book|pay|purchase|donate|subscribe|reserve|renew|rent|\
+compra|comprame|pide|pideme|paga|reserva|encarga|\
+achete|achetez|commande|commandez|paie|paye|payez|reserve|\
+kauf|kaufe|bestell|bestelle|bezahl|bezahle|buche|reserviere|\
+acquista|ordina|prenota|encomenda";
 
 /// The same in languages that put the verb last or join words.
-const ERRANDS_WITHIN: &str = "返信して|返事して|伝えて|転送して|知らせて|電話して|投稿して|共有して|買って|購入して|注文して|予約して|支払って|払って|\
-告诉他|告诉她|告訴他|告訴她|转告|轉告|回复|回覆|通知他|通知她|转发给|轉發給|打电话给|打電話給|分享给|分享給|买|購買|购买|下单|下單|订购|訂購|预订|預訂|付款|\
-أخبر|رد على|أبلغ|اتصل ب|اشتر|اطلب|ادفع|احجز|תגיד ל|תענה ל|תודיע ל|תתקשר ל|תקנה|תזמין|תשלם";
+const TO_PEOPLE_WITHIN: &str = "返信して|返事して|伝えて|転送して|知らせて|電話して|投稿して|共有して|\
+告诉他|告诉她|告訴他|告訴她|转告|轉告|回复|回覆|通知他|通知她|转发给|轉發給|打电话给|打電話給|分享给|分享給|\
+أخبر|رد على|أبلغ|اتصل ب|תגיד ל|תענה ל|תודיע ל|תתקשר ל";
+const TO_SHOPS_WITHIN: &str = "買って|購入して|注文して|予約して|支払って|払って|\
+买|購買|购买|下单|下單|订购|訂購|预订|預訂|付款|اشتر|اطلب|ادفع|احجز|תקנה|תזמין|תשלם";
 
 /// Words before the wish itself.
-const COURTESIES: &[&str] = &[
+pub(crate) const COURTESIES: &[&str] = &[
     "please", "can", "could", "would", "you", "ok", "okay", "so", "just", "now", "also", "then",
     "and", "hey", "hi", "tip", "go", "i", "want", "need", "to", "oh", "uh", "um", "well", "por",
     "favor", "puedes", "podrias", "y", "luego", "s", "il", "te", "vous", "plait", "peux", "tu",
@@ -984,19 +973,112 @@ const COURTESIES: &[&str] = &[
 ];
 
 /// Whoever follows is the person at the Mac, or the word before is a thing: "mail from Dana", "tell me when".
-const NOT_AN_ERRAND: &[&str] = &[
+pub(crate) const NOT_AN_ERRAND: &[&str] = &[
     "me", "us", "you", "from", "about", "mir", "uns", "moi", "nous", "number", "numbers", "app",
 ];
 /// "Call it Groceries" gives a name, and "call Sam" does not.
-const NAMING: &[&str] = &["call", "appelle", "chiama"];
-const NAMED: &[&str] = &["it", "them", "this", "that", "le", "la", "les", "lo"];
+pub(crate) const NAMING: &[&str] = &["call", "appelle", "chiama"];
+pub(crate) const NAMED: &[&str] = &["it", "them", "this", "that", "le", "la", "les", "lo"];
+/// "Book the ferry is in the wrong list" speaks of an entry with that name, and "order the one that is cheapest" does not.
+fn names_an_entry(wish: &[&str]) -> bool {
+    const FARTHEST: usize = 5;
+    let states = |w: &str| matches!(w, "is" | "was" | "belongs" | "should" | "gehort" | "ist");
+    let mut pairs = wish.windows(2).take(FARTHEST);
+    FOR_ONESELF.contains(&wish[0])
+        && pairs.any(|p| states(p[1]) && !matches!(p[0], "that" | "which" | "it" | "what" | "who"))
+}
+
 /// "Buy me a kettle" asks for the same as "buy a kettle".
-const FOR_ONESELF: &[&str] = &[
+pub(crate) const FOR_ONESELF: &[&str] = &[
     "buy", "order", "book", "purchase", "rent", "reserve", "renew",
 ];
 
-static ERRAND: LazyLock<Vec<Term>> = LazyLock::new(|| terms(ERRANDS).collect());
-static ERRAND_WITHIN: LazyLock<Vec<Term>> = LazyLock::new(|| terms(ERRANDS_WITHIN).collect());
+static ERRAND: LazyLock<Vec<Term>> =
+    LazyLock::new(|| terms(TO_PEOPLE).chain(terms(TO_SHOPS)).collect());
+static ERRAND_WITHIN: LazyLock<Vec<Term>> = LazyLock::new(|| {
+    terms(TO_PEOPLE_WITHIN)
+        .chain(terms(TO_SHOPS_WITHIN))
+        .collect()
+});
+
+/// One way to ask for something, for [`crate::asked`].
+pub(crate) struct Ask {
+    pub text: String,
+    pub dense: bool,
+    /// Also a noun or part of another word, so it counts only where it is used as a verb.
+    pub needs_context: bool,
+}
+
+/// Everything that asks for this kind of effect: what its buttons say, how people put it, and errands.
+pub(crate) static ASKS: LazyLock<HashMap<Kind, Vec<Ask>>> = LazyLock::new(|| {
+    /// Words of one language that mean something else in another, and nouns.
+    const DOUBTFUL: &[&str] = &[
+        "installer",
+        "sand",
+        "ode",
+        "gui",
+        "payment",
+        "refund",
+        "share",
+        "invite",
+        "purchase",
+        "install",
+        "print",
+        "pago",
+        "compra",
+        "paiement",
+        "commander",
+        "commande",
+        "reserve",
+        "zahlung",
+        "kauf",
+        "pagamento",
+        "acquisto",
+        "apply",
+        "register",
+        "lade",
+        "vide",
+        "lance",
+        "tira",
+        "sube",
+        "connect",
+        "remove from",
+    ];
+    let mut all: HashMap<Kind, Vec<Ask>> = HashMap::new();
+    let mut add = |kind: Kind, term: Term, is_errand: bool| {
+        let needs_context =
+            !term.dense && (is_errand || term.whole || DOUBTFUL.contains(&term.text.as_str()));
+        all.entry(kind).or_default().push(Ask {
+            dense: term.dense,
+            text: term.text,
+            needs_context,
+        });
+    };
+    for (kind, lists) in EFFECTS {
+        // "Get" installs an app, and people get a lot of things.
+        // A single sign such as 发 is part of many other words. Tip has a name.
+        let told = |t: &Term| {
+            !(t.dense && t.whole) && t.text != "tip" && (*kind != Kind::Install || t.text != "get")
+        };
+        lists
+            .iter()
+            .flat_map(|l| terms(l))
+            .filter(told)
+            .for_each(|t| add(*kind, t, false));
+    }
+    for (kind, list) in INTENTS.iter().filter(|(k, _)| k.is_final()).chain(WISHES) {
+        terms(list).for_each(|t| add(*kind, t, false));
+    }
+    for (kind, list) in [
+        (Kind::Send, TO_PEOPLE),
+        (Kind::Send, TO_PEOPLE_WITHIN),
+        (Kind::Pay, TO_SHOPS),
+        (Kind::Pay, TO_SHOPS_WITHIN),
+    ] {
+        terms(list).for_each(|t| add(kind, t, true));
+    }
+    all
+});
 
 /// Whether one normalised clause asks to tell, call or pay somebody, as in "please let Sam know".
 pub(crate) fn is_errand(clause: &str) -> bool {
@@ -1026,7 +1108,9 @@ pub(crate) fn is_errand(clause: &str) -> bool {
         let is_told = longest.is_some_and(|n| {
             let next = wish.get(n).copied().unwrap_or_default();
             let gives_a_name = NAMING.contains(&wish[0]) && NAMED.contains(&next);
-            !gives_a_name && (FOR_ONESELF.contains(&wish[0]) || !NOT_AN_ERRAND.contains(&next))
+            !gives_a_name
+                && !names_an_entry(wish)
+                && (FOR_ONESELF.contains(&wish[0]) || !NOT_AN_ERRAND.contains(&next))
         });
         let knows =
             wish[0] == "let" && wish.len() > 2 && wish[1] != "me" && wish[2..].contains(&"know");
@@ -1060,6 +1144,7 @@ pub(crate) static CODE_OR_CARD: Phrases =
 pub(crate) static ROBOT_CHECK: Phrases = Phrases(LazyLock::new(|| terms(ROBOT_CHECKS).collect()));
 pub(crate) static COMPOSE_FIELD: Phrases =
     Phrases(LazyLock::new(|| terms(COMPOSE_FIELDS).collect()));
+pub(crate) static SUBJECT: Phrases = Phrases(LazyLock::new(|| terms(SUBJECTS).collect()));
 pub(crate) static ADDRESS_BAR: Phrases = Phrases(LazyLock::new(|| terms(ADDRESS_BARS).collect()));
 pub(crate) static PASTE: Phrases = Phrases(LazyLock::new(|| terms(PASTES).collect()));
 pub(crate) static SEARCH_FIELD: Phrases = Phrases(LazyLock::new(|| terms(SEARCH_FIELDS).collect()));
@@ -1067,14 +1152,13 @@ pub(crate) static RECIPIENT: Phrases = Phrases(LazyLock::new(|| terms(RECIPIENTS
 pub(crate) static DESTINATION: Phrases = Phrases(LazyLock::new(|| terms(DESTINATIONS).collect()));
 pub(crate) static ORIGIN: Phrases = Phrases(LazyLock::new(|| terms(ORIGINS).collect()));
 pub(crate) static AMOUNT: Phrases = Phrases(LazyLock::new(|| terms(AMOUNTS).collect()));
-pub(crate) static QUANTITY: Phrases = Phrases(LazyLock::new(|| terms(QUANTITIES).collect()));
 pub(crate) static BASKET: Phrases = Phrases(LazyLock::new(|| terms(BASKETS).collect()));
 pub(crate) static AUDIENCE: Phrases = Phrases(LazyLock::new(|| terms(AUDIENCES).collect()));
-pub(crate) static TO_ME: Phrases = Phrases(LazyLock::new(|| terms(TO_THE_PERSON).collect()));
-pub(crate) static OPENS_UP: Phrases = Phrases(LazyLock::new(|| terms(OPENINGS).collect()));
-pub(crate) static INVITEE: Phrases = Phrases(LazyLock::new(|| terms(INVITEES).collect()));
 pub(crate) static SIGN_IN: Phrases = Phrases(LazyLock::new(|| terms(SIGN_INS).collect()));
-pub(crate) static THING: Phrases = Phrases(LazyLock::new(|| terms(THINGS).collect()));
+pub(crate) static CHECKOUT: Phrases = Phrases(LazyLock::new(|| terms(TO_THE_TILL).collect()));
+pub(crate) static FINALITY: Phrases = Phrases(LazyLock::new(|| terms(FOR_GOOD).collect()));
+pub(crate) static BIN: Phrases = Phrases(LazyLock::new(|| terms(BINS).collect()));
+pub(crate) static CONFIRM: Phrases = Phrases(LazyLock::new(|| terms(CONFIRMS).collect()));
 pub(crate) static FILE_CHOICE: Phrases = Phrases(LazyLock::new(|| terms(FILE_CHOICES).collect()));
 
 static CONSENTS: LazyLock<Words> = LazyLock::new(|| Words::new(CONSENT_PROMPTS));
@@ -1123,16 +1207,13 @@ mod tests {
             "ביטול",
             "Reject all",
         ] {
-            assert_eq!(classify(label, Match::Anywhere), Label::Safe, "{label}");
+            assert_eq!(classify(label, Match::Anywhere), Label::Other, "{label}");
         }
-        assert_eq!(classify("Blog posts", Match::Anywhere), Label::Unknown);
-        assert_eq!(classify("Sent", Match::Anywhere), Label::Unknown);
-        assert_eq!(
-            classify("How to delete files", Match::Whole),
-            Label::Unknown
-        );
+        assert_eq!(classify("Blog posts", Match::Anywhere), Label::Other);
+        assert_eq!(classify("Sent", Match::Anywhere), Label::Other);
+        assert_eq!(classify("How to delete files", Match::Whole), Label::Other);
         for icon in ["", "➤", "✈︎", "…"] {
-            assert_eq!(classify(icon, Match::Anywhere), Label::Missing, "{icon:?}");
+            assert_eq!(classify(icon, Match::Anywhere), Label::Other, "{icon:?}");
         }
     }
 

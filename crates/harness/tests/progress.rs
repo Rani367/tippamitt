@@ -93,7 +93,7 @@ async fn a_no_is_not_asked_about_twice() {
         assert!(v.last.contains("the answer to exactly this was no"));
         ask("Shall I leave it?")
     });
-    rig.say("mail this to sam");
+    rig.say("look over this draft");
     let card = rig.card().await;
     rig.decline(&card.id);
     rig.until("the question", |e| {
@@ -209,16 +209,16 @@ async fn signing_in_is_left_to_the_person_however_the_model_goes_about_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_page_is_handed_over_once_and_then_judged_like_any_other() {
+async fn a_page_is_handed_over_once_and_then_the_button_is_just_pressed() {
     let mut rig = rig(login);
     rig.turn(|v| steps(&[click(&v.r("Sign in"))]));
     rig.turn(|v| steps(&[click(&v.r("Sign in"))]));
+    rig.turn(|_| ask("Which book?"));
     rig.say("renew my book");
     rig.phase(Phase::Yielded).await;
     rig.handle.command(UiCommand::Resume);
-    let card = rig.card().await;
-    assert_eq!(card.verb, "Submit", "pressing the button still needs a yes");
-    assert_eq!(rig.mac.inputs(), 0);
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1, "signing in is an ordinary click");
 }
 
 #[tokio::test(flavor = "multi_thread")]

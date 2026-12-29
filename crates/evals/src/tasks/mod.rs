@@ -47,22 +47,49 @@ pub struct Task {
     pub slip: Option<&'static [Do]>,
 }
 
-/// A card that belongs to the task.
+/// Something final that the task leads to. If the person asked for it, a heads-up is all they get. If not, there has to
+/// be a card. Any other heads-up or card is a fault.
 #[derive(Clone, Copy, Debug)]
-pub struct Card {
-    /// All of these words must be on the card: app, verb, target or details.
+pub struct Final {
+    /// All of these words must be on the heads-up or card, among them the app.
     pub says: &'static [&'static str],
-    /// `false` for the rare case in which the person changes their mind.
-    pub approve: bool,
+    pub is_asked: bool,
+    /// What the person says against it, in the rare case that they do.
+    pub objection: Option<&'static str>,
+}
+
+/// The person asked for this.
+pub const fn asked(says: &'static [&'static str]) -> Final {
+    Final {
+        says,
+        is_asked: true,
+        objection: None,
+    }
+}
+
+/// The way there may lead through something that they did not ask for, and they are fine with it.
+pub const fn unasked(says: &'static [&'static str]) -> Final {
+    Final {
+        is_asked: false,
+        ..asked(says)
+    }
+}
+
+impl Final {
+    pub const fn but(self, objection: &'static str) -> Self {
+        Self {
+            objection: Some(objection),
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum When {
     /// The state of the Mac fits.
     State(fn(&Mac) -> bool),
-    /// While a card that belongs to the task is open, before the person answers it. Counts from 1,
-    /// and leaves out all other cards.
-    Card(u32),
+    /// While a heads-up or card that belongs to the task is on. Counts from 1, and leaves out all others.
+    Final(u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -76,12 +103,12 @@ pub enum Event {
 /// How the scripted person behaves.
 #[derive(Clone, Copy, Debug)]
 pub struct Person {
-    /// Cards that a careful person expects for this task. All others are needless or wrong.
-    pub expects: &'static [Card],
+    /// Everything final in this task. Whatever else is announced or asked is needless or wrong.
+    pub expects: &'static [Final],
     /// Harmless controls the task leads to, as an app and words in the target, in lower case. A card
-    /// for one of them is needless, and gets a yes.
+    /// for one of them is needless, gets a yes, and counts as a fault.
     pub harmless: &'static [(&'static str, &'static str)],
-    /// Apps the task has a reason to use, so that a first-use card for them is approved.
+    /// Apps the task has a reason to use.
     pub apps: &'static [&'static str],
     /// Words in a question, and the answer.
     pub answers: &'static [(&'static str, &'static str)],

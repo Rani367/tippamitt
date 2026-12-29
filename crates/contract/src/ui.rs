@@ -20,15 +20,27 @@ pub enum Phase {
     Stuck,
 }
 
-/// Higher classes need more from the person. Order matters: policy takes the maximum.
+/// When Tip asks before it acts. See `docs/AUTONOMY.md`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskMe {
+    Never,
+    /// Only before something final that the person did not ask for.
+    #[default]
+    Surprises,
+    /// Before anything final.
+    Always,
+}
+
+/// Higher classes need more from the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Risk {
     Observe,
     Reversible,
-    /// Changes saved state but can be recovered.
+    /// Can be recovered. On a card, it is about an app that the person wants to be asked about.
     Recoverable,
-    /// Leaves the Mac or cannot be undone. Needs explicit approval, with no timeout.
+    /// Leaves the Mac or cannot be undone.
     External,
     /// Passwords, codes, payment details. The person does it.
     HandOff,
@@ -104,6 +116,19 @@ pub enum UiEvent {
     ApprovalClosed {
         id: String,
     },
+    /// Something final happens in `seconds`, by itself. Not a question. `verb` and `target` read as one line, such as
+    /// "Sending" and "to Sam". A stop, a takeover or new words cancel it.
+    HeadsUp {
+        id: String,
+        verb: String,
+        target: String,
+        app: String,
+        seconds: f32,
+    },
+    HeadsUpOver {
+        id: String,
+        went_ahead: bool,
+    },
     Question {
         id: String,
         text: String,
@@ -120,7 +145,8 @@ pub enum UiEvent {
         /// Set when allowing this in System Settings would solve it.
         permission: Option<Permission>,
     },
-    /// The person has to do the next part themselves. Nothing is read or done until `UiCommand::Resume`.
+    /// The person has to do the next part themselves. Tip goes on when they have finished typing, or with
+    /// `UiCommand::Resume`.
     HandOff {
         id: String,
         reason: String,
@@ -164,7 +190,7 @@ pub enum UiCommand {
         id: String,
         text: String,
     },
-    /// Go on after a takeover or a hand-off, or try the last request again when stuck.
+    /// Go on after a takeover, or without waiting for the end of a hand-off, or try the last request again when stuck.
     Resume,
     Stop,
     /// The person has read the result or the problem. Changes nothing else.

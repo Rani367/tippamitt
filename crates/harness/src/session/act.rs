@@ -1,5 +1,5 @@
-//! Carries out one step: resolve the target again, look again, judge, ask if needed, act, and
-//! report what was read back.
+//! Carries out one step: resolve the target again, look again, judge, tell or ask the person if that is called for, act,
+//! and report what was read back.
 
 use super::{
     Session,
@@ -12,14 +12,15 @@ use crate::snapshot::{fingerprint, is_unreadable, quote};
 use crate::witness::{self, Reach};
 use crate::world::{blocking, joined};
 use contract::{
-    AppInfo, Button, ControlError, Effect, Element, Input, MediaAction, Perceive, Rect, Ref,
-    Snapshot, Step, Target, WindowInfo, WindowRef,
-    ui::{Approval, Phase, UiEvent},
+    AppInfo, Button, ControlError, Effect, Input, MediaAction, Perceive, Rect, Ref, Snapshot, Step,
+    Target, WindowInfo, WindowRef,
+    ui::{Phase, UiEvent},
 };
-use policy::{Context as Facts, Permit, Verdict, shorten};
+use policy::{Context as Facts, HeadsUp, Permit, Until, Verdict, shorten};
 use std::{sync::Arc, time::Instant};
+use tokio::time::sleep;
 
-/// How often a card may be shown again because the window kept changing under it.
+/// How often the person is told or asked again because the window kept changing under it.
 const MAX_CARDS: u32 = 3;
 
 /// What to do, before its target has been looked up.
@@ -31,10 +32,11 @@ pub(super) enum Plan {
 pub(super) enum Ran {
     Effect {
         effect: Effect,
-        approved: bool,
+        /// The person was told or asked, so the rest has to wait for what came of it.
+        was_announced: bool,
         /// Why no change could be seen, if that is no sign of failure.
         silence: Option<Silence>,
-        /// The person agreed that this goes out to others or costs money.
+        /// It may have reached other people or cost money.
         sent: bool,
         /// The window as it was just before.
         before: Arc<Snapshot>,
@@ -274,7 +276,7 @@ impl Session {
             }
             let card = match verdict {
                 Verdict::Allow(permit) => {
-                    return self.execute(permit, &input, screen, None).await;
+                    return self.execute(permit, &input, screen, false).await;
                 }
                 Verdict::Refuse { reason } => {
                     self.note(
@@ -283,44 +285,124 @@ impl Session {
                     );
                     return Ok(Ran::Refused(reason));
                 }
-                Verdict::HandOff { reason } => {
-                    self.hand_over(&reason).await?;
+                Verdict::HandOff { reason, until } => {
+                    self.hand_over(&reason, until).await?;
                     return Ok(Ran::HandedOver);
+                }
+                Verdict::HeadsUp(h) => {
+                    if let Some(ran) = self.warn_and_act(h, plan, &app).await? {
+                        return Ok(ran);
+                    }
+                    continue;
                 }
                 Verdict::Ask(card) => card,
             };
             let id = card.id.clone();
-            let agreed = card.clone();
             if let Decision::Declined = self.decide(card).await? {
                 let label = label(&input, &self.apps);
                 self.task.witness.declined(&label);
                 return Ok(Ran::Declined);
             }
-            // Look at everything again. Whatever changed while the person was reading voids the card.
-            let (live, now) = match self.aim(plan).await? {
-                Ok(found) => found,
-                Err(e) => return self.no_access(e).await,
-            };
-            let receiver = match self.receiver(&live, &now).await? {
-                Ok(r) => r,
-                Err(e) => return Ok(Ran::Failed(e)),
-            };
-            let facts = Facts {
-                app: &app,
-                rule: self.gate.rule_for(&app.bundle_id),
-                snapshot: &now,
-                receiver: receiver.as_ref(),
-            };
-            match self.gate.approve_live(&id, &live, &facts, self.epoch) {
-                Ok(permit) => return self.execute(permit, &live, now, Some(agreed)).await,
-                Err(e) => self.note(Event::Approval, &e.to_string()),
+            if let Some(ran) = self.act_as_told(&id, plan, &app).await? {
+                return Ok(ran);
             }
         }
         Ok(Ran::Refused(
-            "the window kept changing while waiting for approval".into(),
+            "the window kept changing before this could be done".into(),
         ))
     }
 
+    /// Say what is about to happen, and do it unless the person objects. `None` if it is something else by then.
+    async fn warn_and_act(
+        &mut self,
+        h: HeadsUp,
+        plan: &Plan,
+        app: &AppInfo,
+    ) -> Result<Option<Ran>, Interrupt> {
+        let id = h.id.clone();
+        self.note(
+            Event::Notice,
+            &format!("{} {} in {}", h.verb, h.target, h.app),
+        );
+        // Before the event, because the person's hand counts as an objection from this phase on.
+        self.phase(Phase::Driving);
+        let time = self.config.pace.heads_up;
+        self.send(UiEvent::HeadsUp {
+            id: h.id,
+            verb: h.verb,
+            target: h.target,
+            app: h.app,
+            seconds: time.as_secs_f32(),
+        });
+        let began = Instant::now();
+        let objection = self.during(sleep(time)).await.err();
+        self.task.waited += began.elapsed();
+        if let Some(objection) = objection {
+            self.gate.decline(&id);
+            self.end_heads_up(id, false);
+            return Err(objection);
+        }
+        self.act_as_told(&id, plan, app).await
+    }
+
+    fn end_heads_up(&self, id: String, went_ahead: bool) {
+        let word = if went_ahead {
+            "went ahead"
+        } else {
+            "called off"
+        };
+        self.note(Event::Notice, word);
+        self.send(UiEvent::HeadsUpOver { id, went_ahead });
+    }
+
+    /// Look at everything again, and do what the person was told if it is still that. `None` if it has changed.
+    async fn act_as_told(
+        &mut self,
+        id: &str,
+        plan: &Plan,
+        app: &AppInfo,
+    ) -> Result<Option<Ran>, Interrupt> {
+        let is_heads_up = self.gate.is_heads_up(id);
+        let result = self.permit_again(id, plan, app).await;
+        if is_heads_up {
+            self.end_heads_up(id.into(), matches!(result, Ok(Ok(Some(_)))));
+        }
+        match result? {
+            Ok(Some((permit, live, now))) => self.execute(permit, &live, now, true).await.map(Some),
+            Ok(None) => Ok(None),
+            Err(e) => self.no_access(e).await.map(Some),
+        }
+    }
+
+    async fn permit_again(
+        &mut self,
+        id: &str,
+        plan: &Plan,
+        app: &AppInfo,
+    ) -> Result<Result<Option<(Permit, Input, Arc<Snapshot>)>, ControlError>, Interrupt> {
+        let (live, now) = match self.aim(plan).await? {
+            Ok(found) => found,
+            Err(e) => return Ok(Err(e)),
+        };
+        let receiver = match self.receiver(&live, &now).await? {
+            Ok(r) => r,
+            Err(e) => return Ok(Err(e)),
+        };
+        let facts = Facts {
+            app,
+            rule: self.gate.rule_for(&app.bundle_id),
+            snapshot: &now,
+            receiver: receiver.as_ref(),
+        };
+        let permit = self.gate.approve_live(id, &live, &facts, self.epoch);
+        Ok(Ok(match permit {
+            Ok(permit) => Some((permit, live, now)),
+            Err(e) => {
+                self.note(Event::Approval, &e.to_string());
+                None
+            }
+        }))
+    }
     /// The app an input is aimed at. Focusing a window can aim at one that is not in front.
     async fn app_for(
         &mut self,
@@ -362,6 +444,7 @@ impl Session {
 
     /// Some obstacles only the person can remove.
     async fn no_access(&mut self, e: ControlError) -> Result<Ran, Interrupt> {
+        // Each of them ends with the person typing, or with an app that lets go of the keyboard.
         let reason = match e {
             ControlError::SecureInput => "A protected field or system prompt is in front.",
             ControlError::SecureEntryByOtherApp => {
@@ -370,7 +453,7 @@ impl Session {
             ControlError::ScreenLocked => "The Mac is locked. Please unlock it.",
             e => return Ok(Ran::Failed(e)),
         };
-        self.hand_over(reason).await?;
+        self.hand_over(reason, Until::Entered).await?;
         Ok(Ran::HandedOver)
     }
 
@@ -379,9 +462,10 @@ impl Session {
         permit: Permit,
         input: &Input,
         screen: Arc<Snapshot>,
-        agreed: Option<Approval>,
+        was_announced: bool,
     ) -> Result<Ran, Interrupt> {
         let label = label(input, &self.apps);
+        let note = permit.note().clone();
         self.check_guard()?;
         self.phase(Phase::Driving);
         self.task.steps += 1;
@@ -449,9 +533,8 @@ impl Session {
                         self.task.loops.acted(&action, &effect, print)
                     }
                 }
-                let approved = agreed.is_some();
-                let sent = agreed.as_ref().is_some_and(policy::reaches_others);
-                let details = agreed.into_iter().flat_map(|card| card.details);
+                let sent = note.goes_out;
+                let details = note.details.into_iter().filter(|_| sent || was_announced);
                 let details = details.map(|(k, v)| format!("{k} {v}"));
                 self.task.witness.landed(witness::Input {
                     label: &label,
@@ -462,7 +545,7 @@ impl Session {
                 });
                 Ok(Ran::Effect {
                     effect,
-                    approved,
+                    was_announced,
                     silence,
                     sent,
                     before: screen,
@@ -474,8 +557,8 @@ impl Session {
         }
     }
 
-    /// The person does this part. Nothing is read or captured until they press Resume.
-    pub(super) async fn hand_over(&mut self, reason: &str) -> Result<(), Interrupt> {
+    /// The person does this part. No window is read or captured until they are done, which macOS tells us, or they do.
+    pub(super) async fn hand_over(&mut self, reason: &str, until: Until) -> Result<(), Interrupt> {
         self.note(Event::HandOff, reason);
         let id = self.next_id("h");
         self.phase(Phase::Yielded);
@@ -483,7 +566,7 @@ impl Session {
             id,
             reason: reason.into(),
         });
-        self.wait_for_resume().await?;
+        self.wait_for_person_until(until).await?;
         self.renew()
     }
 

@@ -124,6 +124,17 @@ pub enum ControlError {
     Failed { message: String },
 }
 
+/// What the person's hands are doing. Says nothing about what they type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// macOS protects the keyboard, as it does while a password field has it, or the screen is locked.
+    pub protected: bool,
+    /// Time since the last key.
+    pub since_key: Duration,
+    /// Time since the last button or turn of the wheel.
+    pub since_touch: Duration,
+}
+
 /// Read-only perception. Calls block, so run them off the UI and async threads.
 pub trait Perceive: Send + Sync {
     fn frontmost(&self) -> Result<AppInfo, ControlError>;
@@ -140,6 +151,8 @@ pub trait Perceive: Send + Sync {
     fn adopt_point(&self, frame: &Frame, point: Point, name: &str) -> Result<Target, ControlError>;
     /// The app that would open this address now. Opens nothing.
     fn app_for_url(&self, url: &str) -> Result<AppInfo, ControlError>;
+    /// Tells when a hand-off is over. Reads no field and no key, and returns at once.
+    fn entry(&self) -> Entry;
 }
 
 /// The one epoch counter, shared by the harness, the executor and every event-posting call.

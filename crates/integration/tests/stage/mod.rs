@@ -78,7 +78,7 @@ impl System {
             permissions: Mutex::new(Permissions {
                 microphone: PermissionState::Granted,
                 screen: PermissionState::Granted,
-                control: PermissionState::SomeApps,
+                control: PermissionState::Granted,
                 control_name: "System & App Protection Override".into(),
                 per_app_control: true,
             }),

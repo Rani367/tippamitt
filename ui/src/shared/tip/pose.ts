@@ -82,8 +82,11 @@ export const REST: Pose = {
 export const PARAMS = Object.keys(REST) as Param[];
 export const INDEX = Object.fromEntries(PARAMS.map((name, i) => [name, i])) as Record<Param, number>;
 
-/** Phases from the app, and sleep, which is only for when the microphone is truly off. */
-export type TipPhase = Phase | "asleep";
+/**
+ * Phases from the app, and two more: sleep, which is only for when the microphone is truly off, and `ready`,
+ * the mitt held out in the moment before something final.
+ */
+export type TipPhase = Phase | "asleep" | "ready";
 export type Prop = "acorn" | "card" | "microphone" | "screen" | "key";
 
 /** Arms out, legs out, the skin between them open. */
@@ -107,6 +110,10 @@ export const POSES: Record<TipPhase, Partly> = {
     px: 0.02, py: -0.76, pz: 0.61, ps: 1.2, pt: -10,
   },
   driving: GLIDE,
+  ready: {
+    bow: 5, lean: 5, twist: -6, hx: 0.03, hy: -0.08, hz: 1.275, nod: 2, tilt: 7, look: 16, gazeX: 0.7, gazeY: -0.15, grin: 0.75, lidLow: 0.12, browL: 0.8, browR: 0.35, earL: 5, perk: 0.3,
+    ...arm("L", [0.62, -0.18, 0.68], [0.92, -0.42, 0.86], [0.82, -0.40, 0.10], [0.10, 0.75, -0.8], 6, 14),
+  },
   asking: {
     bow: -1, lean: 0, hx: 0, hy: -0.05, hz: 1.285, nod: -3, tilt: 5, look: 12, grin: 0.1, browL: 0.9, browR: 0.9, worryL: 0.55, worryR: 0.55, perk: 0.1,
     ...arm("L", [0.50, -0.06, 0.60], [0.66, -0.28, 0.56], [0.70, -0.36, 0.42], [-0.02, -0.80, 0.62], 12, 10),

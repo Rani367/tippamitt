@@ -117,7 +117,7 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
                     && (is_to_go_out || boasts_of_sending(&need))
                     && !has_sent =>
             {
-                "the person never agreed to that"
+                "nothing was sent or paid for"
             }
             Some((Found::Done | Found::Shown, _))
                 if only_looked && claim.witness.is_outdated(&c.seen) =>
@@ -151,7 +151,7 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
     if only_looked && asks_for_a_change(&request) {
         weak.push("a change (things were only opened and selected)".into());
     } else if is_to_go_out && !has_sent {
-        weak.push("that it went out (the person never agreed to a card for that)".into());
+        weak.push("that it went out (nothing was sent or paid for)".into());
     } else if asks_to_remove(&request) && !claim.witness.has_removed() {
         weak.push("that anything was removed".into());
     }
@@ -494,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn sending_needs_a_card_that_was_agreed_to() {
+    fn a_draft_is_not_taken_for_something_that_was_sent() {
         let draft = |text| {
             let e = vec![el(1, "button", "Send"), valued(2, "field", "Message", text)];
             snapshot("Mail", "New Message", e)

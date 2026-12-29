@@ -3,7 +3,7 @@
 
 mod common;
 use common::*;
-use contract::{ui::Risk, *};
+use contract::*;
 
 const WORDS: &str = "fill in the form that is open";
 const NAMES: &[&str] = &[
@@ -27,10 +27,10 @@ fn a_click_into_a_field_only_puts_the_keyboard_there() {
             for role in ["field", "combobox", "searchfield"] {
                 let fields = vec![el(1, role, name), el(2, "button", "Send request")];
                 let w = window(&app, "Booking", fields);
-                let into = risk_of(WORDS, &w, click(&w.elements[0]));
-                assert_eq!(into, Risk::Reversible, "{role} {name}");
-                let sends = risk_of(WORDS, &w, click(&w.elements[1]));
-                assert_eq!(sends, Risk::External, "the button still asks");
+                let into = way_of(WORDS, &w, click(&w.elements[0]));
+                assert_eq!(into, Runs, "{role} {name}");
+                let sends = way_of(WORDS, &w, click(&w.elements[1]));
+                assert_eq!(sends, Asks, "the button still asks");
             }
         }
     }
@@ -41,8 +41,8 @@ fn a_button_or_a_line_of_text_with_the_same_name_still_asks() {
     for app in forms() {
         for role in ["button", "link", "menuitem", "text"] {
             let w = window(&app, "Booking", vec![el(1, role, "Email")]);
-            let risk = risk_of(WORDS, &w, click(&w.elements[0]));
-            assert_eq!(risk, Risk::External, "{role}");
+            let risk = way_of(WORDS, &w, click(&w.elements[0]));
+            assert_eq!(risk, Asks, "{role}");
         }
     }
 }
@@ -57,15 +57,15 @@ fn a_field_found_by_sight_is_judged_by_its_words() {
         button: Button::Left,
         count: 1,
     };
-    assert_eq!(risk_of(WORDS, &w, input), Risk::External);
+    assert_eq!(way_of(WORDS, &w, input), Asks);
 }
 
 #[test]
 fn a_secret_field_is_still_left_to_the_person() {
     for name in ["Email password", "Card number", "Verification code"] {
         let w = window(&safari(), "Booking", vec![el(1, "field", name)]);
-        let risk = risk_of(WORDS, &w, click(&w.elements[0]));
-        assert_eq!(risk, Risk::HandOff, "{name}");
+        let risk = way_of(WORDS, &w, click(&w.elements[0]));
+        assert_eq!(risk, HandOff, "{name}");
     }
 }
 
@@ -75,32 +75,32 @@ fn a_choice_between_ways_to_be_reached_reaches_nobody() {
     tick.states.checked = Some(false);
     for e in [tick, valued(1, "popup", "Email", "Work")] {
         let w = window(&safari(), "Contact", vec![e]);
-        let risk = risk_of(WORDS, &w, click(&w.elements[0]));
-        assert_eq!(risk, Risk::Reversible, "{:?}", w.elements[0]);
+        let risk = way_of(WORDS, &w, click(&w.elements[0]));
+        assert_eq!(risk, Runs, "{:?}", w.elements[0]);
     }
-    // Without a value it is a button that opens a menu of actions.
+    // Without a value it opens a menu of actions, and each of them is judged on its own.
     let w = window(&safari(), "Contact", vec![el(1, "popup", "Email")]);
-    assert_eq!(risk_of(WORDS, &w, click(&w.elements[0])), Risk::External);
+    assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Runs);
     let mut tick = el(1, "checkbox", "Share my location");
     tick.states.checked = Some(false);
     let w = window(&safari(), "Contact", vec![tick]);
-    assert_eq!(risk_of(WORDS, &w, click(&w.elements[0])), Risk::External);
+    assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Runs);
 }
 
 #[test]
 fn a_page_of_the_settings_is_only_opened() {
     let rows = |name| vec![el(1, "row", name), el(2, "button", name)];
     let w = window(&settings(), "General", rows("AirDrop"));
-    assert_eq!(risk_of(WORDS, &w, click(&w.elements[0])), Risk::Reversible);
-    assert_eq!(risk_of(WORDS, &w, click(&w.elements[1])), Risk::External);
-    // In a dialog a row may be the choice itself, and elsewhere it may be a person or a device.
+    assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Runs);
+    assert_eq!(way_of(WORDS, &w, click(&w.elements[1])), Runs);
+    // In a dialog a row may be the choice itself, and elsewhere it is one more place to look at.
     let w = dialog(&settings(), "General", rows("AirDrop"));
-    assert_eq!(risk_of(WORDS, &w, click(&w.elements[0])), Risk::External);
+    assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Asks);
     let w = window(&finder(), "Send to", rows("AirDrop"));
-    assert_eq!(risk_of(WORDS, &w, click(&w.elements[0])), Risk::External);
+    assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Runs);
     // The private pages stay closed.
     let w = window(&settings(), "General", rows("Privacy & Security"));
-    assert_eq!(risk_of(WORDS, &w, click(&w.elements[0])), Risk::Refuse);
+    assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Refuses);
 }
 
 #[test]

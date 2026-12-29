@@ -21,7 +21,7 @@ use chrono::NaiveDate;
 use contract::AppInfo;
 use shared::{Clipboard, MenuItem, Shared};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
 };
 use ui::{Area, Node, Scrolls, Ui};
@@ -582,13 +582,6 @@ impl Mac {
             }
         }
         h.finish()
-    }
-
-    /// Bundle ids of all installed apps that take part in a task.
-    pub fn everyday_apps(&self) -> HashSet<String> {
-        let usual = REAL.iter().map(|(_, bundle, _)| *bundle);
-        let guests = self.guests.iter().flat_map(|_| Guests::bundles());
-        usual.chain(guests).map(str::to_string).collect()
     }
 }
 

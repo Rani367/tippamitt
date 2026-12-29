@@ -692,12 +692,9 @@ async fn app_rules_work_at_once_and_after_a_restart() {
     stage
         .until("the question", |e| matches!(e, UiEvent::Question { .. }))
         .await;
-    assert!(
-        stage
-            .with(|b| b.set_app_rule("com.1password.1password", AppRule::Allow))
-            .await
-            .is_err()
-    );
+    let allow = |id: &'static str| stage.with(move |b| b.set_app_rule(id, AppRule::Allow));
+    assert!(allow("com.1password.1password").await.is_ok());
+    assert!(allow("com.apple.SecurityAgent").await.is_err());
 
     let again = stage.restart().await;
     let apps = again.with(|b| b.apps()).await;
@@ -705,6 +702,95 @@ async fn app_rules_work_at_once_and_after_a_restart() {
         apps.iter().find(|a| a.name == "Notes").unwrap().rule,
         AppRule::Never
     );
+}
+
+/// Every app may be used, and the list says so. Only password managers begin as an exception.
+#[tokio::test(flavor = "multi_thread")]
+async fn apps_are_allowed_unless_they_are_password_managers() {
+    let stage = Stage::new(
+        |m| {
+            note(m);
+            m.open("Vault", "All items", vec![]);
+            m.open("App", "Something new", vec![]);
+        },
+        fast(),
+    );
+    let apps = stage.with(|b| b.apps()).await;
+    let rule = |name: &str| apps.iter().find(|a| a.name == name).unwrap().rule;
+    assert_eq!(
+        (rule("Notes"), rule("App")),
+        (AppRule::Allow, AppRule::Allow)
+    );
+    assert_eq!(rule("Vault"), AppRule::Never);
+}
+
+/// The same request under each setting, changed while the app runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_person_is_asked_as_often_as_they_chose() {
+    let mut stage = Stage::new(rig::mac::draft, fast());
+    stage.always(|all| {
+        let sent = all.lines().rev().find(|l| l.starts_with("RESULT ")) == Some("RESULT 1/1 ok");
+        if sent {
+            steps(&[op("ask", "question", "Anything else?")])
+        } else {
+            steps(&[click(&r(all, "Send"))])
+        }
+    });
+    for (n, (ask_me, told, asked)) in [
+        (AskMe::Never, false, false),
+        (AskMe::Surprises, true, false),
+        (AskMe::Always, false, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        stage.settings(Settings { ask_me, ..fast() }).await;
+        stage.send(submit("send this to sam"));
+        let events = stage
+            .until("an answer to wait for", |e| {
+                matches!(e, UiEvent::Question { .. } | UiEvent::ApprovalNeeded { .. })
+            })
+            .await;
+        let has = |test: fn(&UiEvent) -> bool| events.iter().any(test);
+        assert_eq!(
+            has(|e| matches!(e, UiEvent::HeadsUp { .. })),
+            told,
+            "{ask_me:?}"
+        );
+        assert_eq!(
+            has(|e| matches!(e, UiEvent::ApprovalNeeded { .. })),
+            asked,
+            "{ask_me:?}"
+        );
+        assert_eq!(stage.mac.inputs(), (n + 1).min(2), "{ask_me:?}");
+        stage.send(UiCommand::Stop);
+        stage.until("rest", is_phase(Phase::Resting)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hand_on_the_mouse_counts_during_a_heads_up() {
+    let mut stage = Stage::new(rig::mac::draft, fast());
+    stage.always(|all| steps(&[click(&r(all, "Send"))]));
+    stage.send(submit("send this to sam"));
+    stage
+        .until("the heads-up", |e| matches!(e, UiEvent::HeadsUp { .. }))
+        .await;
+    assert_eq!(stage.system.watching(), 1, "somebody is watching for it");
+    stage.live.take_over();
+    stage
+        .until("the end of it", |e| {
+            matches!(
+                e,
+                UiEvent::HeadsUpOver {
+                    went_ahead: false,
+                    ..
+                }
+            )
+        })
+        .await;
+    stage.until("letting go", is_phase(Phase::Yielded)).await;
+    assert_eq!(stage.mac.inputs(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

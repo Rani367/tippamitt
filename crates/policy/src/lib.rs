@@ -1,9 +1,11 @@
 //! Decides whether an input may happen. The only place a [`Permit`] can be made.
 //!
-//! Risk is the maximum of what the rules say about the real target, its surroundings and the
-//! person's own words. The model's description of an action is never consulted.
+//! One question decides: is this step final, and if so, did the person ask for it? Everything else runs. What a step does
+//! is read from the real target, and what was asked for from the person's own words. The model's description of an action
+//! is never consulted. See `docs/AUTONOMY.md`.
 
 mod apps;
+mod asked;
 mod entity;
 mod finding;
 mod gate;
@@ -20,13 +22,14 @@ mod text;
 mod url;
 
 pub use entity::redact;
-pub use gate::{AppRule, Context, Gate, GateError, Verdict};
-pub use permit::Permit;
+pub use finding::Until;
+pub use gate::{AppRule, Context, Gate, GateError, HeadsUp, Verdict};
+pub use permit::{Note, Permit};
 pub use place::{Place, place_of};
 pub use scene::{finds, only_moves_about};
 pub use secret::{names_secret, shield, speaks_of_signing_in};
 pub use task::{
-    asks_for_a_change, asks_to_reach_others, asks_to_remove, boasts_of_sending, reaches_others,
+    asks_for_a_change, asks_to_reach_others, asks_to_remove, boasts_of_sending,
     rules_something_out, says_it_was_sent_or_paid, takes_away, was_left_undone,
 };
 pub use text::{clean, normalise, shorten};

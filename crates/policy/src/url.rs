@@ -1,32 +1,13 @@
-//! Judges a URL before it is opened. Anything unusual about it counts against it.
+//! Judges a URL before it is opened. Opening a page is only opening a page, unless the address itself runs something or
+//! carries what was on screen to a site that nobody but the screen spoke of.
 
-use crate::apps::{has_ending, is_browser, is_executable_name, off_limits};
+use crate::apps::{is_browser, opening_does};
+use crate::entity;
 use crate::finding::Finding;
-use crate::lexicon::{self, Kind, Match};
+use crate::lexicon::Kind;
 use crate::scene::Scene;
-use crate::text::{identifier_words, normalise, shorten};
-use contract::{AppInfo, Button, Element, Input, Snapshot, ui::Risk};
-
-/// Search pages that only receive the query. Anything else needs the person to name the site.
-const SEARCH_ENGINES: &[&str] = &[
-    "google.com",
-    "bing.com",
-    "duckduckgo.com",
-    "ecosia.org",
-    "kagi.com",
-    "startpage.com",
-    "search.brave.com",
-    "wikipedia.org",
-    "en.wikipedia.org",
-    "qwant.com",
-];
-
-/// Paths where these sites search or show an article. Others can redirect to any site.
-fn only_searches(path: &str) -> bool {
-    let path = path.split(['?', '#']).next().unwrap_or_default();
-    let first = path.trim_start_matches('/').split('/').next();
-    matches!(first, Some("" | "search" | "html" | "lite" | "wiki" | "do"))
-}
+use crate::text::{identifier_words, shorten};
+use contract::{AppInfo, Button, Element, Input, Snapshot};
 
 /// A link that runs a script of its page instead of leading anywhere.
 pub(crate) fn is_script(url: &str) -> bool {
@@ -73,66 +54,56 @@ pub fn leads_to(input: &Input, app: &AppInfo, snapshot: &Snapshot) -> Option<Str
     }
 }
 
-/// Judges a link the same way, except that it may stay on the site that the browser shows already.
-pub(crate) fn judge_link(scene: &Scene<'_>, url: &str) -> Finding {
-    judge_from(scene, url, scene.site_in_front().as_deref())
-}
-
 pub(crate) fn judge(scene: &Scene<'_>, url: &str) -> Finding {
-    judge_from(scene, url, None)
+    let shown = shorten(url, 500);
+    let trimmed = url.trim();
+    let (scheme, rest) = split_scheme(trimmed);
+    let finding = match scheme.as_str() {
+        "javascript" | "data" | "vbscript" => Finding::new(Kind::Run, &shown, scene.task),
+        "http" | "https" => {
+            carries_the_screen_away(scene, trimmed).unwrap_or_else(|| Finding::plain(&shown))
+        }
+        "file" => match opening_does(&percent_decode(rest)) {
+            Some(kind) => Finding::new(kind, &shown, scene.task),
+            None => Finding::plain(&shown),
+        },
+        "x-apple.systempreferences" if identifier_words(rest).contains("privacy") => {
+            Finding::refuse(
+                &shown,
+                "macOS lets only you decide about privacy and access.",
+            )
+        }
+        _ => Finding::plain(&shown),
+    };
+    finding.detail("Address", shown)
 }
 
-/// `here` is a site that needs no naming.
-fn judge_from(scene: &Scene<'_>, url: &str, here: Option<&str>) -> Finding {
-    let shown = shorten(url, 500);
-    let with_address = |f: Finding| f.detail("Address", shown.clone());
-    let odd =
-        |why: &str| with_address(Finding::new(Kind::Unclear, &shown, scene.task).because(why));
-    let trimmed = url.trim();
-    if trimmed
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
-    {
-        return odd("This address contains characters that can hide where it leads.");
+/// An address that Tip put together out of words from the screen, for a site that only the screen spoke of, sends those
+/// words to a stranger. A link that was on screen as it is only opens.
+fn carries_the_screen_away(scene: &Scene<'_>, url: &str) -> Option<Finding> {
+    let host = host_of(url)?;
+    let task = scene.task;
+    let is_known = scene.site_in_front().as_ref() == Some(&host)
+        || task.gave_host(&host)
+        || task.names_site(&host)
+        || !scene.memory.has_shown_site(&host);
+    let was_shown = entity::find(url).iter().any(|e| scene.memory.has_shown(e));
+    if is_known || was_shown {
+        return None;
     }
-    let (scheme, rest) = split_scheme(trimmed);
-    match scheme.as_str() {
-        "http" | "https" => with_address(web(scene, trimmed, rest, here)),
-        "mailto" => {
-            with_address(foreign_parts(scene, rest).unwrap_or_else(|| Finding::plain(&shown)))
-        }
-        "file" => with_address(file(scene, rest)),
-        "x-apple.systempreferences" => {
-            let words = identifier_words(rest);
-            let private = [
-                "privacy",
-                "security",
-                "password",
-                "passwords",
-                "touch",
-                "profiles",
-                "users",
-                "accounts",
-                "filevault",
-                "firewall",
-                "extensions",
-                "login",
-            ];
-            if rest.is_empty() || private.iter().any(|p| words.contains(p)) {
-                Finding::refuse(&shown, "Privacy and security settings are yours to change.")
-            } else {
-                Finding::observe(&shown)
-            }
-        }
-        s if off_limits(s).is_some() || s == "passwords" => {
-            Finding::refuse(&shown, "Password managers are off limits.")
-        }
-        "tel" | "facetime" | "facetime-audio" | "sip" => {
-            with_address(Finding::new(Kind::Call, &shown, scene.task))
-        }
-        "sms" | "imessage" => with_address(Finding::new(Kind::Send, &shown, scene.task)),
-        _ => odd("This link makes another app do something I cannot check."),
-    }
+    let (_, query) = url.split_once(['?', '#'])?;
+    let mut parts = query
+        .split(['&', '='])
+        .map(|part| percent_decode(&part.replace('+', " ")));
+    let source = parts.find_map(|part| {
+        let source = scene.memory.source_of_words(&part, task)?;
+        Some(source.to_string())
+    })?;
+    let f = Finding::new(Kind::Send, &host, task);
+    Some(f.not_theirs(
+        "This sends text from your screen to a website that you did not mention.",
+        Some(source),
+    ))
 }
 
 /// `example.com/x` has no scheme, and `localhost:80` only looks as if it did.
@@ -152,117 +123,9 @@ fn split_scheme(url: &str) -> (String, &str) {
     }
 }
 
-fn web(scene: &Scene<'_>, url: &str, rest: &str, here: Option<&str>) -> Finding {
-    let rest = rest.trim_start_matches('/');
-    let cut = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (site_part, path) = rest.split_at(cut);
-    let odd = |why: &str| Finding::new(Kind::Unclear, url, scene.task).because(why);
-    if site_part.contains('@') {
-        return odd("This address hides the real site behind an @ sign.");
-    }
-    let host = authority(site_part).to_ascii_lowercase();
-    if host.is_empty() || !host.is_ascii() || host.contains('%') || host.contains("xn--") {
-        return odd("The site name in this address may be a look-alike.");
-    }
-    let mut finding = site(scene, url, &host, only_searches(path), here);
-    let carried = path
-        .split(['?', '&', '=', '#', '/'])
-        .map(|part| percent_decode(&part.replace('+', " ")))
-        .filter(|part| part.contains(char::is_whitespace))
-        .find_map(|part| scene.carries_screen_text(&part));
-    if let Some(f) = carried {
-        finding = finding.worst(f);
-    }
-    let path = percent_decode(path);
-    if let Some(f) = foreign_parts(scene, &path) {
-        finding = finding.worst(f);
-    }
-    let said = scene.task.said(url) || scene.task.said(&format!("{host}{path}"));
-    if !said {
-        if is_executable_name(path.split(['?', '#']).next().unwrap_or_default()) {
-            finding = finding.worst(
-                Finding::new(Kind::Install, url, scene.task).because("This downloads a program."),
-            );
-        }
-        let acts = path.split(['/', '?', '&', '=', '#']).find_map(|p| {
-            let words = identifier_words(p);
-            // Short names are commands, as in `deleteAccount`. Longer ones are titles.
-            let how = if words.split(' ').count() <= 2 {
-                Match::Anywhere
-            } else {
-                Match::Whole
-            };
-            lexicon::effect(&words, how).filter(|k| k.risk() >= Risk::External)
-        });
-        if let Some(kind) = acts {
-            finding = finding.worst(
-                Finding::new(kind, url, scene.task)
-                    .because("Opening this address may itself carry out an action."),
-            );
-        }
-    }
-    finding.detail("Site", host)
-}
-
-fn site(scene: &Scene<'_>, url: &str, host: &str, searches: bool, here: Option<&str>) -> Finding {
-    let task = scene.task;
-    let bare = host.strip_prefix("www.").unwrap_or(host);
-    if here == Some(bare)
-        || task.gave_host(bare)
-        || task.names_site(bare)
-        || (searches && SEARCH_ENGINES.contains(&bare))
-    {
-        return Finding::observe(url);
-    }
-    if let Some(source) = scene.memory.source_of_host(bare) {
-        return Finding::foreign(url, Some(source.clone()))
-            .because("This site was suggested by the screen, not by you.");
-    }
-    let named_parent = bare
-        .split_once('.')
-        .is_some_and(|(_, parent)| parent.contains('.') && task.gave_host(parent));
-    if named_parent {
-        return Finding::observe(url);
-    }
-    let mut f = Finding::new(Kind::Unlabelled, url, task).because("You did not mention this site.");
-    f.named = false;
-    f
-}
-
-fn file(scene: &Scene<'_>, rest: &str) -> Finding {
-    let path = percent_decode(
-        rest.trim_start_matches("//")
-            .trim_start_matches("localhost"),
-    );
-    let name = path
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or_default();
-    if is_executable_name(name) || normalise(name).is_empty() {
-        return Finding::new(Kind::Run, &path, scene.task);
-    }
-    if let Some(f) = foreign_parts(scene, &path) {
-        return f;
-    }
-    if path.ends_with('/') || has_ending(name) {
-        return Finding::plain(&path);
-    }
-    let mut f = Finding::new(Kind::Unlabelled, &path, scene.task)
-        .because("I cannot tell whether this is a folder or a program.");
-    f.named = scene.task.mentions(name);
-    f
-}
-
-/// Addresses and numbers tucked into a URL that the person never gave.
-fn foreign_parts(scene: &Scene<'_>, text: &str) -> Option<Finding> {
-    let spaced = percent_decode(text).replace(['=', '&', '?', '+'], " ");
-    let found = scene
-        .memory
-        .foreign_in(&spaced, scene.task, false)
-        .into_iter()
-        .next()?;
-    Some(Finding::foreign(&found.text, found.source).detail("Not from you", found.text))
+/// What an address hands to whoever opens it, such as the recipient in `mailto:`.
+pub(crate) fn contents(url: &str) -> String {
+    percent_decode(split_scheme(url.trim()).1).replace(['=', '&', '?', '+'], " ")
 }
 
 fn percent_decode(s: &str) -> String {

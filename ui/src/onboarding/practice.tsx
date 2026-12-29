@@ -1,29 +1,24 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { Approval } from "../shared/bridge.ts";
+import type { HeadsUp } from "../companion/state.ts";
 import { Button } from "../shared/controls/index.tsx";
-import { type Card, openCard } from "./card.ts";
 import type { Climb } from "./climb.ts";
+import { type Notice, openHeadsUp } from "./heads-up.ts";
 import { Interrupted, Pointer } from "./pointer.ts";
 
-type Mode = "ready" | "moving" | "asking" | "answered" | "packing" | "yielded" | "packed";
+type Mode = "ready" | "moving" | "sending" | "sent" | "packing" | "yielded" | "packed";
 
 const NOTE = "The picnic is on Sunday now. Same place, same sandwiches.";
 const THINGS = ["Blanket", "Sandwiches", "Lemonade", "Cups", "Acorns"] as const;
 
-const ASK: Approval = {
-  id: "practice", risk: "external", app: "the practice window", verb: "Send", target: "Message to Sam",
-  details: [["To", "Sam (pretend)"], ["Text", NOTE]],
-  reason: "A real message can’t be taken back, so I always stop here and wait for you.",
-  from_screen: null,
-};
+const HEADS_UP: HeadsUp = { id: "practice", verb: "Sending", target: "to Sam", app: "the practice window", seconds: 2 };
 
 /** How long after the start a hand that was still moving from the click is ignored, and how far counts. */
 const GRACE_MS = 500;
 const NUDGE = 6;
 
 /**
- * One small job, one real approval and one takeover. All of it happens inside this window: nothing
+ * One small job, one heads-up and one takeover. All of it happens inside this window: nothing
  * is sent to Rust, no other app is touched.
  */
 export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObject<HTMLDivElement | null>; onNext: () => void }) {
@@ -33,7 +28,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
   const [sent, setSent] = useState<boolean | null>(null);
   const [packed, setPacked] = useState(0);
   const pointer = useRef<Pointer | null>(null);
-  const card = useRef<Card | null>(null);
+  const notice = useRef<Notice | null>(null);
   const picnic = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const send = useRef<HTMLSpanElement>(null);
@@ -46,8 +41,8 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     pointer.current = made;
     return () => {
       made.destroy();
-      card.current?.close();
-      card.current = null;
+      notice.current?.close();
+      notice.current = null;
       climb.show(true);
       climb.perch(null);
     };
@@ -55,7 +50,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
 
   // The button that comes next gets the focus, so the keyboard never loses its place.
   useEffect(() => {
-    if (mode !== "answered" && mode !== "yielded" && mode !== "packed") return;
+    if (mode !== "sent" && mode !== "yielded" && mode !== "packed") return;
     main.current?.focus({ preventScroll: true });
     main.current?.scrollIntoView?.({ block: "nearest" });
   }, [mode]);
@@ -107,26 +102,38 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     flushSync(() => setSunday(true));
     picnic.current!.style.transform = "";
     await p.pat(run);
-    setDoing("The picnic is on Sunday. Now the message to Sam");
-    await p.to(run, send.current!, "Send, if you say so");
-    p.stop();
+    setDoing("The picnic is on Sunday. Now the note to Sam");
+    await p.to(run, send.current!, "Send");
 
-    setMode("asking");
+    // The heads-up: said out loud for two seconds, then done.
+    const again = p.begin();
+    setMode("sending");
     const box = frame.current!.getBoundingClientRect();
     const layer = over.current!.getBoundingClientRect();
-    const opened = openCard(over.current!, box.left - layer.left + box.width / 2, ASK, climb.still, (yes) => {
-      opened.close();
-      card.current = null;
-      setSent(yes);
-      setMode("answered");
-      climb.perch(null);
-      climb.act({ phase: "resting" });
-    });
-    card.current = opened;
+    const opened = openHeadsUp(over.current!, box.left - layer.left + box.width / 2, HEADS_UP, climb.still, cancel);
+    notice.current = opened;
     climb.perch(opened.seat, true);
     climb.show(true);
-    climb.act({ phase: "asking" });
+    climb.act({ phase: "ready" });
+    await p.wait(again, HEADS_UP.seconds * 1000);
+    opened.close();
+    notice.current = null;
+    const last = await goOut(send.current!);
+    await p.to(last, send.current!, "Send");
+    await p.pat(last);
+    setSent(true);
+    comeBack("done");
+    setMode("sent");
   });
+
+  /** Stopped before it went out. */
+  const cancel = useCallback((): void => {
+    notice.current?.close();
+    notice.current = null;
+    comeBack("yielded");
+    setSent(false);
+    setMode("sent");
+  }, [comeBack]);
 
   const pack = (): Promise<void> => guard(async () => {
     setPacked(0);
@@ -147,10 +154,11 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
 
   // Taking over: any real movement of the mouse, or any key. The mitt stops in the same event.
   useEffect(() => {
-    if (mode !== "packing") return;
+    if (mode !== "packing" && mode !== "sending") return;
     const began = performance.now();
     let from: { x: number; y: number } | null = null;
     const letGo = (): void => {
+      if (mode === "sending") return cancel();
       comeBack("yielded");
       setMode("yielded");
     };
@@ -172,16 +180,16 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
       removeEventListener("pointerdown", letGo);
       removeEventListener("keydown", key);
     };
-  }, [mode, comeBack]);
+  }, [mode, comeBack, cancel]);
 
   const words: Record<Mode, string> = {
-    ready: "This little window is pretend. I’ll move the picnic to Sunday, then write to Sam.",
+    ready: "This window is ours to play with. I’ll move the picnic to Sunday and tell Sam.",
     moving: doing,
-    asking: "This is the moment to know. When something can’t be undone, everything stops until you answer. Both answers are fine here.",
-    answered: `${sent ? "Sent, inside this window only." : "Not sent. The message is still there."} Now try to stop me: while I pack the basket, move the mouse or press any key.`,
-    packing: `${doing}. Move the mouse or press any key to stop me`,
-    yielded: "You have the mouse, and I let go. It works the same everywhere: move the mouse and I stop.",
-    packed: "All packed, and you let me finish. To feel how I let go, start again and move the mouse.",
+    sending: "Before I send something, you get a two-second heads-up. Then it goes.",
+    sent: `${sent ? "Sent." : "You stopped me, so nothing went out."} Now take over: while I pack the basket, move the mouse or press any key.`,
+    packing: `${doing}. Move the mouse or press any key`,
+    yielded: "You have the mouse. It works like this everywhere: you move, I let go.",
+    packed: "All packed. Want to feel me let go? Pack again, and move the mouse.",
   };
 
   return (
@@ -219,10 +227,10 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
       <p className="play-words" role="status">{words[mode]}</p>
       <div className="stop-actions">
         {mode === "ready" && <Button kind="primary" size="large" onClick={() => void start()}>Show me</Button>}
-        {mode === "answered" && <Button ref={main} kind="primary" size="large" onClick={() => void pack()}>Pack the basket</Button>}
+        {mode === "sent" && <Button ref={main} kind="primary" size="large" onClick={() => void pack()}>Pack the basket</Button>}
         {(mode === "yielded" || mode === "packed") && <Button ref={main} kind={mode === "yielded" ? "primary" : "normal"} size="large" onClick={mode === "yielded" ? onNext : () => void pack()}>{mode === "yielded" ? "Climb on" : "Pack again"}</Button>}
         {mode === "packed" && <Button size="large" onClick={onNext}>Climb on</Button>}
-        {(mode === "answered" || mode === "yielded") && <Button kind="plain" size="large" onClick={() => void start()}>Start again</Button>}
+        {(mode === "sent" || mode === "yielded") && <Button kind="plain" size="large" onClick={() => void start()}>Start again</Button>}
       </div>
     </>
   );

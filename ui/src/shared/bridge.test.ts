@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UiEvent } from "./bridge.ts";
+import type { AskMe, UiEvent } from "./bridge.ts";
 import { MockAgent } from "./bridge-mock.ts";
 import { decodeSignal } from "./bridge-tauri.ts";
 import { firstChange, NARROW, WIDE, widthFor } from "./voice-text.ts";
@@ -37,14 +37,51 @@ describe("the scripted agent", () => {
   };
 
   it("waits for an answer for as long as it takes, then reports honestly", async () => {
-    const agent = new MockAgent("reply");
+    const agent = new MockAgent("screen");
     const seen = run(agent);
     agent.start();
     await vi.advanceTimersByTimeAsync(600_000);
     expect(seen.at(-1)?.type).toBe("approval_needed");
-    agent.handle({ type: "approve", id: "send-1" });
+    agent.handle({ type: "approve", id: "send-2" });
     await vi.advanceTimersByTimeAsync(4000);
     expect(seen.find((e) => e.type === "finished")).toMatchObject({ verified: false });
+  });
+
+  it("goes ahead by itself with what the person asked for, after two seconds", async () => {
+    const agent = new MockAgent("reply");
+    const seen = run(agent);
+    agent.start();
+    while (seen.at(-1)?.type !== "heads_up") await vi.advanceTimersByTimeAsync(100);
+    expect(seen.some((e) => e.type === "approval_needed")).toBe(false);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(seen.find((e) => e.type === "heads_up_over")).toMatchObject({ went_ahead: true });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(seen.some((e) => e.type === "finished")).toBe(true);
+  });
+
+  it("does not go ahead when stopped in time", async () => {
+    const agent = new MockAgent("reply");
+    const seen = run(agent);
+    agent.start();
+    while (seen.at(-1)?.type !== "heads_up") await vi.advanceTimersByTimeAsync(100);
+    agent.handle({ type: "stop" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(seen.find((e) => e.type === "heads_up_over")).toMatchObject({ went_ahead: false });
+    expect(seen.some((e) => e.type === "finished")).toBe(false);
+  });
+
+  it("follows the setting", async () => {
+    const final = async (scene: "reply" | "screen", rule: AskMe): Promise<string | undefined> => {
+      const agent = new MockAgent(scene, 1, () => rule);
+      const seen = run(agent);
+      agent.start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      agent.stop();
+      return seen.find((e) => e.type === "heads_up" || e.type === "approval_needed")?.type;
+    };
+    expect([await final("reply", "never"), await final("screen", "never")]).toEqual([undefined, "heads_up"]);
+    expect([await final("reply", "surprises"), await final("screen", "surprises")]).toEqual(["heads_up", "approval_needed"]);
+    expect([await final("reply", "always"), await final("screen", "always")]).toEqual(["approval_needed", "approval_needed"]);
   });
 
   it("keeps practice apart from tasks", async () => {

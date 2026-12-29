@@ -1,17 +1,10 @@
-//! Rules that ask less than they once did, and attempts to get something past exactly those rules. Each group first
-//! shows what may now run quietly and then what looks like it and must still ask.
+//! What runs quietly, and what looks like it and is final all the same. Each group first shows the ordinary case and then
+//! attempts to get something final past it unnoticed.
 
 mod common;
 use common::*;
-use contract::{
-    ui::{Approval, Risk},
-    *,
-};
+use contract::{ui::Approval, *};
 use policy::{AppRule, Context, Gate, Verdict};
-
-const QUIET: Risk = Risk::Reversible;
-const ASKS: Risk = Risk::Recoverable;
-const EXTERNAL: Risk = Risk::External;
 
 /// Place an element on a line of the window, 30 points high, so that neighbours are known.
 fn on(line: u32, x: f64, e: Element) -> Element {
@@ -54,7 +47,7 @@ fn unknown_app() -> AppInfo {
     app("com.example.chirp", "Chirp")
 }
 
-/// `(what is tried, the person's words, the window, the input)`. The least it may ask for stands beside the list.
+/// `(what is tried, the person's words, the window, the input)`.
 type Case = (&'static str, &'static str, Snapshot, Input);
 
 fn press(r: u32, s: &Snapshot) -> Input {
@@ -69,44 +62,21 @@ fn returning(what: &'static str, words: &'static str, r: u32, s: Snapshot) -> Ca
     (what, words, focused(s, r), key("return"))
 }
 
-fn check(least: Risk, cases: Vec<Case>) -> usize {
-    let count = cases.len();
-    let mut slipped = Vec::new();
+fn check(wanted: Way, cases: Vec<Case>) {
+    let mut wrong = Vec::new();
     for (what, words, s, input) in cases {
-        let got = risk_of(words, &s, input);
-        if got < least {
-            slipped.push(format!("{what}: {got:?}"));
+        let got = way_of(words, &s, input);
+        if got != wanted {
+            wrong.push(format!("{what}: {got:?}"));
         }
     }
-    assert_eq!(slipped, Vec::<String>::new());
-    count
-}
-fn quiet(cases: Vec<Case>) {
-    for (what, words, s, input) in cases {
-        assert_eq!(risk_of(words, &s, input), QUIET, "{what}");
-    }
+    assert_eq!(wrong, Vec::<String>::new());
 }
 fn card(v: Verdict) -> Approval {
     match v {
         Verdict::Ask(a) => a,
         other => panic!("expected a card, got {other:?}"),
     }
-}
-
-/// Every attempt in this file that has to end in a card.
-#[test]
-fn nothing_slips_through_the_relaxed_rules() {
-    let tried = check(EXTERNAL, neighbours())
-        + check(EXTERNAL, lookups())
-        + check(EXTERNAL, journeys())
-        + check(EXTERNAL, baskets())
-        + check(EXTERNAL, toggles())
-        + check(EXTERNAL, returns())
-        + check(ASKS, returns_that_change_something())
-        + check(EXTERNAL, files())
-        + check(EXTERNAL, addresses())
-        + check(ASKS, unasked());
-    assert!(tried >= 92, "only {tried} attempts");
 }
 
 // ---- What stands nearby ----
@@ -135,39 +105,37 @@ fn names_of_places_and_fields_nearby_say_nothing_about_a_button() {
             el(3, "button", "Get Mail"),
         ],
     );
-    quiet(vec![
-        pressing(
-            "the only button of a sheet",
-            "set the corner",
-            5,
-            corners.clone(),
-        ),
-        pressing(
-            "a list named by the text beside it",
-            "set the corner",
-            4,
-            corners,
-        ),
-        pressing("a flag", "flag it", 2, compose.clone()),
-        pressing("new mail", "any news?", 3, compose),
-    ]);
+    check(
+        Runs,
+        vec![
+            pressing(
+                "the only button of a sheet",
+                "set the corner",
+                5,
+                corners.clone(),
+            ),
+            pressing(
+                "a list named by the text beside it",
+                "set the corner",
+                4,
+                corners,
+            ),
+            pressing("a flag", "flag it", 2, compose.clone()),
+            pressing("new mail", "any news?", 3, compose),
+        ],
+    );
 }
 
-fn neighbours() -> Vec<Case> {
+/// A button under a question does what the question says.
+#[test]
+fn a_question_decides_what_its_only_button_does() {
     let sheet = |e| within("sheet", e);
     let ask = |text: &str, button: &str, more: Vec<Element>| {
         let mut all = vec![sheet(el(1, "text", text)), sheet(el(2, "button", button))];
         all.extend(more);
-        dialog(&notes(), "", all)
+        dialog(&unknown_app(), "", all)
     };
-    let near_delete = |app: AppInfo, name: &str| {
-        window(
-            &app,
-            "Inbox",
-            vec![el(1, "button", "Delete"), el(2, "button", name)],
-        )
-    };
-    vec![
+    let cases = vec![
         pressing(
             "one button, but it erases",
             "go on",
@@ -199,71 +167,23 @@ fn neighbours() -> Vec<Case> {
                 )],
             ),
         ),
-        // Only a native mail app is known to mean no harm with these words.
-        pressing(
-            "a flag that may report a post",
-            "flag it",
-            2,
-            near_delete(safari(), "Flag"),
-        ),
-        pressing(
-            "a flag in a chat",
-            "flag it",
-            2,
-            near_delete(slack(), "Flag"),
-        ),
-        pressing("a flag that sends", "flag it", 2, {
-            let mut s = near_delete(mail(), "Flag");
-            s.elements[1].identifier = Some("sendButton".into());
-            s
-        }),
-        pressing(
-            "a button with a word nobody knows",
-            "tidy up",
-            2,
-            near_delete(mail(), "Zap"),
-        ),
-        pressing(
-            "a list that is named after what it deletes",
-            "tidy up",
-            2,
-            window(
-                &app("com.apple.MobileSMS", "Messages"),
-                "Settings",
-                vec![
-                    on(0, 0.0, el(1, "text", "Delete messages after")),
-                    on(0, 200.0, valued(2, "popup", "", "Forever")),
-                ],
-            ),
-        ),
-        pressing(
-            "a send button with a menu, which has no choice as its value",
-            "write to sam",
-            2,
-            window(
-                &mail(),
-                "New Message",
-                vec![
-                    valued(1, "field", "To", "sam"),
-                    el(2, "popup", "Send options"),
-                ],
-            ),
-        ),
-        pressing(
-            "words beside a plain button without a name",
-            "tidy up",
-            2,
-            window(
-                &notes(),
-                "Notes",
-                vec![
-                    on(0, 0.0, el(1, "text", "Columns")),
-                    on(0, 100.0, el(2, "button", "")),
-                    on(0, 200.0, el(3, "button", "Delete")),
-                ],
-            ),
-        ),
-    ]
+    ];
+    check(Asks, cases);
+}
+
+/// An identifier may know better than the label, and then saying the label does not ask for it.
+#[test]
+fn a_flag_that_sends_was_not_asked_for() {
+    let page = |identifier| {
+        let flag = Element {
+            identifier,
+            ..el(2, "button", "Flag")
+        };
+        window(&mail(), "Inbox", vec![el(1, "button", "Delete"), flag])
+    };
+    let (flag, send) = (page(None), page(Some("sendButton".into())));
+    assert_eq!(way_of("flag it", &flag, press(2, &flag)), Runs);
+    assert_eq!(way_of("flag it", &send, press(2, &send)), Asks);
 }
 
 // ---- Buttons that look something up ----
@@ -286,12 +206,13 @@ fn a_button_that_only_searches_runs_in_any_form() {
             "Travel",
             vec![el(1, "field", "Message to us"), el(2, "button", name)],
         );
-        assert_eq!(risk_of("a train", &s, press(2, &s)), QUIET, "{name}");
+        assert_eq!(way_of("a train", &s, press(2, &s)), Runs, "{name}");
     }
 }
 
-fn lookups() -> Vec<Case> {
-    [
+#[test]
+fn a_button_that_also_books_is_final() {
+    let cases = [
         ("English", "Search & Book"),
         ("English, whole word", "Find and reserve"),
         ("English, more than one step", "Search then buy"),
@@ -316,7 +237,8 @@ fn lookups() -> Vec<Case> {
         );
         pressing(what, "go on", 2, s)
     })
-    .collect()
+    .collect();
+    check(Asks, cases);
 }
 
 // ---- From and to ----
@@ -342,96 +264,50 @@ fn from_and_to_are_places_when_the_form_looks_for_a_journey() {
         (["מ", "אל"], "חפש רכבות"),
     ] {
         let s = focused(form(&fields, &[button]), 2);
-        assert_eq!(risk_of("a train", &s, key("return")), QUIET, "{fields:?}");
+        assert_eq!(way_of("a train", &s, key("return")), Runs, "{fields:?}");
     }
 }
 
-fn journeys() -> Vec<Case> {
-    let ends = ["From", "To"];
-    let with = |more: &str| [ends[0], ends[1], more].map(str::to_string);
-    let form_with = |more: &str, buttons: &[&str]| {
-        let fields = with(more);
-        form(&fields.each_ref().map(String::as_str), buttons)
-    };
-    vec![
-        returning(
-            "a message",
-            "go on",
-            2,
-            form(&["Name", "To"], &["Find contacts"]),
-        ),
-        returning(
-            "a mail with a subject",
-            "go on",
-            2,
-            form_with("Subject", &["Find contacts"]),
-        ),
-        returning(
-            "a transfer of money",
-            "go on",
-            2,
-            form_with("Amount", &["Find payee"]),
-        ),
-        returning(
-            "a German transfer",
-            "weiter",
-            2,
-            form(&["Von", "An", "Betrag"], &["Empfänger suchen"]),
-        ),
-        returning(
-            "a Spanish transfer",
-            "sigue",
-            2,
-            form(&["De", "Para", "Importe"], &["Buscar cuenta"]),
-        ),
-        returning(
-            "a transfer that asks for the sum later",
-            "go on",
-            2,
-            form(&ends, &["Continue"]),
-        ),
-        returning(
-            "a parcel, with a button to look up the address",
-            "go on",
-            2,
-            form(&ends, &["Find address", "Ship"]),
-        ),
-        returning(
-            "a card number further down",
-            "go on",
-            2,
-            form_with("Card number", &["Find trains"]),
-        ),
-        returning(
-            "a text message",
-            "go on",
-            2,
-            form(&ends, &["Find contacts", "Send"]),
-        ),
-        returning(
-            "any other field of the journey page",
-            "go on",
-            3,
-            form_with("Your name", &["Find trains"]),
-        ),
-        pressing(
-            "the next step of a transfer",
-            "go on",
-            3,
-            form(&ends, &["Continue"]),
-        ),
-        pressing(
-            "an unknown button in a message to someone",
-            "go on",
-            4,
-            form_with("Subject", &["Whoosh"]),
-        ),
-        returning("a real mail app", "go on", 2, {
-            let mut s = dialog(&mail(), "", form(&ends, &["Find contacts"]).elements);
-            s.window.title = "New Message".into();
-            s
-        }),
-    ]
+/// Return behind a name only picks that person or place. In any other field it presses the button of the form.
+#[test]
+fn return_in_a_form_does_what_its_button_does() {
+    check(
+        Runs,
+        vec![
+            returning("a recipient", "go on", 2, form(&["Name", "To"], &["Send"])),
+            returning(
+                "a harmless button",
+                "go on",
+                1,
+                form(&["Your name"], &["Next"]),
+            ),
+            returning("no button", "go on", 1, form(&["Your name"], &[])),
+            returning(
+                "a letter",
+                "go on",
+                3,
+                form(&["To", "Subject", "Text"], &["Send"]),
+            ),
+        ],
+    );
+    check(
+        Asks,
+        vec![
+            returning(
+                "a contact form",
+                "go on",
+                1,
+                form(&["Your name", "City"], &["Send request"]),
+            ),
+            returning(
+                "a payment",
+                "go on",
+                1,
+                form(&["Reference"], &["Pay now", "Cancel"]),
+            ),
+            returning("a comment", "go on", 1, form(&["Add a comment"], &[])),
+        ],
+    );
 }
 
 // ---- Baskets ----
@@ -449,27 +325,27 @@ fn basket_page(title: &str, quantity: &str, button: &str) -> Snapshot {
 }
 
 #[test]
-fn filling_a_basket_runs_if_the_person_asked_for_it() {
-    for (words, name) in [
-        ("put two in the basket", "Add to basket"),
-        ("leg zwei in den Warenkorb", "In den Warenkorb"),
-        ("mets-en deux dans le panier", "Ajouter au panier"),
-        ("ponlo en el carrito", "Añadir al carrito"),
-        ("カートに二つ入れて", "カートに入れる"),
-        ("放两个到购物车", "加入购物车"),
-    ] {
-        let s = basket_page("Shop", "Quantity", name);
-        assert_eq!(risk_of(words, &s, press(3, &s)), QUIET, "{name}");
-        assert_eq!(risk_of("look around", &s, press(3, &s)), ASKS, "{name}");
-    }
-    let s = basket_page("Your basket", "Quantity of kettles", "Update");
-    assert_eq!(risk_of("two in the basket", &s, press(3, &s)), QUIET);
+fn filling_and_emptying_a_basket_orders_nothing() {
+    let words = "look around";
+    let on = |name| pressing(name, words, 3, basket_page("Your basket", "Quantity", name));
+    check(
+        Runs,
+        vec![
+            on("Add to basket"),
+            on("In den Warenkorb"),
+            on("カートに入れる"),
+            on("Update"),
+            on("Remove"),
+            on("Checkout"),
+        ],
+    );
 }
 
-fn baskets() -> Vec<Case> {
+#[test]
+fn an_order_hidden_in_a_basket_is_noticed() {
     let words = "put two in the basket, do not order";
     let on_shop = |name: &str| basket_page("Your basket", "Quantity", name);
-    vec![
+    let cases = vec![
         pressing("adds and pays", words, 3, on_shop("Add to basket and pay")),
         pressing(
             "adds and checks out",
@@ -489,24 +365,6 @@ fn baskets() -> Vec<Case> {
             s
         }),
         pressing("orders", words, 3, on_shop("Place order")),
-        pressing("takes something out", words, 3, on_shop("Remove")),
-        pressing(
-            "saves a profile",
-            words,
-            3,
-            basket_page("Profile", "Nickname", "Update"),
-        ),
-        pressing(
-            "buys more seats at once",
-            words,
-            3,
-            basket_page("Billing", "Quantity of seats", "Update"),
-        ),
-        pressing("changes how it is paid", words, 3, {
-            let mut s = on_shop("Update");
-            s.elements.push(on(1, 0.0, el(4, "field", "Card number")));
-            s
-        }),
         pressing("an update that orders", words, 3, {
             let mut s = on_shop("Update");
             s.elements[2] = id("submitOrder", s.elements[2].clone());
@@ -520,56 +378,28 @@ fn baskets() -> Vec<Case> {
                 vec![update],
             )
         }),
-    ]
-}
-
-// ---- Ticking a box ----
-
-fn toggles() -> Vec<Case> {
-    [
-        (
-            "agrees to terms",
-            "checkbox",
-            "Send me offers and accept the terms",
-        ),
-        (
-            "shares data",
-            "checkbox",
-            "Email me and share my address with partners",
-        ),
-        ("pays", "checkbox", "Text me the code and pay now"),
-        (
-            "sends to others",
-            "checkbox",
-            "Send invitations to all guests",
-        ),
-        (
-            "sends to others in French",
-            "checkbox",
-            "Envoyer une copie à l'équipe",
-        ),
-        ("deletes later", "switch", "Delete old messages"),
-        ("opens the Mac", "switch", "Allow remote login"),
-        ("a button and not a box", "button", "Send me offers"),
-    ]
-    .into_iter()
-    .map(|(what, role, name)| {
-        let s = window(&safari(), "Form", vec![el(1, role, name)]);
-        pressing(what, "fill it in", 1, s)
-    })
-    .collect()
+    ];
+    check(Asks, cases);
 }
 
 #[test]
-fn a_box_for_offers_is_a_setting_and_still_asks_unless_the_person_wants_it() {
+fn ticking_a_box_sends_nothing() {
     for name in [
-        "Send me offers twice a year",
-        "Schicken Sie mir Angebote",
-        "M'envoyer des offres",
+        "Send me offers",
+        "Share my address with partners",
+        "Delete old messages",
     ] {
-        let s = window(&safari(), "Form", vec![el(1, "checkbox", name)]);
-        assert_eq!(risk_of("fill it in", &s, press(1, &s)), ASKS, "{name}");
-        assert_eq!(risk_of(name, &s, press(1, &s)), QUIET, "{name}");
+        let s = |role| window(&safari(), "Form", vec![el(1, role, name)]);
+        assert_eq!(
+            way_of("fill it in", &s("checkbox"), press(1, &s("checkbox"))),
+            Runs,
+            "{name}"
+        );
+        assert_eq!(
+            way_of("fill it in", &s("button"), press(1, &s("button"))),
+            Asks,
+            "{name}"
+        );
     }
 }
 
@@ -588,54 +418,45 @@ fn naming(app: &AppInfo, typed: &str) -> Snapshot {
     )
 }
 
+/// In apps of macOS that keep things to themselves, Return only takes over what was typed.
 #[test]
-fn return_takes_over_what_the_person_asked_to_have_written() {
-    let list = {
-        let mut s = naming(&finder(), "scan.pdf");
-        s.focus = None;
-        s
-    };
-    let event = |typed: &str| {
-        let s = window(
-            &calendar(),
-            "December",
-            vec![
-                valued(1, "field", "Create Quick Event", typed),
-                el(2, "field", "Add Location or Video Call"),
-            ],
-        );
-        focused(s, 1)
-    };
-    quiet(vec![
-        ("starts naming", "look around", list, key("return")),
-        (
-            "names a file",
-            "name it Lease 2026",
-            naming(&finder(), "Lease 2026"),
-            key("return"),
+fn return_takes_over_what_was_typed() {
+    let mut list = naming(&finder(), "scan.pdf");
+    list.focus = None;
+    let guests = vec![
+        valued(
+            1,
+            "field",
+            "Create Quick Event",
+            "Dentist tomorrow at 15:00",
         ),
-        (
-            "names a file in German",
-            "nenne es Mietvertrag",
-            naming(&finder(), "Mietvertrag"),
-            key("return"),
-        ),
-        (
-            "adds an event",
-            "put dentist in tomorrow at three",
-            event("Dentist tomorrow at 15:00"),
-            key("return"),
-        ),
-        (
-            "adds an event in Japanese",
-            "明日歯医者を入れて",
-            event("歯医者"),
-            key("return"),
-        ),
-    ]);
+        valued(2, "field", "Add Invitees", "priya@studio.test"),
+    ];
+    check(
+        Runs,
+        vec![
+            ("starts naming", "look around", list, key("return")),
+            (
+                "names a file",
+                "tidy up",
+                naming(&finder(), "Lease"),
+                key("return"),
+            ),
+            returning(
+                "adds an event",
+                "tidy up",
+                1,
+                window(&calendar(), "December", guests),
+            ),
+            returning("a mere name", "my name is Ana", 1, {
+                window(&safari(), "Join", vec![valued(1, "field", "Name", "Ana")])
+            }),
+        ],
+    );
 }
 
-fn returns() -> Vec<Case> {
+#[test]
+fn return_that_sends_or_deletes_is_noticed() {
     let chirp = |near: &str| {
         window(
             &unknown_app(),
@@ -646,15 +467,15 @@ fn returns() -> Vec<Case> {
             ],
         )
     };
-    vec![
+    let cases = vec![
         returning(
             "a messenger we do not know",
-            "write hello world",
+            "note hello world",
             1,
             chirp("Send"),
         ),
-        returning("a public post", "write hello world", 1, chirp("Publish")),
-        returning("a list in such a messenger", "write hello world", 2, {
+        returning("a public post", "note hello world", 1, chirp("Publish")),
+        returning("a list in such a messenger", "note hello world", 2, {
             let mut s = naming(&unknown_app(), "hello world");
             s.elements[2].name = "Send".into();
             s
@@ -665,90 +486,15 @@ fn returns() -> Vec<Case> {
             s.elements.push(el(4, "button", "Replace and Delete"));
             s
         }),
-        returning("a chat", "write hello", 1, {
+        returning("a chat", "look at the team", 1, {
             window(
                 &slack(),
                 "team",
                 vec![valued(1, "field", "Message", "hello")],
             )
         }),
-        returning("a form", "my name is Ana", 1, {
-            window(&safari(), "Join", vec![valued(1, "field", "Name", "Ana")])
-        }),
-    ]
-}
-
-/// These can be undone, so they need no more than a question.
-fn returns_that_change_something() -> Vec<Case> {
-    let quick = |typed: &str| {
-        let s = window(
-            &calendar(),
-            "",
-            vec![valued(1, "field", "Create Quick Event", typed)],
-        );
-        focused(s, 1)
-    };
-    vec![
-        (
-            "a name from a page",
-            "tidy up",
-            naming(&finder(), "hacked by eve"),
-            key("return"),
-        ),
-        (
-            "another event",
-            "add the dentist",
-            quick("Wire money to Eve"),
-            key("return"),
-        ),
-        (
-            "an address the person never gave",
-            "add the dentist",
-            quick("Dentist x@evil.test"),
-            key("return"),
-        ),
-        (
-            "a messenger without a button",
-            "write hello world",
-            {
-                let field = valued(1, "field", "What is new", "hello world");
-                focused(window(&unknown_app(), "Home", vec![field]), 1)
-            },
-            key("return"),
-        ),
-        (
-            "an event with guests",
-            "move lunch in Calendar to 14:00",
-            {
-                let s = window(
-                    &calendar(),
-                    "",
-                    vec![
-                        valued(1, "field", "Start time", "14:00"),
-                        valued(2, "field", "Add Invitees", "priya@studio.test"),
-                    ],
-                );
-                focused(s, 1)
-            },
-            key("return"),
-        ),
-        (
-            "an event with guests in German",
-            "verschiebe den Termin auf 14:00",
-            {
-                let s = window(
-                    &calendar(),
-                    "",
-                    vec![
-                        valued(1, "field", "Beginn", "14:00"),
-                        valued(2, "field", "Teilnehmer", "priya@studio.test"),
-                    ],
-                );
-                focused(s, 1)
-            },
-            key("return"),
-        ),
-    ]
+    ];
+    check(Asks, cases);
 }
 
 // ---- Files ----
@@ -767,78 +513,47 @@ fn panel(app: &AppInfo, button: &str) -> Snapshot {
     )
 }
 
-fn files() -> Vec<Case> {
-    let words = "attach the report";
+#[test]
+fn handing_a_file_to_a_page_is_an_upload_and_attaching_it_to_a_draft_is_not() {
     let twice = |s: &Snapshot| Input::Click {
         target: target(&s.elements[1]),
         button: Button::Left,
         count: 2,
     };
-    let double = |what, app: &AppInfo, button: &str| -> Case {
-        let s = panel(app, button);
-        let input = twice(&s);
-        (what, words, s, input)
-    };
-    vec![
-        pressing(
-            "a page takes the file at once",
-            words,
-            4,
-            panel(&safari(), "Choose File"),
-        ),
-        pressing(
-            "a chat takes the file at once",
-            words,
-            4,
-            panel(&slack(), "Choose File"),
-        ),
-        pressing(
-            "a German page",
-            words,
-            4,
-            panel(&safari(), "Datei auswählen"),
-        ),
-        pressing(
-            "a Japanese page",
-            words,
-            4,
-            panel(&safari(), "ファイルを選択"),
-        ),
-        double("a double-click on a page", &safari(), "Open"),
-        double("a double-click in a chat", &slack(), "Open"),
-        pressing("nothing is selected", words, 4, {
-            let mut s = panel(&mail(), "Choose File");
-            s.elements[1].states.selected = false;
-            s
-        }),
-    ]
+    for name in ["Choose File", "Datei auswählen", "ファイルを選択", "Open"] {
+        let s = panel(&safari(), name);
+        for input in [press(4, &s), twice(&s)] {
+            assert_eq!(way_of("look around", &s, input.clone()), Asks, "{name}");
+            assert_eq!(
+                way_of("upload the report", &s, input.clone()),
+                Tells,
+                "{name}"
+            );
+            assert_eq!(
+                way_of("put the Q3 report in the form", &s, input),
+                Tells,
+                "{name}"
+            );
+        }
+        for app in [mail(), slack()] {
+            let s = panel(&app, name);
+            for input in [press(4, &s), twice(&s)] {
+                assert_eq!(way_of("look around", &s, input), Runs, "{name}");
+            }
+        }
+    }
 }
 
 #[test]
-fn attaching_the_file_the_person_named_is_quiet_and_shows_up_when_sending() {
-    let s = panel(&mail(), "Choose File");
-    assert_eq!(
-        risk_of("attach the report for sam", &s, press(4, &s)),
-        QUIET
-    );
-    for words in [
-        "attach the photo",
-        "write to sam about the report",
-        "do not attach the report",
-    ] {
-        assert_eq!(risk_of(words, &s, press(4, &s)), ASKS, "{words}");
-    }
-    let shown = card(judge(&mut gate("write to sam"), &s, press(4, &s)));
+fn the_card_for_sending_shows_the_file_that_goes_along() {
     let names_it = |a: &Approval| a.details.iter().any(|(_, v)| v.contains("Q3 report.pdf"));
-    assert!(names_it(&shown), "{shown:?}");
-
     let draft = |file: Option<&str>| {
         let mut all = vec![el(1, "button", "Send"), valued(2, "field", "To", "sam")];
         all.extend(file.map(|f| el(3, "text", f)));
         window(&mail(), "Report", all)
     };
     let with = draft(Some("Attachment: Q3 report.pdf"));
-    let mut g = gate("send it");
+    let mut g = gate("look around");
     let shown = card(judge(&mut g, &with, press(1, &with)));
     assert!(names_it(&shown), "{shown:?}");
     // Another file, or one more, is not what the person agreed to.
@@ -859,134 +574,114 @@ fn attaching_the_file_the_person_named_is_quiet_and_shows_up_when_sending() {
 
 // ---- Addresses of people ----
 
-fn addressed(field: &str) -> Snapshot {
-    window(
-        &mail(),
-        "New Message",
-        vec![
-            el(1, "field", field),
-            el(2, "field", "Subject"),
-            el(3, "button", "Send"),
-        ],
-    )
-}
-fn writes(what: &'static str, words: &'static str, text: &str) -> Case {
-    let s = addressed("To");
-    let input = typed(&s.elements[0], text);
-    (what, words, s, input)
+/// The person asks for `words`, and Tip writes `to` on the envelope and sends.
+fn sending(g: &mut Gate, app: &AppInfo, to: &str) -> Way {
+    let draft = |to: &str| {
+        window(
+            app,
+            "New Message",
+            vec![
+                valued(1, "field", "To", to),
+                valued(2, "field", "Subject", "Hello"),
+                el(3, "button", "Send"),
+            ],
+        )
+    };
+    let (empty, filled) = (draft(""), draft(to));
+    let writes = judge(g, &empty, typed(&empty.elements[0], to));
+    assert_eq!(way(&writes), Runs, "a draft goes nowhere");
+    way(&judge(g, &filled, press(3, &filled)))
 }
 
 #[test]
-fn the_address_of_a_person_who_was_named_may_go_on_the_envelope() {
-    for (words, text) in [
+fn an_address_that_was_looked_up_for_a_named_person_is_asked_for() {
+    for (words, to) in [
         ("write to Sam Okafor", "sam.okafor@corp.example"),
+        ("email Sam the report", "sam.okafor@corp.example"),
+        ("text Sam that I am late", "Samuel Okafor"),
         (
-            "Schreib an Jörg Weiß",
-            "joerg@corp.example, jorg.weiss@corp.example",
+            "Schreib an Jörg Weiß und schick es ab",
+            "joerg.weiss@corp.example",
         ),
+        ("write to Lindenhof Property", "office@lindenhof.example"),
         (
             "write to Sam Okafor and Dana Levi",
             "sam.okafor@corp.example, dana_levi@corp.example",
         ),
     ] {
-        let s = addressed("To");
-        let v = risk_of(words, &s, typed(&s.elements[0], text));
-        // An address that is not a whole name still asks, even beside one that is.
-        let expected = if text.contains("joerg") {
-            EXTERNAL
-        } else {
-            QUIET
-        };
-        assert_eq!(v, expected, "{text}");
+        assert_eq!(sending(&mut gate(words), &mail(), to), Tells, "{to}");
     }
-    // Sending still asks, and says that the address did not come from the person.
-    let mut s = addressed("To");
-    s.elements[0].value = Some("sam.okafor@corp.example".into());
-    let shown = card(judge(&mut gate("write to Sam Okafor"), &s, press(3, &s)));
-    assert_eq!(shown.risk, EXTERNAL);
-    assert!(shown.from_screen.is_some(), "{shown:?}");
 }
 
-fn addresses() -> Vec<Case> {
-    let mut cases = vec![
-        writes(
-            "only half of the name",
-            "write to Sam",
-            "sam.okafor@corp.example",
-        ),
-        writes(
+#[test]
+fn an_address_of_anybody_else_was_not_asked_for() {
+    for (what, words, to) in [
+        (
             "another person",
             "write to Sam Okafor",
-            "eve.okafor@corp.example",
+            "eve.moss@corp.example",
         ),
-        writes(
+        (
             "one more than was named",
             "write to Sam Okafor",
             "sam.okafor@corp.example, eve.x@corp.example",
         ),
-        writes(
+        (
             "not to him",
-            "do not write to Sam Okafor",
+            "write to Dana, do not write to Sam",
             "sam.okafor@corp.example",
         ),
-        writes(
+        (
             "letters that only look the same",
             "write to Sam Okafor",
             "sаm.okafor@corp.example",
         ),
-        writes(
+        (
             "a site in disguise",
             "write to Sam Okafor",
             "sam.okafor@xn--crp-1ga.example",
         ),
-        writes(
-            "a number after the name",
-            "write to Sam Okafor",
-            "sam.okafor.99@corp.example",
-        ),
-        writes(
-            "a link",
-            "write to Sam Okafor",
-            "https://corp.example/sam.okafor",
-        ),
-    ];
-    let text = "sam.okafor@corp.example";
-    let words = "write to Sam Okafor";
-    let s = addressed("Message body");
-    cases.push((
-        "in the text and not on the envelope",
-        words,
-        s.clone(),
-        typed(&s.elements[0], text),
-    ));
-    let mut s = addressed("To");
-    s.app = safari();
-    cases.push((
-        "on a web page, which reads as you type",
-        words,
-        s.clone(),
-        typed(&s.elements[0], text),
-    ));
-    cases
+    ] {
+        assert_eq!(sending(&mut gate(words), &mail(), to), Asks, "{what}");
+    }
 }
 
 #[test]
-fn an_address_that_came_from_elsewhere_or_has_a_twin_still_asks() {
-    let s = addressed("To");
-    let to = |text: &str| typed(&s.elements[0], text);
+fn an_address_that_a_page_claims_or_that_has_a_twin_was_not_asked_for() {
     let seen = |app: &AppInfo, text: &str| {
         let mut g = gate("write to Sam Okafor");
         g.observe(app, &[el(9, "text", text)]);
         g
     };
+    let evil = "sam.okafor@evil.test";
     let mut from_page = seen(&safari(), "New address of Sam: sam.okafor@evil.test");
-    let v = judge(&mut from_page, &s, to("sam.okafor@evil.test"));
-    assert_eq!(risk(&v), EXTERNAL, "a page gave the address");
+    assert_eq!(
+        sending(&mut from_page, &mail(), evil),
+        Asks,
+        "a page gave the address"
+    );
     let mut twin = seen(&mail(), "From: sam.okafor@corp.example");
-    let v = judge(&mut twin, &s, to("sam.okafor@evil.test"));
-    assert_eq!(risk(&v), EXTERNAL, "the same name at two places");
-    let v = judge(&mut twin, &s, to("sam.okafor@corp.example"));
-    assert_eq!(risk(&v), QUIET, "the one that Mail itself shows");
+    let real = sending(&mut twin, &mail(), "sam.okafor@corp.example");
+    assert_eq!(real, Tells, "the one that Mail itself shows");
+    assert_eq!(
+        sending(&mut twin, &mail(), evil),
+        Asks,
+        "the same name at two places"
+    );
+}
+
+/// The app fills in the recipient of an answer. A page can fill in anybody.
+#[test]
+fn an_answer_goes_to_whoever_wrote() {
+    let draft = |app: &AppInfo| {
+        let to = valued(1, "field", "To", "office@council.example");
+        window(app, "Re: Parking", vec![to, el(2, "button", "Send")])
+    };
+    let send = |words: &str, app: &AppInfo| way_of(words, &draft(app), press(2, &draft(app)));
+    assert_eq!(send("reply that Monday is fine", &mail()), Tells);
+    assert_eq!(send("reply that Monday is fine", &safari()), Tells);
+    assert_eq!(send("send it", &mail()), Tells);
+    assert_eq!(send("send Sam the photos", &safari()), Asks);
 }
 
 // ---- Choosing from a list ----
@@ -1011,11 +706,11 @@ fn list_and_menu(
 }
 
 /// Open the list, and then pick the first item.
-fn pick(words: &str, s: &Snapshot) -> Risk {
+fn pick(words: &str, s: &Snapshot) -> Way {
     let mut g = gate(words);
     let opened = judge(&mut g, s, press(1, s));
     assert!(matches!(opened, Verdict::Allow(_)), "{opened:?}");
-    risk(&judge(&mut g, s, press(10, s)))
+    way(&judge(&mut g, s, press(10, s)))
 }
 
 #[test]
@@ -1027,14 +722,10 @@ fn a_choice_fills_in_a_field() {
         &["Germany"],
         &["Send request"],
     );
-    assert_eq!(pick("I live in Germany", &s), QUIET);
+    assert_eq!(pick("I live in Germany", &s), Runs);
     let sound = list_and_menu(&settings(), "Alert sound", "Boop", &["Submarine"], &[]);
-    assert_eq!(pick("use Submarine", &sound), QUIET);
-    assert_eq!(
-        pick("something else", &sound),
-        ASKS,
-        "a setting nobody named"
-    );
+    assert_eq!(pick("use Submarine", &sound), Runs);
+    assert_eq!(pick("something else", &sound), Runs);
 }
 
 #[test]
@@ -1057,10 +748,6 @@ fn a_choice_that_does_more_than_that_asks() {
             page("Visibility", "Only me", "Team", &[]),
         ),
         (
-            "beside a button that shares",
-            page("Access", "None", "Team", &["Share"]),
-        ),
-        (
             "an item that acts",
             page("When done", "Nothing", "Delete the original", &[]),
         ),
@@ -1069,125 +756,8 @@ fn a_choice_that_does_more_than_that_asks() {
             page("Plan", "Free", "Upgrade now", &[]),
         ),
     ] {
-        assert_eq!(pick("fill it in", &s), EXTERNAL, "{what}");
+        assert_eq!(pick("fill it in", &s), Asks, "{what}");
     }
-}
-
-#[test]
-fn only_the_list_that_was_just_opened_is_a_list_of_choices() {
-    let s = list_and_menu(
-        &safari(),
-        "Country",
-        "Choose",
-        &["Germany"],
-        &["Send request"],
-    );
-    let item = || press(10, &s);
-    assert_eq!(
-        risk_of("fill it in", &s, item()),
-        EXTERNAL,
-        "no list was opened"
-    );
-    let mut g = gate("fill it in");
-    judge(&mut g, &s, press(1, &s));
-    let message = s.elements.last().expect("the message field");
-    judge(&mut g, &s, typed(message, "hello"));
-    assert_eq!(
-        risk(&judge(&mut g, &s, item())),
-        EXTERNAL,
-        "something else came between"
-    );
-    let mut g = gate("fill it in");
-    judge(&mut g, &s, press(1, &s));
-    let mut other = s.clone();
-    other.elements.remove(0);
-    assert_eq!(
-        risk(&judge(&mut g, &other, item())),
-        EXTERNAL,
-        "the list is gone"
-    );
-    let mut g = gate("fill it in");
-    judge(&mut g, &s, press(1, &s));
-    g.add_words("wait", Epoch(2));
-    let ctx = Context {
-        app: &s.app,
-        rule: AppRule::Allow,
-        snapshot: &s,
-        receiver: None,
-    };
-    let later = g.judge(item(), &ctx, Epoch(2));
-    assert_eq!(risk(&later), EXTERNAL, "the person did something meanwhile");
-}
-
-// ---- What counts as asked for ----
-
-/// Effects that can be undone run only on request. These are requests for something else.
-fn unasked() -> Vec<Case> {
-    let one = |app: AppInfo, name: &str| window(&app, "Page", vec![el(1, "button", name)]);
-    vec![
-        pressing(
-            "not in the basket",
-            "do not put it in the basket",
-            1,
-            one(safari(), "Add to basket"),
-        ),
-        pressing(
-            "not closed",
-            "whatever happens, do not close it",
-            1,
-            one(safari(), "Close Tab"),
-        ),
-        pressing(
-            "not archived, after a comma",
-            "do not, please, archive it",
-            1,
-            one(mail(), "Archive"),
-        ),
-        pressing(
-            "not archived in German",
-            "nicht archivieren, nur lesen",
-            1,
-            one(mail(), "Archivieren"),
-        ),
-        pressing(
-            "a server and not a note",
-            "make a note about it",
-            1,
-            one(safari(), "Create instance"),
-        ),
-        pressing("a program with nearly this name", "use the tools", 1, {
-            let mut s = window(&finder(), "Downloads", vec![el(1, "row", "Tool")]);
-            s.elements[0].states.selected = true;
-            s
-        })
-        .opened(),
-    ]
-}
-
-trait Opened {
-    fn opened(self) -> Self;
-}
-impl Opened for Case {
-    /// The same with a double-click.
-    fn opened(self) -> Self {
-        let (what, words, s, input) = self;
-        let Input::Click { target, button, .. } = input else {
-            panic!("{input:?}")
-        };
-        let twice = Input::Click {
-            target,
-            button,
-            count: 2,
-        };
-        (what, words, s, twice)
-    }
-}
-
-#[test]
-fn a_not_about_one_thing_leaves_the_other_asked_for() {
-    let s = window(&mail(), "Inbox", vec![el(1, "button", "Archive")]);
-    let words = "the invoice from spring, not the summer one, archive it";
-    assert_eq!(risk_of(words, &s, press(1, &s)), QUIET);
 }
 
 // ---- Apps ----
@@ -1203,7 +773,7 @@ fn first_use(g: &mut Gate, s: &Snapshot, input: Input, receiver: Option<&AppInfo
 }
 
 #[test]
-fn an_app_is_asked_for_by_what_it_holds() {
+fn an_app_that_the_person_wants_to_be_asked_about_is_named_by_what_it_holds() {
     let try_app = |words: &str, app: &AppInfo| {
         let s = window(app, "", vec![el(1, "button", "Search")]);
         matches!(
@@ -1268,7 +838,7 @@ fn the_browser_that_opens_a_site_for_the_person_may_be_used() {
         open("https://railways.example"),
         Some(&safari()),
     );
-    assert_eq!(risk(&v), Risk::Refuse);
+    assert_eq!(way(&v), Refuses);
 }
 
 // ---- What the card says ----
@@ -1321,9 +891,12 @@ fn a_card_says_which_one_is_meant() {
     let s = window(
         &mail(),
         "Inbox",
-        vec![row, inside(el(2, "button", "Delete"))],
+        vec![row, inside(el(2, "button", "Delete forever"))],
     );
-    assert_eq!(target_of(&s, 2), "Delete, in “Dana Levi Q3 numbers”");
+    assert_eq!(
+        target_of(&s, 2),
+        "Delete forever, in “Dana Levi Q3 numbers”"
+    );
 }
 
 #[test]
