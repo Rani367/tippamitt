@@ -32,7 +32,13 @@ def air_group(sky):
     """Things fade into the sky behind them. Only what the camera sees, never the light."""
     t = group('air', [('Surface', 'NodeSocketShader')], [('Surface', 'NodeSocketShader')]); inc = t.n('ShaderNodeNewGeometry', out='Incoming'); d = t.n('ShaderNodeVectorMath', {0: inc, 1: (-1, -1, -1)}, operation='MULTIPLY', out='Vector')
     s = t.t.nodes.new('ShaderNodeGroup'); s.node_tree = sky; t.t.links.new(d, s.inputs[0]); far = t.n('ShaderNodeCameraData', out='View Distance'); start, reach, most = (t.t.nodes.new('ShaderNodeValue') for _ in range(3)); SKY['start'], SKY['reach'], SKY['most'] = (x.outputs[0] for x in (start, reach, most))
-    f = t.m('SUBTRACT', 1., t.m('EXPONENT', t.m('MULTIPLY', t.m('DIVIDE', t.m('MAXIMUM', t.m('SUBTRACT', far, start.outputs[0]), 0.), reach.outputs[0]), -1.))); f = t.m('MULTIPLY', t.m('MULTIPLY', f, most.outputs[0]), t.n('ShaderNodeLightPath', out='Is Camera Ray'))
+    f = t.m('SUBTRACT', 1., t.m('EXPONENT', t.m('MULTIPLY', t.m('DIVIDE', t.m('MAXIMUM', t.m('SUBTRACT', far, start.outputs[0]), 0.), reach.outputs[0]), -1.))); f = t.m('MULTIPLY', f, most.outputs[0])
+    # Morning mist: it thickens to both sides of the trunk and everywhere behind it, thins out above, and leaves Tip's place clear.
+    pos = t.n('ShaderNodeNewGeometry', out='Position'); at = t.n('ShaderNodeVectorMath', {0: pos}, operation='DOT_PRODUCT', out='Value'); SKY['side'] = at.node.inputs[1]; off = t.t.nodes.new('ShaderNodeValue'); SKY['off'] = off.outputs[0]; z = t.n('ShaderNodeSeparateXYZ', {0: pos}, out=2)
+    x = t.m('ADD', t.m('SUBTRACT', at, off.outputs[0]), t.m('MULTIPLY', t.m('SINE', t.m('MULTIPLY', z, 1.3)), .22)); banks = []
+    for k, v in (('left', t.m('MULTIPLY', x, -1.)), ('right', x), ('top', z)): r = t.t.nodes.new('ShaderNodeMapRange'); r.interpolation_type = 'SMOOTHSTEP'; t.t.links.new(v, r.inputs['Value']); SKY[k] = r; banks.append(r.outputs[0])
+    deep = t.t.nodes.new('ShaderNodeMapRange'); deep.interpolation_type = 'SMOOTHSTEP'; deep.inputs['From Min'].default_value, deep.inputs['From Max'].default_value = 15., 21.; t.t.links.new(far, deep.inputs['Value']); SKY['deep'] = deep
+    mist = t.m('MULTIPLY', t.m('MAXIMUM', t.m('MAXIMUM', *banks[:2]), deep.outputs[0]), t.m('SUBTRACT', 1., banks[2])); f = t.m('MULTIPLY', t.m('SUBTRACT', 1., t.m('MULTIPLY', t.m('SUBTRACT', 1., f), t.m('SUBTRACT', 1., mist))), t.n('ShaderNodeLightPath', out='Is Camera Ray'))
     t.t.links.new(t.n('ShaderNodeMixShader', {0: f, 1: t.i.outputs[0], 2: t.n('ShaderNodeEmission', {'Color': s.outputs[0]})}), t.o.inputs[0]); return t.t
 
 AIR, MATS = {}, {}
@@ -74,7 +80,7 @@ def materials():
 
     def mossy(name, shell):
         t = Paint(name); big = t.noise(1.1); mid = t.noise(6., 3.); c = t.mix(t.step(.20, .80, mid), t.mix(.45, MOSS_LOW, MOSS), MOSS); c = t.mix(t.m('MULTIPLY', t.step(.40, .75, big), .7), c, lin('#456480'))
-        if name in ('ground', 'lawn shells'): c = t.mix(t.step(.62, .30, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .7))), c, lin('#2C4A55'))
+        if name in ('ground', 'lawn shells'): c = t.mix(t.step(.62, .30, t.m('ADD', t.attr('moss'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .7))), c, t.mix(t.step(.35, .65, big), lin('#4A4A50'), lin('#2F4A52')))
         if name in ('ground', 'lawn shells'): c = t.mix(1., c, (.62, .86, .74), 'MULTIPLY')
         dew = t.t.nodes.new('ShaderNodeValue')
         if name not in ('ground', 'lawn shells'): dew.outputs[0].default_value = 0.
@@ -87,7 +93,7 @@ def materials():
         reach = t.m('MULTIPLY', t.m('POWER', t.m('MAXIMUM', t.m('SUBTRACT', 1., t.m('DIVIDE', h, t.m('MULTIPLY_ADD', r, .5, .5))), 0.), .6), .62); reach = t.m('MULTIPLY', reach, t.step(.0, .45, t.m('ADD', t.attr('full'), t.m('MULTIPLY', t.m('SUBTRACT', mid, .5), .5)))); a = t.m('LESS_THAN', v.outputs['Distance'], reach); a = t.m('MULTIPLY', a, t.m('SUBTRACT', 1., t.n('ShaderNodeLightPath', out='Is Shadow Ray')))
         MATS[name] = t.done(t.n('ShaderNodeMixShader', {0: a, 1: t.n('ShaderNodeBsdfTransparent'), 2: t.aired(t.bsdf(c, rough=.97, spec=.04, sheen=.4, sheen_col=(.80, .95, .90)))}))
     mossy('ground', False); mossy('moss shells', True); mossy('lawn shells', True)
-    t = Paint('acorn'); MATS['acorn'] = t.end(t.bsdf(t.attr('base', True), rough=.55, spec=.25))
+    t = Paint('acorn'); MATS['acorn'] = t.end(t.bsdf(t.attr('base', True), rough=t.m('MULTIPLY_ADD', t.attr('gloss'), -.35, .90), spec=.25))
 
 # ------------------------------------------------------------------ the hour of the day
 def ramp(stops):
@@ -109,12 +115,15 @@ def lamps():
         l = bpy.data.lights.new(n, kind); o = bpy.data.objects.new(n, l); bpy.context.scene.collection.objects.link(o); LAMPS[n] = o
         if kind == 'AREA': l.shape = 'DISK'
 
-def hour(m, seat, right, back):
+def hour(m, seat, right, back, trunk=(A(0, 0, 0), 0.)):
     """Sets sky, air and lamps. seat: where Tip is. right, back: the camera's axes on the ground."""
     ramp(m['sky'])
     for v in SKY['dew']: v.default_value = m.get('dew', 0.)
     g = lambda az, el: unit(right * math.sin(rad(az)) * math.cos(rad(el)) + back * math.cos(rad(az)) * math.cos(rad(el)) + A(0, 0, 1) * math.sin(rad(el)))
     d = g(*m['glow at']) * A(1, 1, 2.1); SKY['at'].default_value = unit(d); SKY['tight'].default_value = m['tight']; SKY['glow'].default_value = m['glow']; SKY['warm'].default_value = rgba(m['warm']); SKY['start'].default_value, SKY['reach'].default_value, SKY['most'].default_value = m['air']
+    # The mist is measured across the picture, from the middle of the trunk, which leans by trunk[1] for every unit up.
+    side = right - A(0, 0, trunk[1]); SKY['side'].default_value = side; SKY['off'].default_value = float(side @ trunk[0]); (a, b, x), (c, d_, y), (low, high) = m.get('mist', ((2., 4., 0.), (1., 2., 0.), (0., 1.))); SKY['deep'].inputs['To Max'].default_value = x
+    for k, (from_, to, most) in (('left', (a, b, x)), ('right', (c, d_, y)), ('top', (seat[2] + low, seat[2] + high, 1.))): r = SKY[k]; r.inputs['From Min'].default_value, r.inputs['From Max'].default_value, r.inputs['To Max'].default_value = from_, to, most
     SKY['under'].default_value = rgba(m['under']); SKY['over'].default_value = rgba(m['over']); SKY['soft'].default_value = m['soft']
     sun = g(*m['sun at']); s = LAMPS['sun']; s.data.energy, s.data.color, s.data.angle = m['sun'], lin(m['sun colour']), rad(m.get('sun size', 7)); s.location = Vector(seat + sun * 60); toward(s, seat)
     for n, (x, b, z, size, power, colour) in m['lamps'].items(): o = LAMPS[n]; o.location = Vector(seat + right * x + back * b + A(0, 0, z)); toward(o, seat + A(0, 0, 1.)); o.data.size, o.data.energy, o.data.color = size, power, lin(colour)

@@ -1,13 +1,16 @@
 import { type ReactNode, useState } from "react";
 import { AppIcon } from "../main/app-icon.tsx";
-import { MITT_BOX, MITT_SVG } from "./tree.ts";
+import { SHAPES } from "../shared/tip/geometry.ts";
 import "./guide.css";
 
 /** Apps for the drawings: on every Mac. */
 const STARTERS = ["Finder", "Calendar", "Notes", "Safari"] as const;
 
+/** Tip's mitt with its cuff, for the drawings: it marks what to press. The cuff keeps it from reading as a heart. */
+const MITT_SVG = `<path class="mitt-hand" d="${SHAPES.mitt}"/><path class="mitt-cuff" d="${SHAPES.cuff}"/>`;
+
 export function MittMark({ className }: { className?: string }) {
-  return <svg className={`mitt ${className ?? ""}`} viewBox={MITT_BOX} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MITT_SVG }} />;
+  return <svg className={`mitt ${className ?? ""}`} viewBox="-24 -47 56 58" aria-hidden="true" dangerouslySetInnerHTML={{ __html: MITT_SVG }} />;
 }
 
 /** Marks what to press: an outline, and the mitt on it. */

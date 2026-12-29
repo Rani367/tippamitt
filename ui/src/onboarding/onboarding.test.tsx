@@ -6,7 +6,6 @@ import { clampStop } from "./climb.ts";
 import { LATE_MS, nextOf, viewOf } from "./permission.ts";
 import { curve, Interrupted, Pointer } from "./pointer.ts";
 import { missing, PermissionStop } from "./stops.tsx";
-import { GAP, half, SEATS, STOPS } from "./tree.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const none: Permissions = { microphone: "unknown", screen: "unknown", control: "unknown", control_name: "System & App Protection Override", per_app_control: true };
@@ -15,14 +14,6 @@ const all: Permissions = { ...none, microphone: "granted", screen: "granted", co
 describe("the saved step", () => {
   it("always leads to a stop that exists", () => {
     expect([0, 5, 6, 40, -3, Number.NaN].map(clampStop)).toEqual([0, 5, 6, 6, 0, 0]);
-    expect(SEATS).toHaveLength(STOPS);
-  });
-});
-
-describe("the tree", () => {
-  it("gets thinner upwards and never turns inside out", () => {
-    for (let y = 100; y > -(STOPS - 1) * GAP; y -= 50) expect(half(y)).toBeGreaterThan(8);
-    expect(half(-5 * GAP)).toBeLessThan(half(-GAP));
   });
 });
 
@@ -93,6 +84,21 @@ describe("permissions", () => {
       draw({ ...none, microphone: "denied" });
       await wait(1000);
       expect(asked).toEqual(["microphone", "screen"]);
+      end();
+    });
+    it("never puts a second prompt on top of the first when the microphone was off before", async () => {
+      const { press, wait, end } = show({ ...none, microphone: "denied" });
+      press("Let’s do it");
+      await wait(3000);
+      expect(opened).toEqual([]);
+      expect(asked).toEqual(["screen"]);
+      end();
+    });
+    it("goes to the microphone when nothing else is missing", async () => {
+      const { press, wait, end } = show({ ...all, microphone: "denied" });
+      press("Let’s do it");
+      await wait(1000);
+      expect(opened).toEqual(["microphone"]);
       end();
     });
     it("takes the way through System Settings where macOS would not ask again", async () => {

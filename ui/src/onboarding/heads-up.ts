@@ -39,7 +39,7 @@ export function openHeadsUp(layer: HTMLElement, over: number, headsUp: HeadsUp, 
   const size = TIP * rem;
   let open = true;
   return {
-    seat: { x: middle - width / 2 + 4 + size / 2, feet: made.element.offsetHeight - 3, size, front: true },
+    seat: { x: middle - width / 2 + 4 + size / 2, feet: made.element.offsetHeight - 3, size },
     close() {
       if (!open) return;
       open = false;

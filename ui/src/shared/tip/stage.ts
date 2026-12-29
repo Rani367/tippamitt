@@ -1,106 +1,64 @@
-import {
-  BufferAttribute, type BufferGeometry, CustomBlending, DataTexture, DoubleSide, FloatType, GLSL3, InstancedBufferGeometry, type IUniform, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, NearestFilter,
-  NoBlending, OneFactor, OneMinusSrcAlphaFactor, PerspectiveCamera, PlaneGeometry, RawShaderMaterial, RepeatWrapping, RGBAFormat, Scene, SRGBColorSpace, Texture, Vector3, WebGLRenderer,
-} from "three";
+import { CustomBlending, GLSL3, Matrix4, Mesh, OneFactor, OneMinusSrcAlphaFactor, PerspectiveCamera, PlaneGeometry, RawShaderMaterial, Scene, Vector3, WebGLRenderer, WebGLRenderTarget } from "three";
+import { Body, loadShapes, type Shapes, type Shot, type Uniforms } from "./body.ts";
 import { MARGIN } from "./figure.ts";
-import { type MeshData, type Model, readModel } from "./model.ts";
-import type { Prop } from "./pose.ts";
-import { furFragment, furVertex, groundFragment, groundVertex, solidFragment, solidVertex } from "./shader.ts";
-import { KEYS, type Skeleton } from "./skeleton.ts";
+import { type Model, readModel } from "./model.ts";
+import { groundFragment, groundVertex, STUDIO } from "./shader.ts";
 import modelUrl from "./tip.glb?url";
 
-/** What one Tip wants drawn. */
-export interface Shot {
-  skeleton: Skeleton;
-  prop: Prop | null;
-  /** Side of Tip's box in CSS pixels, and device pixels for each of them. */
-  size: number;
-  density: number;
-}
+export type { Shot } from "./body.ts";
 
 /** The box around Tip is this many model units high. His feet stand at 95.5 % of it. */
-const BOX = 2.2;
+export const BOX = 2.2;
 const MIDDLE = new Vector3(0.16, 0, 1.0);
 const TURNED = 14;
 const RAISED = 5;
 const FAR = 13;
-/** Fur layers for a size in CSS pixels. Small Tips have fewer and coarser strands, so that each can be seen. */
-function furFor(size: number): { layers: number; coarse: number; lengthen: number; light: boolean } {
-  const t = Math.min(1, Math.max(0, (size - 48) / 190));
-  return { layers: Math.round(4 + 8 * t), coarse: 0.34 + 0.56 * t, lengthen: 1.35 - 0.3 * t, light: size <= 80 };
-}
 
-type Uniforms = Record<string, IUniform>;
+/** A scene that shows the shared canvas itself. It draws again whatever a Tip elsewhere has drawn over. */
+export interface Tenant { redraw(): void }
+
+/** Buffers with four samples for each pixel. Our own, because the browser's take twice the memory for a depth nobody needs. */
+interface Board { target: WebGLRenderTarget; frame: WebGLFramebuffer; colour: WebGLRenderbuffer; depth: WebGLRenderbuffer; width: number; height: number }
 
 /** The one WebGL context of a page. Every Tip is drawn here and copied into its own canvas. */
 export class Stage {
   readonly #renderer: WebGLRenderer;
   readonly #scene = new Scene();
   readonly #camera = new PerspectiveCamera();
-  readonly #shared: Uniforms;
-  readonly #fur: { mesh: Mesh<InstancedBufferGeometry, RawShaderMaterial>; full: BufferAttribute; light: BufferAttribute };
-  readonly #props: Record<Prop, Mesh<BufferGeometry, RawShaderMaterial>>;
-  readonly #held: Uniforms;
-  readonly #ground: Mesh<BufferGeometry, RawShaderMaterial>;
+  readonly #body: Body;
+  readonly #ground: Mesh<PlaneGeometry, RawShaderMaterial>;
   readonly #watchers = new Set<() => void>();
+  readonly shapes: Shapes;
   readonly joints: Model["joints"];
   #ready = true;
   #side = 0;
+  #board: Board | null = null;
+  #tenant: Tenant | null = null;
 
   static async open(): Promise<Stage> {
     const file = await fetch(modelUrl);
     if (!file.ok) throw new Error(`tip.glb: ${file.status}`);
-    const model = readModel(await file.arrayBuffer());
-    const read = async (picture: Blob, colour = false): Promise<Texture> => {
-      const texture = new Texture(await createImageBitmap(picture, { premultiplyAlpha: "none", colorSpaceConversion: "none" }));
-      texture.wrapS = texture.wrapT = RepeatWrapping;
-      texture.magFilter = LinearFilter;
-      texture.minFilter = LinearMipmapLinearFilter;
-      texture.flipY = false;
-      // Fur on an outline is seen at a grazing angle, where plain mipmaps would blur its strands away.
-      texture.anisotropy = 8;
-      if (colour) texture.colorSpace = SRGBColorSpace;
-      texture.needsUpdate = true;
-      return texture;
-    };
-    const { strands, knit, iris } = model.pictures;
-    return new Stage(model, await read(strands), await read(knit), await read(iris, true));
+    return new Stage(await loadShapes(readModel(await file.arrayBuffer())));
   }
 
-  private constructor(model: Model, strands: Texture, knit: Texture, iris: Texture) {
-    this.joints = model.joints;
-    this.#renderer = new WebGLRenderer({ alpha: true, antialias: true, premultipliedAlpha: true, stencil: false, powerPreference: "low-power" });
+  private constructor(shapes: Shapes) {
+    this.shapes = shapes;
+    this.joints = shapes.joints;
+    this.#renderer = new WebGLRenderer({ alpha: true, antialias: false, depth: false, premultipliedAlpha: true, stencil: false, powerPreference: "low-power" });
     this.#renderer.autoClear = false;
     this.#renderer.setClearColor(0, 0);
     this.#renderer.info.autoReset = false;
     this.#frame();
-    const eye = this.#camera.position;
-    this.#shared = {
-      view: { value: new Matrix4().multiplyMatrices(this.#camera.projectionMatrix, this.#camera.matrixWorldInverse) }, eye: { value: eye }, bones: { value: new Float32Array(model.joints.length * 12) }, keys: { value: new Float32Array(KEYS.length * 2) },
-      shaders: { value: new Float32Array(16) }, relief: { value: 1 }, strands: { value: strands }, knit: { value: knit }, iris: { value: iris },
-      layers: { value: 0 }, grow: { value: 1 }, lengthen: { value: 1 }, coarse: { value: 1 },
-    };
-    const count = model.joints.length;
-    const solid = (data: MeshData, uniforms: Uniforms): Mesh<BufferGeometry, RawShaderMaterial> => {
-      const mesh = new Mesh<BufferGeometry, RawShaderMaterial>(geometry(data), new RawShaderMaterial({
-        glslVersion: GLSL3, vertexShader: solidVertex(count), fragmentShader: solidFragment, blending: NoBlending, side: DoubleSide, uniforms: { ...this.#shared, morphs: { value: table(data) }, ...uniforms },
-      }));
-      return this.#add(mesh, 0);
-    };
-    solid(model.solid, {});
-    // A prop hangs on one matrix of its own, the first of its bones.
-    this.#held = { bones: { value: new Float32Array(count * 12) }, shaders: { value: new Float32Array(16) } };
-    this.#props = Object.fromEntries(Object.entries(model.props).map(([name, data]) => [name, solid(data, this.#held)])) as Record<Prop, Mesh<BufferGeometry, RawShaderMaterial>>;
-
-    const coat = new Mesh<InstancedBufferGeometry, RawShaderMaterial>(geometry(model.fur), new RawShaderMaterial({
-      glslVersion: GLSL3, vertexShader: furVertex(count), fragmentShader: furFragment, transparent: true, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
-      uniforms: { ...this.#shared, morphs: { value: table(model.fur) } },
-    }));
-    this.#fur = { mesh: this.#add(coat, 1), full: coat.geometry.index!, light: new BufferAttribute(model.fur.light, 1) };
-    this.#ground = this.#add(new Mesh<BufferGeometry, RawShaderMaterial>(new PlaneGeometry(2, 2), new RawShaderMaterial({
+    const uniforms: Uniforms = { view: { value: new Matrix4().multiplyMatrices(this.#camera.projectionMatrix, this.#camera.matrixWorldInverse) }, eye: { value: this.#camera.position } };
+    this.#body = new Body(shapes, STUDIO, uniforms);
+    this.#ground = new Mesh(new PlaneGeometry(2, 2), new RawShaderMaterial({
       glslVersion: GLSL3, vertexShader: groundVertex, fragmentShader: groundFragment, transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
-      uniforms: { view: this.#shared.view!, ground: { value: new Float32Array(4) } },
-    })), -1);
+      uniforms: { view: uniforms.view!, ground: { value: new Float32Array(4) } },
+    }));
+    this.#ground.frustumCulled = this.#ground.matrixAutoUpdate = false;
+    this.#ground.renderOrder = -1;
+    this.#ground.onBeforeRender = () => { this.#ground.material.uniformsNeedUpdate = true; };
+    this.#scene.add(...this.#body.meshes, this.#ground);
 
     const canvas = this.#renderer.domElement;
     canvas.addEventListener("webglcontextlost", (e) => {
@@ -111,6 +69,7 @@ export class Stage {
     canvas.addEventListener("webglcontextrestored", () => {
       this.#ready = true;
       this.#side = 0;
+      this.#board = null;
       this.#tell();
     });
   }
@@ -120,9 +79,52 @@ export class Stage {
     return this.#ready;
   }
 
-  /** The renderer, for measuring and for tests of context loss. */
+  /** The renderer, for the scene that shows its canvas, for measuring and for tests of context loss. */
   get renderer(): WebGLRenderer {
     return this.#renderer;
+  }
+
+  /** Hands the canvas to a scene that puts it on the page. The function that comes back ends that. */
+  let(tenant: Tenant): () => void {
+    this.#tenant = tenant;
+    return () => {
+      if (this.#tenant !== tenant) return;
+      this.#tenant = null;
+      this.#side = 0;
+      this.#renderer.domElement.remove();
+      this.#renderer.setSize(1, 1, false);
+      this.#clear();
+    };
+  }
+
+  /** Makes the programs of a scene ready, off to the side where the browser can do that. */
+  async compile(scene: Scene, camera: PerspectiveCamera): Promise<void> {
+    this.#renderer.setRenderTarget(this.#prepare().target);
+    const done = this.#renderer.compileAsync(scene, camera);
+    this.#renderer.setRenderTarget(null);
+    await done;
+  }
+
+  /**
+   * Paints the lower left corner of the canvas, `width` by `height` pixels. `view` is where the whole picture lies,
+   * when the corner shows only a part of it. `alpha` is what the picture starts with: 0 is empty.
+   */
+  paint(width: number, height: number, alpha: number, draw: (renderer: WebGLRenderer) => void, view: readonly [number, number, number, number] = [0, 0, width, height]): void {
+    const renderer = this.#renderer, gl = renderer.getContext() as WebGL2RenderingContext, { target, frame } = this.#prepare();
+    target.viewport.set(...view);
+    target.scissor.set(0, 0, width, height);
+    target.scissorTest = true;
+    renderer.setRenderTarget(target);
+    renderer.setClearColor(0, alpha);
+    renderer.clear();
+    draw(renderer);
+    renderer.setRenderTarget(null);
+    renderer.setScissorTest(false);
+    renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, frame);
+    renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+    renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
   }
 
   /** Calls back when the context is lost and when it is back. */
@@ -142,57 +144,58 @@ export class Stage {
     const drawn = this.render(shot, side * over);
     into.clearRect(0, 0, side, side);
     into.imageSmoothingQuality = "high";
-    into.drawImage(this.#renderer.domElement, 0, this.#side - drawn, drawn, drawn, 0, 0, side, side);
+    into.drawImage(this.#renderer.domElement, 0, this.#renderer.domElement.height - drawn, drawn, drawn, 0, 0, side, side);
+    this.#tenant?.redraw();
   }
 
   /** Draws into the lower left corner of the shared canvas and returns the side of that square. */
-  render({ skeleton, prop, size }: Shot, side: number): number {
-    const renderer = this.#renderer;
-    if (side > this.#side) {
+  render(shot: Shot, side: number): number {
+    const renderer = this.#renderer, { width, height } = renderer.domElement;
+    if (this.#tenant ? side > Math.min(width, height) : side > this.#side) {
       this.#side = side;
-      renderer.setSize(side, side, false);
+      renderer.setSize(Math.max(side, this.#tenant ? width : 0), Math.max(side, this.#tenant ? height : 0), false);
     }
-    const { layers, coarse, lengthen, light } = furFor(size);
-    const set = this.#shared;
-    set.bones!.value = skeleton.bones;
-    set.keys!.value = skeleton.keys;
-    set.shaders!.value = skeleton.shaders;
-    set.layers!.value = layers;
-    set.coarse!.value = coarse;
-    set.lengthen!.value = lengthen;
-    set.grow!.value = skeleton.size;
-    set.relief!.value = size < 90 ? 0.6 : 1;
-    const { mesh, full, light: few } = this.#fur;
-    mesh.geometry.setIndex(light ? few : full);
-    mesh.geometry.instanceCount = layers + 1;
-    const holds = skeleton.held > 0.02 ? prop : null;
-    for (const [name, held] of Object.entries(this.#props)) held.visible = name === holds;
-    if (holds) {
-      (this.#held.bones!.value as Float32Array).set(skeleton.prop);
-      (this.#held.shaders!.value as Float32Array).set(skeleton.shaders);
-    }
-    this.#ground.visible = skeleton.ground[3]! > 0.01;
-    this.#ground.material.uniforms.ground!.value = skeleton.ground;
+    this.#body.pose(shot);
+    this.#ground.visible = shot.skeleton.ground[3]! > 0.01;
+    this.#ground.material.uniforms.ground!.value = shot.skeleton.ground;
 
-    renderer.setViewport(0, 0, side, side);
-    renderer.setScissor(0, 0, side, side);
-    renderer.setScissorTest(true);
-    renderer.clear();
-    renderer.render(this.#scene, this.#camera);
+    this.paint(side, side, 0, () => renderer.render(this.#scene, this.#camera));
     return side;
+  }
+
+  /** The buffers, as large as the canvas is now. */
+  #prepare(): Board {
+    const { width, height } = this.#renderer.domElement, now = this.#board;
+    if (now?.width === width && now.height === height) return now;
+    const gl = this.#renderer.getContext() as WebGL2RenderingContext;
+    const [frame, colour, depth] = now ? [now.frame, now.colour, now.depth] : [gl.createFramebuffer(), gl.createRenderbuffer(), gl.createRenderbuffer()];
+    const { state } = this.#renderer;
+    state.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    for (const [buffer, format, place] of [[colour, gl.RGBA8, gl.COLOR_ATTACHMENT0], [depth, gl.DEPTH_COMPONENT16, gl.DEPTH_ATTACHMENT]] as const) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, format, width, height);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, place, gl.RENDERBUFFER, buffer);
+    }
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    state.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // Its texture is never made: three.js only needs something that stands for the buffers.
+    const target = new WebGLRenderTarget(width, height);
+    (this.#renderer as unknown as { setRenderTargetFramebuffer(target: WebGLRenderTarget, frame: WebGLFramebuffer): void }).setRenderTargetFramebuffer(target, frame);
+    this.#board = { target, frame, colour, depth, width, height };
+    return this.#board;
+  }
+
+  #clear(): void {
+    if (!this.#board) return;
+    const gl = this.#renderer.getContext() as WebGL2RenderingContext, { frame, colour, depth } = this.#board;
+    gl.deleteFramebuffer(frame);
+    gl.deleteRenderbuffer(colour);
+    gl.deleteRenderbuffer(depth);
+    this.#board = null;
   }
 
   #tell(): void {
     for (const changed of [...this.#watchers]) changed();
-  }
-
-  #add<T extends Mesh>(mesh: T, order: number): T {
-    mesh.frustumCulled = false;
-    mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = order;
-    mesh.onBeforeRender = () => { (mesh.material as RawShaderMaterial).uniformsNeedUpdate = true; };
-    this.#scene.add(mesh);
-    return mesh;
   }
 
   #frame(): void {
@@ -207,25 +210,4 @@ export class Stage {
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
   }
-}
-
-/** Shape key changes, one texel each, read by the vertex shader. */
-function table(data: MeshData): DataTexture {
-  const wide = 1024, texels = Math.max(1, data.morphs.length / 4), high = Math.ceil(texels / wide);
-  const cells = new Float32Array(wide * high * 4);
-  cells.set(data.morphs);
-  const texture = new DataTexture(cells, wide, high, RGBAFormat, FloatType);
-  texture.minFilter = texture.magFilter = NearestFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-const NAMES: Record<string, string> = { POSITION: "position", NORMAL: "normal", TEXCOORD_0: "uv", COLOR_0: "color", JOINTS_0: "joint", WEIGHTS_0: "weight", _MASK: "mask", _COMB: "comb", _FUR: "fur", info: "info" };
-
-function geometry(data: MeshData): InstancedBufferGeometry {
-  const made = new InstancedBufferGeometry();
-  made.instanceCount = 1;
-  for (const [name, { data: numbers, size, normalized }] of Object.entries(data.attributes)) made.setAttribute(NAMES[name] ?? name, new BufferAttribute(numbers, size, normalized));
-  made.setIndex(new BufferAttribute(data.full, 1));
-  return made;
 }

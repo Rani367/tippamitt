@@ -1,12 +1,21 @@
 import { KEYS, SHADERS } from "./skeleton.ts";
 
+/** What a scene does to Tip: the lamps he stands under, and the air between him and the camera. */
+export interface Lamps {
+  /** For both kinds of shader: KEY_AT, where the main lamp is, in Tip's own space. */
+  key: string;
+  /** daylight(normal, point, open, sun, wrap), finish(colour, point) and VELVET, how bright the scene is on the edge of plush. */
+  light: string;
+}
+
 /**
  * The look of the Blender renders in two small programs. Lights are the ones of assets/tip/source/look.py:
  * each strength is power / (pi^2 * distance^2), so a colour comes out as it does there.
  */
-const LIGHT = /* glsl */ `
+export const STUDIO: Lamps = { key: "const vec3 KEY_AT = vec3(-3.6, -5.2, 5.4);\n", light: /* glsl */ `
+const float VELVET = 1.0;
 const vec3 KEY = vec3(1.0, 0.965, 0.91) * 1.02, FILL = vec3(0.95, 0.97, 1.0) * 0.24, RIM_R = vec3(0.96, 0.98, 1.0) * 1.05, RIM_L = vec3(1.0, 0.93, 0.86) * 0.80;
-const vec3 KEY_AT = vec3(-3.6, -5.2, 5.4), FILL_AT = vec3(5.2, -4.5, 1.8), RIM_R_AT = vec3(3.6, 4.6, 4.2), RIM_L_AT = vec3(-4.2, 4.2, 3.2);
+const vec3 FILL_AT = vec3(5.2, -4.5, 1.8), RIM_R_AT = vec3(3.6, 4.6, 4.2), RIM_L_AT = vec3(-4.2, 4.2, 3.2);
 
 float facing(vec3 n, vec3 at, vec3 p, float wrap) {
   return max(0.0, (dot(n, normalize(at - p)) + wrap) / (1.0 + wrap));
@@ -20,7 +29,8 @@ vec3 daylight(vec3 n, vec3 p, float open, float sun, float wrap) {
 vec3 encode(vec3 c) {
   c = clamp(c, 0.0, 1.0);
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-}`;
+}
+vec3 finish(vec3 lit, vec3 p) { return encode(lit); }` };
 
 const SKIN = /* glsl */ `
 uniform mat4 view;
@@ -66,7 +76,7 @@ vec3 upright(mat4x3 m, vec3 n) {
 /** Sky and key light left over beside the head, the body and the mitts, without real shadows. */
 vec2 shade(vec3 p, vec3 n, float baked) {
   float open = 1.0, sun = 1.0;
-  vec3 toKey = normalize(vec3(-3.6, -5.2, 5.4) - p);
+  vec3 toKey = normalize(KEY_AT - p);
   for (int i = 0; i < ${SHADERS}; i++) {
     if (float(i) == info.z) continue;
     vec3 to = shaders[i].xyz - p;
@@ -81,7 +91,7 @@ vec2 shade(vec3 p, vec3 n, float baked) {
 
 const HEADER = "precision highp float;\nprecision highp int;\n";
 
-export const furVertex = (joints: number): string => `${HEADER}#define JOINTS ${joints}\n${SKIN}` + /* glsl */ `
+export const furVertex = (joints: number, lamps: Lamps): string => `${HEADER}#define JOINTS ${joints}\n${lamps.key}${SKIN}` + /* glsl */ `
 in vec4 comb;
 uniform float layers, grow, lengthen;
 out float height;
@@ -104,7 +114,7 @@ void main() {
   gl_Position = view * vec4(at, 1.0);
 }`;
 
-export const furFragment = `${HEADER}${LIGHT}` + /* glsl */ `
+export const furFragment = (lamps: Lamps): string => `${HEADER}${lamps.key}${lamps.light}` + /* glsl */ `
 uniform sampler2D strands;
 uniform vec3 eye;
 uniform float coarse;
@@ -138,11 +148,11 @@ void main() {
   c = mix(c, mix(c, FOG, 0.55), pow(edge, 4.0) * 0.34);
   vec3 lit = c * daylight(n, at, light.x, light.y, 0.08) + c * marks.w;
   // Plush catches light along its edge.
-  lit += vec3(0.80, 0.88, 1.0) * 0.085 * pow(edge, 3.0) * light.x;
-  result = vec4(encode(lit) * alpha, alpha);
+  lit += vec3(0.80, 0.88, 1.0) * 0.085 * VELVET * pow(edge, 3.0) * light.x;
+  result = vec4(finish(lit, at) * alpha, alpha);
 }`;
 
-export const solidVertex = (joints: number): string => `${HEADER}#define JOINTS ${joints}\n${SKIN}` + /* glsl */ `
+export const solidVertex = (joints: number, lamps: Lamps): string => `${HEADER}#define JOINTS ${joints}\n${lamps.key}${SKIN}` + /* glsl */ `
 out vec3 inEye;
 
 void main() {
@@ -159,7 +169,7 @@ void main() {
 }`;
 
 /** Marks of a solid: palm or grain, rib, gloss, and what it is: 0 plain, 1 knitted, 2 iris, 3 highlight. */
-export const solidFragment = `${HEADER}${LIGHT}` + /* glsl */ `
+export const solidFragment = (lamps: Lamps): string => `${HEADER}${lamps.key}${lamps.light}` + /* glsl */ `
 uniform sampler2D knit, iris;
 uniform vec3 eye;
 uniform float relief;
@@ -184,7 +194,7 @@ void main() {
     float shut = smoothstep(1.0, 0.35, inEye.z);
     vec3 lit = c * (daylight(n, at, light.x, light.y, 0.0) * mix(0.72, 1.0, shut) + 0.56);
     float clear = pow(1.0 - pow(abs(dot(n, v)), 0.6), 1.6) * (smoothstep(-0.2, 0.9, n.z) * 0.60 + 0.10);
-    result = vec4(encode(mix(lit, vec3(0.62, 0.74, 0.95), clear)), 1.0);
+    result = vec4(finish(mix(lit, vec3(0.62, 0.74, 0.95), clear), at), 1.0);
     return;
   }
   // The mouth is seen from its inside.
@@ -208,7 +218,7 @@ void main() {
   vec3 lit = c * daylight(n, at, light.x, light.y, 0.0) + min(c * 1.15 + 0.1, 1.0) * sheen * pow(edge, 2.5) * light.x;
   vec3 h = normalize(normalize(KEY_AT - at) + v);
   lit += marks.z * (0.9 * pow(max(0.0, dot(n, h)), 90.0) * light.y + 0.10 * pow(edge, 3.0) * smoothstep(-0.2, 0.9, n.z));
-  result = vec4(encode(lit), 1.0);
+  result = vec4(finish(lit, at), 1.0);
 }`;
 
 export const groundVertex = `${HEADER}` + /* glsl */ `

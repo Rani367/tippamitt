@@ -242,7 +242,10 @@ export function PermissionStop({ climb, permissions, current, onNext }: Permissi
   const guided = waiting && (kind === "control" || view === "late");
   const settings = (): void => void bridge.openPermissionSettings(kind!).catch(() => setFailed(true));
   const start = (): void => {
-    setPast([]);
+    // A microphone that was turned down earlier stays off, unless it is all that is missing: macOS would not ask about it
+    // again, and the next question would lie on top of System Settings.
+    const others = KINDS.some((k) => k !== "microphone" && !allowed(permissions[k]));
+    setPast(others && permissions.microphone === "denied" ? ["microphone"] : []);
     setAsked(null);
     setWalking(true);
   };
@@ -255,7 +258,7 @@ export function PermissionStop({ climb, permissions, current, onNext }: Permissi
   return (
     <Words title={done ? "I have the keys" : "Hand me the keys"}>
       {!guided && <p className="stop-text" role="status">{done ? "That was all of it. I won’t ask again." : "macOS wants a yes from you for three things. Do it once, and I can work everywhere."}</p>}
-      <ul className="keys" data-short={guided || undefined}>
+      <ul className="wants" data-short={guided || undefined}>
         {KINDS.map((k) => {
           const on = allowed(permissions[k]);
           return (

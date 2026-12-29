@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import mittUrl from "../../../assets/tip/export/pointer/mitt@2x.png?url";
 import type { OnboardingProps } from "../window.tsx";
 import { useLoaded, useModels, usePermissions } from "../main/data.ts";
 import { share, shortWords } from "../main/format.ts";
 import { bridge, type Notch, type Settings } from "../shared/index.ts";
 import { Button } from "../shared/controls/index.tsx";
 import { Climb, clampStop } from "./climb.ts";
-import { MittMark } from "./guide.tsx";
 import { allowed } from "./permission.ts";
 import { Practice } from "./practice.tsx";
 import { Bar, Foot, Hello, Home, missing, ModelStop, PermissionStop, Stays } from "./stops.tsx";
-import { GAP, scenery, STOPS } from "./tree.ts";
 import "./onboarding.css";
 
 // Helpers for looking at the page in a browser. Never part of the app.
@@ -19,10 +18,7 @@ const NAMES = ["Start", "Stays here", "Model", "Permissions", "Say hello", "Try 
 const MODEL = 2;
 const PERMISSIONS = 3;
 const HELLO = 4;
-const LAST = STOPS - 1;
-
-const drawn = scenery();
-const html = (markup: string): { __html: string } => ({ __html: markup });
+const LAST = NAMES.length - 1;
 
 export default function Onboarding({ onDone }: OnboardingProps) {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -111,9 +107,7 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
   const progress = coming && models.progress.get(coming.id);
   const part = coming?.state === "ready" || coming?.state === "checking" ? 1 : progress ? share(progress) : 0;
   const acorns = Math.floor(part * 10);
-  useEffect(() => {
-    root.current?.querySelectorAll(".acorn-store").forEach((el, i) => el.classList.toggle("is-in", i < acorns));
-  }, [acorns]);
+  useEffect(() => climb?.store(acorns), [climb, acorns]);
 
   // From "Say hello" on, whatever is said is practice, and the real panel stays closed.
   const practising = stop >= HELLO && !leaving;
@@ -154,19 +148,16 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
   const shown = from === null ? [stop] : [from, stop];
   const busy = coming && coming.state !== "ready" ? coming : null;
   return (
-    <div ref={root} className="climb" data-leaving={leaving || undefined}>
-      <div className="climb-layer" data-pace="sky" dangerouslySetInnerHTML={html(drawn.sky)} />
-      <div className="climb-layer" data-pace="wood" dangerouslySetInnerHTML={html(drawn.wood)} />
-      <div className="climb-layer" data-pace="tree" dangerouslySetInnerHTML={html(drawn.tree)} />
-      <main className="climb-words" data-pace="tree">
+    <div ref={root} className="climb" data-leaving={leaving || undefined} style={{ "--room": `var(--room-${stop}, 55vw)` } as CSSProperties}>
+      <div className="climb-scene" aria-hidden="true" />
+      <main className="climb-words">
         {shown.map((index) => (
-          <section key={index} ref={(el) => { if (el) sections.current.set(index, el); else sections.current.delete(index); }} className={`stop stop-${index}`} data-gone={index !== stop || undefined} data-coming={from !== null && from > index ? "below" : undefined} inert={index !== stop || leaving} aria-label={NAMES[index]} style={{ top: `calc(${-index * GAP}px - var(--half, 50vh))` }}>
+          <section key={index} ref={(el) => { if (el) sections.current.set(index, el); else sections.current.delete(index); }} className={`stop stop-${index}`} data-gone={index !== stop || undefined} data-coming={from !== null && from > index ? "below" : undefined} inert={index !== stop || leaving} aria-label={NAMES[index]} style={{ top: `calc(${-index} * var(--gap, 0px))`, "--room": `var(--room-${index}, 55vw)` } as CSSProperties}>
             <div className="stop-column">{panel(index)}</div>
           </section>
         ))}
       </main>
       <div className="climb-tip" />
-      <div className="climb-layer" data-pace="near" dangerouslySetInnerHTML={html(drawn.near)} />
       <div ref={over} className="climb-over" />
       <div className="climb-drag" data-tauri-drag-region="" />
 
@@ -175,7 +166,7 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
           {NAMES.map((name, i) => (
             <li key={name}>
               <button tabIndex={0} type="button" aria-current={i === stop ? "step" : undefined} data-behind={i < stop || undefined} onClick={() => go(i)}>
-                <span>{name}</span>{i === stop ? <MittMark /> : <i />}
+                <span>{name}</span>{i === stop ? <img src={mittUrl} alt="" draggable={false} /> : <i />}
               </button>
             </li>
           ))}

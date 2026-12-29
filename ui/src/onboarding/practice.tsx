@@ -64,7 +64,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     const layer = over.current!.getBoundingClientRect();
     if (!climb.still) {
       climb.act({ phase: "driving" });
-      climb.perch({ front: true, x: box.right - layer.left + 30, feet: box.top - layer.top + 60, size: 84 });
+      climb.perch({ x: box.right - layer.left + 30, feet: box.top - layer.top + 60, size: 84 });
       await p.wait(run, 460);
     }
     p.appear(climb.at);

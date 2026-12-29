@@ -1,10 +1,22 @@
 import type { Prop } from "./pose.ts";
 import { Skeleton } from "./skeleton.ts";
-import type { Stage } from "./stage.ts";
+import type { Shot, Stage } from "./stage.ts";
 import { SMALL } from "./stills.ts";
 
 /** Around Tip's box on every side, as a share of its size. The stills and the canvas both have it. */
 export const MARGIN = 0.35;
+
+/**
+ * What draws a Tip. The stage does it in a picture of his own. The forest of the tour draws him where he stands
+ * among its trees, and uses `canvas`, the one in his box, only when he is in front of the page.
+ */
+export interface Drawer {
+  readonly joints: Stage["joints"];
+  /** False while nothing can be drawn. A still picture stands in. */
+  readonly ready: boolean;
+  watch(changed: () => void): () => void;
+  draw(shot: Shot, canvas: HTMLCanvasElement): void;
+}
 
 let opening: Promise<Stage | null> | null = null;
 
@@ -32,7 +44,7 @@ export class Figure {
   readonly #size: number;
   readonly #canvas = document.createElement("canvas");
   readonly #still = document.createElement("img");
-  #stage: Stage | null = null;
+  #stage: Drawer | null = null;
   #skeleton: Skeleton | null = null;
   #unwatch: (() => void) | null = null;
   #values: Float64Array | null = null;
@@ -41,7 +53,7 @@ export class Figure {
   #dead = false;
 
   /** `changed` is called when a still gives way to the live drawing or the other way round. */
-  constructor(size: number, changed: () => void) {
+  constructor(size: number, changed: () => void, drawer?: Promise<Drawer | null>) {
     this.#size = size;
     const { element } = this;
     element.style.cssText = `position:relative;width:${size}px;height:${size}px;`;
@@ -54,7 +66,7 @@ export class Figure {
     this.#canvas.hidden = true;
     element.append(this.#still, this.#canvas);
     if (size < SMALL) return;
-    void openStage().then((made) => {
+    void (drawer ?? openStage()).then((made) => {
       if (!made || this.#dead) return;
       this.#stage = made;
       this.#skeleton = new Skeleton(made.joints);

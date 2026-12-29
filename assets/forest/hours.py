@@ -1,6 +1,7 @@
 """The hours: what the sky, the air and the lamps do at each stop. All plain numbers, so that the app can blend between them.
 
 Angles are degrees from the middle of the picture: to the right, and up. Lamps: right, back, up, size, watts, colour.
+The places of sun, shade, key and fill are the same at dusk and in the morning, so that both share one bake. Only colours and strengths differ.
 """
 
 FOOT = {
@@ -33,8 +34,13 @@ HOURS = {
               'lamps': {**FOOT['lamps'], 'key': (-30., -44., 40., 30., 9000, '#E9EEF8'), 'fill': (36., -40., 20., 30., 2600, '#C9D8F5')}},
 }
 
+# Where the morning mist lies at each stop, so that dark words can be read: to the left behind the words and buttons, to the right behind the trail.
+# Left and right, in units from the middle of the trunk: where it begins, where it is full, and how much it hides. Then its height above Tip's feet: full up to here, gone from there. Tip's place stays clear.
+MIST = [((1.8, 4.6, .34), (1., 2., 0.), (-.3, 1.4)), ((1.2, 3.3, .52), (.42, 1.30, .60), (2.8, 4.8)), ((2.0, 4.4, .50), (1.0, 2.0, .52), (3.6, 5.6)), ((1.7, 3.5, .62), (.45, 1.15, .60), (4.8, 6.4)),
+        ((1.7, 3.6, .60), (.75, 1.7, .60), (3.4, 5.4)), ((2.0, 4.0, .60), (.10, .85, .60), (4.6, 6.8)), ((1.1, 2.5, .62), (.55, 1.5, .60), (3.5, 5.5))]
+
 def morning(m):
     """The same stop in light mode: early, pale and fog blue. The higher up, the further one sees."""
-    return {**m, 'air': (11.5, 11., .97) if m['stop'] == 0 else (m['air'][0], m['air'][1] * .72, .97), 'sky': [(-20, '#C3D0DE'), (0, '#D9E3ED'), (8, '#E3EAF2'), (30, '#CFDBE8'), (60, '#B9C8DC')], 'warm': '#FFF1DC', 'glow': .7, 'under': '#8E9DB4', 'over': '#E6EEF8', 'soft': 1.0, 'shade': m['shade'] and {'n': 90, 'wide': 9, 'far': 13}, 'dew': .74, 'tight': 34.,
-              'sun': 5.5, 'sun colour': '#FFF0D8', 'lamps': {**m['lamps'], 'key': (-4.6, -6.4, 6.4, 4.5, 330, '#F3F6FB'), 'tip key': (-3.4, -5.4, 5., 3.4, 260, '#FFF6EC')}}
+    return {**m, 'mist': MIST[m['stop']], 'air': (11.5, 11., .97) if m['stop'] == 0 else (min(m['air'][0], 13.), 13.7 + max(0, m['air'][1] - 19) * .34, .97), 'sky': [(-20, '#C3D0DE'), (0, '#D9E3ED'), (8, '#E3EAF2'), (30, '#CFDBE8'), (60, '#B9C8DC')], 'warm': '#FFF1DC', 'glow': .7, 'under': '#8E9DB4', 'over': '#E6EEF8', 'soft': 1.0, 'dew': .74, 'tight': 34.,
+              'sun': 5.5, 'sun colour': '#FFF0D8', 'lamps': {**m['lamps'], 'key': (-4.6, -6.4, 6.4, 4.5, 330, '#F3F6FB'), 'fill': (5., -6., 2., 5., 51, '#C9D8F5'), 'tip key': (-3.4, -5.4, 5., 3.4, 260, '#FFF6EC')}}
 HOURS |= {'light' if n == 'start' else 'light ' + n: morning(HOURS[n]) for n in ('start', 'stays', 'model', 'permissions', 'hello', 'try', 'home')}

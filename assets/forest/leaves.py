@@ -72,8 +72,8 @@ class Cards:
     def mesh(s, name):
         n = len(s.V); m = M(np.concatenate(s.V), np.arange(4 * n).reshape(-1, 4)); m.at.update(uv=np.tile(A((0, 0), (1, 0), (1, 1), (0, 1)), (n, 1)), soft=np.repeat(np.array(s.N), 4, 0), base=np.repeat(np.array(s.C), 4, 0), low=np.repeat(np.array(s.L), 4)); m.name = name; return m
 
-def tuft(L, at, seed, size=1., n=8, face=-90, wide=300, shade=None, fine=False, group='fern'):
+def tuft(L, at, seed, size=1., n=8, face=-90, wide=300, shade=None, fine=False, group='fern', slim=.55):
     """A plant on the ground: paddles that arch out from one point, short ones in front."""
     r = np.random.default_rng(seed)
     for i in range(n):
-        a = rad(face + ((i * .618) % 1 - .5) * wide + r.uniform(-9, 9)); d = A(math.cos(a), math.sin(a), 0); up = r.uniform(1.3, 2.6); v = unit(d + UP * up); L.add(np.asarray(at, float) + d * .05 * size, v, UP - d * .5 * up, size * r.uniform(.75, 1.1), shade, fine, group)
+        a = rad(face + ((i * .618) % 1 - .5) * wide + r.uniform(-9, 9)); d = A(math.cos(a), math.sin(a), 0); up = r.uniform(1.3, 2.6); v = unit(d + UP * up); L.add(np.asarray(at, float) + d * .05 * size, v, UP - d * .5 * up, size * r.uniform(.75, 1.1), shade, fine, group); L.items[-1][0][:3, 0] *= slim

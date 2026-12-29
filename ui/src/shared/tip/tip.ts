@@ -1,6 +1,6 @@
 import type { Point, Signal } from "../bridge.ts";
 import { type Gesture, type PlayOptions, score, type Score } from "./gestures.ts";
-import { Figure } from "./figure.ts";
+import { type Drawer, Figure } from "./figure.ts";
 import { INDEX, type Param, PARAMS, type Partly, type Prop, poseOf, propIn, type TipPhase } from "./pose.ts";
 import { Springs } from "./spring.ts";
 import { stillFor, stillUrl } from "./stills.ts";
@@ -13,6 +13,8 @@ export interface TipOptions {
   phase?: TipPhase;
   /** Names the drawing for VoiceOver. Without it Tip is decoration and stays silent. */
   label?: string;
+  /** Leave out for a Tip in a picture of his own. */
+  drawer?: Promise<Drawer | null>;
 }
 
 const FADE = 120;
@@ -57,6 +59,7 @@ export class Tip {
   #reduced: boolean;
   #phase: TipPhase;
   #given: Prop | null = null;
+  #stance: Partly | null = null;
   #shown: Prop | null = null;
   #base: Float64Array;
   #look: Point | null = null;
@@ -83,7 +86,7 @@ export class Tip {
     this.#figure = new Figure(options.size, () => {
       this.settle();
       this.#wake();
-    });
+    }, options.drawer);
     this.#base = this.#compile();
     this.#springs = new Springs(this.#base);
     for (let i = 0; i < PARAMS.length; i++) this.#springs.tune(i, 280, 30);
@@ -157,6 +160,13 @@ export class Tip {
     this.#change();
   }
 
+  /** Another way to sit while there is nothing to do, or null for the usual one. */
+  setStance(stance: Partly | null): void {
+    if (stance === this.#stance) return;
+    this.#stance = stance;
+    this.#change();
+  }
+
   /** Runs a gesture over the current phase. Resolves when it ends or something interrupts it. */
   play(gesture: Gesture, options: PlayOptions = {}): Promise<void> {
     if (this.#dead) return Promise.resolve();
@@ -221,7 +231,7 @@ export class Tip {
   // ---------------------------------------------------------------------------------------------
 
   #compile(): Float64Array {
-    const pose = poseOf(this.#phase, this.#given);
+    const pose = { ...poseOf(this.#phase, this.#given), ...(this.#phase === "resting" ? this.#stance : null) };
     return Float64Array.from(PARAMS, (name) => pose[name]);
   }
 
