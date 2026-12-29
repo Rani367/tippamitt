@@ -9,6 +9,8 @@
 //! That is what keeps events from the harness, the voice and the timers in one order.
 
 mod brain;
+#[cfg(feature = "dev")]
+mod dev;
 mod director;
 #[cfg(feature = "parakeet")]
 mod ears;
@@ -152,6 +154,9 @@ struct Core {
     memory: Mutex<Option<MemoryWatch>>,
     app_names: OnceLock<Vec<String>>,
     closed: AtomicBool,
+    /// A request from the command line is being carried out.
+    #[cfg(feature = "dev")]
+    tried: AtomicBool,
 }
 
 impl Agent {
@@ -241,16 +246,21 @@ impl Core {
         match &event {
             UiEvent::Phase { phase, .. } => {
                 desk.turn += 1;
+                self.paced.begins(None);
                 if *phase == Phase::Thinking {
                     self.mac.prepare();
                 }
             }
             // Always before the aim of the same step.
-            UiEvent::Step { ok: None, .. } => self.paced.aimed(false),
+            UiEvent::Step {
+                index, ok: None, ..
+            } => self.paced.begins(Some(*index)),
             UiEvent::Aim { .. } => self.paced.aimed(true),
             _ => {}
         }
         self.hub.event(event.clone());
+        #[cfg(feature = "dev")]
+        dev::tell(self, &event);
         match &event {
             UiEvent::Phase { phase, .. } => {
                 self.watch_person(desk);
@@ -590,6 +600,8 @@ impl Backend for Agent {
         if let Some(profile) = parts.catalogue.profile(hardware.tier()) {
             config.fold_at = profile.history_tokens();
         }
+        #[cfg(feature = "dev")]
+        let trial = dev::order()?.map(|order| (order, config.clone()));
         let (harness, events) = harness::spawn(
             World {
                 perceive: parts.perceive.clone(),
@@ -653,6 +665,8 @@ impl Backend for Agent {
             memory: Mutex::default(),
             app_names: OnceLock::new(),
             closed: AtomicBool::new(false),
+            #[cfg(feature = "dev")]
+            tried: AtomicBool::new(false),
         });
         let _ = voice_changed.set(Arc::downgrade(&core));
 
@@ -678,6 +692,10 @@ impl Backend for Agent {
                 core.memory_is_short(urgent);
             }
         }));
+        #[cfg(feature = "dev")]
+        if let Some((order, config)) = trial {
+            dev::carry_out(&core, order, config);
+        }
         self.core
             .set(core)
             .map_err(|_| Fault::new("Tip was started twice."))

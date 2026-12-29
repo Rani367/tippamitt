@@ -1,0 +1,63 @@
+# The same kinds of requests, never looked at while the recogniser was tuned.
+# Pauses are in milliseconds between two bars. "um" and "uh" are said, but nobody means them.
+# kind	voice	what is spoken	what was said	names that must be right
+doc		Write a thank you note in this document.	write a thank you note in this document	
+doc		Paste the picture into the Google Doc.	paste the picture into the google doc	Google Doc
+doc		Create a Google Form for the party.	create a google form for the party	Google Form
+doc		Make this Google Doc shorter.	make this google doc shorter	Google Doc
+not		Don't close the window.	don't close the window	
+not		Stop the music.	stop the music	
+not		Do not reply to Olivia yet.	do not reply to olivia yet	Olivia
+not		No, don't do that.	no don't do that	
+not		Not now.	not now	
+number		Leave the third one, delete the other two.	leave the third one delete the other two	
+not		Don't change the title, only the date.	don't change the title only the date	
+not		Stop, that's the wrong file.	stop that's the wrong file	
+number		Move it to the top.	move it to the top	
+number		Send both of them to Tom.	send both of them to tom	Tom
+number		Wait for two minutes, then check again.	wait for two minutes then check again	
+number		Copy these two rows to the budget sheet.	copy these two rows to the budget sheet	
+number		Wake me up at seven.	wake me up at seven	
+number		I need four chairs, not five.	i need four chairs not five	
+app		Open Raycast.	open raycast	Raycast
+app		Search for headphones in Firefox.	search for headphones in firefox	Firefox
+app		Open the last project in Blender.	open the last project in blender	Blender
+app		Open Trello and find the launch board.	open trello and find the launch board	Trello
+app		Mute the Zoom call.	mute the zoom call	Zoom
+app		Open Keynote and start the presentation.	open keynote and start the presentation	Keynote
+app		Play the latest episode in Overcast.	play the latest episode in overcast	Overcast
+app		Show the Downloads folder in Finder.	show the downloads folder in finder	Finder
+app		Open Tailscale and disconnect.	open tailscale and disconnect	Tailscale
+screen		Click Save draft.	click save draft	Save draft
+screen		Press Continue without an account.	press continue without an account	Continue without an account
+screen		Open the folder called Harbour Street.	open the folder called harbour street	Harbour Street
+screen		Choose Merge pull request.	choose merge pull request	Merge pull request
+screen		Go to the tab called Weekly Digest.	go to the tab called weekly digest	Weekly Digest
+person		Write to Xiomara and thank her.	write to xiomara and thank her	Xiomara
+person		Find Hrithik's phone number.	find hrithik's phone number	Hrithik
+person		Is Oluwaseun coming tonight?	is oluwaseun coming tonight	Oluwaseun
+person		Send the contract to Katarzyna.	send the contract to katarzyna	Katarzyna
+person		Put Eoin on the guest list.	put eoin on the guest list	Eoin
+person		Reply to Nikhil and say yes.	reply to nikhil and say yes	Nikhil
+short		Redo.	redo	
+short		Zoom in.	zoom in	
+short		Close it.	close it	
+short		Pause.	pause	
+short		What's next?	what's next	
+pause		Um, |400| can you open the settings?	can you open the settings	
+pause		Write a message to my sister |900| that the train is late.	write a message to my sister that the train is late	
+pause		I'd like to, uh, |600| to book a haircut for Saturday.	i'd like to to book a haircut for saturday	
+pause		Move this photo |700| to the album from the summer.	move this photo to the album from the summer	
+pause		Find the recipe with, um, |800| with the red lentils.	find the recipe with with the red lentils	
+pause		Turn on |600| do not disturb.	turn on do not disturb	
+pause		Go to the website of the library |800| and renew my books.	go to the website of the library and renew my books	
+pause		Show me the, uh, |500| the second one, not the first.	show me the the second one not the first	
+pause		If it costs more than twenty euros, |800| don't buy it.	if it costs more than twenty euros don't buy it	
+long		Make a list of everything that we need for the picnic on Sunday.	make a list of everything that we need for the picnic on sunday	
+long		Tell him that I can't come, but that I will call tomorrow.	tell him that i can't come but that i will call tomorrow	
+long		Look up how long it takes to walk from the station to the museum.	look up how long it takes to walk from the station to the museum	
+long		Write a short letter to the neighbours about the noise, and keep it friendly.	write a short letter to the neighbours about the noise and keep it friendly	
+long		Take the photos from Saturday, put them in one folder, and name it beach.	take the photos from saturday put them in one folder and name it beach	
+long		Read me the last two messages from Dana.	read me the last two messages from dana	Dana
+long		Compare these two laptops and tell me which one is lighter.	compare these two laptops and tell me which one is lighter	
+long		Answer the email from the school, but do not send it before I have read it.	answer the email from the school but do not send it before i have read it	

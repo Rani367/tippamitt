@@ -1,7 +1,9 @@
 import type { Bridge, Notch, Signal, UiEvent } from "../shared/bridge.ts";
 import acornUrl from "../shared/tip/stills/acorn.webp?url";
+import { openStage } from "../shared/tip/figure.ts";
 import { Tip, type TipPhase } from "../shared/tip/index.ts";
-import { Hollow, type Size } from "./hollow.ts";
+import { arch, Hollow, type Size } from "./hollow.ts";
+import { BOX, LEANS, Perch } from "./perch.ts";
 import { reduce, START, type State, type View, viewOf } from "./state.ts";
 import { announce, type Made, type Panel, VIEWS } from "./views.ts";
 import "../shared/base.css";
@@ -10,8 +12,18 @@ import "./companion.css";
 
 /** Tip's size in pixels at normal text size. It grows with the text. */
 const TIP = 118;
-/** Room around the hollow for its shadow and for the feet and tail that hang over its lip. */
-const MARGIN = { x: 30, y: 30 };
+/** Room under the hollow for its shadow and for the feet and tail that hang over its lip. */
+const MARGIN = 30;
+/** How far feet and tail reach over the lip, as a share of Tip's size. */
+const HANG = 0.4;
+/** Reduce Motion: everything fades in this many milliseconds. */
+const FADE = 120;
+
+const FONTS = ['640 24px "Anybody Variable"', '400 16px "Atkinson Hyperlegible Next Variable"'];
+/** These need everything that Tip can hold or cast in here. */
+const REHEARSED: TipPhase[] = ["thinking", "driving", "asking"];
+
+const clamp = (n: number): number => Math.min(1, Math.max(0, n));
 
 const POSE: Record<View, TipPhase> = {
   hidden: "resting", listening: "listening", thinking: "thinking", driving: "driving", "heads-up": "ready", approval: "asking", question: "asking", yielded: "yielded", done: "done", stuck: "stuck",
@@ -28,12 +40,15 @@ export interface CompanionOptions {
 export class Companion {
   readonly element: HTMLDivElement;
   readonly #bridge: Bridge;
-  readonly #notch: Notch;
+  #notch: Notch;
   readonly #passive: boolean;
   readonly #reduced: () => boolean;
   readonly #hollow: Hollow;
+  readonly #perch: Perch;
+  readonly #room: HTMLDivElement;
   readonly #stage: HTMLDivElement;
   readonly #seat: HTMLDivElement;
+  readonly #sprout: HTMLDivElement;
   readonly #acorn: HTMLImageElement;
   readonly #polite: HTMLDivElement;
   readonly #urgent: HTMLDivElement;
@@ -45,14 +60,14 @@ export class Companion {
   #made: Made | null = null;
   #typing = false;
   #dismissed = false;
-  #window: Size = { w: 0, h: 0 };
-  #wanted: Size = { w: 0, h: 0 };
+  #reported: Size = { w: 0, h: 0 };
+  /** What Tip is going to do once he leans out. */
+  #next: TipPhase | null = null;
+  #fading: Animation | null = null;
   #queued = false;
   #askId = "";
-  #ledge = Infinity;
   /** How high the hollow is going to be. */
   #height = 0;
-  #gone = 0;
 
   constructor(root: HTMLElement, bridge: Bridge, options: CompanionOptions) {
     this.#bridge = bridge;
@@ -64,19 +79,19 @@ export class Companion {
     this.element = document.createElement("div");
     this.element.className = "companion";
     this.element.dataset.view = "hidden";
-    this.element.style.setProperty("--notch", `${this.#notch.height}px`);
-    // The answers of a long card must never lie below the edge of the display.
-    this.element.style.setProperty("--room", `${screen.height - this.#notch.height - MARGIN.y}px`);
+    this.#measure();
     this.element.innerHTML = `
       <svg class="hollow" aria-hidden="true"><path class="hollow-dark"/><path class="hollow-amber"/></svg>
-      <div class="stage"></div>
+      <div class="room"><div class="stage"></div></div>
       <img class="acorn" src="${acornUrl}" alt="" draggable="false">
-      <div class="seat"></div>
+      <div class="seat"><div class="sprout"></div></div>
       <div class="sr-only" role="status"></div>
       <div class="sr-only" role="alert"></div>`;
     const pick = <T extends Element>(selector: string): T => this.element.querySelector<T>(selector)!;
+    this.#room = pick(".room");
     this.#stage = pick(".stage");
     this.#seat = pick(".seat");
+    this.#sprout = pick(".sprout");
     this.#acorn = pick(".acorn");
     this.#polite = pick('[role="status"]');
     this.#urgent = pick('[role="alert"]');
@@ -84,10 +99,14 @@ export class Companion {
 
     const scale = rem();
     const size = TIP * scale;
-    this.#tip = new Tip(this.#seat, { size, reducedMotion: options.reducedMotion });
+    this.#tip = new Tip(this.#sprout, { size, reducedMotion: options.reducedMotion });
     this.#tip.setHidden(true);
     this.#hollow = new Hollow([pick(".hollow-dark"), pick(".hollow-amber")], { w: this.#notch.width, h: this.#notch.height });
-    this.#hollow.onMove = ({ w, h }) => {
+    this.#perch = new Perch(this.#notch.height);
+    this.#hollow.rider = this.#perch;
+    this.#hollow.onMove = ({ w, h }, outline) => {
+      // Words are only ever seen inside the hollow, also while it is smaller than they are.
+      this.#room.style.clipPath = `path("${outline}")`;
       // A new line of speech makes room at once, and the hollow takes a moment to follow. What is below
       // the words rides down with the lip, so that it never sticks out of the hollow.
       const rides = this.#made?.rides;
@@ -96,23 +115,62 @@ export class Companion {
         rides.style.transform = behind < -0.5 ? `translateY(${behind.toFixed(1)}px)` : "";
       }
       const left = -w / 2 + 4;
-      const top = Math.min(h, this.#ledge) - size + 1;
-      this.#seat.style.transform = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px)`;
+      this.#seatTip({ w, h }, left, Math.min(h, this.#perch.y) - size + 1, size);
       this.#acorn.style.transform = `translate(${(left + 34 * scale).toFixed(2)}px, ${(h - 42 * scale).toFixed(2)}px)`;
     };
-    this.#hollow.onRest = () => this.#fitWindow(this.#wanted, true);
-    this.#hollow.onMove(this.#hollow.size);
+    this.#hollow.onRest = () => {
+      this.#room.style.clipPath = "";
+      if (this.#view === "hidden") this.#report({ w: this.#notch.width, h: this.#notch.height });
+    };
+    this.#hollow.close(true);
 
     this.#off.push(bridge.onEvent(this.#receive), bridge.onSignal(this.#hear));
     const { signal } = this.#abort;
     if (!this.#passive) document.addEventListener("keydown", this.#key, { signal });
-    void document.fonts?.ready.then(() => this.#layout());
+    // Nobody sees the page now, so a movement that has not ended may as well have.
+    document.addEventListener("visibilitychange", () => { if (document.hidden && this.#view === "hidden") this.#hollow.close(true); }, { signal });
+    void this.#rehearse();
+  }
+
+  /** The notch of the display that the panel is on now. */
+  setNotch(notch: Notch | null): void {
+    this.#notch = notch ?? { width: 150, height: 0 };
+    this.#measure();
+    this.#hollow.setClosed({ w: this.#notch.width, h: this.#notch.height });
+    if (this.#made) this.#layout();
+  }
+
+  #measure(): void {
+    this.element.style.setProperty("--notch", `${this.#notch.height}px`);
+    // The answers of a long card must never lie below the edge of the display.
+    this.element.style.setProperty("--room", `${screen.height - this.#notch.height - MARGIN}px`);
+  }
+
+  /**
+   * Everything that the first opening needs is fetched, decoded and drawn once right after the page has loaded, while
+   * nothing is on screen. After that it costs nothing.
+   */
+  async #rehearse(): Promise<void> {
+    const gone = (): boolean => this.#abort.signal.aborted;
+    void this.#acorn.decode?.().catch(() => {});
+    void Promise.all(FONTS.map((font) => document.fonts?.load(font))).then(() => { if (!gone()) this.#layout(); }, () => {});
+    const live = await openStage();
+    if (gone()) return;
+    // Until here he would be a still picture that turns into the live Tip before everyone's eyes.
+    this.#perch.ready = true;
+    if (this.#view !== "hidden") return this.#layout();
+    if (!live) return;
+    for (const phase of [...REHEARSED, "resting" as const]) {
+      await new Promise((next) => setTimeout(next, 30));
+      if (gone() || this.#view !== "hidden") return;
+      this.#tip.setPhase(phase);
+      this.#tip.settle();
+    }
   }
 
   destroy(): void {
     for (const off of this.#off) off();
     this.#abort.abort();
-    clearTimeout(this.#gone);
     this.#made?.destroy?.();
     this.#hollow.destroy();
     this.#tip.destroy();
@@ -204,23 +262,39 @@ export class Companion {
     }
 
     this.#tip.lookAt(null);
-    if (view === "driving") this.#goOut();
-    else {
-      // Tip is back in the hollow before anything else, so that it is there to let go or to ask.
-      clearTimeout(this.#gone);
-      this.#tip.setHidden(view === "hidden");
-      this.#seat.classList.remove("is-out");
-      // Tip only claps for a result it has checked.
-      this.#tip.setPhase(view === "done" && !this.#state.finished?.verified ? "resting" : POSE[view]);
-      if (from === "driving") for (const a of this.#tip.element.getAnimations?.() ?? []) a.finish();
-    }
+    // While Tip works on the desktop the hollow is empty, and the acorn keeps his place.
+    this.#perch.mode = view === "hidden" ? "in" : view === "driving" ? "away" : "out";
+    // Tip only claps for a result it has checked.
+    this.#next = view === "done" && !this.#state.finished?.verified ? "resting" : POSE[view];
+    if (this.#perch.hidden && view !== "hidden") this.#tip.setPhase("resting");
   }
 
-  /** Tip leaves to work on the desktop. The acorn keeps its place. */
-  #goOut(): void {
-    this.#seat.classList.add("is-out");
-    this.#tip.setPhase("driving");
-    this.#gone = window.setTimeout(() => this.#tip.setHidden(true), 160);
+  /** Puts Tip where he is in this frame: behind the rim, on it, or on the way to the desktop and back. */
+  #seatTip({ w, h }: Size, left: number, top: number, size: number): void {
+    const { rise, speed, gone, hidden } = this.#perch;
+    const unit = size / BOX;
+    this.#tip.setHidden(hidden);
+    this.#sprout.style.opacity = hidden ? "0" : gone > 0 ? clamp((0.95 - gone) / 0.4).toFixed(3) : "";
+    if (hidden) return;
+    // Over the rim he comes as he is, and only then gets to what he is here for.
+    if (this.#next && rise > LEANS) {
+      this.#tip.setPhase(this.#next);
+      this.#next = null;
+    }
+    this.#seat.style.transform = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px)`;
+    // The rim hides what is still inside, along its own curve. Feet and tail swing over it last.
+    const over = clamp((rise + 0.4) / 0.4);
+    const more = HANG * size * over;
+    const rim = this.#perch.ledge === null
+      ? `path("${arch(w + 2 * more, h + more, 1, -left, -top)}")`
+      : `inset(-100% -100% ${(-more).toFixed(2)}px -100%)`;
+    this.#seat.style.clipPath = over === 1 ? "" : rim;
+    const stretch = 1 + Math.max(-0.07, Math.min(0.07, speed * 0.007));
+    const x = -0.45 * gone * size;
+    const y = (0.8 * gone * gone - 0.32 * Math.sin(Math.min(1, gone) * Math.PI)) * size;
+    const turn = -5 * clamp(-rise) - 13 * gone;
+    const scale = 1 - 0.38 * gone;
+    this.#sprout.style.transform = `translate(${x.toFixed(2)}px, ${(y - rise * unit).toFixed(2)}px) rotate(${turn.toFixed(2)}deg) scale(${(scale / stretch).toFixed(4)}, ${(scale * stretch).toFixed(4)})`;
   }
 
   #enter(element: HTMLElement, opening: boolean): void {
@@ -238,28 +312,42 @@ export class Companion {
 
   #layout(): void {
     const made = this.#made;
-    if (!made) {
-      this.#wanted = { w: this.#notch.width, h: this.#notch.height };
-      this.#hollow.close(this.#reduced());
-      return;
-    }
+    const still = this.#reduced();
+    this.element.classList.toggle("is-still", still);
+    if (!made) return this.#close(still);
     const w = made.width * rem();
-    this.#ledge = made.ledge ? this.#notch.height + made.ledge.offsetTop + 3 : Infinity;
+    this.#perch.ledge = made.ledge ? this.#notch.height + made.ledge.offsetTop + 3 : null;
     const h = this.#notch.height + made.element.offsetHeight;
     this.#height = h;
-    this.#wanted = { w: w + MARGIN.x * 2, h: h + MARGIN.y + (made.spare ?? 0) };
-    this.#fitWindow(this.#wanted, false);
-    this.#hollow.to({ w, h }, this.#reduced());
+    this.#report({ w, h });
+    if (still && (this.#fading || this.#hollow.isClosed)) this.#fade(1);
+    this.#hollow.to({ w, h }, still);
   }
 
-  /** Grows the native window before the hollow moves and shrinks it afterwards, never in between. */
-  #fitWindow(size: Size, exact: boolean): void {
-    const next = exact ? size : { w: Math.max(size.w, this.#window.w), h: Math.max(size.h, this.#window.h) };
-    const w = Math.max(1, Math.ceil(next.w));
-    const h = Math.max(1, Math.ceil(next.h));
-    if (w === this.#window.w && h === this.#window.h) return;
-    this.#window = { w, h };
-    void this.#bridge.resizeCompanion(w, h);
+  #close(still: boolean): void {
+    if (!still || this.#hollow.isClosed || typeof this.element.animate !== "function") return this.#hollow.close(still);
+    if (!this.#fading) this.#fade(0).onfinish = () => {
+      this.#hollow.close(true);
+      this.#fading?.cancel();
+      this.#fading = null;
+    };
+  }
+
+  /** Reduce Motion: the panel comes and goes as one picture. */
+  #fade(to: 0 | 1): Animation {
+    const from = this.#fading ? getComputedStyle(this.element).opacity : 1 - to;
+    this.#fading?.cancel();
+    const fade = this.element.animate?.([{ opacity: from }, { opacity: to }], { duration: FADE, fill: to ? "none" : "forwards" });
+    this.#fading = to ? null : fade;
+    return fade;
+  }
+
+  /** Tells the shell how big the hollow is going to be. Clicks outside of it go to whatever lies behind. */
+  #report({ w, h }: Size): void {
+    const next = { w: Math.max(1, Math.ceil(w)), h: Math.max(1, Math.ceil(h)) };
+    if (next.w === this.#reported.w && next.h === this.#reported.h) return;
+    this.#reported = next;
+    void this.#bridge.resizeCompanion(next.w, next.h);
   }
 
   #announce(view: View): void {

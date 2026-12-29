@@ -87,6 +87,7 @@ fn whatever_can_be_undone_runs_without_a_word() {
     }
     let mut row = el(1, "row", "Report.pdf");
     row.states.selected = true;
+    // Nobody had this window open before, so Tip may also close it. For the person's own, see `fit.rs`.
     let files = window(&finder(), "Downloads", vec![row]);
     for k in [
         "cmd+s",

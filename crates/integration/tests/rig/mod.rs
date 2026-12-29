@@ -195,10 +195,18 @@ impl Script {
     fn respond(&self, seen: &Seen) -> Vec<Act> {
         let body: serde_json::Value = serde_json::from_slice(&seen.body).unwrap();
         let messages = body["messages"].as_array().unwrap();
-        let text: Vec<&str> = messages[1..]
-            .iter()
-            .filter_map(|m| m["content"].as_str())
-            .collect();
+        // With a picture beside it, the text is one of several parts.
+        let parts = |m: &serde_json::Value| -> Vec<String> {
+            let all = m["content"].as_array().into_iter().flatten();
+            let all = all.filter_map(|p| p["text"].as_str());
+            m["content"]
+                .as_str()
+                .into_iter()
+                .chain(all)
+                .map(str::to_string)
+                .collect()
+        };
+        let text: Vec<String> = messages[1..].iter().flat_map(parts).collect();
         let answer = if body["max_tokens"] == 1 {
             String::new()
         } else {

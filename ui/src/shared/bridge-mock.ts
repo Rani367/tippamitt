@@ -496,7 +496,7 @@ let models: Model[] = [
   }),
   ...catalogue.voice.filter((v) => !v.bundled).map((v): Model => ({
     id: v.id, kind: "voice", name: v.name, source: `huggingface.co/${v.file.repo}`, license: v.licence, download_bytes: v.file.bytes,
-    memory_gb: Math.round(v.resident_bytes / 1e8) / 10, recommended: false, fits: hardware.supported, note: v.note, state: "available", active: false,
+    memory_gb: Math.round(v.resident_bytes / 1e8) / 10, recommended: false, fits: hardware.supported && hardware.memory_gb >= 24, note: v.note, state: "available", active: false,
   })),
 ];
 const chosen = models.find((m) => m.recommended) ?? models[0]!;
@@ -533,7 +533,7 @@ let history: HistoryItem[] = has("empty") || fresh ? [] : [
 ];
 
 let settings: Settings = {
-  shortcut: "ctrl+opt+space", hands_free: false, spoken_replies: false, sounds: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", pace: "balanced", engine_mode: "steady", text_size: "normal", open_at_login: false, keep_history: true,
+  shortcut: "ctrl+opt+space", hands_free: true, spoken_replies: false, sounds: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", pace: "balanced", engine_mode: "steady", text_size: "normal", open_at_login: false, keep_history: true,
   onboarding_step: 0, onboarded: params.has("onboarded") ? params.get("onboarded") === "1" : !fresh && !has("downloading") && !has("paused") && !has("denied") && !has("some_apps"),
 };
 

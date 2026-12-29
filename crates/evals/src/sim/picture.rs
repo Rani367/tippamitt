@@ -188,6 +188,12 @@ fn paint(c: &mut Canvas, n: &Node, window: Rect) {
     if n.states.selected {
         c.fill(at, SELECTED, |_, _| true);
     }
+    if n.role == "editor" {
+        // An empty page. What stands on it is drawn on top.
+        c.fill(at, WHITE, |_, _| true);
+        c.frame(at, EDGE);
+        return;
+    }
     let boxed = matches!(n.role, "button" | "field" | "popup" | "checkbox" | "switch");
     if boxed {
         c.fill(at, WHITE, |_, _| true);

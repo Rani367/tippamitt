@@ -29,6 +29,8 @@ const MOST_TERMS: usize = 500;
 
 pub struct ParakeetRecognizer {
     file: PathBuf,
+    /// Reads along while somebody speaks, and not only at pauses.
+    along: bool,
     worker: Option<Worker>,
 }
 
@@ -36,7 +38,16 @@ impl ParakeetRecognizer {
     pub fn new(file: impl Into<PathBuf>) -> Self {
         Self {
             file: file.into(),
+            along: true,
             worker: None,
+        }
+    }
+
+    /// Reads only at pauses and at the end, because another recogniser writes along.
+    pub fn at_pauses(self) -> Self {
+        Self {
+            along: false,
+            ..self
         }
     }
 }
@@ -62,6 +73,7 @@ impl Recognizer for ParakeetRecognizer {
             id,
             audio: vec![0.0; MARGIN],
             options: options(vocabulary),
+            along: self.along,
             updates: sender,
             read: MARGIN,
             text: String::new(),
@@ -187,6 +199,7 @@ struct Turn {
     /// Starts with [`MARGIN`].
     audio: Vec<f32>,
     options: RunOptions,
+    along: bool,
     updates: Sender<Update>,
     /// Length of `audio` at the last reading.
     read: usize,
@@ -206,7 +219,7 @@ impl Turn {
             return Some(Instant::now());
         }
         let news = self.audio.len() - self.read;
-        (!self.paused && news >= samples(LIVE_STEP)).then_some(self.rested)
+        (self.along && !self.paused && news >= samples(LIVE_STEP)).then_some(self.rested)
     }
 
     /// The text of everything heard so far.

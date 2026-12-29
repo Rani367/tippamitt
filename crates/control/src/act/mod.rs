@@ -2,6 +2,7 @@
 //! accessibility text, events to the app, and system-wide events last. Each action reads the
 //! result back and claims success only when the change itself was seen.
 
+mod editor;
 mod media;
 mod menu;
 mod open;
@@ -12,7 +13,7 @@ mod window;
 
 pub(crate) use media::media;
 pub(crate) use menu::choose as menu;
-pub(crate) use open::{app as open_app, app_for_url, shows_page, url as open_url};
+pub(crate) use open::{app as open_app, app_for_url, let_pass, shows_page, url as open_url};
 pub(crate) use scroll::scroll;
 pub(crate) use spot::{click as click_spot, scroll as scroll_spot, type_text as type_at_spot};
 pub(crate) use typing::type_text;
@@ -259,11 +260,15 @@ fn event_route(app: Route, scope: ControlScope, on_top: bool) -> Route {
 pub(crate) fn click(
     s: &mut Session,
     hand: &Hand,
+    env: &Env,
     target: &Target,
     button: Button,
     count: u8,
 ) -> Result<Effect, ControlError> {
     let live = prepare(s, hand, target)?;
+    if live.is_editor {
+        return editor::click(s, hand, env, &live, button, count);
+    }
     if let Some(p) = target.point.filter(|p| !s.is_at(&live.element, *p)) {
         return Err(ControlError::NotFound {
             what: format!("\"{}\" at {:.0}, {:.0}", target.name, p.x, p.y),

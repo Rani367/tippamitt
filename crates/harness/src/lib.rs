@@ -7,6 +7,8 @@ mod ask;
 mod codec;
 mod context;
 mod days;
+#[cfg(feature = "dev")]
+pub mod dev;
 mod diff;
 mod effects;
 pub mod fastpath;
@@ -16,6 +18,7 @@ mod grammar;
 mod journal;
 mod look;
 mod loops;
+mod scribe;
 mod session;
 mod snapshot;
 mod times;

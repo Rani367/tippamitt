@@ -18,6 +18,9 @@ use std::{
 };
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 
+/// As much of a PNG as anybody here looks at.
+pub const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
 pub fn info(name: &str) -> AppInfo {
     let bundle_id = match name {
         "Mail" => "com.apple.mail",
@@ -94,6 +97,12 @@ pub struct Mac {
     pub denied: Vec<&'static str>,
     /// The app in front has no window.
     pub is_bare: bool,
+    /// What a page shows that draws its text, line by line.
+    pub drawn: Vec<String>,
+    /// Apps that were quit, by bundle id.
+    pub gone: Vec<String>,
+    /// Windows on another desktop, until their app comes to the front.
+    pub away: Vec<usize>,
     next: u32,
     ids: u64,
 }
@@ -130,6 +139,13 @@ impl Mac {
     pub fn renumber(&mut self, w: usize) {
         let old = std::mem::take(&mut self.windows[w].elements);
         self.windows[w].elements = old.into_iter().map(|e| self.number(e)).collect();
+    }
+    fn open_windows(&self, everywhere: bool) -> Vec<(AppInfo, WindowInfo)> {
+        let all = self.windows.iter().enumerate();
+        let open = all.filter(|(i, w)| {
+            !self.gone.contains(&w.app.bundle_id) && (everywhere || !self.away.contains(i))
+        });
+        open.map(|(_, w)| (w.app.clone(), w.info.clone())).collect()
     }
     pub fn window(&mut self) -> &mut Win {
         let f = self.front;
@@ -173,6 +189,7 @@ impl Mac {
                         what: bundle_id.clone(),
                     })?;
                 self.front = at;
+                self.away.retain(|w| *w != at);
                 let name = self.window().app.name.clone();
                 confirmed(format!("{name} is in front"))
             }
@@ -206,6 +223,10 @@ impl Mac {
             Input::OpenUrl { url } => {
                 self.sent.push(url.clone());
                 confirmed(url.clone())
+            }
+            Input::Key { app, keys } if keys == "cmd+q" => {
+                self.gone.push(app.bundle_id.clone());
+                confirmed("a window closed".into())
             }
             Input::Key { keys, .. } => confirmed(format!("pressed {keys}")),
             Input::Media { action } => confirmed(format!("{action:?}")),
@@ -309,12 +330,10 @@ impl<G: Guard> Perceive for FakeMac<G> {
         }))
     }
     fn windows(&self) -> Result<Vec<(AppInfo, WindowInfo)>, ControlError> {
-        Ok(self
-            .mac()
-            .windows
-            .iter()
-            .map(|w| (w.app.clone(), w.info.clone()))
-            .collect())
+        Ok(self.mac().open_windows(false))
+    }
+    fn everything_open(&self) -> Result<Vec<(AppInfo, WindowInfo)>, ControlError> {
+        Ok(self.mac().open_windows(true))
     }
     fn installed_apps(&self) -> Result<Vec<AppInfo>, ControlError> {
         let mut apps: Vec<AppInfo> = Vec::new();
@@ -398,8 +417,11 @@ impl<G: Guard> Perceive for FakeMac<G> {
             region,
             width: 1000,
             height: 800,
-            png: vec![1, 2, 3],
+            png: PICTURE.to_vec(),
         })
+    }
+    fn read_by_sight(&self, _: WindowRef, _: Rect) -> Result<Vec<String>, ControlError> {
+        Ok(self.mac().drawn.clone())
     }
     fn entry(&self) -> Entry {
         let nothing = Entry {
@@ -477,6 +499,12 @@ pub struct FakeModel {
     pub always: Mutex<Option<Turn1>>,
     pub verify: Mutex<VecDeque<String>>,
     pub look: Mutex<VecDeque<String>>,
+    /// Texts that are made up, each for one request.
+    pub stories: Mutex<VecDeque<String>>,
+    /// Every request for such a text.
+    pub writing: Mutex<Vec<Request>>,
+    /// Whether the picture shows that the task is finished.
+    pub sees: Mutex<Option<bool>>,
     pub requests: Mutex<Vec<Request>>,
     pub prefills: AtomicU32,
     pub cancelled: AtomicU32,
@@ -503,6 +531,17 @@ impl FakeModel {
             return self.verify.lock().unwrap().pop_front().unwrap_or_else(|| {
                 r#"{"checks":[{"need":"proof","met":false,"seen":[]}]}"#.into()
             });
+        }
+        if system.starts_with("You are a good writer") {
+            assert!(request.schema.is_none(), "a text has no form");
+            self.writing.lock().unwrap().push(request.clone());
+            return self.stories.lock().unwrap().pop_front().unwrap_or_default();
+        }
+        if let (true, Some(done)) = (
+            system.starts_with("You check in a picture"),
+            *self.sees.lock().unwrap(),
+        ) {
+            return serde_json::json!({"shows": "a page", "done": done}).to_string();
         }
         if system.starts_with("You locate one thing") {
             assert_eq!(
@@ -625,6 +664,7 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
             final_words: ms(400),
             heads_up: ms(80),
             typing_pause: ms(30),
+            sight: ms(200),
             prefill: ms(200),
             engine: ms(500),
             engine_poll: ms(10),

@@ -82,6 +82,16 @@ pub(crate) enum MediaKey {
     Previous,
 }
 
+/// Which key ends a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineBreak {
+    /// Return alone sends the message in most chat apps, and Shift-Return is a line break there.
+    ShiftReturn,
+    /// In a document it begins a paragraph, and in a table the next row. Shift-Return would keep all of a story in one
+    /// paragraph, so that a heading in it would take in everything.
+    Return,
+}
+
 /// Who receives an event.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Route {
@@ -297,6 +307,7 @@ impl Hand {
         &self,
         text: &str,
         route: Route,
+        line_break: LineBreak,
         still_focused: &dyn Fn() -> Result<(), ControlError>,
     ) -> Result<(), ControlError> {
         for (i, c) in text.chars().enumerate() {
@@ -304,15 +315,16 @@ impl Hand {
                 still_focused()?;
             }
             if c == '\n' {
-                // Return alone sends the message in most chat apps. Shift-Return is a line break.
-                self.key(
-                    codes::RETURN,
-                    Mods {
-                        shift: true,
-                        ..Mods::default()
-                    },
-                    route,
-                )?;
+                let mods = Mods {
+                    shift: line_break == LineBreak::ShiftReturn,
+                    ..Mods::default()
+                };
+                self.key(codes::RETURN, mods, route)?;
+                continue;
+            }
+            if c == '\t' && line_break == LineBreak::Return {
+                // A tab as a letter would stand in the cell. The key leads to the next one.
+                self.key(codes::TAB, Mods::default(), route)?;
                 continue;
             }
             let stroke = |down| Stroke::Key {
@@ -452,7 +464,7 @@ pub(crate) mod tests {
         let (hand, live) = hand(&sink);
         *lock(&sink.interrupt) = Some((3, live));
         assert_eq!(
-            hand.type_text("hello", APP, &ok),
+            hand.type_text("hello", APP, LineBreak::ShiftReturn, &ok),
             Err(ControlError::Cancelled)
         );
         let typed = strokes(&sink);
@@ -499,10 +511,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_document_gets_paragraphs_and_a_table_gets_cells() {
+        let sink = Arc::new(Recorder::default());
+        let (hand, _live) = hand(&sink);
+        hand.type_text("a\nb\tc", APP, LineBreak::Return, &ok)
+            .unwrap();
+        let keys: Vec<(u16, bool)> = strokes(&sink)
+            .into_iter()
+            .filter_map(|s| match s {
+                Stroke::Key {
+                    code,
+                    mods,
+                    text: None,
+                    down: true,
+                } => Some((code, mods.shift)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, [(codes::RETURN, false), (codes::TAB, false)]);
+    }
+
+    #[test]
     fn line_breaks_are_never_a_bare_return() {
         let sink = Arc::new(Recorder::default());
         let (hand, _live) = hand(&sink);
-        hand.type_text("a\nb", APP, &ok).unwrap();
+        hand.type_text("a\nb", APP, LineBreak::ShiftReturn, &ok)
+            .unwrap();
         let returns: Vec<_> = strokes(&sink)
             .into_iter()
             .filter(|s| {
@@ -558,7 +592,7 @@ pub(crate) mod tests {
             }
         };
         assert_eq!(
-            hand.type_text(&"x".repeat(40), APP, &lost),
+            hand.type_text(&"x".repeat(40), APP, LineBreak::ShiftReturn, &lost),
             Err(ControlError::WindowChanged)
         );
         assert_eq!(strokes(&sink).len(), 2 * FOCUS_CHECK_EVERY);

@@ -31,6 +31,8 @@ pub(super) struct Ahead {
     context: Context,
     shown: Option<Arc<Snapshot>>,
     told: Vec<WindowRef>,
+    /// The window of which it has a picture.
+    pictured: Option<WindowRef>,
     generation: Generation,
 }
 
@@ -86,6 +88,14 @@ impl Session {
         };
         let mut context = self.context.clone();
         context.screen(self.describe_screen(&screen));
+        let mut pictured = self.pictured;
+        if let Some((window, sight)) = self.sight_between(&screen).await {
+            pictured = Some(window);
+            context.screen(sight.describe());
+            if let Some(png) = sight.png {
+                context.picture(png);
+            }
+        }
         let open = self.open_windows().await;
         let told = match self.describe_windows(open) {
             Some((text, refs)) => {
@@ -101,7 +111,7 @@ impl Session {
         } else {
             Thought::None
         };
-        self.begin_ahead(words, context, thought, Some(screen), told);
+        self.begin_ahead(words, context, thought, Some(screen), (told, pictured));
     }
 
     /// The person paused while correcting a running task.
@@ -117,7 +127,8 @@ impl Session {
         let mut context = self.context.clone();
         context.correction(words, &self.done_so_far());
         let (shown, told) = (self.shown.clone(), self.told.clone());
-        self.begin_ahead(words, context, Thought::Think, shown, told);
+        let pictured = self.pictured;
+        self.begin_ahead(words, context, Thought::Think, shown, (told, pictured));
     }
 
     fn begin_ahead(
@@ -126,7 +137,7 @@ impl Session {
         mut context: Context,
         thought: Thought,
         shown: Option<Arc<Snapshot>>,
-        told: Vec<WindowRef>,
+        (told, pictured): (Vec<WindowRef>, Option<WindowRef>),
     ) {
         let mut request = context.request();
         request.schema = Some(self.form(thought, shown.as_deref()));
@@ -136,6 +147,7 @@ impl Session {
             context,
             shown,
             told,
+            pictured,
         });
     }
 
@@ -170,6 +182,7 @@ impl Session {
         self.known.extend(refs);
         self.shown = ahead.shown;
         self.told = ahead.told;
+        self.pictured = ahead.pictured;
         self.next = Some(ahead.generation);
         true
     }

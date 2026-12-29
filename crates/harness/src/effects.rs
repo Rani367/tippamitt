@@ -75,7 +75,11 @@ pub fn tell(
             true,
             true,
             true,
-            "sent, but its effect cannot be seen as text here. Use look to check",
+            if crate::snapshot::editor(before).is_some() {
+                "sent. This page draws its text, so SIGHT and PICTURE show what came of it, and SCREEN does not"
+            } else {
+                "sent, but its effect cannot be seen as text here. Use look to check"
+            },
         ),
         (None, Effect::Confirmed { detail }) => {
             let text = format!("confirmed {}{}", quote(detail, 160), added(step, before));
@@ -513,6 +517,10 @@ fn printed_words(s: &Snapshot, e: &Element) -> String {
 /// a number mostly still knows the name. Something without a name can be called anything.
 pub fn is_meant(on: &str, s: &Snapshot, e: &Element) -> bool {
     let own = clean(&e.name);
+    if e.role == "editor" {
+        // There is one, and people call it the document, the page, the sheet, the body or the text.
+        return true;
+    }
     // "Move to" is no name for "Move to Bin".
     if policy::takes_away(&own) && !on.trim().is_empty() && !policy::takes_away(on) {
         return false;

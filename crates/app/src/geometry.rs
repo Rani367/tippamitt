@@ -26,6 +26,16 @@ impl Area {
     }
 }
 
+/// The panel for the hollow. It never changes while it is on screen, so it is as wide as the widest card with the largest
+/// text, and as high as the longest card, or as the display. It is clear, and clicks go through wherever it is empty.
+pub const PANEL: (f64, f64) = (900.0, 1200.0);
+
+/// Whether the hollow is no bigger than the notch, or than nothing where there is no notch.
+pub fn is_closed((width, height): (f64, f64), notch: Option<Notch>) -> bool {
+    let limit = notch.map_or(1.0, |n| n.height.ceil().max(1.0));
+    height <= limit || width < 1.0
+}
+
 /// What AppKit says about one display.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Display {
@@ -96,6 +106,16 @@ pub fn choose(displays: &[Display]) -> Option<&Display> {
         .find(|d| d.has_keyboard)
         .or_else(|| displays.iter().find(|d| d.notch().is_some()))
         .or(displays.first())
+}
+
+/// The part of the panel that the hollow fills. It hangs from the middle of the upper edge.
+pub fn hollow(panel: &Area, (w, h): (f64, f64)) -> Area {
+    Area {
+        x: panel.x + (panel.w - w) / 2.0,
+        y: panel.top() - h,
+        w,
+        h,
+    }
 }
 
 /// Whether a point about to be clicked lies under the window. Agent points have their origin at the top left
@@ -291,6 +311,35 @@ mod tests {
         on(1, &[external(), built_in()]);
         on(2, &[external()]);
         assert_eq!(choose(&[]), None);
+    }
+
+    #[test]
+    fn the_panel_holds_every_card_and_stays_on_its_display() {
+        // The widest card is 520 points, at one and a half times the size, with the shadow on both sides.
+        assert!(PANEL.0 >= 520.0 * 1.5 + 60.0);
+        let small = built_in().hang(PANEL.0, PANEL.1).unwrap();
+        assert_eq!((small.y, small.h, small.w), (0.0, 982.0, 900.0));
+        let large = external().hang(PANEL.0, PANEL.1).unwrap();
+        assert_eq!((large.top(), large.h), (1740.0, 1200.0));
+    }
+
+    #[test]
+    fn only_the_hollow_takes_the_mouse() {
+        let screen = built_in();
+        let panel = screen.hang(PANEL.0, PANEL.1).unwrap();
+        let hole = hollow(&panel, (542.0, 173.0));
+        assert_eq!(hole.top(), screen.frame.top());
+        assert!(hole.contains(756.0, 982.0 - 100.0));
+        for (x, y) in [(756.0, 982.0 - 180.0), (756.0 - 280.0, 982.0 - 100.0)] {
+            assert!(panel.contains(x, y) && !hole.contains(x, y));
+        }
+    }
+
+    #[test]
+    fn a_hollow_as_big_as_the_notch_is_closed() {
+        let notch = built_in().notch();
+        assert!(is_closed((185.0, 32.0), notch) && is_closed((150.0, 1.0), None));
+        assert!(!is_closed((542.0, 173.0), notch) && !is_closed((150.0, 40.0), None));
     }
 
     #[test]

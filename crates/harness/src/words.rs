@@ -185,6 +185,68 @@ pub fn asks_to_search(words: &str) -> bool {
     )
 }
 
+/// Whether somebody wants a text that has to be made up, and that is longer than a line or two. "Write a title for this
+/// story" is about a line, and "make it longer" is about the text from before.
+pub fn asks_for_a_text(words: &str) -> bool {
+    let normal = normalise(words);
+    let all: Vec<&str> = normal.split(' ').collect();
+    let has = |list: &str| all.iter().any(|w| list.split_whitespace().any(|l| l == *w));
+    let is_text = has(
+        "story stories tale poem essay article report speech letter chapter novel fairytale blog review biography summary \
+        geschichte gedicht aufsatz artikel bericht rede marchen kapitel erzahlung cuento historia poema ensayo articulo informe \
+        discurso capitulo histoire conte poeme redaction rapport discours chapitre storia racconto poesia saggio articolo \
+        relazione discorso conto redacao relatorio song lyrics paragraph paragraphs absatz parrafo paragraphe paragrafo \
+        longer langer",
+    ) || "物語 小説 作文 故事 小说 小說 文章 قصة مقال סיפור שיר מאמר"
+        .split_whitespace()
+        .any(|w| words.contains(w));
+    let is_line = has(
+        "title titles heading headline sentence line name caption word titel uberschrift satz zeile titulo frase linea titre \
+        phrase ligne titolo riga linha",
+    );
+    // "Is the report ready?" makes up nothing.
+    let is_made = has(
+        "write writing compose draft make create invent tell continue finish add put give do go type schreib schreibe \
+        verfasse erfinde dichte setz setze mach escribe escribeme redacta inventa crea pon continua ecris redige invente ajoute \
+        continue scrivi componi inventa aggiungi escreve escreva cria",
+    ) || "書い 書き 写 寫 اكتب כתוב תכתוב"
+        .split_whitespace()
+        .any(|w| words.contains(w));
+    // "Write something nice about penguins". A note, a mail or a reminder about something is short.
+    let is_open = has("write schreib schreibe escribe ecris scrivi")
+        && has("about uber sobre sur")
+        && !has(
+            "note notes reminder mail email message comment list notiz nachricht nota mensaje message rappel",
+        );
+    ((is_text && is_made) || is_open) && !is_line
+}
+
+/// Whether somebody wants a text to go on from where it ends, wherever the caret is.
+pub fn asks_to_go_on(words: &str) -> bool {
+    let normal = format!(" {} ", normalise(words));
+    let is_end = [
+        "at the end",
+        "to the end",
+        "am ende",
+        "al final",
+        "a la fin",
+        "alla fine",
+    ];
+    is_end.iter().any(|e| normal.contains(&format!(" {e} ")))
+        || begins_or_holds(
+            words,
+            "continue continuing finish append extend weiterschreib fortsetz erganz continua continue termina poursui prolong",
+            "続き 続け 续写 继续写 繼續寫 أكمل המשך תמשיך",
+        )
+}
+
+/// Whether most of this was said by the person, so that nobody has to make it up.
+pub fn was_said(text: &str, request: &str) -> bool {
+    let (wanted, said) = (telling(text), telling(request));
+    let known = wanted.iter().filter(|w| said.iter().any(|s| same(w, s)));
+    known.count() * 3 >= wanted.len() * 2
+}
+
 /// Whether words that come in the middle of a task put something in the place of what was asked before, as in "no, the
 /// other one". "And also" adds to it.
 pub fn replaces(words: &str) -> bool {
@@ -406,7 +468,58 @@ fn spoken_numbers(said: &str) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_text_to_be_made_up_is_told_from_a_line() {
+        for words in [
+            "write a short story here",
+            "Schreib eine kurze Geschichte in dieses Dokument",
+            "écris un poème ici",
+            "短い物語をここに書いて",
+            "write something funny about my cat in the doc that's open",
+            "write a paragraph about dogs",
+            "write it again but longer",
+        ] {
+            assert!(super::asks_for_a_text(words), "{words}");
+        }
+        for words in [
+            "add a heading and a list",
+            "write a title for this story",
+            "type hello",
+            "write a note about milk",
+            "write a reminder about the meeting",
+        ] {
+            assert!(!super::asks_for_a_text(words), "{words}");
+        }
+        assert!(super::was_said(
+            "Dear Sam, I'm late",
+            "write a letter: Dear Sam, I'm late"
+        ));
+        assert!(!super::was_said(
+            "The keeper counted ships.",
+            "write a short story here"
+        ));
+    }
+
     use super::*;
+
+    #[test]
+    fn going_on_is_told_from_beginning() {
+        for words in [
+            "continue this text",
+            "finish the story",
+            "add a paragraph at the end",
+            "schreib am Ende noch einen Gruß",
+        ] {
+            assert!(asks_to_go_on(words), "{words}");
+        }
+        for words in [
+            "write a story here",
+            "put a title at the top",
+            "never ending story",
+        ] {
+            assert!(!asks_to_go_on(words), "{words}");
+        }
+    }
 
     #[test]
     fn setting_something_is_told_from_looking_at_it() {

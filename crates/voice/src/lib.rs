@@ -18,6 +18,8 @@ mod recognizer;
 mod resample;
 mod session;
 mod speaker;
+#[cfg(feature = "recording")]
+mod take;
 mod vad;
 
 pub use capture::{AudioInput, InputFormat, Microphone};
@@ -29,11 +31,13 @@ pub use models::{ParakeetRecognizer, SileroVad, SmartTurn, SpeechFile, SpeechMod
 pub use permission::{
     Access, microphone_access, request_microphone, request_speech, speech_access,
 };
-pub use recognizer::{AppleRecognizer, Recognizer, Transcript, Update, Utterance};
+pub use recognizer::{AppleRecognizer, Pair, Recognizer, Transcript, Update, Utterance};
 pub use session::{EventSink, FINAL_LIMIT, Mode, Parts, SessionConfig, VoiceSession};
 pub use speaker::{
     AppleSynthesizer, AudioOutput, Mixer, Pcm, PlayerSpeaker, Speaker, Speakers, Synthesizer,
 };
+#[cfg(feature = "recording")]
+pub use take::Take;
 pub use vad::{EnergyVad, Hysteresis, VoiceActivity};
 
 /// A stage that a downloaded model can take over.

@@ -456,7 +456,7 @@
       "licence": "NVIDIA Open Model License",
       "bundled": false,
       "resident_bytes": 920000000,
-      "note": "Understands English better in noisy rooms. In a quiet room it is no better than what macOS brings along.",
+      "note": "Works together with what macOS brings along, and gets more of your words right, above all in noisy rooms. English only.",
       "file": {
         "role": "voice",
         "repo": "handy-computer/parakeet-unified-en-0.6b-gguf",

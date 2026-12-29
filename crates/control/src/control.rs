@@ -257,6 +257,7 @@ impl Control {
         hand: Hand,
         job: impl FnOnce(&mut Session, &Hand) -> Result<Effect, ControlError> + Send + 'static,
     ) -> Result<Effect, ControlError> {
+        act::let_pass(&hand, app, self.own_pid)?;
         let acted = hand.acted();
         let patience = hand.deadline().saturating_duration_since(Instant::now()) + GRACE;
         match self.call(app, patience, move |s| job(s, &hand))? {
@@ -369,16 +370,13 @@ impl Guard for Control {
     }
 }
 
-impl Perceive for Control {
-    fn frontmost(&self) -> Result<AppInfo, ControlError> {
-        apps::frontmost(self.own_pid)
-    }
-
-    fn windows(&self) -> Result<Vec<(AppInfo, WindowInfo)>, ControlError> {
+impl Control {
+    /// The ordinary windows among these, with their apps. Not ours.
+    fn of_apps(&self, listed: Vec<windows::Listed>) -> Vec<(AppInfo, WindowInfo)> {
         const SMALLEST: f64 = 40.0;
         let mut apps: HashMap<i32, Option<(AppInfo, ProcessId)>> = HashMap::new();
         let mut out = vec![];
-        for w in windows::on_screen() {
+        for w in listed {
             if w.pid == self.own_pid
                 || w.layer != 0
                 || w.alpha <= 0.0
@@ -406,7 +404,21 @@ impl Perceive for Control {
                 ));
             }
         }
-        Ok(out)
+        out
+    }
+}
+
+impl Perceive for Control {
+    fn frontmost(&self) -> Result<AppInfo, ControlError> {
+        apps::frontmost(self.own_pid)
+    }
+
+    fn windows(&self) -> Result<Vec<(AppInfo, WindowInfo)>, ControlError> {
+        Ok(self.of_apps(windows::on_screen()))
+    }
+
+    fn everything_open(&self) -> Result<Vec<(AppInfo, WindowInfo)>, ControlError> {
+        Ok(self.of_apps(windows::everywhere()))
     }
 
     fn installed_apps(&self) -> Result<Vec<AppInfo>, ControlError> {
@@ -477,6 +489,31 @@ impl Perceive for Control {
             height: pixels.height as u32,
             png: pixels.to_png()?,
         })
+    }
+
+    fn glimpse(&self, window: WindowRef, longest: u32) -> Result<Frame, ControlError> {
+        let (_, shot) = self.shoot(window, CAPTURE_TIME)?;
+        let pixels = Pixels::within(&shot.image.0, longest as usize)?;
+        Ok(Frame {
+            id: self.next_id(),
+            window: Some(window),
+            region: shot.region,
+            width: pixels.width as u32,
+            height: pixels.height as u32,
+            png: pixels.to_png()?,
+        })
+    }
+
+    fn read_by_sight(&self, window: WindowRef, area: Rect) -> Result<Vec<String>, ControlError> {
+        const READING_TIME: Duration = Duration::from_millis(1500);
+        let (_, shot) = self.shoot(window, CAPTURE_TIME)?;
+        let lines = ocr::read(shot.image, shot.region, Instant::now() + READING_TIME)?;
+        let mut inside: Vec<ocr::Line> = lines
+            .into_iter()
+            .filter(|l| area.contains(l.frame.center()))
+            .collect();
+        inside.sort_by(|a, b| a.frame.y.total_cmp(&b.frame.y));
+        Ok(inside.into_iter().map(|l| l.text).collect())
     }
 
     fn adopt_point(&self, frame: &Frame, point: Point, name: &str) -> Result<Target, ControlError> {
@@ -581,7 +618,7 @@ impl Execute for Control {
             } => self.act_on(
                 target,
                 hand,
-                move |s, hand, _, target| act::click(s, hand, target, button, count),
+                move |s, hand, env, target| act::click(s, hand, env, target, button, count),
                 move |s, hand, env, spot| act::click_spot(s, hand, env, spot, button, count),
             ),
             Input::Type { target, text, mode } => {

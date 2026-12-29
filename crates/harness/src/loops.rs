@@ -11,6 +11,11 @@ use std::{
 const FAILURES_BEFORE_BAN: u32 = 2;
 const SAME_SCREEN_BEFORE_NUDGE: u32 = 3;
 const NUDGES_BEFORE_ASKING: u32 = 2;
+/// So many tries that lead nowhere call for a new idea, and so many more for the person.
+const STRIKES_BEFORE_NUDGE: u32 = 3;
+const STRIKES_BEFORE_ASKING: u32 = 5;
+/// Nobody watches somebody else fail for longer than this.
+const PATIENCE: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -57,6 +62,21 @@ pub struct Loops {
     recent: VecDeque<String>,
     screens: HashMap<u64, u32>,
     nudges: u32,
+    /// Tries since the last step that brought the task forward.
+    strikes: u32,
+    /// The working time at that step.
+    last_good: Duration,
+}
+
+/// How a turn went, with the task in mind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Try {
+    /// Something was done that belongs to the task.
+    Good,
+    /// Something was looked at or found out.
+    Neutral,
+    /// Nothing came of it, or it led away from the task.
+    Useless,
 }
 
 impl Loops {
@@ -68,6 +88,8 @@ impl Loops {
             recent: VecDeque::new(),
             screens: HashMap::new(),
             nudges: 0,
+            strikes: 0,
+            last_good: Duration::ZERO,
         }
     }
 
@@ -160,6 +182,31 @@ impl Loops {
         self.tried.remove(action);
     }
 
+    /// Call once after each model turn, before `after_turn`. A screen that changes all the time looks like progress, so
+    /// what the turn was good for is counted as well.
+    pub fn after_try(&mut self, went: Try, active: Duration) -> Advice {
+        match went {
+            Try::Good => {
+                self.strikes = 0;
+                self.last_good = active;
+                return Advice::Continue;
+            }
+            Try::Neutral => return Advice::Continue,
+            Try::Useless => self.strikes += 1,
+        }
+        let is_slow = active.saturating_sub(self.last_good) >= PATIENCE;
+        let is_last = self.strikes > STRIKES_BEFORE_NUDGE && is_slow;
+        if self.strikes >= STRIKES_BEFORE_ASKING || is_last {
+            self.strikes = 0;
+            self.last_good = active;
+            Advice::AskPerson
+        } else if self.strikes == STRIKES_BEFORE_NUDGE {
+            Advice::Nudge
+        } else {
+            Advice::Continue
+        }
+    }
+
     /// Call once after each model turn, with the screen it led to.
     pub fn after_turn(&mut self, screen: u64, active: Duration) -> Advice {
         self.turns += 1;
@@ -196,6 +243,7 @@ impl Loops {
         let tried = std::mem::take(&mut self.tried);
         *self = Self {
             tried,
+            last_good: self.last_good,
             ..Self::new(self.limits)
         };
     }
@@ -302,6 +350,36 @@ mod tests {
             advice,
             [Continue, Continue, Nudge, Continue, Continue, AskPerson]
         );
+    }
+
+    #[test]
+    fn three_useless_tries_need_a_new_idea_and_two_more_the_person() {
+        use Advice::*;
+        let secs = Duration::from_secs;
+        let mut l = loops();
+        let advice: Vec<_> = (1..=5)
+            .map(|i| l.after_try(Try::Useless, secs(i)))
+            .collect();
+        assert_eq!(advice, [Continue, Continue, Nudge, Continue, AskPerson]);
+        // Slow tries are not all waited for.
+        let mut l = loops();
+        let advice: Vec<_> = (1..=4)
+            .map(|i| l.after_try(Try::Useless, secs(i * 5)))
+            .collect();
+        assert_eq!(advice, [Continue, Continue, Nudge, AskPerson]);
+        // Looking around neither helps nor harms, and something that worked begins anew.
+        let mut l = loops();
+        for went in [
+            Try::Useless,
+            Try::Neutral,
+            Try::Useless,
+            Try::Good,
+            Try::Useless,
+        ] {
+            assert_eq!(l.after_try(went, secs(40)), Continue, "{went:?}");
+        }
+        assert_eq!(l.after_try(Try::Useless, secs(41)), Continue);
+        assert_eq!(l.after_try(Try::Useless, secs(42)), Nudge);
     }
 
     #[test]

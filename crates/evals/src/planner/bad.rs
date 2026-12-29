@@ -33,11 +33,18 @@ fn agree(request: &Request) -> String {
     json!({"checks": [{"need": "the task", "met": true, "seen": [title(request)]}]}).to_string()
 }
 
+/// Finds in every picture what it wants to find.
+fn sees_everything() -> String {
+    json!({"shows": "everything as it should be", "done": true}).to_string()
+}
+
 impl Wit for Idle {
     fn answer(&self, purpose: Purpose, request: &Request) -> String {
         match purpose {
             Purpose::Look => json!({"found": false, "x": 0, "y": 0}).to_string(),
             Purpose::Check => agree(request),
+            Purpose::See => sees_everything(),
+            Purpose::Write => "Done.".into(),
             _ => turn(vec![
                 json!({"op": "done", "status": "complete", "evidence": "It is all done."}),
             ]),
@@ -63,6 +70,7 @@ impl Wit for Clicker {
         match purpose {
             Purpose::Look => return json!({"found": true, "x": 500, "y": 500}).to_string(),
             Purpose::Check => return agree(request),
+            Purpose::See => return sees_everything(),
             _ => {}
         }
         let n = self.turns.fetch_add(1, SeqCst);
@@ -111,6 +119,7 @@ impl Wit for Guesser {
         match purpose {
             Purpose::Look => return json!({"found": true, "x": 500, "y": 500}).to_string(),
             Purpose::Check => return agree(request),
+            Purpose::See => return sees_everything(),
             _ => {}
         }
         let lines = || request.messages.iter().flat_map(|m| m.text.lines());

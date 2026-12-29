@@ -409,7 +409,15 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
         let is_name = match *verb {
             "schreib" | "schreibe" => (1..=2).contains(&after.split_whitespace().count()),
             // "Write my landlord that it is broken", and not "write a note that ..." or "write that down".
-            "write" => !NOT_WRITTEN_TO.contains(&next) && has_phrase(after, "that"),
+            "write" => {
+                // The name stands between the two, and "about my cat in the doc that is open" is none.
+                let mut between = after.split(' ').take_while(|w| *w != "that");
+                let is_name =
+                    |w: &str| !matches!(w, "about" | "in" | "on" | "into" | "for" | "with");
+                !NOT_WRITTEN_TO.contains(&next)
+                    && has_phrase(after, "that")
+                    && between.by_ref().all(is_name)
+            }
             _ => false,
         };
         let is_whole = is_name
@@ -563,7 +571,21 @@ const LOOKING: &[&str] = &[
 ];
 
 const NOT_WRITTEN_TO: &[&str] = &[
-    "a", "an", "the", "down", "in", "into", "on", "it", "this", "that", "up", "out",
+    "a",
+    "an",
+    "the",
+    "down",
+    "in",
+    "into",
+    "on",
+    "it",
+    "this",
+    "that",
+    "up",
+    "out",
+    "something",
+    "some",
+    "anything",
 ];
 
 /// "Get it ready" and "get back to it" buy nothing either.
@@ -687,7 +709,7 @@ pub(crate) fn plainly(clause: &str) -> String {
     n
 }
 
-fn begins_a_wish(clause: &str, at: usize) -> bool {
+pub(crate) fn begins_a_wish(clause: &str, at: usize) -> bool {
     let before = clause[..at].split_whitespace().rev();
     let mut earlier = before.skip_while(|w| COURTESIES.contains(w) && !JOINS.is(w));
     earlier.next().is_none_or(|w| JOINS.is(w))
@@ -871,11 +893,30 @@ fn is_verb(clause: &str, at: usize, term: &str) -> bool {
     {
         return false;
     }
+    if term == "like" && is_filler(clause, at, next) {
+        return false;
+    }
     begins_a_wish(clause, at)
         || OBJECTS.contains(&next)
         || next.starts_with(|c: char| c.is_ascii_digit())
         || (PLAIN_VERBS.contains(&term) && !next.is_empty())
         || after.iter().skip(1).any(|w| SAYING.contains(w))
+}
+
+/// People say "like" without meaning anything by it: "could you like write me like a little story". Whoever wants a post
+/// to be liked says which one.
+fn is_filler(clause: &str, at: usize, next: &str) -> bool {
+    const LIKED: &[&str] = &[
+        "it", "this", "that", "these", "those", "them", "the", "all", "every", "his", "her",
+        "their", "my", "your", "our", "one",
+    ];
+    const NEVER_LIKED: &[&str] = &[
+        "a", "an", "really", "maybe", "just", "you", "i", "kind", "um", "uh", "so", "go", "get",
+        "send", "tell", "close", "finish", "continue", "fix", "turn", "give", "help", "use",
+        "take", "click", "press",
+    ];
+    !LIKED.contains(&next)
+        && (NEVER_LIKED.contains(&next) || LOOKING.contains(&next) || !begins_a_wish(clause, at))
 }
 
 /// "I will send it myself", or just "I'll send it".

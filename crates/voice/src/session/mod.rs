@@ -9,9 +9,10 @@ mod upgrade;
 
 pub use engine::{FINAL_LIMIT, Mode, Parts, SessionConfig};
 
+use crate::recognizer::Pair;
 use crate::{
-    AppleRecognizer, AppleSynthesizer, EnergyVad, LevelMeter, Microphone, PlayerSpeaker, Speakers,
-    TextTurn, VoiceError,
+    AppleSynthesizer, EnergyVad, LevelMeter, Microphone, PlayerSpeaker, Speakers, TextTurn,
+    VoiceError,
 };
 #[cfg(feature = "parakeet")]
 use crate::{SpeechModels, Stage};
@@ -32,6 +33,8 @@ const TICK: Duration = Duration::from_millis(10);
 enum Command {
     WarmUp,
     Start(Mode),
+    Join(Mode),
+    Sounding(Duration),
     Finish,
     Stop,
     Say(String),
@@ -73,7 +76,7 @@ impl VoiceSession {
         let voice = AppleSynthesizer::new(locale, 1.0);
         let parts = Parts {
             input: Box::new(Microphone::default()),
-            recognizer: Box::new(AppleRecognizer::new(locale)),
+            recognizer: Box::new(Pair::apple(locale)),
             speaker: Box::new(PlayerSpeaker::new(
                 Box::new(voice),
                 Box::new(Speakers::default()),
@@ -151,6 +154,18 @@ impl VoiceSession {
     /// Opens the microphone, and silences the app if it is talking.
     pub fn start(&self, mode: Mode) -> Result<(), VoiceError> {
         self.send(Command::Start(mode))
+    }
+
+    /// Opens the microphone while the app may go on talking, for example to hear the answer to a question that is
+    /// being asked out loud. The app's own voice is taken out of the sound.
+    pub fn join(&self, mode: Mode) -> Result<(), VoiceError> {
+        self.send(Command::Join(mode))
+    }
+
+    /// The app plays a sound of its own, other than speech, for this long from now on. It does not count as somebody
+    /// speaking. Only for short sounds: longer ones than 0.8 s are not covered, and music has to stop.
+    pub fn sounding(&self, time: Duration) -> Result<(), VoiceError> {
+        self.send(Command::Sounding(time))
     }
 
     /// The person let go of the key: close the microphone and transcribe what was said.
@@ -233,15 +248,21 @@ impl Worker {
 
     fn obey(&mut self, command: Command, now: Instant) {
         let engine = &mut self.engine;
+        let hush = !matches!(command, Command::Join(_));
         match command {
             Command::WarmUp => engine.warm_up(),
-            Command::Start(mode) => {
+            Command::Start(mode) | Command::Join(mode) => {
                 #[cfg(feature = "parakeet")]
                 if let Some(upgrade) = &mut self.upgrade {
                     upgrade.check(engine);
                 }
-                engine.start(mode, now);
+                if hush {
+                    engine.start(mode, now);
+                } else {
+                    engine.join(mode, now);
+                }
             }
+            Command::Sounding(time) => engine.sounding(time, now),
             Command::Finish => engine.finish(now),
             Command::Stop => engine.stop(),
             Command::Say(text) => engine.say(&text),

@@ -48,7 +48,7 @@ export function Models() {
       {failed && !models ? <Failed what="The models" retry={reload} /> : !models ? <Waiting slow={slow} what="the models" /> : (
         <>
           {fits.length > 0 && <ul className="rows">{fits.map(row)}</ul>}
-          {voice.length > 0 && <section className="too-big"><h2>For listening</h2><p className="quiet">Optional. Tip understands you without them.</p><ul className="rows">{voice.map(row)}</ul></section>}
+          {voice.length > 0 && <section className="too-big"><h2>For listening</h2><p className="quiet">Optional. Tip understands you without it, and better with it.</p><ul className="rows">{voice.map(row)}</ul></section>}
           {big.length > 0 && <section className="too-big"><h2>Too big for this Mac</h2><ul className="rows">{big.map(row)}</ul></section>}
         </>
       )}

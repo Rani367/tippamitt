@@ -8,7 +8,7 @@ import { Climb, clampStop } from "./climb.ts";
 import { MittMark } from "./guide.tsx";
 import { allowed } from "./permission.ts";
 import { Practice } from "./practice.tsx";
-import { Bar, Foot, Hello, Home, missing, ModelStop, PermissionStop, Stays } from "./stops.tsx";
+import { Bar, earsFor, Foot, Hello, Home, missing, ModelStop, PermissionStop, Stays } from "./stops.tsx";
 import { GAP, scenery, STOPS } from "./tree.ts";
 import "./onboarding.css";
 
@@ -48,7 +48,8 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
   const moved = useRef(false);
 
   const everything = useModels();
-  // The tour is about the model that thinks. The ones for listening are optional, and are offered under Models.
+  // The tour is about the model that thinks. The one for listening comes along with it.
+  const ears = useMemo(() => earsFor(everything.models), [everything.models]);
   const models = useMemo(() => ({ ...everything, models: everything.models?.filter((m) => m.kind === "agent") ?? null }), [everything]);
   const machine = useLoaded(() => bridge.hardware());
   const permissions = usePermissions();
@@ -142,12 +143,12 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
     const current = index === stop && !leaving;
     switch (index) {
       case 0: return <Foot onNext={next} />;
-      case 1: return <Stays models={models} onNext={next} />;
-      case 2: return <ModelStop models={models} machine={machine} onNext={next} />;
+      case 1: return <Stays models={models} ears={ears} onNext={next} />;
+      case 2: return <ModelStop models={models} ears={ears} machine={machine} onNext={next} />;
       case 3: return <PermissionStop climb={climb} permissions={permissions} current={current} onNext={() => go(index + 1)} />;
       case 4: return climb && <Hello climb={climb} microphone={permissions ? allowed(permissions.microphone) : false} current={current} onNext={next} />;
       case 5: return climb && <><h1 tabIndex={-1}>Try it with me</h1><Practice climb={climb} over={over} onNext={next} /></>;
-      default: return <Home shortcut={settings.shortcut} notch={notch !== null} left={missing(models.models, permissions, machine.value?.supported ?? true)} current={current} onGo={go} onFinish={() => void finish(true)} />;
+      default: return <Home shortcut={settings.shortcut} handsFree={settings.hands_free} notch={notch !== null} left={missing(models.models, permissions, machine.value?.supported ?? true)} current={current} onGo={go} onFinish={() => void finish(true)} />;
     }
   };
 

@@ -6,7 +6,9 @@ use crate::rig::{
     server::{Act, Fake, Seen, response},
     voice_of, wait,
 };
-use contract::{BoxFuture, ControlError, ModelError, Planner, Reply, Request, ui::*};
+use contract::{
+    BoxFuture, ControlError, ModelError, Planner, Reply, Request, ui::*, voice::VoiceEvent,
+};
 use control::Liveness;
 use engine::{
     Catalogue, Client, Downloader, EngineError, EngineKind, Hardware, Status,
@@ -358,6 +360,8 @@ pub struct Stage {
     phase: Arc<Mutex<Phase>>,
     slow: Arc<AtomicBool>,
     voice: Heard,
+    /// How long the voice session takes to say that it has ended.
+    pub late_end: Arc<Mutex<Duration>>,
     hub_server: Fake,
     _model_server: Fake,
     dir: Arc<TempDir>,
@@ -428,6 +432,8 @@ impl Stage {
         let (speaker, socket) = (person.clone(), hub_server.socket.clone());
         let heard = Heard::default();
         let ears = heard.clone();
+        let late_end = Arc::<Mutex<Duration>>::default();
+        let late = late_end.clone();
         let agent = Arc::new(Agent::with(Parts {
             live: live.clone(),
             perceive: mac.clone(),
@@ -435,8 +441,13 @@ impl Stage {
             mac: system.clone(),
             voice: Box::new(move |events| {
                 *ears.lock().unwrap() = Some(events);
-                let ears = ears.clone();
-                let pass_on = move |e| ears.lock().unwrap().as_ref().unwrap()(e);
+                let (ears, late) = (ears.clone(), late.clone());
+                let pass_on = move |e| {
+                    if matches!(e, VoiceEvent::Ended { .. }) {
+                        std::thread::sleep(*late.lock().unwrap());
+                    }
+                    ears.lock().unwrap().as_ref().unwrap()(e)
+                };
                 voice_of(&speaker, Box::new(pass_on))
             }),
             engines: engines.clone(),
@@ -486,6 +497,7 @@ impl Stage {
             phase,
             slow,
             voice: heard,
+            late_end,
             hub_server,
             _model_server: model_server,
             dir,

@@ -6,7 +6,7 @@ use policy::{Execute, Permit};
 use std::{
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
     },
     thread,
     time::{Duration, Instant},
@@ -27,6 +27,10 @@ pub struct Paced {
     pace: Mutex<Pace>,
     /// The next step points at something on screen.
     aimed: AtomicBool,
+    /// The step that was shown last, if there was no phase since. Zero for none.
+    shown: AtomicU32,
+    /// The next input is more of a step that is going on, as when a text arrives in pieces. It was shown already.
+    goes_on: AtomicBool,
 }
 
 impl Paced {
@@ -36,7 +40,17 @@ impl Paced {
             guard,
             pace: Mutex::new(pace),
             aimed: AtomicBool::new(false),
+            shown: AtomicU32::new(0),
+            goes_on: AtomicBool::new(false),
         }
+    }
+
+    /// A step begins, or `None` for whatever else ends one.
+    pub fn begins(&self, step: Option<u32>) {
+        let step = step.unwrap_or(0);
+        let last = self.shown.swap(step, SeqCst);
+        self.goes_on.store(step != 0 && last == step, SeqCst);
+        self.aimed(false);
     }
 
     pub fn set(&self, pace: Pace) {
@@ -69,6 +83,7 @@ impl Execute for Paced {
         );
         self.wait(ARRIVES, epoch)?;
         match pace {
+            _ if self.goes_on.load(SeqCst) => {}
             Pace::Deliberate => self.wait(DELIBERATE, epoch)?,
             // A step without a target, such as a shortcut, has nothing to look at.
             Pace::Balanced if self.aimed.load(SeqCst) => self.wait(SHOWN, epoch)?,
@@ -88,7 +103,6 @@ mod tests {
     use contract::{AppInfo, Input, Rect, Snapshot, WindowInfo, WindowRef};
     use control::Liveness;
     use policy::{Context, Gate, Verdict};
-    use std::sync::atomic::AtomicU32;
 
     #[derive(Default)]
     struct Hand(AtomicU32);
@@ -156,6 +170,26 @@ mod tests {
         assert!(timed(Pace::Balanced, false) < SHOWN);
         assert!(timed(Pace::Balanced, true) >= SHOWN);
         assert!(timed(Pace::Deliberate, false) >= DELIBERATE);
+    }
+
+    #[test]
+    fn only_the_first_piece_of_a_text_is_shown_at_leisure() {
+        let live = Arc::new(Liveness::new());
+        let paced = Paced::new(Arc::new(Hand::default()), live.clone(), Pace::Deliberate);
+        let took = |step| {
+            paced.begins(step);
+            let permit = permit(live.begin());
+            let started = Instant::now();
+            paced.execute(permit).unwrap();
+            started.elapsed()
+        };
+        assert!(took(Some(1)) >= DELIBERATE);
+        assert!(took(Some(1)) < SHOWN, "more of the same text");
+        assert!(took(Some(2)) >= DELIBERATE);
+        // The first step of the next task has the same number.
+        paced.begins(None);
+        paced.begins(Some(2));
+        assert!(!paced.goes_on.load(SeqCst));
     }
 
     #[test]

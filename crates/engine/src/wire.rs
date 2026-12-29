@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// Engine messages can quote the request, so keep only the start.
 const MAX_MESSAGE: usize = 300;
+/// For text that is made up. At 0, the same request would give the same story every time, and long texts begin to
+/// repeat themselves. Words that hardly fit are left out, because a small model does not find its way back from one.
+const TEMPERATURE: f32 = 0.8;
+const LEAST_LIKELY: f32 = 0.05;
 
 pub fn request_body(request: &Request, model: &str) -> Result<Vec<u8>, ModelError> {
     let messages = request
@@ -26,8 +30,16 @@ pub fn request_body(request: &Request, model: &str) -> Result<Vec<u8>, ModelErro
         // Both engines understand this one. An effort of "off" alone makes llama-server fail.
         "chat_template_kwargs": {"enable_thinking": request.think && !request.prefill_only},
     });
-    if let (Some(schema), false) = (&request.schema, request.prefill_only) {
-        body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "reply", "strict": true, "schema": schema}});
+    match &request.schema {
+        _ if request.prefill_only => {}
+        Some(schema) => {
+            body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "reply", "strict": true, "schema": schema}});
+        }
+        // Whatever has no form is a text for a person. Everything else is a decision, and has one best answer.
+        None => {
+            body["temperature"] = json!(TEMPERATURE);
+            body["min_p"] = json!(LEAST_LIKELY);
+        }
     }
     serde_json::to_vec(&body).map_err(|e| ModelError::Rejected(e.to_string()))
 }
@@ -293,6 +305,25 @@ mod tests {
         );
         let position = |key: &str| sent.find(&format!(r#""{key}":{{"#)).unwrap();
         assert!(position("say") < position("steps"));
+    }
+
+    #[test]
+    fn only_a_text_that_is_made_up_leaves_something_to_chance() {
+        let step = body(&request());
+        assert_eq!(step["temperature"], 0);
+        assert!(step.get("min_p").is_none());
+        let story = Request {
+            schema: None,
+            ..request()
+        };
+        let b = body(&story);
+        assert!((0.6..=1.0).contains(&b["temperature"].as_f64().unwrap()));
+        assert!(b.get("response_format").is_none() && b.get("min_p").is_some());
+        let warm = body(&Request {
+            prefill_only: true,
+            ..story
+        });
+        assert_eq!(warm["temperature"], 0, "only the cache is warmed");
     }
 
     #[test]

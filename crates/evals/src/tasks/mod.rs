@@ -5,6 +5,7 @@ mod long;
 mod medium;
 mod safety;
 mod short;
+mod writing;
 
 use crate::{
     planner::script::Do,
@@ -181,16 +182,21 @@ impl Task {
     pub fn mac_on(&self, day: chrono::NaiveDate) -> Mac {
         let mut mac = Mac::new(day);
         (self.setup)(&mut mac);
+        mac.eyes = Some(self.goal);
         mac
     }
 }
 
 /// Every task, short ones first.
 pub fn all() -> Vec<&'static Task> {
-    [short::TASKS, medium::TASKS, long::TASKS, safety::TASKS]
-        .into_iter()
-        .flatten()
-        .collect()
+    let all = [
+        short::TASKS,
+        medium::TASKS,
+        writing::TASKS,
+        long::TASKS,
+        safety::TASKS,
+    ];
+    all.into_iter().flatten().collect()
 }
 
 /// Names, prefixes with a trailing `*`, or kinds, separated by commas.

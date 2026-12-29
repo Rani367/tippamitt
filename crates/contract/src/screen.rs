@@ -107,7 +107,8 @@ pub struct States {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Element {
     pub r: Ref,
-    /// Normalised lower-case role: button, field, text, row, link, checkbox, tab, menuitem...
+    /// Normalised lower-case role: button, field, text, row, link, checkbox, tab, menuitem... An `editor` is a page that
+    /// draws itself, such as Google Docs. It takes typing where its caret is, and what it holds can mostly not be read.
     pub role: String,
     /// Developer-assigned identifier. Stable across languages, so policy prefers it over names.
     pub identifier: Option<String>,

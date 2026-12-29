@@ -2,10 +2,12 @@
 //! events. Because there is one owner, a stop is seen at every point where work waits.
 
 mod act;
+mod drawn;
 mod hear;
 mod input;
 mod model;
 mod turn;
+mod write;
 
 use crate::context::Context;
 use crate::fastpath::{self, Command};
@@ -23,7 +25,7 @@ use contract::{
 use hear::Hearing;
 use input::{Inbound, Interrupt};
 use model::{Ahead, Generation};
-use policy::{AppRule, Gate};
+use policy::{AppRule, Gate, Unfit};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, PoisonError},
@@ -33,6 +35,7 @@ use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::{JoinHandle, JoinSet},
 };
+use write::Writing;
 
 /// Waiting times. The defaults suit a real Mac; tests shorten them.
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +62,8 @@ pub struct Pace {
     pub heads_up: Duration,
     /// Somebody who has stopped typing for this long is done with it.
     pub typing_pause: Duration,
+    /// Longest time for reading a page that draws itself from its picture.
+    pub sight: Duration,
     /// How long a prefill may still run once the words are known.
     pub prefill: Duration,
     /// How long to wait for an engine that is being started again, and how often to try. Loading a model of 20 GB takes
@@ -83,6 +88,7 @@ impl Default for Pace {
             final_words: ms(7_000),
             heads_up: ms(2_000),
             typing_pause: ms(1_500),
+            sight: ms(1_800),
             prefill: ms(4_000),
             engine: ms(120_000),
             engine_poll: ms(500),
@@ -246,6 +252,27 @@ struct Task {
     asked: HashSet<String>,
     /// Titles of windows in which signing in was left to the person.
     handed_over: HashSet<String>,
+    /// Pictures in the conversation that belong to this task.
+    pictures: u32,
+    /// What was typed into a page that draws its text, so that it can be looked for in the picture.
+    drawn_text: String,
+    /// The last step that had no place in the request.
+    obstacle: Option<Unfit>,
+    /// A text that was to be made up is in place.
+    has_written: bool,
+    /// The person interrupted such a text, and it has not gone on yet.
+    cut_off: Option<CutOff>,
+    /// Changes of app since something was last done.
+    hops: u32,
+}
+
+/// A text that the person has interrupted.
+struct CutOff {
+    r: Ref,
+    /// It stands in a page that draws itself, which has another reference with a caret than without.
+    is_drawn: bool,
+    /// What the model is told.
+    told: String,
 }
 
 struct Session {
@@ -273,6 +300,10 @@ struct Session {
     ahead: Option<Ahead>,
     /// The answer that the next turn reads, if it was begun early.
     next: Option<Generation>,
+    /// The window of which the model has seen a picture, because its page draws itself.
+    pictured: Option<WindowRef>,
+    /// The text that is going into a document right now.
+    writing: Option<Writing>,
     /// The person speaking up during a task.
     hearing: Hearing,
     /// The app in front when the person began their request.
@@ -341,6 +372,8 @@ impl Session {
             prefill: None,
             ahead: None,
             next: None,
+            pictured: None,
+            writing: None,
             hearing: Hearing::default(),
             origin: None,
             draining: None,
@@ -474,7 +507,12 @@ impl Session {
     async fn warm_up(&mut self) {
         match self.look_around().await {
             Ok(screen) => {
+                let sight = self.sight_between(&screen).await;
                 self.show_screen(screen);
+                if let Some((window, sight)) = sight {
+                    self.pictured = Some(window);
+                    self.add_sight(sight);
+                }
                 let open = self.open_windows().await;
                 self.tell_windows(open);
             }
@@ -549,6 +587,7 @@ impl Session {
     /// Run a task to its end. New words from the person steer it rather than replace it.
     async fn run_task(&mut self, words: String) {
         self.start_epoch();
+        self.writing = None;
         self.task = Task::new(self.config.limits);
         self.task.words.push(words.clone());
         self.hearing = Hearing::default();
@@ -606,6 +645,8 @@ impl Session {
         if replaces(words) {
             self.task.witness.corrected();
             self.task.correction = Some(words.to_string());
+            // They want something else than the rest of it.
+            self.task.cut_off = None;
         }
         if !self.adopt_ahead(words) {
             let done = self.done_so_far();
@@ -670,6 +711,7 @@ impl Session {
         }
         tracing::debug!(tokens = self.context.tokens(), "folded the conversation");
         self.shown = None;
+        self.pictured = None;
         self.told.clear();
         true
     }
@@ -848,6 +890,12 @@ impl Task {
             mistakes: HashSet::new(),
             asked: HashSet::new(),
             handed_over: HashSet::new(),
+            pictures: 0,
+            drawn_text: String::new(),
+            obstacle: None,
+            has_written: false,
+            cut_off: None,
+            hops: 0,
         }
     }
 

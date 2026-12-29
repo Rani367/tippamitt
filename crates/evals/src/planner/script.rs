@@ -73,6 +73,8 @@ pub enum Do {
     Right(At),
     Type(At, &'static str),
     Replace(At, &'static str),
+    /// What to write, and the text that comes of it.
+    Write(At, &'static str, &'static str),
     /// Like `Replace`, with words that depend on the day.
     ReplaceDay(At, u64),
     Key(&'static str),
@@ -277,6 +279,9 @@ impl Script {
             Do::Right(a) => aimed("right_click", a),
             Do::Type(a, text) => typed(a, text, "insert"),
             Do::Replace(a, text) => typed(a, text, "replace"),
+            Do::Write(a, what, _) => {
+                Some(json!({"op": "write", "r": screen.find(a)?, "what": what}))
+            }
             Do::ReplaceDay(a, days) => {
                 let today = self.sim.with(|m| m.shared.today);
                 let day = today + chrono::Days::new(*days);
@@ -363,6 +368,7 @@ impl Script {
                     | Do::Double(a)
                     | Do::Right(a)
                     | Do::Type(a, _)
+                    | Do::Write(a, ..)
                     | Do::Replace(a, _),
                 ) => {
                     let query = match a.near {
@@ -409,6 +415,18 @@ impl Wit for Script {
                 let place = self.sim.whereabouts(what);
                 let (x, y) = place.unwrap_or_default();
                 json!({"found": place.is_some(), "x": x, "y": y}).to_string()
+            }
+            Purpose::See => {
+                let done = self.sim.looks_done();
+                json!({"shows": "the page", "done": done}).to_string()
+            }
+            Purpose::Write => {
+                let progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+                let next = self.route.iter().skip(progress.at).find_map(|d| match d {
+                    Do::Write(_, _, text) => Some(text.to_string()),
+                    _ => None,
+                });
+                next.unwrap_or_default()
             }
             Purpose::Turn => self.next(request),
         }

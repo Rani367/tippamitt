@@ -8,6 +8,7 @@ mod apps;
 mod asked;
 mod entity;
 mod finding;
+mod fit;
 mod gate;
 mod keys;
 mod lexicon;
@@ -23,6 +24,7 @@ mod url;
 
 pub use entity::redact;
 pub use finding::Until;
+pub use fit::Unfit;
 pub use gate::{AppRule, Context, Gate, GateError, HeadsUp, Verdict};
 pub use permit::{Note, Permit};
 pub use place::{Place, place_of};

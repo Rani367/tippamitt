@@ -4,15 +4,22 @@ use std::time::Duration;
 
 /// Starting values, to be tuned with real recordings.
 ///
-/// Short pauses are poor evidence: at 300 ms even good models cut off about one speaker in three.
+/// Short pauses are poor evidence: at 300 ms even good models cut off about one speaker in three. The model that
+/// thinks starts at the pause, so most of the wait costs nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EndpointConfig {
     /// Silence that counts as a pause. The turn stays open.
     pub pause: Duration,
+    /// Silence that ends a turn which certainly sounds finished.
+    pub certain: Duration,
     /// Silence that ends a turn which sounds finished.
     pub confident: Duration,
-    /// Silence that ends any turn.
+    /// Silence that ends a turn which does not sound finished.
     pub forced: Duration,
+    /// Silence that ends a turn whose last word calls for another one: "send it to".
+    pub open: Duration,
+    /// Somebody who thinks for a moment and goes on gets this much more than their longest pause so far.
+    pub slower: Duration,
     /// Longest turn, so that steady noise cannot keep one open.
     pub longest: Duration,
 }
@@ -21,8 +28,11 @@ impl Default for EndpointConfig {
     fn default() -> Self {
         Self {
             pause: Duration::from_millis(200),
-            confident: Duration::from_millis(800),
-            forced: Duration::from_millis(1_500),
+            certain: Duration::from_millis(800),
+            confident: Duration::from_millis(900),
+            forced: Duration::from_millis(1_600),
+            open: Duration::from_millis(2_600),
+            slower: Duration::from_millis(300),
             longest: Duration::from_secs(60),
         }
     }
@@ -55,7 +65,7 @@ pub trait TurnModel: Send {
     fn hear(&mut self, _frame: &[f32]) {}
     /// The person paused, or went on after a pause.
     fn pause(&mut self, _paused: bool) {}
-    /// Probability that the turn is finished, given the text heard so far.
+    /// Probability that the turn is finished, given the text heard so far. At most [`OPEN`] if the words call for more.
     fn finished(&mut self, text: &str) -> f32;
 }
 
@@ -71,11 +81,17 @@ pub struct Endpoint {
     config: EndpointConfig,
     state: State,
     silence: Duration,
+    /// The longest silence within this turn after which the person went on.
+    thought: Duration,
     length: Duration,
 }
 
 /// At or above this, a turn counts as finished.
-const FINISHED: f32 = 0.5;
+pub(crate) const FINISHED: f32 = 0.5;
+/// At or above this, there is hardly a doubt.
+const CERTAIN: f32 = 0.95;
+/// At or below this, the last word calls for another one.
+pub const OPEN: f32 = 0.05;
 
 impl Endpoint {
     pub fn new(config: EndpointConfig) -> Self {
@@ -83,6 +99,7 @@ impl Endpoint {
             config,
             state: State::Idle,
             silence: Duration::ZERO,
+            thought: Duration::ZERO,
             length: Duration::ZERO,
         }
     }
@@ -103,7 +120,7 @@ impl Endpoint {
                 return Decision::Continue;
             }
             self.state = State::Speaking;
-            self.silence = Duration::ZERO;
+            (self.silence, self.thought) = (Duration::ZERO, Duration::ZERO);
             self.length = frame;
             return Decision::Started;
         }
@@ -112,8 +129,11 @@ impl Endpoint {
             return self.end(EndReason::TooLong);
         }
         if speaking {
-            self.silence = Duration::ZERO;
             let resumed = self.state == State::Paused;
+            if resumed {
+                self.thought = self.thought.max(self.silence);
+            }
+            self.silence = Duration::ZERO;
             self.state = State::Speaking;
             return if resumed {
                 Decision::Resumed
@@ -122,11 +142,28 @@ impl Endpoint {
             };
         }
         self.silence += frame;
-        if self.silence >= self.config.forced {
+        let config = &self.config;
+        if self.silence >= config.open {
             return self.end(EndReason::Silence);
         }
-        if self.silence >= self.config.confident && finished() >= FINISHED {
-            return self.end(EndReason::Finished);
+        let slower = match self.thought {
+            Duration::ZERO => Duration::ZERO,
+            thought => thought + config.slower,
+        };
+        if self.silence >= config.certain.max(slower) {
+            let finished = finished();
+            let (enough, reason) = if finished >= CERTAIN {
+                (config.certain, EndReason::Finished)
+            } else if finished >= FINISHED {
+                (config.confident, EndReason::Finished)
+            } else if finished > OPEN {
+                (config.forced, EndReason::Silence)
+            } else {
+                (config.open, EndReason::Silence)
+            };
+            if self.silence >= enough {
+                return self.end(reason);
+            }
         }
         if self.state == State::Speaking && self.silence >= self.config.pause {
             self.state = State::Paused;
@@ -148,24 +185,42 @@ pub struct TextTurn;
 
 /// Words that rarely end a request.
 const UNFINISHED: &[&str] = &[
-    "a", "about", "an", "and", "as", "at", "because", "but", "by", "called", "for", "from", "if",
-    "in", "into", "is", "like", "my", "named", "of", "on", "or", "so", "than", "that", "the",
-    "then", "to", "uh", "um", "when", "which", "with", "your",
+    "a", "about", "an", "and", "another", "as", "at", "because", "but", "by", "called", "could",
+    "every", "for", "from", "if", "in", "into", "is", "it's", "i'd", "i'll", "i'm", "like", "my",
+    "named", "of", "on", "or", "our", "says", "should", "so", "than", "that", "the", "their",
+    "then", "titled", "to", "uh", "um", "unless", "until", "when", "whether", "which", "while",
+    "with", "without", "would", "your",
+];
+/// Beginnings after which nothing has been asked yet.
+const BEGINNINGS: &[&str] = &[
+    "can you",
+    "could you",
+    "would you",
+    "will you",
+    "please",
+    "i need you",
+    "and not",
 ];
 
 impl TurnModel for TextTurn {
     fn finished(&mut self, text: &str) -> f32 {
         let text = text.trim_end();
         if text.is_empty() || text.ends_with([',', ':', ';', '-', '…']) || text.ends_with("...") {
-            return 0.1;
+            return 0.2;
         }
         // The recogniser adds a full stop after any pause, so punctuation proves nothing.
         let last = text.split_whitespace().next_back().unwrap_or_default();
         let last = last
             .trim_matches(|c: char| !c.is_alphanumeric())
-            .to_lowercase();
-        if UNFINISHED.contains(&last.as_str()) {
-            0.1
+            .to_lowercase()
+            .replace('\u{2019}', "'");
+        let whole = text.trim_matches(|c: char| !c.is_alphanumeric());
+        let begun = BEGINNINGS.iter().any(|b| whole.eq_ignore_ascii_case(b));
+        if begun || UNFINISHED.contains(&last.as_str()) {
+            OPEN
+        } else if ["too", "don't", "not"].contains(&last.as_str()) {
+            // Recognisers write a "to" that nothing follows as "too". The others may be a whole answer or a beginning.
+            0.3
         } else {
             0.6
         }
@@ -199,22 +254,43 @@ mod tests {
             [(20, Decision::Started)]
         );
         assert_eq!(
-            run(&mut endpoint, false, 2_000, 0.9),
+            run(&mut endpoint, false, 3_000, 0.99),
             [
                 (200, Decision::Paused),
                 (800, Decision::Ended(EndReason::Finished))
             ]
         );
         assert!(!endpoint.in_turn());
+        for (finished, wait, reason) in [
+            (0.9, 900, EndReason::Finished),
+            (0.3, 1_600, EndReason::Silence),
+            (OPEN, 2_600, EndReason::Silence),
+        ] {
+            run(&mut endpoint, true, 1_000, 0.0);
+            assert_eq!(
+                run(&mut endpoint, false, 3_000, finished),
+                [(200, Decision::Paused), (wait, Decision::Ended(reason))],
+                "{finished}"
+            );
+        }
+    }
 
-        run(&mut endpoint, true, 1_000, 0.0);
+    #[test]
+    fn somebody_who_thinks_between_words_gets_more_time() {
+        let mut endpoint = Endpoint::new(EndpointConfig::default());
+        run(&mut endpoint, true, 500, 0.0);
+        run(&mut endpoint, false, 680, 0.99);
+        run(&mut endpoint, true, 500, 0.0);
         assert_eq!(
-            run(&mut endpoint, false, 2_000, 0.1),
+            run(&mut endpoint, false, 3_000, 0.99),
             [
                 (200, Decision::Paused),
-                (1_500, Decision::Ended(EndReason::Silence))
+                (980, Decision::Ended(EndReason::Finished))
             ]
         );
+        run(&mut endpoint, true, 500, 0.0);
+        let next = run(&mut endpoint, false, 3_000, 0.99);
+        assert_eq!(next[1].0, 800, "the next request starts afresh");
     }
 
     #[test]
@@ -222,7 +298,7 @@ mod tests {
         let mut endpoint = Endpoint::new(EndpointConfig::default());
         run(&mut endpoint, true, 500, 0.0);
         assert_eq!(
-            run(&mut endpoint, false, 700, 0.9),
+            run(&mut endpoint, false, 680, 0.9),
             [(200, Decision::Paused)]
         );
         assert_eq!(
@@ -263,10 +339,26 @@ mod tests {
             "first,",
             "Rename it and",
             "wait...",
+            "Remind me tomorrow too.",
+            "Don’t.",
         ] {
             assert!(model.finished(open) < FINISHED, "{open:?}");
         }
-        for done in ["Open Safari", "Close all windows.", "What is on my screen?"] {
+        for open in [
+            "Send this to",
+            "Can you",
+            "a page that says",
+            "Tell him I’ll",
+        ] {
+            assert!(model.finished(open) <= OPEN, "{open:?}");
+        }
+        for done in [
+            "Thank you",
+            "Turn it off",
+            "Open Safari",
+            "Close all windows.",
+            "What is on my screen?",
+        ] {
             assert!(model.finished(done) >= FINISHED, "{done:?}");
         }
     }

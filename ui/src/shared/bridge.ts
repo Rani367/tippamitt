@@ -213,7 +213,7 @@ export interface Bridge {
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
 
   notch(): Promise<Notch | null>;
-  /** The companion asks for its window to be this big. Call once per layout change, never per frame. */
+  /** How big the hollow is, or is going to be in a moment. Only there does its window take the mouse. Call once per layout change, never per frame. */
   resizeCompanion(width: number, height: number): Promise<void>;
   showMainWindow(page?: Page): Promise<void>;
   finishOnboarding(): Promise<void>;

@@ -54,9 +54,11 @@ async fn busy(settings: Settings) -> Stage {
     stage
 }
 
+/// With a key that is held while speaking. `hands_free.rs` has what most people get.
 fn fast() -> Settings {
     Settings {
         pace: Pace::Fast,
+        hands_free: false,
         ..Settings::default()
     }
 }
@@ -127,6 +129,8 @@ async fn the_recogniser_hears_of_names_on_screen_but_not_of_forbidden_apps() {
         .await;
     stage.press();
     stage.recording(true).await;
+    // Without a key that is held, the recogniser begins with the first sound.
+    speak(&stage.person, "hello").await;
     stage
         .when("names", |s| !s.person.lock().unwrap().names.is_empty())
         .await;
@@ -240,6 +244,33 @@ async fn a_question_opens_the_microphone_again_in_hands_free_mode() {
             |e| matches!(e, UiEvent::Question { text, .. } if text == "Really?"),
         )
         .await;
+}
+
+/// The person closes the microphone in the moment in which Tip has a question. On a busy Mac either can come first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_is_heard_although_the_microphone_was_just_closing() {
+    let mut stage = Stage::new(
+        note,
+        Settings {
+            hands_free: true,
+            ..fast()
+        },
+    );
+    *stage.late_end.lock().unwrap() = std::time::Duration::from_millis(500);
+    stage.turn(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        steps(&[op("ask", "question", "Which note?")])
+    });
+    stage.press();
+    stage.recording(true).await;
+    speak(&stage.person, "change the note").await;
+    stage.when("the request", |s| s.asked() == 1).await;
+    stage.let_go();
+    stage.recording(false).await;
+    let is_question = |e: &UiEvent| matches!(e, UiEvent::Question { .. });
+    stage.until("the question", is_question).await;
+    stage.recording(true).await;
+    assert_eq!(stage.phase(), Phase::Asking);
 }
 
 #[tokio::test(flavor = "multi_thread")]

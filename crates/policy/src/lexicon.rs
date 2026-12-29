@@ -1028,6 +1028,11 @@ const ADDRESS_BARS: &str = "address and search bar|address and search|address ba
 
 const PASTES: &str = "paste|pegar|coller|einsetzen|einfugen|colar|incolla|ペースト|貼り付け|粘贴|粘貼|貼上|لصق|הדבק|הדבקה|plakken|klistra in|indsaet|lim inn|liita|wklej|vlozit|yapistir|вставить|вставити|επικολληση|붙여넣기|beillesztes|lipire|zalijepi|prilepi";
 
+/// Fields for what something is called, which is never as long as a paragraph.
+const SHORT_FIELDS: &str = "title|name|subject|rename|headline|label|tag|tags|titulo|nombre|asunto|titre|nom|objet|titel|betreff|umbenennen|assunto|nome|titolo|oggetto|タイトル|名前|件名|标题|標題|名称|名稱|主题|主旨|العنوان|الاسم|الموضوع|כותרת|שם|נושא";
+/// Fields for a value, which is never a sentence.
+const EXACT_FIELDS: &str = "date|time|phone|telephone|amount|quantity|price|postcode|zip|zip code|url|link|email address|page number|zoom|font size|datum|uhrzeit|telefon|betrag|menge|plz|fecha|hora|telefono|cantidad|importe|codigo postal|heure|montant|quantite|code postal|importo|quantita|cap|telefone|quantidade|日付|時刻|電話番号|金額|日期|时间|電話|电话|金额|数量|التاريخ|الوقت|الهاتف|المبلغ|תאריך|שעה|טלפון|סכום";
+
 const SEARCH_FIELDS: &str = "search|find|filter|buscar|busqueda|rechercher|recherche|suchen|suche|pesquisar|procurar|busca|cerca|ricerca|検索|搜索|搜尋|查找|بحث|חיפוש|zoeken|sok|szukaj|поиск|검색";
 
 /// Fields of an address line that say where a message goes. The short ones also stand for places, as in a train search.
@@ -1334,6 +1339,8 @@ pub(crate) static SUBJECT: Phrases = Phrases(LazyLock::new(|| terms(SUBJECTS).co
 pub(crate) static ADDRESS_BAR: Phrases = Phrases(LazyLock::new(|| terms(ADDRESS_BARS).collect()));
 pub(crate) static PASTE: Phrases = Phrases(LazyLock::new(|| terms(PASTES).collect()));
 pub(crate) static SEARCH_FIELD: Phrases = Phrases(LazyLock::new(|| terms(SEARCH_FIELDS).collect()));
+pub(crate) static SHORT_FIELD: Phrases = Phrases(LazyLock::new(|| terms(SHORT_FIELDS).collect()));
+pub(crate) static EXACT_FIELD: Phrases = Phrases(LazyLock::new(|| terms(EXACT_FIELDS).collect()));
 pub(crate) static RECIPIENT: Phrases = Phrases(LazyLock::new(|| terms(RECIPIENTS).collect()));
 pub(crate) static INVITEE: Phrases = Phrases(LazyLock::new(|| terms(INVITEES).collect()));
 pub(crate) static DESTINATION: Phrases = Phrases(LazyLock::new(|| terms(DESTINATIONS).collect()));

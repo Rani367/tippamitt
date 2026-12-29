@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Models } from "../main/data.ts";
 import { downloadWords, gigabytes, list, share, size } from "../main/format.ts";
 import { bridge, type Hardware, type Model, type PermissionKind, type Permissions } from "../shared/index.ts";
-import { Button, TextField } from "../shared/controls/index.tsx";
+import { Button, Switch, TextField } from "../shared/controls/index.tsx";
 import { useKeepFocus } from "../shared/controls/keep-focus.ts";
 import { Keys } from "../shared/controls/shortcut.tsx";
 import { matches, spoken } from "../shared/controls/shortcut.ts";
@@ -21,6 +21,10 @@ export function Words({ title, hero = false, children }: { title: string; hero?:
 const best = (models: Model[] | null): Model | undefined =>
   models?.find((m) => m.active) ?? models?.find((m) => m.state !== "available") ?? models?.find((m) => m.recommended && m.fits) ?? models?.find((m) => m.fits);
 
+/** The recogniser that comes with the model, where there is memory for both. It only knows English. */
+export const earsFor = (models: Model[] | null, language: string = navigator.language): Model | undefined =>
+  /^en\b/i.test(language) ? models?.find((m) => m.kind === "voice" && m.fits) : undefined;
+
 // ---- 1. Foot of the tree -----------------------------------------------------------------------
 
 export function Foot({ onNext }: { onNext: () => void }) {
@@ -35,7 +39,7 @@ export function Foot({ onNext }: { onNext: () => void }) {
 
 // ---- 2. It stays here --------------------------------------------------------------------------
 
-export function Stays({ models, onNext }: { models: Models; onNext: () => void }) {
+export function Stays({ models, ears, onNext }: { models: Models; ears?: Model; onNext: () => void }) {
   const model = best(models.models) ?? models.models?.[0];
   return (
     <Words title="It all stays on this Mac">
@@ -44,7 +48,7 @@ export function Stays({ models, onNext }: { models: Models; onNext: () => void }
         <div>
           <dt>Comes in, once</dt>
           <dd>
-            {model ? <><b>{model.name}</b>, {size(model.download_bytes)}, from <span className="source">{model.source}</span>. Licence: {model.license}.</> : models.failed ? <>The model. <Button kind="plain" onClick={models.reload}>Try again</Button></> : "Looking up the model"}
+            {model ? <><b>{model.name}</b>, {size(model.download_bytes)}, from <span className="source">{model.source}</span>. Licence: {model.license}.{ears && <> With it <b>{ears.name}</b> for listening, {size(ears.download_bytes)}, if you like.</>}</> : models.failed ? <>The model. <Button kind="plain" onClick={models.reload}>Try again</Button></> : "Looking up the model"}
           </dd>
         </div>
         <div>
@@ -75,8 +79,9 @@ const Described = ({ model: m }: { model: Model }): ReactNode => <>
   <span className="models-note">{size(m.download_bytes)} from {m.source}. {m.license}. Uses {gigabytes(m.memory_gb)} of memory.</span>
 </>;
 
-export function ModelStop({ models, machine, onNext }: { models: Models; machine: Machine; onNext: () => void }) {
+export function ModelStop({ models, ears, machine, onNext }: { models: Models; ears?: Model; machine: Machine; onNext: () => void }) {
   const [picked, setPicked] = useState<string | null>(null);
+  const [listen, setListen] = useState(true);
   const [open, setOpen] = useState(false);
   const name = useId();
   const row = useKeepFocus();
@@ -108,9 +113,12 @@ export function ModelStop({ models, machine, onNext }: { models: Models; machine
   const fits = all.filter((m) => m.fits).sort((a, b) => Number(b.recommended) - Number(a.recommended));
   const model = fits.find((m) => m.id === picked) ?? best(fits);
   const progress = model && models.progress.get(model.id);
-  const need = model ? (model.download_bytes - (progress?.done_bytes ?? 0)) / 1e9 : 0;
+  const extra = listen && ears?.state === "available" ? ears : undefined;
+  const total = model ? model.download_bytes + (extra?.download_bytes ?? 0) : 0;
+  const need = (total - (progress?.done_bytes ?? 0)) / 1e9;
   const cramped = model !== undefined && model.state === "available" && need > mac.free_disk_gb;
-  const fetch = (m: Model): void => void models.run(() => bridge.downloadModel(m.id), "The download could not start.");
+  // The small one first: it is there in a minute.
+  const fetch = (...all: (Model | undefined)[]): void => void models.run(async () => { for (const m of all) if (m) await bridge.downloadModel(m.id); }, "The download could not start.");
 
   return (
     <Words title="A model for this Mac">
@@ -131,18 +139,24 @@ export function ModelStop({ models, machine, onNext }: { models: Models; machine
         {fits.length > 1 && <button tabIndex={0} type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show only this one" : `${fits.length - 1} more that fit${fits.length === 2 ? "s" : ""}`}</button>}
         <button tabIndex={0} type="button" className="link" onClick={() => void models.run(async () => { const m = await bridge.addLocalModel(); if (m) setPicked(m.id); }, "That file did not work. It has to be a GGUF model.")}>Use a file I already have</button>
       </p>
+      {ears && model?.state === "available" && ears.state === "available" && (
+        <Switch label="With better ears" hint={`${ears.name} makes fewer mistakes with what you say, above all in a noisy room. ${size(ears.download_bytes)} more, and ${gigabytes(ears.memory_gb)} of memory. ${ears.license}.`} checked={listen} onChange={setListen} />
+      )}
       {model && model.state !== "available" && (
         <div className="stop-progress">
           {model.state !== "ready" && <Bar value={progress ? share(progress) : 0} label={`Download of ${model.name}`} />}
           <p className={model.state === "failed" ? "stop-error" : undefined}>{model.state === "ready" && <Check />}{downloadWords(model, progress)}</p>
+          {ears && (ears.state === "available"
+            ? <p><button tabIndex={0} type="button" className="link" onClick={() => fetch(ears)}>Get better ears, too: {size(ears.download_bytes)}</button></p>
+            : <p className={ears.state === "failed" ? "stop-error" : undefined}>{ears.state === "ready" && <Check />}{ears.name}: {downloadWords(ears, models.progress.get(ears.id))}{(ears.state === "failed" || ears.state === "paused") && <> <button tabIndex={0} type="button" className="link" onClick={() => fetch(ears)}>Carry on</button></>}</p>)}
         </div>
       )}
-      {cramped && <p className="stop-error" role="alert">This needs {size(model.download_bytes)} and the disk has {mac.free_disk_gb} GB free. Make room, or pick a smaller one.</p>}
+      {cramped && <p className="stop-error" role="alert">This needs {size(total)} and the disk has {mac.free_disk_gb} GB free. Make room, or pick a smaller one.</p>}
       {models.error && <p className="stop-error" role="alert">{models.error}</p>}
       <div className="stop-actions" ref={row}>
         {model?.state === "available" && (cramped
           ? <Button size="large" onClick={machine.reload}>Check again</Button>
-          : <Button kind="primary" size="large" onClick={() => fetch(model)}>Download {size(model.download_bytes)}</Button>)}
+          : <Button kind="primary" size="large" onClick={() => fetch(extra, model)}>Download {size(total)}</Button>)}
         {(model?.state === "paused" || model?.state === "failed") && <Button size="large" onClick={() => fetch(model)}>Carry on downloading</Button>}
         {model?.state === "downloading" && <Button size="large" onClick={() => void models.run(() => bridge.pauseDownload(model.id), "The download could not be paused.")}>Pause</Button>}
         {model && model.state !== "available" && <Button kind="primary" size="large" onClick={onNext}>Climb on</Button>}
@@ -431,7 +445,7 @@ export function missing(models: Model[] | null, permissions: Permissions | null,
   return out;
 }
 
-export function Home({ shortcut, notch, left, current, onGo, onFinish }: { shortcut: string; notch: boolean; left: Missing[]; current: boolean; onGo: (stop: number) => void; onFinish: () => void }) {
+export function Home({ shortcut, handsFree, notch, left, current, onGo, onFinish }: { shortcut: string; handsFree: boolean; notch: boolean; left: Missing[]; current: boolean; onGo: (stop: number) => void; onFinish: () => void }) {
   const [started, setStarted] = useState(false);
   const [stopped, setStopped] = useState(false);
   useEffect(() => {
@@ -461,7 +475,7 @@ export function Home({ shortcut, notch, left, current, onGo, onFinish }: { short
       <dl className="learn">
         <div>
           <dt><Keys shortcut={shortcut} lit={started} /></dt>
-          <dd role="status">{started ? <span className="stays"><Check />That’s it. I’d be listening now.</span> : <>Wakes me, in any app.<span className="sr-only"> Press {spoken(shortcut)}</span></>}</dd>
+          <dd role="status">{started ? <span className="stays"><Check />That’s it. I’d be listening now.</span> : <>Wakes me, in any app.<span className="sr-only"> Press {spoken(shortcut)}.</span> {handsFree ? "Then just talk. I hear when you’re done, and I listen until I go home." : "Hold it while you speak."}</>}</dd>
         </div>
         <div>
           <dt><Keys shortcut="Esc+Esc" lit={stopped} /></dt>

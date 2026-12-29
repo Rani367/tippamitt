@@ -2,21 +2,20 @@
 #![allow(dead_code)] // No test uses all of it.
 
 use std::process::Command;
+use std::time::{Duration, Instant};
 use voice::RATE;
 
 /// Speaks `text` into a file and returns its samples.
 pub fn spoken(text: &str, name: &str, rate: u32) -> Vec<f32> {
     let path = std::env::temp_dir().join(format!("voice-test-{}-{name}.wav", std::process::id()));
-    let status = Command::new("say")
-        .args(["-v", "Samantha", "--file-format=WAVE", "-o"])
+    let mut say = Command::new("say");
+    say.args(["-v", "Samantha", "--file-format=WAVE", "-o"])
         .args([
             path.as_os_str(),
             format!("--data-format=LEI16@{rate}").as_ref(),
             text.as_ref(),
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
+        ]);
+    assert!((0..4).any(|_| patiently(&mut say)), "the say command fails");
     let bytes = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     let data = bytes
@@ -30,6 +29,21 @@ pub fn spoken(text: &str, name: &str, rate: u32) -> Vec<f32> {
         .iter()
         .map(|b| f32::from(i16::from_le_bytes(*b)) / 32_768.0)
         .collect()
+}
+
+/// Now and then the command hangs for ever, so it gets a while and another chance.
+fn patiently(command: &mut Command) -> bool {
+    let mut child = command.spawn().unwrap();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(20) {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.success();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
 }
 
 /// Steady noise, the same every time.

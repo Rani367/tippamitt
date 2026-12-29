@@ -78,6 +78,14 @@ Main window, 1080 x 720, left aligned:
  └───────────────┴────────────────────────────────────────────┘
 ```
 
+## Listening
+
+Hands-free is on by default. One press of the shortcut opens the microphone. It stays open for the next request, and closes when Tip leaves the screen or after half a minute of silence. While it is open, Tip is on screen and the result says "I’m still listening." Holding the shortcut to talk is a setting.
+
+## The panel
+
+The hollow is drawn inside one clear panel of 900 x 1200 points that never moves or changes size while it is visible. It has no animation of macOS. Clicks go through it wherever the hollow is not. While Tip works it is on the level of the mitt, so that Tip's own clicks pass as well.
+
 ## The heads-up
 
 Before something final that the person asked for, the companion shows one line, "Sending to Sam", and a tangerine line that runs down for two seconds, with Stop beside it. Tip holds out the mitt, ready to press. No amber, because nobody is being asked. Then it happens. Amber cards are rare: only for something final that the person did not ask for. See AUTONOMY.md.
@@ -104,7 +112,7 @@ Springs, so that any state can interrupt any other without a jump.
 
 | Moment | Motion |
 |---|---|
-| Hollow opens | Width first, then height. Stiffness 420, damping 34 |
+| Hollow opens | Width first, then height. Stiffness 420, damping 34. Tip's eyes come over the rim, he leans out, and his feet and tail swing over last |
 | Listening | Ears and headline follow the live voice. Perfectly still in silence |
 | Thinking | Tip rolls an acorn between its mitts. Never a fake progress bar |
 | Acting | Tip glides on a curved path, the outline snaps to the real control, a short label says what is next, then one pat of the mitt on the real click |

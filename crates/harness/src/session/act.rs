@@ -8,7 +8,7 @@ use super::{
 use crate::effects::{Already, Silence, row_around};
 use crate::grammar::takes_text;
 use crate::journal::Event;
-use crate::snapshot::{fingerprint, is_unreadable, quote};
+use crate::snapshot::{editor, fingerprint, is_unreadable, quote};
 use crate::witness::{self, Reach};
 use crate::world::{blocking, joined};
 use contract::{
@@ -16,7 +16,7 @@ use contract::{
     Target, WindowInfo, WindowRef,
     ui::{Phase, UiEvent},
 };
-use policy::{Context as Facts, HeadsUp, Note, Permit, Until, Verdict, shorten};
+use policy::{Context as Facts, HeadsUp, Note, Permit, Unfit, Until, Verdict, shorten};
 use std::{sync::Arc, time::Instant};
 use tokio::time::sleep;
 
@@ -47,6 +47,8 @@ pub(super) enum Ran {
     Refused(String),
     /// Exactly this went out before in this task.
     IsOut,
+    /// It has no place in this request. Nothing happened, and another way may be fine.
+    Unfit(Unfit),
     /// Another window came to the front since the model last looked.
     Moved,
     Failed(ControlError),
@@ -288,6 +290,11 @@ impl Session {
                     return Ok(Ran::Refused(reason));
                 }
                 Verdict::IsOut => return Ok(Ran::IsOut),
+                Verdict::Unfit(unfit) => {
+                    let what = label(&input, &self.apps);
+                    self.note(Event::Refused, &format!("{what}: {}", unfit.reason()));
+                    return Ok(Ran::Unfit(unfit));
+                }
                 Verdict::HandOff { reason, until } => {
                     self.hand_over(&reason, until).await?;
                     return Ok(Ran::HandedOver);
@@ -467,18 +474,28 @@ impl Session {
         screen: Arc<Snapshot>,
         was_announced: bool,
     ) -> Result<Ran, Interrupt> {
-        let label = label(input, &self.apps);
+        let mut label = label(input, &self.apps);
         let note = permit.note().clone();
         self.check_guard()?;
-        self.phase(Phase::Driving);
-        self.task.steps += 1;
-        let index = self.task.steps;
+        // A text that arrives in pieces is one step for whoever watches.
+        let known = self.writing.as_ref().and_then(|w| w.index);
+        if known.is_none() || self.phase != Phase::Driving {
+            self.phase(Phase::Driving);
+        }
+        let index = known.unwrap_or(self.task.steps + 1);
+        if let Some(writing) = &mut self.writing {
+            writing.index = Some(index);
+            label.clone_from(&writing.label);
+        }
+        let is_more = known.is_some();
+        self.task.steps = self.task.steps.max(index);
+        // Said again for each piece, because only what follows an aim is held back until the pointer has arrived.
         self.send(UiEvent::Step {
             index,
             label: label.clone(),
             ok: None,
         });
-        if let Some((at, frame)) = aim_point(input) {
+        if let Some((at, frame)) = aim_point(input).filter(|_| !is_more) {
             self.send(UiEvent::Aim {
                 label: label.clone(),
                 at,
@@ -506,14 +523,23 @@ impl Session {
             Some(Silence::OutOfSight) => Ok(Effect::Unknown),
             _ => result,
         };
+        if let (Ok(_), Input::Type { target, text, .. }) = (&result, input)
+            && target.role == "editor"
+        {
+            self.task.drawn_text.push_str(text);
+        }
         let ok =
             matches!(result, Ok(Effect::Confirmed { .. } | Effect::Unknown)) || silence.is_some();
-        self.send(UiEvent::Landed { ok });
-        self.send(UiEvent::Step {
-            index,
-            label: label.clone(),
-            ok: Some(ok),
-        });
+        if !is_more {
+            self.send(UiEvent::Landed { ok });
+        }
+        if self.writing.is_none() || !ok {
+            self.send(UiEvent::Step {
+                index,
+                label: label.clone(),
+                ok: Some(ok),
+            });
+        }
         self.note(
             Event::Step,
             &format!(
@@ -584,8 +610,21 @@ impl Session {
 
 /// Accessibility cannot see what this input is aimed at, so its silence says nothing about success.
 fn is_out_of_sight(input: &Input, screen: &Snapshot) -> bool {
-    let is_drawn = |t: &Target| t.point.is_some() && (!t.confirmed_name || t.role == "text");
+    let is_drawn = |t: &Target| {
+        t.role == "editor" || (t.point.is_some() && (!t.confirmed_name || t.role == "text"))
+    };
+    // A key goes to the caret, and a command of a toolbar or a menu changes the text around it.
+    let is_in_drawing = match input {
+        Input::Key { .. } => {
+            let caret = editor(screen).filter(|e| screen.focus == Some(e.r) || e.states.focused);
+            caret.is_some()
+        }
+        Input::Menu { .. } => editor(screen).is_some(),
+        Input::Click { target, .. } => editor(screen).is_some() && target.role != "field",
+        _ => false,
+    };
     match input {
+        _ if is_in_drawing => true,
         Input::Click { target, .. } | Input::Type { target, .. } if is_drawn(target) => true,
         Input::Click { .. } | Input::Type { .. } | Input::Key { .. } | Input::Menu { .. } => {
             is_unreadable(screen)
@@ -601,6 +640,11 @@ fn silence_of(effect: &Effect, input: &Input, screen: &Snapshot) -> Option<Silen
         && (*effect == Effect::NoVisibleChange || already == Already::Focused)
     {
         return Some(Silence::Already(already));
+    }
+    // Of what is typed into a page that draws itself, "unknown" is all that anybody can say.
+    let is_typed = matches!(input, Input::Type { target, .. } if target.role == "editor");
+    if *effect == Effect::Unknown && is_typed {
+        return Some(Silence::OutOfSight);
     }
     if *effect != Effect::NoVisibleChange {
         return None;
@@ -758,6 +802,7 @@ pub(super) fn step_key(step: &Step) -> String {
         Step::DoubleClick { r } => format!("double_click {r}"),
         Step::RightClick { r } => format!("right_click {r}"),
         Step::Type { r, text, .. } => format!("type {r} {text}"),
+        Step::Write { r, what } => format!("write {r} {what}"),
         Step::Scroll { r, dir } => format!("scroll {r} {dir:?}"),
         Step::Key { keys } => format!("key {keys}"),
         Step::Menu { path } => format!("menu {}", path.join(">")),
@@ -789,6 +834,18 @@ fn action_key(input: &Input) -> String {
         Input::OpenUrl { url } => format!("url {url}"),
         Input::OpenApp { bundle_id } => format!("open {bundle_id}"),
         Input::FocusWindow { window } => format!("focus {window}"),
+    }
+}
+
+/// What the person sees while a text is being written.
+pub(super) fn label_of_writing(r: Ref, screen: &Snapshot) -> String {
+    let field = screen.elements.iter().find(|e| e.r == r);
+    let name = field.filter(|e| e.role != "editor").map(|e| e.name.trim());
+    let name = name.filter(|n| !n.is_empty());
+    let title = Some(screen.window.title.trim()).filter(|t| !t.is_empty());
+    match name.or(title) {
+        Some(name) => format!("Write into {}", quote(name, 60)),
+        None => "Write the text".into(),
     }
 }
 

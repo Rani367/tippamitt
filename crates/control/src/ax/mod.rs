@@ -1,6 +1,7 @@
 //! Reading other apps through Accessibility.
 
 pub(crate) mod chromium;
+pub(crate) mod editor;
 pub(crate) mod element;
 pub(crate) mod role;
 pub(crate) mod session;

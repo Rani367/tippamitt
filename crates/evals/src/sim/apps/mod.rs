@@ -1,6 +1,7 @@
 pub mod browser;
 pub mod calculator;
 pub mod calendar;
+pub mod canvas;
 pub mod finder;
 pub mod mail;
 pub mod notes;

@@ -1,0 +1,87 @@
+# What people say to an assistant: names, small words, short words and hesitation. Used while the recogniser was tuned.
+# Pauses are in milliseconds between two bars. "um" and "uh" are said, but nobody means them.
+# kind	voice	what is spoken	what was said	names that must be right
+doc		Write a short story in this document.	write a short story in this document	
+doc		Write a short story in this Google Doc.	write a short story in this google doc	Google Doc
+doc		Open a new Google Doc and call it trip ideas.	open a new google doc and call it trip ideas	Google Doc
+doc		Add a heading to this Google Doc that says agenda.	add a heading to this google doc that says agenda	Google Doc
+doc		Make the title of this document bold.	make the title of this document bold	
+doc		Share this Google Doc with Priya, but don't let her edit it.	share this google doc with priya but don't let her edit it	Google Doc;Priya
+doc		In the Google Sheet, put twelve in the second row.	in the google sheet put twelve in the second row	Google Sheet
+doc		Open the Google Slides from last week.	open the google slides from last week	Google Slides
+not		Don't send it.	don't send it	
+not		Do not delete the second one.	do not delete the second one	
+not		Don't save the changes, just close it.	don't save the changes just close it	
+not		Stop.	stop	
+not		Wait, stop.	wait stop	
+not		No, not that one.	no not that one	
+not		No.	no	
+not		Yes.	yes	
+not		Cancel that.	cancel that	
+not		Don't open the link.	don't open the link	
+not		Reply to Dana, but do not copy Marcus.	reply to dana but do not copy marcus	Dana;Marcus
+not		Never mind.	never mind	
+not		Turn off Bluetooth but not Wi-Fi.	turn off bluetooth but not wi fi	Bluetooth;Wi-Fi
+not		I said two, not ten.	i said two not ten	
+number		Move the two files to the folder called Taxes.	move the two files to the folder called taxes	
+number		Send it to two people, Sam and Dana.	send it to two people sam and dana	Sam;Dana
+number		Set a timer for four minutes.	set a timer for four minutes	
+number		Give me two more minutes.	give me two more minutes	
+number		Book a table for two at eight tonight.	book a table for two at eight tonight	
+number		Change it from fifteen to fifty.	change it from fifteen to fifty	
+number		Turn it up to thirty percent.	turn it up to thirty percent	
+number		Go to page two.	go to page two	
+number		Print two copies, not ten.	print two copies not ten	
+app		Open Spotify and play something calm.	open spotify and play something calm	Spotify
+app		Switch to Visual Studio Code.	switch to visual studio code	Visual Studio Code
+app		Quit Brave Browser.	quit brave browser	Brave Browser
+app		Open Figma and export this frame.	open figma and export this frame	Figma
+app		Message Sam on WhatsApp that I'm on my way.	message sam on whatsapp that i'm on my way	Sam;WhatsApp
+app		Open Notion in a new window.	open notion in a new window	Notion
+app		Show me my GitHub notifications.	show me my github notifications	GitHub
+app		Put this in my Obsidian vault.	put this in my obsidian vault	Obsidian
+app		Close all the Safari tabs except this one.	close all the safari tabs except this one	Safari
+app		Start a huddle in Slack.	start a huddle in slack	Slack
+app		Open Affinity Photo and crop this.	open affinity photo and crop this	Affinity Photo
+app		Open Linear and create an issue.	open linear and create an issue	Linear
+screen		Click Allow access.	click allow access	Allow access
+screen		Press the Publish button.	press the publish button	Publish
+screen		Choose Export as PDF from the File menu.	choose export as pdf from the file menu	PDF
+screen		Open the tab called Quarterly Forecast.	open the tab called quarterly forecast	Quarterly Forecast
+screen		Click on Request changes.	click on request changes	Request changes
+screen		Open the Halden invoice.	open the halden invoice	Halden
+screen		Rename this to Project Nordlicht.	rename this to project nordlicht	Nordlicht
+person		Tell Siobhan I'll be ten minutes late.	tell siobhan i'll be ten minutes late	Siobhan
+person		Find the email from Joaquin about the contract.	find the email from joaquin about the contract	Joaquin
+person		Call Anneliese on FaceTime.	call anneliese on facetime	Anneliese;FaceTime
+person		Did Nguyen reply yet?	did nguyen reply yet	Nguyen
+person		Forward this to Matteo Ricci.	forward this to matteo ricci	Matteo Ricci
+person		Invite Saoirse and Kateryna to the meeting.	invite saoirse and kateryna to the meeting	Saoirse;Kateryna
+person		Ask Rhys whether Thursday works.	ask rhys whether thursday works	Rhys
+short		Undo.	undo	
+short		Go back.	go back	
+short		Scroll down.	scroll down	
+short		Open it.	open it	
+short		Mute.	mute	
+short		Next tab.	next tab	
+short		Is it done?	is it done	
+pause		Um, open the, |600| the calendar for next week.	open the the calendar for next week	
+pause		Can you, uh, |500| find the photo from, um, |700| from Lisbon?	can you find the photo from from lisbon	Lisbon
+pause		I want to |900| write a note about the kitchen.	i want to write a note about the kitchen	
+pause		Send a message to |800| to Marcus that, uh, that I'm running late.	send a message to to marcus that that i'm running late	Marcus
+pause		Remind me tomorrow to |1000| call the dentist.	remind me tomorrow to call the dentist	
+pause		Uh, |400| turn down the brightness a little bit.	turn down the brightness a little bit	
+pause		Put the meeting on Thursday, |700| no, on Friday at three.	put the meeting on thursday no on friday at three	
+pause		Email the landlord |900| and tell him the heating is broken again.	email the landlord and tell him the heating is broken again	
+pause		So, um, |600| which of these is the cheapest?	so which of these is the cheapest	
+pause		Open the file called |1100| winter plan.	open the file called winter plan	
+pause		Don't, |500| don't send it to everyone.	don't don't send it to everyone	
+pause		Delete the first paragraph |900| but not the second.	delete the first paragraph but not the second	
+long		Write back that Thursday works for me, and ask if we could start half an hour later.	write back that thursday works for me and ask if we could start half an hour later	
+long		Summarise this article in three sentences and paste it into a new note.	summarise this article in three sentences and paste it into a new note	
+long		Write a short poem about a flying squirrel who is afraid of heights.	write a short poem about a flying squirrel who is afraid of heights	
+long		Look for a cheap flight to Lisbon in March, but don't book anything yet.	look for a cheap flight to lisbon in march but don't book anything yet	Lisbon
+long		Tell Priya the invoice is paid, and that the receipt is in the shared folder.	tell priya the invoice is paid and that the receipt is in the shared folder	Priya
+long		Find a four star hotel near the station, and put the two best ones into my notes.	find a four star hotel near the station and put the two best ones into my notes	
+long		Write down milk, eggs, two lemons and a loaf of bread.	write down milk eggs two lemons and a loaf of bread	
+long		Translate this paragraph into Spanish and read it out loud.	translate this paragraph into spanish and read it out loud	

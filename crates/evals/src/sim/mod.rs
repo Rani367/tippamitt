@@ -138,6 +138,8 @@ pub struct Mac {
     all_selected: bool,
     scrolls: HashMap<AppId, Scrolls>,
     menu: Option<Vec<MenuItem>>,
+    /// What a pair of good eyes looks for in the picture to tell whether the task is done. For planners without a model.
+    pub(crate) eyes: Option<fn(&Mac) -> crate::tasks::Goal>,
 }
 
 /// One window as it is now.
@@ -188,6 +190,7 @@ impl Mac {
             all_selected: false,
             scrolls: HashMap::new(),
             menu: None,
+            eyes: None,
             shared,
         }
     }
@@ -373,9 +376,10 @@ impl Mac {
                 _ => Ok(()),
             };
         }
-        let is_field = self
-            .view(app, window)
-            .is_some_and(|v| v.node(key).is_some_and(|n| n.role == "field" && !n.locked));
+        let is_field = self.view(app, window).is_some_and(|v| {
+            v.node(key)
+                .is_some_and(|n| matches!(n.role, "field" | "editor") && !n.locked)
+        });
         if is_field && how == Press::Once {
             self.focus
                 .insert((app, window.to_string()), key.to_string());

@@ -69,6 +69,14 @@ const RELEASE_STALL: Duration = Duration::from_millis(500);
 /// Longest wait for the final text of a finished turn. After the microphone closes, the turn is
 /// reported within this time, or as failed.
 pub const FINAL_LIMIT: Duration = Duration::from_secs(5);
+/// The end of our own voice is still in the room, or in a Bluetooth loudspeaker, for this long.
+const ECHO_TAIL: Duration = Duration::from_millis(350);
+/// Longest time for which a sound of our own keeps a turn from beginning. The pre-roll holds as much, so words that
+/// are said over it are not lost.
+const OWN_SOUND_LIMIT: Duration = Duration::from_millis(800);
+/// How long our own words are remembered, to tell them from the person's.
+const OWN_WORDS: Duration = Duration::from_secs(30);
+
 /// A microphone lost again this soon after reopening is not worth another try.
 const REOPEN_GAP: Duration = Duration::from_secs(1);
 
@@ -111,6 +119,8 @@ struct Listening {
 
 struct Turn {
     utterance: Box<dyn Utterance>,
+    /// It began while the app was talking, so it may be the app itself.
+    over_voice: bool,
     heard: Transcript,
     /// When the audio ended. `None` while the person may still be talking.
     finished: Option<Instant>,
@@ -143,6 +153,12 @@ pub(super) struct Engine {
     /// What the person was last told about the microphone.
     mic_shown: bool,
     talking_shown: bool,
+    /// Our own voice could be heard until then.
+    voice_until: Option<Instant>,
+    /// Another sound of ours can be heard until then.
+    sound_until: Option<Instant>,
+    /// What we said lately.
+    told: VecDeque<(Instant, String)>,
     /// Why listening is over. Reported once nothing is recorded or owed any more.
     ending: Option<EndedReason>,
     raw: Vec<f32>,
@@ -168,6 +184,9 @@ impl Engine {
             turns: VecDeque::new(),
             mic_shown: false,
             talking_shown: false,
+            voice_until: None,
+            sound_until: None,
+            told: VecDeque::new(),
             ending: None,
             raw: Vec::new(),
             #[cfg(feature = "parakeet")]
@@ -218,7 +237,16 @@ impl Engine {
         self.vocabulary = words;
     }
 
+    /// Like [`start`](Self::start), but the app goes on talking.
+    pub fn join(&mut self, mode: Mode, now: Instant) {
+        self.begin_listening(mode, now, false);
+    }
+
     pub fn start(&mut self, mode: Mode, now: Instant) {
+        self.begin_listening(mode, now, true);
+    }
+
+    fn begin_listening(&mut self, mode: Mode, now: Instant, hush: bool) {
         if self
             .listening
             .as_ref()
@@ -232,7 +260,9 @@ impl Engine {
         }
         self.drop_open_turn();
         self.close_mic();
-        self.hush();
+        if hush {
+            self.hush();
+        }
         self.ending = None;
         let opened = self.open(mode, now).and_then(|()| match mode {
             Mode::PushToTalk => self.begin_turn(&[]),
@@ -260,6 +290,12 @@ impl Engine {
         self.settle();
     }
 
+    /// The app makes a sound of its own, which nobody should take for speech.
+    pub fn sounding(&mut self, time: Duration, now: Instant) {
+        let until = now + time.min(OWN_SOUND_LIMIT);
+        self.sound_until = Some(self.sound_until.map_or(until, |at| at.max(until)));
+    }
+
     pub fn say(&mut self, text: &str) {
         if self
             .turns
@@ -268,8 +304,9 @@ impl Engine {
         {
             return;
         }
-        if let Err(e) = self.parts.speaker.say(text) {
-            tracing::warn!(error = %e, "could not speak");
+        match self.parts.speaker.say(text) {
+            Ok(()) => self.told.push_back((Instant::now(), text.to_owned())),
+            Err(e) => tracing::warn!(error = %e, "could not speak"),
         }
     }
 
@@ -283,6 +320,11 @@ impl Engine {
     pub fn tick(&mut self, now: Instant) {
         if let Err(e) = self.parts.speaker.pump(now) {
             tracing::warn!(error = %e, "speech output stopped");
+        }
+        if self.parts.speaker.talking() {
+            self.voice_until = Some(now + ECHO_TAIL);
+        } else if self.voice_until.is_some_and(|at| now >= at) {
+            self.voice_until = None;
         }
         let mut played = Vec::new();
         self.parts.speaker.played(&mut played);
@@ -352,11 +394,14 @@ impl Engine {
     /// Runs new audio through the pipeline.
     fn hear(&mut self, raw: &[f32], played: &[f32], now: Instant) -> Result<(), VoiceError> {
         let talking = self.parts.speaker.talking();
+        let echo = talking || self.voice_until.is_some();
         let Some(listening) = &mut self.listening else {
             return Ok(());
         };
-        if talking {
+        if echo {
             listening.front.played(played);
+        }
+        if talking {
             listening.last_speech = now;
         }
         if raw.is_empty() {
@@ -366,7 +411,7 @@ impl Engine {
         let speaking = listening.gate.speaking();
         listening
             .front
-            .process(raw, talking, speaking, &self.meter, &mut listening.pending)?;
+            .process(raw, echo, speaking, &self.meter, &mut listening.pending)?;
         let whole = listening.pending.len() / FRAME * FRAME;
         let clean: Vec<f32> = listening.pending.drain(..whole).collect();
         for frame in clean.chunks(FRAME) {
@@ -377,15 +422,20 @@ impl Engine {
 
     fn frame(&mut self, frame: &[f32], now: Instant) -> Result<(), VoiceError> {
         let talking = self.parts.speaker.talking();
+        let echo = talking || self.voice_until.is_some();
+        let own_sound = self.sound_until.is_some_and(|at| now < at);
         let Some(listening) = &mut self.listening else {
             return Ok(());
         };
-        let onset = match (talking, self.config.barge_in) {
+        let onset = match (echo, self.config.barge_in) {
             (false, _) => self.config.onset,
             (true, Some(onset)) => onset,
             (true, None) => Duration::MAX,
         };
-        let probability = self.parts.activity.probability(frame);
+        let mut probability = self.parts.activity.probability(frame);
+        if own_sound && !listening.gate.speaking() {
+            probability = 0.0;
+        }
         let speaking = listening.gate.update(probability, frames(onset));
         if speaking {
             listening.last_speech = now;
@@ -422,6 +472,9 @@ impl Engine {
                     self.emit(VoiceEvent::BargeIn);
                 }
                 self.begin_turn(&opening)?;
+                if let Some(turn) = self.turns.back_mut() {
+                    turn.over_voice = echo;
+                }
             }
             // The rest would become a turn of its own, and neither half says what the person meant.
             Decision::Ended(EndReason::TooLong) if speaking => {
@@ -457,6 +510,7 @@ impl Engine {
         let utterance = self.parts.recognizer.begin(&self.vocabulary)?;
         self.turns.push_back(Turn {
             utterance,
+            over_voice: false,
             heard: Transcript::default(),
             finished: None,
             expect: Expect::Anything,
@@ -687,8 +741,28 @@ impl Engine {
 
     /// Passes on what the recogniser has to say about the oldest turn.
     fn report(&mut self, now: Instant) {
+        while self
+            .told
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= OWN_WORDS)
+        {
+            self.told.pop_front();
+        }
         while let Some(turn) = self.turns.front_mut() {
-            let update = turn.utterance.poll();
+            let mut update = turn.utterance.poll();
+            if turn.over_voice {
+                let own = |text: &str| self.told.iter().any(|(_, told)| repeats(text, told));
+                match &mut update {
+                    Some(Update::Heard(heard)) if own(&heard.full()) => {
+                        *heard = Transcript::default();
+                    }
+                    Some(Update::Done(text)) if own(text) => {
+                        tracing::debug!("the app heard itself");
+                        text.clear();
+                    }
+                    _ => {}
+                }
+            }
             match update {
                 Some(Update::Heard(heard)) => {
                     let changed = heard != turn.heard;
@@ -779,6 +853,40 @@ impl Drop for Engine {
             self.stop();
         }
     }
+}
+
+/// Whether `heard` is a part of what the app itself was saying. One or two words may well be the person's answer.
+fn repeats(heard: &str, told: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.split_whitespace()
+            .map(|w| {
+                w.chars()
+                    .filter(|c| c.is_alphanumeric())
+                    .collect::<String>()
+                    .to_lowercase()
+            })
+            .filter(|w| !w.is_empty())
+            .collect()
+    };
+    let (heard, told) = (words(heard), words(told));
+    if heard.len() < 3 {
+        return false;
+    }
+    // The longest row of words that both have in the same order.
+    let mut row = vec![0_usize; told.len() + 1];
+    for word in &heard {
+        let mut diagonal = 0;
+        for (j, other) in told.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if word == other {
+                diagonal + 1
+            } else {
+                above.max(row[j])
+            };
+            diagonal = above;
+        }
+    }
+    row[told.len()] * 5 >= heard.len() * 4
 }
 
 fn frames(time: Duration) -> u32 {

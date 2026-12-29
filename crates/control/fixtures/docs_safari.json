@@ -1,0 +1,47 @@
+{"role":"AXWindow","subrole":"AXStandardWindow","title":"Untitled document - Google Docs","frame":[0,40,1440,860],"children":[
+  {"role":"AXSplitGroup","frame":[0,40,1440,860],"children":[
+    {"role":"AXTabGroup","frame":[0,92,1440,808],"children":[
+      {"role":"AXWebArea","title":"Untitled document - Google Docs","url":"https://docs.google.com/document/d/EXAMPLE/edit","frame":[0,110,1440,790],"children":[
+        {"role":"AXGroup","description":"Document header","frame":[0,110,1440,72],"children":[
+          {"role":"AXLink","title":"Docs home","url":"https://docs.google.com/document/u/0/","frame":[14,120,40,40]},
+          {"role":"AXButton","title":"Star","frame":[240,122,24,24]},
+          {"role":"AXButton","title":"Share. Private to only me.","frame":[1290,120,90,40]}]},
+        {"role":"AXGroup","subrole":"AXApplicationMenuBar","frame":[56,148,500,28],"children":[
+          {"role":"AXMenuItem","title":"File","frame":[60,150,56,24]},
+          {"role":"AXMenuItem","title":"Edit","frame":[120,150,56,24]},
+          {"role":"AXMenuItem","title":"View","frame":[180,150,56,24]},
+          {"role":"AXMenuItem","title":"Insert","frame":[240,150,56,24]},
+          {"role":"AXMenuItem","title":"Format","frame":[300,150,56,24]},
+          {"role":"AXMenuItem","title":"Tools","frame":[360,150,56,24]},
+          {"role":"AXMenuItem","title":"Extensions","frame":[420,150,56,24]},
+          {"role":"AXMenuItem","title":"Help","frame":[480,150,56,24]}]},
+        {"role":"AXToolbar","title":"Main","frame":[10,186,1420,38],"children":[
+          {"role":"AXButton","title":"Undo","frame":[20,190,30,30]},
+          {"role":"AXButton","title":"Redo","frame":[54,190,30,30]},
+          {"role":"AXButton","title":"Print","frame":[88,190,30,30]},
+          {"role":"AXButton","title":"Spelling and grammar check","frame":[122,190,30,30]},
+          {"role":"AXButton","title":"Paint format","frame":[156,190,30,30]},
+          {"role":"AXPopUpButton","title":"Zoom","value":"100%","frame":[190,190,90,30]},
+          {"role":"AXPopUpButton","title":"Styles","value":"Normal text","frame":[284,190,90,30]},
+          {"role":"AXPopUpButton","title":"Font","value":"Arial","frame":[378,190,90,30]},
+          {"role":"AXButton","title":"Decrease font size","frame":[472,190,30,30]},
+          {"role":"AXButton","title":"Increase font size","frame":[506,190,30,30]},
+          {"role":"AXButton","title":"Bold (⌘B)","frame":[540,190,30,30]},
+          {"role":"AXButton","title":"Italic (⌘I)","frame":[574,190,30,30]},
+          {"role":"AXButton","title":"Underline (⌘U)","frame":[608,190,30,30]},
+          {"role":"AXButton","title":"Text color","frame":[642,190,30,30]},
+          {"role":"AXButton","title":"Highlight color","frame":[676,190,30,30]},
+          {"role":"AXButton","title":"Insert link","frame":[710,190,30,30]},
+          {"role":"AXButton","title":"Left align","frame":[744,190,30,30]},
+          {"role":"AXButton","title":"Line & paragraph spacing","frame":[778,190,30,30]},
+          {"role":"AXButton","title":"Bulleted list menu","frame":[812,190,30,30]},
+          {"role":"AXButton","title":"Numbered list menu","frame":[846,190,30,30]}]},
+        {"role":"AXButton","title":"Show tabs & outlines","frame":[20,250,30,30]},
+        {"role":"AXScrollArea","frame":[0,-9890,1440,20],"children":[
+          {"role":"AXWebArea","frame":[0,-9890,1440,20],"children":[
+            {"role":"AXTextArea","description":"Document content","identifier":"caret","focused":true,"frame":[0,-9890,1440,20]}]}]}]}]}]},
+  {"role":"AXToolbar","frame":[0,40,1440,52],"children":[
+    {"role":"AXButton","title":"Go back","enabled":false,"frame":[180,52,28,28]},
+    {"role":"AXTextField","description":"smart search field","identifier":"WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD","value":"docs.google.com","frame":[440,52,560,28]},
+    {"role":"AXButton","title":"Share","frame":[1330,52,28,28]}]},
+  {"role":"AXButton","subrole":"AXCloseButton","frame":[10,46,14,14]}]}

@@ -33,7 +33,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::oneshot;
 
-/// How long the page may take to close the hollow by itself before the shell hides it.
+/// How long the panel stays after Tip has come to rest. The hollow has closed by then, and the panel is clear. Someone who
+/// speaks up again within this time does not even wait for the panel.
 const CLOSING: Duration = Duration::from_millis(1_200);
 /// How long the backend gets to stop cleanly when the app quits.
 const GRACE: Duration = Duration::from_secs(3);
@@ -265,6 +266,9 @@ impl Shell {
     }
 
     fn watch_escape(self: &Arc<Self>, watch: bool) {
+        // A measurement must not take Esc away from whoever works on this Mac meanwhile.
+        #[cfg(debug_assertions)]
+        let watch = watch && !companion::is_measured();
         let (keys, escape) = (
             self.app.global_shortcut(),
             Shortcut::new(None, Code::Escape),
@@ -388,6 +392,7 @@ impl Shell {
         if !pointer::stays(phase) {
             pointer::show(Show::Nothing);
         }
+        companion::work_through(&self.app, pointer::stays(phase));
         if phase != Phase::Driving {
             companion::let_click_through(&self.app, None);
         }
@@ -395,12 +400,18 @@ impl Shell {
             Phase::Resting => {
                 let shell = self.clone();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(CLOSING).await;
-                    let _ = shell.app.clone().run_on_main_thread(move || {
-                        if shell.phases.load(Ordering::Relaxed) == turn {
-                            companion::hide(&shell.app);
-                        }
-                    });
+                    // As long as nothing has happened since, and longer while the person writes in the panel.
+                    let mut waits = true;
+                    while waits {
+                        tokio::time::sleep(CLOSING).await;
+                        let (sender, hidden) = oneshot::channel();
+                        let late = shell.clone();
+                        let _ = shell.app.run_on_main_thread(move || {
+                            let current = late.phases.load(Ordering::Relaxed) == turn;
+                            let _ = sender.send(!current || companion::hide(&late.app));
+                        });
+                        waits = !hidden.await.unwrap_or(true);
+                    }
                 });
             }
             Phase::Driving => companion::give_keyboard_back(&self.app),

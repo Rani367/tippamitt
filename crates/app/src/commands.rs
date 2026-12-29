@@ -277,7 +277,7 @@ async fn notch(app: AppHandle) -> Answer<Option<Notch>> {
     on_main(&app, companion::notch).await
 }
 
-/// Resolves when the window has its new size, so the page can start its animation then.
+/// The page says how big the hollow is going to be. The window around it keeps its size.
 #[tauri::command]
 async fn resize_companion(app: AppHandle, width: f64, height: f64) -> Answer {
     on_main(&app, move |app| companion::resize(app, width, height)).await

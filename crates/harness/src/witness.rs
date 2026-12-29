@@ -516,6 +516,14 @@ impl Witness {
         self.landed.iter().any(|l| !l.scrolls())
     }
 
+    /// How many inputs did more than look around.
+    pub fn count_deeds(&self) -> usize {
+        self.landed
+            .iter()
+            .filter(|l| l.reach > Reach::Finds)
+            .count()
+    }
+
     pub fn has_typed(&self) -> bool {
         self.landed.iter().any(|l| !l.said.is_empty())
     }

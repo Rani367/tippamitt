@@ -53,7 +53,7 @@ impl Default for Settings {
         Self {
             // ctrl+space belongs to the input source switcher.
             shortcut: "ctrl+opt+space".into(),
-            hands_free: false,
+            hands_free: true,
             spoken_replies: false,
             sounds: true,
             ask_me: AskMe::Surprises,
@@ -83,6 +83,32 @@ impl Settings {
     }
 }
 
+/// Every setting is written down, also those that nobody ever touched. So a new default reaches a file only if the file
+/// says which defaults it knows.
+///
+/// 2: hands-free is on.
+const EDITION: u32 = 2;
+
+#[derive(Serialize, Deserialize)]
+struct File {
+    /// Files from before editions have none.
+    #[serde(default)]
+    edition: u32,
+    #[serde(flatten)]
+    settings: Settings,
+}
+
+impl File {
+    /// Brings in the defaults that changed since the file was written.
+    fn up_to_date(self) -> Settings {
+        let mut settings = self.settings;
+        if self.edition < 2 {
+            settings.hands_free = Settings::default().hands_free;
+        }
+        settings
+    }
+}
+
 pub struct SettingsFile {
     path: PathBuf,
     current: Settings,
@@ -91,8 +117,8 @@ pub struct SettingsFile {
 impl SettingsFile {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("settings.json");
-        let current = match store::read(&path) {
-            Ok(Loaded::Read(settings)) => settings,
+        let current = match store::read::<File>(&path) {
+            Ok(Loaded::Read(file)) => file.up_to_date(),
             Ok(Loaded::Missing) => Settings::default(),
             Ok(Loaded::Damaged(_)) => {
                 tracing::warn!("settings.json was damaged and has been set aside");
@@ -115,12 +141,16 @@ impl SettingsFile {
         if next == self.current {
             return Ok(());
         }
-        store::write(&self.path, &next).map_err(|e| {
+        let file = File {
+            edition: EDITION,
+            settings: next,
+        };
+        store::write(&self.path, &file).map_err(|e| {
             Fault::new(format!(
                 "Your settings could not be saved: {e}. Check that the disk is not full."
             ))
         })?;
-        self.current = next;
+        self.current = file.settings;
         Ok(())
     }
 }
@@ -211,6 +241,23 @@ mod tests {
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(SettingsFile::open(dir.path()).get(), &Settings::default());
         assert!(dir.path().join("settings.damaged.json").exists());
+    }
+
+    #[test]
+    fn hands_free_comes_on_once_and_then_the_person_decides() {
+        assert!(Settings::default().hands_free);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // As the first version wrote it, whether or not anybody had chosen this.
+        std::fs::write(&path, r#"{ "hands_free": false, "sounds": false }"#).unwrap();
+        let mut file = SettingsFile::open(dir.path());
+        assert!(file.get().hands_free && !file.get().sounds);
+        file.replace(Settings {
+            hands_free: false,
+            ..file.get().clone()
+        })
+        .unwrap();
+        assert!(!SettingsFile::open(dir.path()).get().hands_free);
     }
 
     #[test]

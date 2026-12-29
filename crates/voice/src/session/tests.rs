@@ -498,7 +498,7 @@ fn hands_free_finds_turns_and_keeps_their_beginning() {
         "silence must not reach the recogniser"
     );
     rig.speak(600);
-    // "Safari" sounds finished, so 0.8 s of silence is enough.
+    // "Safari" sounds finished, so 0.9 s of silence is enough.
     rig.quiet(1_000);
     assert_eq!(
         rig.take_events(),
@@ -542,7 +542,7 @@ fn an_open_sentence_gets_more_time_and_then_is_forced_to_end() {
     rig.start(Mode::HandsFree);
     rig.quiet(300);
     rig.speak(700);
-    rig.quiet(1_200);
+    rig.quiet(2_300);
     assert!(
         !rig.take_events()
             .iter()
@@ -1205,9 +1205,99 @@ fn new_stages_take_over_between_two_turns() {
     rig.speak(300);
     rig.quiet(1_000);
     assert_eq!(finals(&rig), [], "the new model does not find it finished");
-    rig.quiet(1_000);
+    rig.quiet(1_700);
     assert_eq!(finals(&rig), [last("two")]);
     assert_eq!(*told.lock().unwrap(), [true]);
     assert_eq!(rig.get(|w| (w.utterances, w.opens)), (1, 1));
     assert_eq!(other.lock().unwrap().utterances, 1);
+}
+
+#[test]
+fn the_last_of_the_apps_own_voice_does_not_start_a_turn() {
+    let mut rig = Rig::new(&["ghost"]);
+    rig.start(Mode::HandsFree);
+    rig.quiet(300);
+    rig.engine.say("Done.");
+    rig.quiet(500);
+    rig.set(|w| w.talking = false);
+    // The room and a Bluetooth loudspeaker are a little behind.
+    rig.speak(150);
+    rig.quiet(1_500);
+    assert_eq!(rig.get(|w| w.utterances), 0);
+    rig.speak(300);
+    assert_eq!(rig.get(|w| w.utterances), 1, "the person is heard as ever");
+}
+
+#[test]
+fn a_sound_of_the_app_is_not_speech_and_hides_none() {
+    let mut rig = Rig::new(&["open", "Safari"]);
+    rig.start(Mode::HandsFree);
+    rig.quiet(300);
+    rig.engine.sounding(Duration::from_millis(400), rig.now);
+    rig.speak(350);
+    rig.quiet(1_500);
+    assert_eq!(rig.get(|w| w.utterances), 0);
+
+    // The person begins while it sounds.
+    rig.engine.sounding(Duration::from_millis(400), rig.now);
+    rig.speak(900);
+    rig.quiet(1_000);
+    assert_eq!(rig.take_events().last(), Some(&last("open Safari")));
+    let voiced = rig.get(|w| w.fed.iter().filter(|s| s.abs() > 0.01).count());
+    assert!(voiced > 7 * RATE as usize / 10, "{voiced}");
+
+    // Not even a sound that claims to go on for ever can make Tip deaf.
+    rig.engine.sounding(Duration::from_secs(60), rig.now);
+    rig.quiet(1_000);
+    rig.speak(300);
+    assert_eq!(rig.get(|w| w.utterances), 2);
+}
+
+#[test]
+fn the_apps_own_words_are_not_a_request() {
+    let sentence = ["I", "moved", "the", "design", "review"];
+    let mut rig = Rig::new(&sentence);
+    rig.start(Mode::HandsFree);
+    rig.quiet(300);
+    rig.engine.say("Done. I moved the design review to Friday.");
+    // The echo was not taken out, for example because the loudspeaker is very loud.
+    rig.speak(1_100);
+    rig.quiet(1_500);
+    let events = rig.take_events();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, VoiceEvent::Final { .. } | VoiceEvent::Paused { .. })),
+        "{events:?}"
+    );
+    // The same words from the person, once it is quiet, are theirs.
+    rig.quiet(1_000);
+    rig.speak(1_100);
+    rig.quiet(1_500);
+    assert_eq!(
+        rig.take_events().last(),
+        Some(&last("I moved the design review"))
+    );
+
+    // A short answer over the question counts, although the question has the word, too.
+    let mut rig = Rig::new(&["Thursday"]);
+    rig.start(Mode::HandsFree);
+    rig.quiet(300);
+    rig.engine.say("Tuesday or Thursday?");
+    rig.speak(500);
+    rig.quiet(1_500);
+    assert_eq!(rig.take_events().last(), Some(&last("Thursday")));
+}
+
+#[test]
+fn the_microphone_can_open_while_the_app_is_asking() {
+    let mut rig = Rig::new(&["Thursday"]);
+    rig.engine.say("Which day?");
+    rig.engine.join(Mode::HandsFree, rig.now);
+    rig.quiet(300);
+    assert!(rig.is_open());
+    assert!(
+        rig.get(|w| w.talking && w.fades.is_empty()),
+        "it was cut off"
+    );
 }

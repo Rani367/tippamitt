@@ -287,13 +287,17 @@ function yieldedWords(state: State): { title: string; text: string | null } {
 
 function done(state: State, panel: Panel): Made {
   const finished = state.finished!;
+  // Nobody should be heard without knowing it, and the next request needs no key.
+  const ears = h("p", { class: "quiet ears", hidden: true }, "I’m still listening.");
   return {
     element: section("done",
       h("h1", {}, plain(finished.summary)),
+      ears,
       h("div", { class: "row" },
         h("p", { class: finished.verified ? "checked" : "quiet unchecked" }, icon(finished.verified ? "check" : "open"), h("span", {}, result(finished))),
         button("Close", "", () => panel.dismiss()))),
     width: 460,
+    update(now) { ears.hidden = !now.microphone; },
   };
 }
 

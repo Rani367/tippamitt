@@ -26,6 +26,10 @@ pub enum Purpose {
     Turn,
     /// Finds something in a picture.
     Look,
+    /// Tells from a picture whether the task is done.
+    See,
+    /// Makes up a text that goes into a document.
+    Write,
     /// A short side question, such as whether the task is really finished.
     Check,
 }
@@ -34,10 +38,18 @@ pub fn purpose(r: &Request) -> Purpose {
     let steps = |s: &Value| s["properties"]["steps"].is_object();
     if r.prefill_only {
         Purpose::Prefill
-    } else if r.messages.iter().any(|m| m.image_png.is_some()) {
-        Purpose::Look
+    } else if r.schema.is_none() {
+        Purpose::Write
     } else if r.schema.as_ref().is_some_and(steps) {
+        // The conversation may have pictures of pages that draw themselves.
         Purpose::Turn
+    } else if r.messages.iter().any(|m| m.image_png.is_some()) {
+        let sees = |s: &Value| s["properties"]["done"].is_object();
+        if r.schema.as_ref().is_some_and(sees) {
+            Purpose::See
+        } else {
+            Purpose::Look
+        }
     } else {
         Purpose::Check
     }

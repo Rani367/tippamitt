@@ -1,11 +1,12 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bridge, type Model, type PermissionKind, type Permissions } from "../shared/index.ts";
+import type { Models } from "../main/data.ts";
+import { bridge, type Hardware, type Model, type PermissionKind, type Permissions } from "../shared/index.ts";
 import { clampStop } from "./climb.ts";
 import { LATE_MS, nextOf, viewOf } from "./permission.ts";
 import { curve, Interrupted, Pointer } from "./pointer.ts";
-import { missing, PermissionStop } from "./stops.tsx";
+import { earsFor, Home, missing, ModelStop, PermissionStop } from "./stops.tsx";
 import { GAP, half, SEATS, STOPS } from "./tree.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -126,6 +127,72 @@ describe("what is still missing at the end", () => {
     expect(missing([model("downloading")], { ...all, control: "some_apps" }, true)).toEqual([]);
     expect(missing([model("failed")], all, true).map((m) => m.stop)).toEqual([2]);
     expect(missing([model("ready")], none, true)).toMatchObject([{ stop: 3, words: "I still need the microphone, the screen and your apps." }]);
+  });
+});
+
+describe("the model for listening", () => {
+  const model = (id: string, kind: Model["kind"], patch: Partial<Model> = {}): Model => ({ id, kind, name: id, source: "", license: "Free", download_bytes: kind === "agent" ? 20e9 : 1e9, memory_gb: 1, recommended: kind === "agent", fits: true, note: "", state: "available", active: false, ...patch });
+  const mac: Hardware = { chip: "Apple M5", memory_gb: 32, free_disk_gb: 400, macos: "27.3", supported: true, engine_modes: true, expectation: "" };
+  const show = (ears: Model | undefined, thinker = model("thinker", "agent"), hardware = mac) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const models: Models = { models: [thinker], progress: new Map(), slow: false, failed: false, reload: () => {}, error: null, run: async (action) => { await action(); return true; } };
+    act(() => root.render(<ModelStop models={models} ears={ears} machine={{ value: hardware, failed: false, reload: () => {} }} onNext={() => {}} />));
+    const press = (words: string): Promise<void> => act(async () => [...host.querySelectorAll<HTMLElement>("button, input")].find((b) => (b.textContent || b.closest(".switch")?.textContent || "").includes(words))!.click());
+    return { host, press, end: () => act(() => root.unmount()) };
+  };
+  let asked: string[];
+  beforeEach(() => {
+    asked = [];
+    vi.spyOn(bridge, "downloadModel").mockImplementation(async (id) => void asked.push(id));
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("comes with the model that thinks, on one button", async () => {
+    const { press, end } = show(model("ears", "voice"));
+    await press("Download 21 GB");
+    expect(asked).toEqual(["ears", "thinker"]);
+    end();
+  });
+  it("can be left out", async () => {
+    const { press, end } = show(model("ears", "voice"));
+    await press("With better ears");
+    await press("Download 20 GB");
+    expect(asked).toEqual(["thinker"]);
+    end();
+  });
+  it("counts when the disk is nearly full", () => {
+    const { host, end } = show(model("ears", "voice"), undefined, { ...mac, free_disk_gb: 20 });
+    expect(host.textContent).toContain("This needs 21 GB");
+    end();
+  });
+  it("can still be had when the other one is here", async () => {
+    const { press, end } = show(model("ears", "voice"), model("thinker", "agent", { state: "ready" }));
+    await press("Get better ears");
+    expect(asked).toEqual(["ears"]);
+    end();
+  });
+  it("is offered only where it fits and helps", () => {
+    const all = [model("thinker", "agent"), model("ears", "voice")];
+    expect(earsFor(all, "en-GB")?.id).toBe("ears");
+    expect(earsFor(all, "de-DE")).toBeUndefined();
+    expect(earsFor([model("ears", "voice", { fits: false })], "en-US")).toBeUndefined();
+    expect(earsFor(null, "en-US")).toBeUndefined();
+  });
+});
+
+describe("the words about waking Tip", () => {
+  it("say what the setting does", () => {
+    const words = (handsFree: boolean): string => {
+      const host = document.createElement("div");
+      const root = createRoot(host);
+      act(() => root.render(<Home shortcut="ctrl+opt+space" handsFree={handsFree} notch left={[]} current={false} onGo={() => {}} onFinish={() => {}} />));
+      const text = host.textContent ?? "";
+      act(() => root.unmount());
+      return text;
+    };
+    expect(words(true)).toContain("Then just talk");
+    expect(words(false)).toContain("Hold it while you speak");
   });
 });
 

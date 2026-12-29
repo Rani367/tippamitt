@@ -137,7 +137,7 @@ fn narrow(
             continue;
         };
         let fits = |(r, text): &&(Ref, bool)| match op.as_str() {
-            "type" => *text,
+            "type" | "write" => *text && !is_useless(&format!("type {r}")),
             "click" | "double_click" | "right_click" => !is_useless(&format!("{op} {r}")),
             _ => true,
         };
@@ -188,6 +188,12 @@ mod tests {
             ["r1", "r2", "r9", "r0"]
         );
         assert_eq!(refs(&schema, "type").unwrap(), ["r2", "r9", "r0"]);
+        assert_eq!(refs(&schema, "write").unwrap(), ["r2", "r9", "r0"]);
+        // A field that has turned a text away is not offered for the next one.
+        let schema = shape(Thought::Think, &choices, |a| a == "type r2");
+        assert_eq!(refs(&schema, "type").unwrap(), ["r9", "r0"]);
+        assert_eq!(refs(&schema, "write").unwrap(), ["r9", "r0"]);
+        let schema = shape(Thought::Think, &choices, |a| a == "click r1");
         assert!(!ops(&schema).contains(&"key".into()) && ops(&schema).contains(&"menu".into()));
         for thought in [Thought::None, Thought::Plan, Thought::Left] {
             let schema = shape(thought, &choices, |_| true);

@@ -24,6 +24,8 @@ default = ["parakeet"]
 # Voice activity, end of turn and speech recognition with models of our own. Building needs CMake. Without it, speech
 # runs on what macOS brings along.
 parakeet = ["voice/parakeet"]
+# Trying things out from a command line, see src/agent/dev.rs. Never part of a release.
+dev = ["harness/dev"]
 
 [dependencies]
 contract.workspace = true

@@ -96,6 +96,37 @@ Agents are no longer listed under Accessibility. They use System & App Protectio
 - A hand-off ends when macOS stops protecting the keyboard and the person's hands rest. No field is read for that.
 - Stop and takeover detection need no permission: a temporary Esc hotkey, and polling the time since the last hardware event.
 
+## Pages that draw themselves
+
+Google Docs, Sheets and Slides, Figma and others are one picture to accessibility. Only their toolbars can be read.
+
+- `control` adds an `editor` for the free part of such a page. Known pages are told by address, others by many tools around an empty middle. The element that takes the keys counts even if it is one pixel in size or outside the window.
+- Typing goes to the caret, as single key presses. Without a caret, Tip clicks into the page first, and if none appears nothing is typed.
+- The model gets `DRAWN`, the lines that text recognition reads, and a small picture, at most four per task.
+- Such a text counts as checked only if its end can be read again and the picture agrees.
+- What accessibility really says there is known from source code and help pages. Only a run on a real Mac proves it.
+
+## Longer texts
+
+A story, a letter or a paragraph is the step `write`. The text comes from a request of its own, without a schema and at temperature 0.8, and is typed in pieces while it is being written. For the person that is one step. A model that types one sentence as a "story" gets a real one written instead. If the person interrupts, the text so far stays, and the next `write` goes on from there. "Continue this" moves the caret behind the last word first.
+
+Everything else keeps temperature 0, because it is a decision.
+
+## Trying it on a real Mac
+
+With the feature `dev`, which no release has, the app takes orders from a command line:
+
+```sh
+DEV=1 crates/app/bundle/build.sh          # and quit any copy that runs
+open -n -W -a Tippamitt --stdout "$(tty)" --stderr "$(tty)" --args --dev-screen
+open -n -W -a Tippamitt --stdout "$(tty)" --stderr "$(tty)" --args --dev-say "write a short story in this document"
+```
+
+- `--dev-screen` prints what the model would be shown of the window in front. `--dev-picture FILE` also saves the picture. Neither needs a model or touches anything.
+- `--dev-say WORDS` carries out a request and prints each step and the journal.
+- `--dev-wait SECONDS` is the time to bring the right window to the front, 3 if left out.
+- `open` matters: started from Terminal directly, the app would have Terminal's permissions.
+
 ## Prompt layout
 
 1. System prompt and examples: byte-identical for a given app version.

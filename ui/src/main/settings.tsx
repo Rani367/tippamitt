@@ -63,7 +63,7 @@ export function SettingsPage({ handle, onRestart }: { handle: SettingsHandle; on
       {error && <p className="problem" role="alert">{error}</p>}
       <Group title="Talking to Tip">
         <ShortcutField label="Shortcut" hint="Wakes Tip in any app." value={s.shortcut} onChange={(shortcut) => save({ shortcut })} />
-        <Switch label="Hands-free" hint="Wake Tip once and keep talking. After half a minute of silence the microphone closes." checked={s.hands_free} onChange={flip("hands_free")} />
+        <Switch label="Hands-free" hint="Wake Tip once and just talk. The microphone closes when Tip leaves, or after half a minute of silence. Turned off, you hold the shortcut while you speak." checked={s.hands_free} onChange={flip("hands_free")} />
         <Switch label="Spoken replies" hint="Tip answers out loud, too." checked={s.spoken_replies} onChange={flip("spoken_replies")} />
         <Switch label="Sounds" hint="Short taps when Tip listens, needs you, finishes or stops." checked={s.sounds} onChange={flip("sounds")} />
       </Group>

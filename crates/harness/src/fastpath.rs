@@ -20,7 +20,7 @@ pub enum Command {
         label: &'static str,
         early: bool,
     },
-    /// Quits only if this app is in front.
+    /// Quits the app in front, or this one, which is brought to the front first.
     Quit(Option<AppInfo>),
     Menu {
         path: &'static [&'static str],
@@ -320,8 +320,10 @@ const MENUS: &[(&[&str], &[&str], &str)] = &[
         &[
             "window left",
             "move this window left",
+            "move this window to the left",
             "move the window to the left",
             "put this window on the left",
+            "put the window on the left",
         ],
         &["Window", "Move & Resize", "Left"],
         "Window to the left",
@@ -330,8 +332,10 @@ const MENUS: &[(&[&str], &[&str], &str)] = &[
         &[
             "window right",
             "move this window right",
+            "move this window to the right",
             "move the window to the right",
             "put this window on the right",
+            "put the window on the right",
         ],
         &["Window", "Move & Resize", "Right"],
         "Window to the right",
@@ -618,7 +622,8 @@ fn whole(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Command> {
     if matches!(w.as_str(), "quit" | "quit this app" | "quit this") {
         return Some(Command::Quit(None));
     }
-    if let Some(app) = after(words, &["quit "]) {
+    if let Some(app) = after(words, &["quit ", "close ", "exit "]) {
+        let app = strip_start(app, "the ").unwrap_or(app);
         return find_app(app, apps).map(|a| Command::Quit(Some(a)));
     }
     if let Some(text) = after(words, &["type ", "dictate "]) {
@@ -628,7 +633,12 @@ fn whole(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Command> {
         words,
         &["search the web for ", "search online for ", "google "],
     ) {
-        return (!query.is_empty()).then(|| Command::Url(search_url.replace("{}", &encode(query))));
+        // "Google Docs" is a place and no search for "docs".
+        let first = plain(query);
+        let first = first.split(' ').next().unwrap_or_default();
+        let is_place = strip_start(words, "google ").is_some() && MADE_BY_GOOGLE.contains(&first);
+        return (!query.is_empty() && !is_place)
+            .then(|| Command::Url(search_url.replace("{}", &encode(query))));
     }
     let place = after(
         words,
@@ -657,7 +667,7 @@ fn after<'a>(words: &'a str, verbs: &[&str]) -> Option<&'a str> {
         .map(str::trim)
 }
 
-/// Exactly one app must match, by full name or without the maker's name.
+/// Exactly one app must match, by full name or without the maker's name. "Brave" is Brave Browser.
 fn find_app(name: &str, apps: &[AppInfo]) -> Option<AppInfo> {
     let n = plain(name);
     let n = n.strip_suffix(" app").unwrap_or(&n);
@@ -669,6 +679,7 @@ fn find_app(name: &str, apps: &[AppInfo]) -> Option<AppInfo> {
         ["google ", "microsoft ", "apple ", "adobe ", "mozilla "]
             .iter()
             .find_map(|m| full.strip_prefix(m).map(str::to_string))
+            .or_else(|| full.strip_suffix(" browser").map(str::to_string))
             .unwrap_or(full)
     };
     let one = |mut found: Vec<&AppInfo>| {
@@ -678,6 +689,12 @@ fn find_app(name: &str, apps: &[AppInfo]) -> Option<AppInfo> {
     one(apps.iter().filter(|a| plain(&a.name) == n).collect())
         .or_else(|| one(apps.iter().filter(|a| short(a) == n).collect()))
 }
+
+/// What Google makes, by its second name.
+const MADE_BY_GOOGLE: &[&str] = &[
+    "doc", "docs", "sheet", "sheets", "slide", "slides", "drive", "forms", "maps", "calendar",
+    "chrome", "keep", "photos", "meet", "earth",
+];
 
 /// `example.com`, `example dot com` and `https://example.com/page`.
 fn spoken_url(place: &str) -> Option<String> {
@@ -735,6 +752,7 @@ mod tests {
             "Mail",
             "Visual Studio Code",
             "Pages",
+            "Brave Browser",
         ]
         .iter()
         .map(|n| AppInfo {
@@ -771,11 +789,19 @@ mod tests {
             ("Open Safari.", "open Safari"),
             ("please switch to chrome", "open Google Chrome"),
             ("could you open the Notes app please?", "open Notes"),
+            ("open Brave", "open Brave Browser"),
             ("next tab", "ctrl+tab"),
             ("Scroll down!", "page_down"),
             ("close this tab", "cmd+w"),
             ("undo that", "cmd+z"),
             ("quit Mail", "quit Mail"),
+            ("Close Safari", "quit Safari"),
+            ("Close the Safari app, please", "quit Safari"),
+            (
+                "Google how tall it is",
+                "https://duckduckgo.com/?q=how+tall+it+is",
+            ),
+            ("move this window to the left", "Window>Move & Resize>Left"),
             ("maximise the window", "Window>Fill"),
             ("Turn it up a bit, please.", "VolumeUp"),
             ("quieter", "VolumeDown"),
@@ -810,6 +836,8 @@ mod tests {
             "find flights",
             "open Safari's settings",
             "quit smoking plan",
+            "Google Docs",
+            "google sheets with my budget",
             "open the pages I wrote",
             "delete this",
             "send it",

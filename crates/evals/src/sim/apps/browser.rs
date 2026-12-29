@@ -1,6 +1,9 @@
 //! Safari with tabs, an address field and pages that take a while to load.
 
-use super::sites::{Page, Sites, open_page};
+use super::{
+    canvas::PLACE,
+    sites::{Page, Sites, open_page},
+};
 use crate::sim::{
     app::{App, Command, Press, Win, shortcut},
     shared::{Facts, Shared},
@@ -103,6 +106,11 @@ impl Browser {
         sh.focus("");
     }
 
+    /// The page in front, once it is there.
+    fn page(&self) -> Option<Page> {
+        self.tabs.get(self.at).map(|t| t.page.clone())
+    }
+
     pub fn url(&self) -> &str {
         self.tabs.get(self.at).map_or("", |t| t.url.as_str())
     }
@@ -176,7 +184,7 @@ pub enum Next {
 
 impl App for Browser {
     fn windows(&self) -> Vec<Win> {
-        let title = self.tabs.get(self.at).map(|t| t.page.title());
+        let title = self.tabs.get(self.at).map(|t| t.page.title(&self.sites));
         title
             .map(|t| Win::new("main", t, [60.0, 26.0, 1300.0, 890.0]))
             .into_iter()
@@ -218,11 +226,14 @@ impl App for Browser {
         }
         ui.bar(Some("tabs \"Tab Bar\""), 10.0, 58.0, 1280.0);
         for (i, t) in self.tabs.iter().enumerate() {
-            ui.add(Node::new("tab", format!("tab:{i}"), t.page.title()).selected(i == self.at));
+            ui.add(
+                Node::new("tab", format!("tab:{i}"), t.page.title(&self.sites))
+                    .selected(i == self.at),
+            );
             ui.add(button(format!("close-tab:{i}"), "Close Tab"));
         }
         let first = ui.nodes.len();
-        let group = format!("page \"{}\"", tab.page.title());
+        let group = format!("page \"{}\"", tab.page.title(&self.sites));
         ui.area(Some(&group), [10.0, 90.0, 1270.0, 790.0], 26.0);
         if sh.tick < tab.ready {
             ui.add(Node::new("progress", "", "Loading").value("0.3"));
@@ -276,7 +287,13 @@ impl App for Browser {
     }
 
     fn write(&mut self, _: &str, key: &str, text: &str, sh: &mut Shared) {
-        if key == "address" {
+        if let (Some(key), Some(Page::Paper(kind))) = (key.strip_prefix("page:"), self.page()) {
+            if key == PLACE {
+                self.sites.papers.type_in(kind, text);
+            } else {
+                self.sites.papers.write(kind, key, text);
+            }
+        } else if key == "address" {
             self.typing = Some(text.into());
         } else if let Some(key) = key.strip_prefix("page:") {
             self.on_page(sh, |p, _, _| {
@@ -287,6 +304,14 @@ impl App for Browser {
     }
 
     fn shortcut(&mut self, w: &str, focus: &str, keys: &str, sh: &mut Shared) -> bool {
+        if let (Some(key), Some(Page::Paper(kind))) = (focus.strip_prefix("page:"), self.page())
+            && self.sites.papers.key(kind, key, keys)
+        {
+            if key != PLACE {
+                sh.focus(format!("page:{PLACE}"));
+            }
+            return true;
+        }
         match keys {
             "return" if focus == "address" => {
                 if let Some(t) = self.typing.take() {

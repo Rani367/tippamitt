@@ -1498,3 +1498,68 @@ async fn a_forbidden_window_in_front_does_not_keep_us_from_opening_another_app()
     rig.say("use App for something");
     rig.phase(Phase::Asking).await;
 }
+
+/// On the first real run, "Close Safari" took 15 seconds with Brave in front, and nothing happened.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_behind_another_is_closed_without_the_model() {
+    let two = |m: &mut Mac| {
+        m.open("Safari", "Untitled document", vec![]);
+        m.front = m.open("Brave", "New Tab", vec![]);
+    };
+    let mut rig = rig(two);
+    rig.say("Close Safari");
+    assert_eq!(rig.finished().await, ("Quit Safari".into(), true));
+    let quit = Input::Key {
+        app: info("Safari"),
+        keys: "cmd+q".into(),
+    };
+    let open = Input::OpenApp {
+        bundle_id: "com.apple.Safari".into(),
+    };
+    assert_eq!(rig.mac.mac().inputs, [open, quit]);
+    assert_eq!(rig.model.turn_count(), 0);
+
+    // It asks whether to save something and stays, so it was not closed, and nobody may answer for the person.
+    let mut rig = self::rig(two);
+    rig.mac.on(|input, m| {
+        matches!(input, Input::Key { .. }).then(|| {
+            let button = |name| el("button", name);
+            m.front = m.open("Safari", "", vec![button("Don’t Save"), button("Save")]);
+            m.window().info.modal = true;
+            Ok(Effect::Confirmed {
+                detail: "a window opened".into(),
+            })
+        })
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("Quit Safari did not work"), "{}", v.last);
+        steps(&[click(&v.r("Don’t Save"))])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("throws away changes"), "{}", v.last);
+        steps(&[op("ask", "question", "Save it, or throw it away?")])
+    });
+    rig.say("Close Safari");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_that_asks_before_it_closes_is_not_closed() {
+    let mut rig = rig(note);
+    rig.mac.on(|input, m| {
+        matches!(input, Input::Key { .. }).then(|| {
+            m.window().info.modal = true;
+            Ok(Effect::Confirmed {
+                detail: "a window opened".into(),
+            })
+        })
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("it asks something first"), "{}", v.last);
+        steps(&[op("ask", "question", "Save it, or not?")])
+    });
+    rig.say("close this window");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
+}

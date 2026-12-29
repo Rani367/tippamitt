@@ -1,5 +1,5 @@
-//! Holds messages for the companion while its panel comes on screen. A page that is not visible yet gets no frames,
-//! so it would jump to its open state instead of growing out of the notch. Nothing could be seen earlier anyway.
+//! Holds messages for the companion while its panel comes on screen. A page that is not visible yet gets no frames, so
+//! the hollow would begin to open before anybody can see it.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

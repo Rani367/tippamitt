@@ -9,6 +9,8 @@ use contract::{AppInfo, Message, Request, Speaker, Turn};
 
 const SYSTEM: &str = include_str!("prompt/system.txt");
 const MAX_OUTPUT_TOKENS: u32 = 1_200;
+/// About what a small picture of a window takes.
+const PICTURE_TOKENS: usize = 700;
 /// Long app lists cost tokens on every session and add little.
 const MAX_APPS: usize = 150;
 
@@ -20,12 +22,15 @@ enum Kind {
     Record,
     /// A window or a change list. Folded to its first line.
     Screen,
+    /// What a page shows that draws itself. Left out when folded.
+    Picture,
 }
 
 #[derive(Clone)]
 struct Block {
     kind: Kind,
     text: String,
+    png: Option<Vec<u8>>,
 }
 
 #[derive(Clone)]
@@ -70,7 +75,14 @@ impl Context {
         if text.is_empty() {
             return;
         }
-        let block = Block { kind, text };
+        self.add(Block {
+            kind,
+            text,
+            png: None,
+        });
+    }
+
+    fn add(&mut self, block: Block) {
         match self.entries.last_mut() {
             Some(e) if e.speaker == Speaker::User && !e.sealed => e.blocks.push(block),
             _ => self.entries.push(Entry {
@@ -83,6 +95,15 @@ impl Context {
 
     pub fn screen(&mut self, text: String) {
         self.user(Kind::Screen, text);
+    }
+
+    /// Goes into the same message as the text before it. A message has room for one picture, and the newest counts.
+    pub fn picture(&mut self, png: Vec<u8>) {
+        self.add(Block {
+            kind: Kind::Picture,
+            text: "PICTURE the window as it looks now is attached\n".into(),
+            png: Some(png),
+        });
     }
 
     pub fn task(&mut self, words: &str, now: &str) {
@@ -126,6 +147,7 @@ impl Context {
             blocks: vec![Block {
                 kind: Kind::Record,
                 text,
+                png: None,
             }],
             sealed: true,
         });
@@ -139,7 +161,7 @@ impl Context {
         self.entries
             .iter()
             .flat_map(|e| &e.blocks)
-            .map(|b| estimate_tokens(&b.text))
+            .map(|b| estimate_tokens(&b.text) + b.png.as_ref().map_or(0, |_| PICTURE_TOKENS))
             .sum()
     }
 
@@ -147,6 +169,7 @@ impl Context {
     /// caller then adds a fresh full window. Costs one full read by the engine.
     pub fn fold(&mut self) {
         for entry in &mut self.entries {
+            entry.blocks.retain(|b| b.kind != Kind::Picture);
             for block in entry.blocks.iter_mut().filter(|b| b.kind == Kind::Screen) {
                 let first = block.text.lines().next().unwrap_or_default();
                 block.text = format!("{first} (older, omitted)\n");
@@ -187,7 +210,7 @@ impl Context {
             out.push(Message {
                 speaker: e.speaker,
                 text,
-                image_png: None,
+                image_png: e.blocks.iter().rev().find_map(|b| b.png.clone()),
             });
         }
         out
@@ -295,6 +318,31 @@ mod tests {
             .map(|m| m.text.clone())
             .collect();
         assert!(all.contains("reply to Sam") && !all.contains("\"steps\":[]"));
+    }
+
+    #[test]
+    fn a_picture_goes_with_the_window_it_shows_until_that_is_folded() {
+        let mut c = context();
+        c.screen("SCREEN s1\n".into());
+        c.picture(vec![1]);
+        c.task("write here", "Monday");
+        let r = c.request();
+        assert_eq!(r.messages[1].image_png.as_deref(), Some(&[1u8][..]));
+        assert!(r.messages[1].text.contains("PICTURE"));
+        c.assistant("{}".into());
+        c.screen("SCREEN s2\n".into());
+        c.picture(vec![2]);
+        let r = c.request();
+        let pictures: Vec<_> = r.messages.iter().map(|m| m.image_png.clone()).collect();
+        assert_eq!(
+            pictures,
+            [None, Some(vec![1]), None, Some(vec![2])],
+            "nothing earlier changes"
+        );
+        let before = c.history_tokens();
+        c.fold();
+        assert!(c.history_tokens() + 2 * PICTURE_TOKENS <= before);
+        assert!(c.request().messages.iter().all(|m| m.image_png.is_none()));
     }
 
     #[test]

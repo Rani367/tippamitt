@@ -7,7 +7,7 @@ use super::{
 use crate::{
     ax::session::Session,
     coords,
-    hand::{Chord, Hand},
+    hand::{Chord, Hand, LineBreak},
     permissions,
     refs::Spot,
 };
@@ -60,10 +60,8 @@ pub(crate) fn type_text(
     text: &str,
     mode: TypeMode,
 ) -> Result<Effect, ControlError> {
-    if text.contains(['\n', '\t']) {
-        return Err(failed(
-            "line breaks and tabs are not safe in a field that cannot be read",
-        ));
+    if text.contains('\t') {
+        return Err(failed("tabs are not safe in a field that cannot be read"));
     }
     press(s, hand, env, spot, Button::Left, 1)?;
     std::thread::sleep(Duration::from_millis(120));
@@ -84,7 +82,8 @@ pub(crate) fn type_text(
         hand.key(code, mods, route)?;
         std::thread::sleep(Duration::from_millis(40));
     }
-    hand.type_text(text, route, &still_focused)?;
+    // In whatever this is, the plain key might send the first line alone.
+    hand.type_text(text, route, LineBreak::ShiftReturn, &still_focused)?;
     Ok(Effect::Unknown)
 }
 

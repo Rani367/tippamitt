@@ -7,3 +7,25 @@ The owner used the installed app on their own Mac for the first time. Setup, per
 3. **Hands-free should be on by default.**
 4. **"The animation when he comes on screen is glitchy."**
 5. **Sounds, effects and music** are missing. They should be beautiful, with real instruments.
+
+"Close Safari", said right after that with Brave in front, ran for 15 seconds without a step and was stopped as well.
+
+## What was changed
+
+| | |
+|---|---|
+| Documents | Google Docs and other pages that draw themselves have a place to write, and stories come from a request of their own. See ARCHITECTURE.md |
+| Wandering, closing, circles | New rules, see AUTONOMY.md |
+| "Close Safari" | Needs no model. The app comes to the front and quits. If it asks something first, the person decides |
+| Speech | Two recognisers together, once Parakeet has been downloaded |
+| Hands-free | On by default, also once for settings that exist already |
+| Entrance | One panel of a fixed size, without a second animation by macOS |
+
+`crates/integration/tests/hands_free.rs` replays the run with the same words, the same document and the same mistakes of the model.
+
+## What only a second real run can show
+
+1. That Google Docs in Safari takes the keys, and that the place to write is found there. Look with `--dev-screen` first.
+2. That Holo4 chooses `write`, and that its stories are good.
+3. That the entrance is lovely, and not only smooth.
+4. Speech with a real voice, and that Tip does not hear himself.

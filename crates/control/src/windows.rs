@@ -31,6 +31,14 @@ pub(crate) fn on_screen() -> Vec<Listed> {
     )
 }
 
+/// The same with windows that are minimised, hidden or on another desktop, in no particular order.
+pub(crate) fn everywhere() -> Vec<Listed> {
+    list(
+        CGWindowListOption::OptionAll | CGWindowListOption::ExcludeDesktopElements,
+        0,
+    )
+}
+
 pub(crate) fn by_id(id: u32) -> Option<Listed> {
     list(CGWindowListOption::OptionIncludingWindow, id)
         .into_iter()
@@ -218,6 +226,8 @@ mod tests {
     #[test]
     fn the_window_server_list_parses() {
         // Counts and shapes only. Nothing from the person's screen is printed.
-        assert!(on_screen().iter().all(|w| w.id > 0 && w.pid > 0));
+        let shown = on_screen();
+        assert!(shown.iter().all(|w| w.id > 0 && w.pid > 0));
+        assert!(everywhere().len() >= shown.len());
     }
 }
