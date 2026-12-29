@@ -1,0 +1,19 @@
+# Small wooden sounds, tuned to one chord (d f# a), so that any of them fits the music and each other.
+title   Taps
+meter   4/4
+tempo   1=60
+room    0.5
+rubato  0
+lufs    peak -12
+tail    0.6
+
+[wood]
+p block=d6:.12 block=f#6:1.88 r:2 |
+block3=f#6:.3 block3=f#6?:1.7 r:2 |
+log2=a2:2 log=d3?:2 |
+pp shells:2 beads:2 |
+claves=a6?:2 stick:2 |
+drumsoftlow:2 drumhand:2 |
+
+[marimba]
+p r:4 | r:4 | d3:2 r:2 | r:4 | r:4 | r:4 |
