@@ -348,6 +348,10 @@ impl Session {
         }
         self.renew()?;
         self.gate.add_words(&answer, self.epoch);
+        // "Only to Sam" says how it should be done after all, and "no, leave it" does not.
+        if !policy::rules_something_out(&answer) {
+            self.task.loops.allow_again();
+        }
         self.context.answer(&answer);
         self.note(Event::Words, &answer);
         self.task.words.push(answer.clone());

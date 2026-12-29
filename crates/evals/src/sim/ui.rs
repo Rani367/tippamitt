@@ -214,11 +214,15 @@ impl<'a> Ui<'a> {
         self.frame.h
     }
 
-    /// The three window buttons, which carry no names, and the title.
+    /// The three window buttons, with the names that `control` gives them, and the title.
     pub fn title_bar(&mut self) {
         self.bar(None, 12.0, 8.0, 80.0);
-        for key in ["close", "minimise", "zoom"] {
-            self.add(button(format!("window:{key}"), "")).frame.w = 14.0;
+        for (key, name) in [
+            ("close", "Close window"),
+            ("minimise", "Minimize window"),
+            ("zoom", "Zoom window"),
+        ] {
+            self.add(button(format!("window:{key}"), name)).frame.w = 14.0;
         }
     }
 

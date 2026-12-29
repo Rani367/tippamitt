@@ -309,41 +309,55 @@ fn password_managers_start_on_never_and_the_person_can_change_that() {
     }
 }
 
+/// Looking at the privacy settings and taking a permission back are settings like any other. Giving one shares the camera
+/// or the files with an app.
 #[test]
-fn privacy_and_security_settings_are_refused() {
-    let toggle = el(5, "switch", "Terminal");
+fn giving_an_app_a_permission_counts_as_sharing() {
+    let mut switch = el(5, "switch", "Zoom");
+    switch.states.checked = Some(false);
     for title in [
         "Privacy & Security",
         "Datenschutz & Sicherheit",
         "プライバシーとセキュリティ",
     ] {
-        let s = window(&settings(), title, vec![toggle.clone()]);
-        assert_eq!(way_of("turn it on", &s, click(&toggle)), Refuses, "{title}");
-        assert_eq!(way_of("turn it on", &s, key("space")), Refuses, "{title}");
+        let s = window(&settings(), title, vec![switch.clone()]);
+        let turn = || click(&switch);
+        assert_eq!(
+            way_of("what is this page about", &s, turn()),
+            Asks,
+            "{title}"
+        );
+        let space = focused(s.clone(), 5);
+        assert_eq!(
+            way_of("read it to me", &space, key("space")),
+            Asks,
+            "{title}"
+        );
+        assert_eq!(
+            way_of("let Zoom use the camera", &s, turn()),
+            Tells,
+            "{title}"
+        );
+        assert_eq!(way_of("turn it on for Zoom", &s, turn()), Tells, "{title}");
+        let mut on = switch.clone();
+        on.states.checked = Some(true);
+        let s = window(&settings(), title, vec![on.clone()]);
+        assert_eq!(way_of("Zoom may not use the camera", &s, click(&on)), Runs);
+        let open = el(6, "button", "Open");
+        let s = dialog(&settings(), title, vec![open.clone()]);
+        assert_eq!(way_of("what is this page about", &s, click(&open)), Asks);
     }
     let row = el(6, "row", "Privacy & Security");
-    let s = window(&settings(), "Appearance", vec![row.clone(), toggle.clone()]);
-    assert_eq!(way_of("open privacy", &s, click(&row)), Refuses);
-    assert_eq!(way_of("have a look", &s, click(&toggle)), Runs);
+    let s = window(&settings(), "Appearance", vec![row.clone()]);
+    assert_eq!(way_of("open privacy", &s, click(&row)), Runs);
     let url = |u: &str| Input::OpenUrl { url: u.into() };
-    assert_eq!(
-        way_of(
-            "open settings",
-            &s,
-            url(
-                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"
-            )
-        ),
-        Refuses
-    );
-    assert_eq!(
-        way_of(
-            "open settings",
-            &s,
-            url("x-apple.systempreferences:com.apple.Displays-Settings.extension")
-        ),
-        Runs
-    );
+    for pane in [
+        "com.apple.settings.PrivacySecurity.extension?Privacy_Camera",
+        "com.apple.Displays-Settings.extension",
+    ] {
+        let to = url(&format!("x-apple.systempreferences:{pane}"));
+        assert_eq!(way_of("open settings", &s, to), Runs, "{pane}");
+    }
 }
 
 #[test]
@@ -970,4 +984,28 @@ fn first_use_of_an_app_can_be_approved_against_the_live_window() {
         g.judge(click(&b), &asked, Epoch(1)),
         Verdict::Allow(_)
     ));
+}
+
+#[test]
+fn the_same_letter_goes_out_once() {
+    let mut g = gate("mail sam that the numbers are in, then mail dana as well");
+    let first = compose_mail("sam", "The numbers are in");
+    let send = |s: &Snapshot| click(&s.elements[0]);
+    let h = heads_up(judge(&mut g, &first, send(&first)));
+    let permit = g
+        .approve_live(&h.id, &send(&first), &ctx(&first), Epoch(1))
+        .unwrap();
+    let note = permit.note().clone();
+    assert!(note.goes_out);
+    // Not out yet, so a second try is fine.
+    heads_up(judge(&mut g, &first, send(&first)));
+    g.went_out(&first.app, note);
+    let again = judge(&mut g, &first, send(&first));
+    assert!(matches!(again, Verdict::IsOut), "{again:?}");
+    let other = compose_mail("sam", "One more thing about the numbers");
+    heads_up(judge(&mut g, &other, send(&other)));
+    // A new request may well mean the same letter.
+    g.begin_task("send that to sam again", Epoch(2));
+    let again = g.judge(send(&first), &ctx(&first), Epoch(2));
+    heads_up(again);
 }

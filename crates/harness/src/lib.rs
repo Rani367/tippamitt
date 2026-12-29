@@ -18,6 +18,7 @@ mod look;
 mod loops;
 mod session;
 mod snapshot;
+mod times;
 mod verify;
 mod witness;
 mod words;

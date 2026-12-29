@@ -416,6 +416,8 @@ impl Perceive for Control {
     fn snapshot(&self, time: Duration) -> Result<Snapshot, ControlError> {
         let deadline = Instant::now() + time;
         let app = self.reachable(self.frontmost()?)?;
+        // Holds for an app without a window as well, whose shortcuts and menus work.
+        *lock(&self.judged) = Some(app.pid);
         // The walk leaves a little time for the reads around it.
         let walk_until = deadline - time.mul_f32(0.15);
         let mut look = match self.call(&app, time, move |s| s.look(walk_until))? {
@@ -425,7 +427,6 @@ impl Perceive for Control {
             }
         };
         self.add_text_by_sight(&app, &mut look, deadline);
-        *lock(&self.judged) = Some(app.pid);
         let Look {
             window,
             focus,

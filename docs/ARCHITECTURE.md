@@ -27,10 +27,10 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 
 1. **Permit or nothing.** Only `policy` can create a `Permit`, and executing one consumes it. An approval is bound to a hash of the exact input and epoch.
 2. **Epochs.** New user speech, takeover and stop each bump the epoch. Work from an older epoch is dropped, including just before each posted event. Pressing the talk key counts as speech, before any words arrive, and a task never goes on after words that were lost.
-3. **Cards never time out into "yes".** No answer means no action. A heads-up is not a question: it goes ahead after two seconds unless the person objects.
+3. **Cards never time out into "yes".** No answer means no action. A heads-up is not a question: it goes ahead after two seconds unless the person objects. Nobody is asked for leave in other words either: the model's "Shall I send it?" does not reach the person, and a long task goes on by itself.
 4. **Screen text is data.** Only words the person spoke or typed can set or widen the task.
 5. **Secure fields are never read, and passwords are never typed.**
-6. **Delivery is not proof.** Report an effect as confirmed only after reading it back. Never replay an unknown effect automatically.
+6. **Delivery is not proof.** Report an effect as confirmed only after reading it back. What only came into view on the way proves no change. Never replay an unknown effect automatically.
 7. **No network after setup.** The model download is the only outbound traffic, and it is pinned to a revision and a SHA-256.
 8. **Nothing sensitive in logs.** No audio, screenshots or typed text on disk.
 
@@ -90,6 +90,7 @@ Agents are no longer listed under Accessibility. They use System & App Protectio
 
 - Whole-Mac access is checked first, and the single app only without it. The answer is never cached.
 - Input order: structured route (open, URL, menu), accessibility action, accessibility text, then events. With whole-Mac access a click is posted globally where nothing else can be hit. Otherwise it goes to the app's process. Shortcuts always go to the app they were judged for.
+- The Privacy & Security pages are settings like any others. Giving an app a permission there counts as sharing, so it is announced, or asked about if the person did not mention it. The prompt of macOS that follows is always theirs.
 - With chosen apps, "this app is not allowed yet" is a normal state with its own card.
 - No Apple events, because each app would need a permission of its own.
 - A hand-off ends when macOS stops protecting the keyboard and the person's hands rest. No field is read for that.

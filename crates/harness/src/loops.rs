@@ -35,7 +35,7 @@ pub enum Advice {
     Nudge,
     /// Stop and ask the person.
     AskPerson,
-    /// The budget is spent. Ask whether to go on.
+    /// The budget is spent.
     OutOfBudget,
 }
 
@@ -102,6 +102,20 @@ impl Loops {
         all
     }
 
+    /// Operations of which several forms were tried on this screen, all in vain. Another shortcut is no new idea then.
+    pub fn worn_out(&self, screen: u64) -> Vec<String> {
+        const ENOUGH: usize = 3;
+        let mut tried: HashMap<&str, usize> = HashMap::new();
+        for action in self.useless(screen) {
+            *tried
+                .entry(action.split(' ').next().unwrap_or_default())
+                .or_default() += 1;
+        }
+        // Pressing something is always possible, and what was pressed in vain is left out by its reference.
+        tried.retain(|op, n| *n >= ENOUGH && matches!(*op, "key" | "find" | "scroll" | "menu"));
+        tried.into_keys().map(str::to_string).collect()
+    }
+
     pub fn acted(&mut self, action: &str, effect: &Effect, screen: u64) {
         let t = self.tried.entry(action.to_string()).or_default();
         match effect {
@@ -129,6 +143,11 @@ impl Loops {
     /// The person said no on a card, or the rules forbid it.
     pub fn refused(&mut self, action: &str) {
         self.tried.entry(action.to_string()).or_default().refused = true;
+    }
+
+    /// The person has said how to do what they had said no to.
+    pub fn allow_again(&mut self) {
+        self.tried.values_mut().for_each(|t| t.refused = false);
     }
 
     /// Somebody looked at the picture, so what could not be read has been checked.
@@ -229,12 +248,31 @@ mod tests {
     }
 
     #[test]
+    fn three_shortcuts_in_vain_are_enough() {
+        let mut l = loops();
+        for keys in ["down", "space"] {
+            l.acted(&format!("key {keys}"), &Effect::NoVisibleChange, 7);
+        }
+        assert!(l.worn_out(7).is_empty());
+        l.acted("key cmd+down", &Effect::NoVisibleChange, 7);
+        assert_eq!(l.worn_out(7), ["key"]);
+        assert!(l.worn_out(8).is_empty(), "the window shows something else");
+        for r in 1..5 {
+            l.acted(&format!("click r{r}"), &Effect::NoVisibleChange, 7);
+        }
+        assert_eq!(l.worn_out(7), ["key"], "other things can still be pressed");
+    }
+
+    #[test]
     fn a_no_holds_on_every_screen_until_the_person_says_something_new() {
         let mut l = loops();
         l.refused("click r1");
         l.go_on();
         assert!(l.blocked("click r1", 7).is_some() && l.blocked("click r1", 8).is_some());
         assert!(l.is_useless("click r1", 7));
+        l.allow_again();
+        assert_eq!(l.blocked("click r1", 7), None);
+        l.refused("click r1");
         l.renew();
         assert_eq!(l.blocked("click r1", 7), None);
     }

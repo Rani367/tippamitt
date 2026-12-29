@@ -6,8 +6,8 @@ use crate::entity;
 use crate::finding::{Finding, Until};
 use crate::keys;
 use crate::lexicon::{self, Kind, Match};
-use crate::place::texts_in;
-use crate::scene::{Control, Scene, is_editable, is_real_control, is_static};
+use crate::place::{place_of, texts_in};
+use crate::scene::{Control, Scene, is_editable, is_real_control, is_static, names_an_amount};
 use crate::secret;
 use crate::text::{clean, normalise, shorten};
 use crate::url;
@@ -32,7 +32,7 @@ pub(crate) fn operated(scene: &Scene<'_>, input: &Input) -> Option<Ref> {
 
 pub(crate) fn assess(scene: &Scene<'_>, input: &Input) -> Finding {
     if touches_app(input)
-        && let Some(refusal) = forbidden_window(scene, input)
+        && let Some(refusal) = forbidden_window(scene)
     {
         return refusal;
     }
@@ -53,15 +53,22 @@ pub(crate) fn assess(scene: &Scene<'_>, input: &Input) -> Finding {
     }
 }
 
-/// The prompts in which macOS asks the person for access, and the pane where the same answers are kept.
-fn forbidden_window(scene: &Scene<'_>, input: &Input) -> Option<Finding> {
+/// The prompts in which macOS asks the person for access.
+fn forbidden_window(scene: &Scene<'_>) -> Option<Finding> {
     let elements = &scene.snapshot.elements;
     let title = &scene.snapshot.window.title;
     if scene.modal() {
         let asks = |s: &str| lexicon::is_consent_prompt(s);
+        // Names of files and what somebody writes can hold any words.
+        let is_told = |e: &Element| {
+            let speaks =
+                is_static(&e.role) || matches!(e.role.as_str(), "sheet" | "dialog" | "alert");
+            speaks && place_of(elements, e.r).is_none_or(|p| p.row.is_none())
+        };
         if asks(title)
             || elements
                 .iter()
+                .filter(|e| is_told(e))
                 .any(|e| asks(&e.name) || (!e.secure && e.value.as_deref().is_some_and(asks)))
         {
             return Some(Finding::refuse(
@@ -70,30 +77,7 @@ fn forbidden_window(scene: &Scene<'_>, input: &Input) -> Option<Finding> {
             ));
         }
     }
-    if !apps::is_settings(&scene.app.bundle_id) || matches!(input, Input::FocusWindow { .. }) {
-        return None;
-    }
-    let private = |name: &str, id: Option<&str>| {
-        lexicon::is_private_pane(name)
-            || id.is_some_and(|i| i.to_ascii_lowercase().contains("privacy"))
-    };
-    let showing = private(title, None)
-        || elements.iter().any(|e| {
-            (e.states.selected || e.role == "heading") && private(&e.name, e.identifier.as_deref())
-        });
-    let aimed = match input {
-        Input::Click { target, .. } | Input::Type { target, .. } => {
-            private(&target.name, target.identifier.as_deref())
-        }
-        Input::Menu { path, .. } => path.iter().any(|p| lexicon::is_private_pane(p)),
-        _ => false,
-    };
-    (showing || aimed).then(|| {
-        Finding::refuse(
-            title,
-            "macOS lets only you decide about privacy and access.",
-        )
-    })
+    None
 }
 
 fn click(scene: &Scene<'_>, target: &Target, button: Button, count: u8) -> Finding {
@@ -144,8 +128,14 @@ fn picks_file(scene: &Scene<'_>, target: &Target) -> Finding {
 
 fn typing(scene: &Scene<'_>, target: &Target, text: &str, mode: TypeMode) -> Finding {
     let known = scene.snapshot.elements.iter().find(|e| e.r == target.r);
+    // Words found by sight may be the name of the field that the text goes into.
+    let names_a_secret = is_static(&target.role) && secret::names_secret(&target.name);
+    let words = Control {
+        role: "field",
+        ..target.into()
+    };
     let hand_off = scene
-        .hands_off(target.into())
+        .hands_off(if names_a_secret { words } else { target.into() })
         .or_else(|| known.and_then(|e| scene.hands_off(e.into())));
     if let Some(f) = hand_off {
         return f;
@@ -228,6 +218,12 @@ fn menu(scene: &Scene<'_>, path: &[String]) -> Finding {
     if let Some(e) = scene.focus()
         && let Some(f) = scene.hands_off(e.into())
     {
+        return f;
+    }
+    let is_delete = lexicon::ERASER.is_exactly(leaf) || lexicon::REMOVE.is_exactly(leaf);
+    if path.len() == 2 && lexicon::EDIT_MENU.is_exactly(&path[0]) && is_delete {
+        let mut f = keys::judge(scene, "delete");
+        f.target = shown;
         return f;
     }
     // A submenu gives its items their meaning, as in "Share ▸ Mail". The top level is only a title.
@@ -438,6 +434,10 @@ pub(crate) fn announcement(scene: &Scene<'_>, finding: &Finding) -> (String, Str
             let to = if to.is_empty() { title } else { &to };
             (!to.is_empty()).then(|| ("Sending", format!("to {}", shorten(to, LONGEST))))
         }
+        Kind::Share if !scene.recipients().is_empty() => {
+            let with = scene.recipients().join(", ");
+            Some(("Sharing", format!("with {}", shorten(&with, LONGEST))))
+        }
         Kind::Delete => selected().map(|what| ("Deleting", what)),
         Kind::Run => keys::command_line(scene)
             .map(|c| quoted(&c))
@@ -484,8 +484,4 @@ fn total_of(scene: &Scene<'_>) -> Option<String> {
         TOTALS.iter().any(|w| n.contains(w))
     });
     total.map(|e| shorten(&e.name, 60))
-}
-
-fn names_an_amount(s: &str) -> bool {
-    s.contains(|c: char| "$€£¥₹₪₩₽".contains(c)) && s.contains(|c: char| c.is_ascii_digit())
 }

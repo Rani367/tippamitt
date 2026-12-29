@@ -1,6 +1,7 @@
 //! Commands that need no model. A command counts only if a whole clause matches; anything else
 //! goes to the model, and nothing here ever guesses. Policy still judges every input.
 
+use crate::words::same;
 use contract::{AppInfo, MediaAction};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,6 +414,25 @@ const MEDIA: &[(&[&str], MediaAction, &str)] = &[
     ),
 ];
 
+/// Whether a shortcut only goes from one thing to the next.
+pub(crate) fn moves(keys: &str) -> bool {
+    const MOVES: &[&str] = &[
+        "up",
+        "down",
+        "left",
+        "right",
+        "tab",
+        "page_up",
+        "page_down",
+        "pageup",
+        "pagedown",
+        "home",
+        "end",
+    ];
+    let last = keys.rsplit('+').next().unwrap_or_default();
+    MOVES.contains(&last.to_lowercase().as_str())
+}
+
 /// The same request, apart from what a recogniser changes in its final pass: capitals, punctuation and accents.
 pub(crate) fn same_words(a: &str, b: &str) -> bool {
     plain(a) == plain(b)
@@ -443,6 +463,93 @@ pub fn parse(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Match> {
         }
     }
     None
+}
+
+/// Words before the name of an app that say that something happens there.
+const THERE: &[&str] = &[
+    "in", "on", "from", "using", "use", "im", "auf", "aus", "mit", "nutze", "en", "desde", "usa",
+    "dans", "sur", "depuis", "utilise", "su", "nel", "nella", "em", "no", "na",
+];
+/// Words between the two.
+const ARTICLES: &[&str] = &[
+    "the", "my", "der", "dem", "die", "das", "el", "la", "mi", "le", "ma", "mon", "il", "o", "a",
+];
+/// Apps that are called like things, which only a capital letter tells apart.
+const LIKE_THINGS: &[&str] = &["books", "home", "news", "numbers", "pages", "tips"];
+/// Words for what is in front. Leaving it would take away what the person is looking at.
+const POINTING: &[&str] = &[
+    "this", "these", "here", "current", "selected", "dies", "diese", "dieses", "diesen", "dieser",
+    "hier", "este", "esta", "esto", "aqui", "ce", "cet", "cette", "ces", "ici", "questo", "questa",
+    "qui", "isto", "isso",
+];
+
+/// Verbs for bringing something along, and words for what was spoken of just before.
+const CARRYING: &[&str] = &[
+    "put", "add", "stick", "write", "save", "copy", "enter", "note", "paste", "trag", "schreib",
+    "pack", "pon", "anota", "mets", "note", "ajoute", "metti", "segna", "poe",
+];
+const REFERRING: &[&str] = &[
+    "that", "it", "them", "das", "es", "eso", "lo", "ca", "cela", "questo", "isso",
+];
+
+/// The app in which a longer request happens, if it says so, as in "in Mail, reply to Dana". Of several, the first.
+/// Opening it is what comes first in any case, and needs no model. If something else is mentioned before it that is kept
+/// in another app, such as "the mail" or a "note" while Notes is in `front`, that is where the work begins.
+pub fn workplace(words: &str, apps: &[AppInfo], front: Option<&AppInfo>) -> Option<AppInfo> {
+    const LONGEST_NAME: usize = 3;
+    let said: Vec<&str> = words.split_whitespace().collect();
+    let own: Vec<String> = said.iter().map(|w| plain(w)).collect();
+    if own.iter().any(|w| POINTING.contains(&w.as_str())) {
+        return None;
+    }
+    let ends_clause = |w: &str| w.ends_with([',', '.', ';', ':', '!', '?']);
+    let found = (0..said.len()).find_map(|at| {
+        if !THERE.contains(&own[at].as_str()) || ends_clause(said[at]) {
+            return None;
+        }
+        let has_article = own
+            .get(at + 1)
+            .is_some_and(|w| ARTICLES.contains(&w.as_str()));
+        let start = at + 1 + usize::from(has_article);
+        let clause = said[..at]
+            .iter()
+            .rposition(|w| ends_clause(w))
+            .map_or(0, |i| i + 1);
+        if policy::rules_something_out(&said[clause..at].join(" ")) {
+            return None;
+        }
+        (start + 1..=said.len().min(start + LONGEST_NAME))
+            .rev()
+            .find_map(|end| {
+                let name = &said[start..end];
+                let is_split = name[..name.len() - 1].iter().any(|w| ends_clause(w));
+                // "In the calendar" is a place, and "in the calendar entry" is not an app.
+                let goes_on = has_article && end < said.len() && !ends_clause(said[end - 1]);
+                let is_thing = LIKE_THINGS.contains(&own[start].as_str())
+                    && !name[0].starts_with(char::is_uppercase);
+                if is_split || goes_on || is_thing {
+                    return None;
+                }
+                find_app(&name.join(" "), apps)
+            })
+            .map(|app| (at, app))
+    });
+    let (at, app) = found?;
+    // "Tom wrote me something, put that on the list in Reminders" begins where Tom wrote.
+    let clause = said[..at]
+        .iter()
+        .rposition(|w| ends_clause(w))
+        .map_or(0, |i| i + 1);
+    let holds = |all: &[&str]| own[clause..at].iter().any(|w| all.contains(&w.as_str()));
+    if clause > 0 && holds(CARRYING) && holds(REFERRING) {
+        return None;
+    }
+    let begins_elsewhere = own[..at].iter().any(|w| {
+        let is_other = |a: &AppInfo| a.bundle_id != app.bundle_id;
+        find_app(w, apps).as_ref().is_some_and(is_other)
+            || front.is_some_and(|f| is_other(f) && same(w, &plain(&f.name)))
+    });
+    (!begins_elsewhere).then_some(app)
 }
 
 fn polite(words: &str) -> &str {
@@ -729,6 +836,50 @@ mod tests {
             None,
             "two apps with one name"
         );
+    }
+
+    #[test]
+    fn the_app_in_which_a_request_happens() {
+        let from = |w: &str, front: Option<&AppInfo>| {
+            workplace(w, &apps(), front).map_or("-".into(), |a| a.name)
+        };
+        let place = |w: &str| from(w, None);
+        for (words, app) in [
+            ("In Mail, reply to Dana and say yes", "Mail"),
+            (
+                "take the code from the parcel message in Mail and add it to Notes",
+                "Mail",
+            ),
+            ("put milk on the list, it's in my notes", "Notes"),
+            ("find the flight in chrome please", "Google Chrome"),
+            (
+                "use visual studio code to open the project",
+                "Visual Studio Code",
+            ),
+            ("Schreib in Notes eine Liste", "Notes"),
+            ("write the numbers in Pages", "Pages"),
+            ("don't book anything, just look it up in Safari", "Safari"),
+        ] {
+            assert_eq!(place(words), app, "{words}");
+        }
+        for words in [
+            "write a mail to Dana",
+            "fix the spelling in the notes field of the form",
+            "write it on two pages",
+            "count what is on pages 3 and 4",
+            "put this address in Notes",
+            "summarise it, but not in Notes",
+            "in the end, tell me the time",
+            "the mail from Sam has a list, put it in Notes",
+            "Tom told me to bring something, put that on my list in Notes",
+            "",
+        ] {
+            assert_eq!(place(words), "-", "{words}");
+        }
+        let notes = find_app("Notes", &apps());
+        let words = "order what is on my shopping note in Safari";
+        assert_eq!(from(words, notes.as_ref()), "-", "it begins with the note");
+        assert_eq!(place(words), "Safari");
     }
 
     #[test]

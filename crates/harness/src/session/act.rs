@@ -16,7 +16,7 @@ use contract::{
     Target, WindowInfo, WindowRef,
     ui::{Phase, UiEvent},
 };
-use policy::{Context as Facts, HeadsUp, Permit, Until, Verdict, shorten};
+use policy::{Context as Facts, HeadsUp, Note, Permit, Until, Verdict, shorten};
 use std::{sync::Arc, time::Instant};
 use tokio::time::sleep;
 
@@ -36,8 +36,8 @@ pub(super) enum Ran {
         was_announced: bool,
         /// Why no change could be seen, if that is no sign of failure.
         silence: Option<Silence>,
-        /// It may have reached other people or cost money.
-        sent: bool,
+        /// What may have reached other people or cost money.
+        out: Option<Note>,
         /// The window as it was just before.
         before: Arc<Snapshot>,
     },
@@ -45,6 +45,8 @@ pub(super) enum Ran {
     /// The person did this part.
     HandedOver,
     Refused(String),
+    /// Exactly this went out before in this task.
+    IsOut,
     /// Another window came to the front since the model last looked.
     Moved,
     Failed(ControlError),
@@ -75,7 +77,7 @@ impl Session {
         }
         let deadline = self.config.pace.snapshot_deadline;
         let snapshot = self.read(move |p| p.snapshot(deadline)).await?;
-        Ok(snapshot.map(|s| self.take_in(s)))
+        Ok(or_bare(snapshot, front).map(|s| self.take_in(s)))
     }
 
     /// `glance` for use between tasks, when there is nothing to interrupt.
@@ -89,8 +91,8 @@ impl Session {
             self.world.perceive.clone(),
             self.config.pace.snapshot_deadline,
         );
-        let snapshot = joined(blocking(move || perceive.snapshot(deadline)).await)?;
-        Ok(self.take_in(snapshot))
+        let snapshot = joined(blocking(move || perceive.snapshot(deadline)).await);
+        or_bare(snapshot, front).map(|s| self.take_in(s))
     }
 
     /// The front app can change between asking for it and reading it, so check again. An app that
@@ -285,6 +287,7 @@ impl Session {
                     );
                     return Ok(Ran::Refused(reason));
                 }
+                Verdict::IsOut => return Ok(Ran::IsOut),
                 Verdict::HandOff { reason, until } => {
                     self.hand_over(&reason, until).await?;
                     return Ok(Ran::HandedOver);
@@ -534,11 +537,13 @@ impl Session {
                     }
                 }
                 let sent = note.goes_out;
+                let out = sent.then(|| note.clone());
                 let details = note.details.into_iter().filter(|_| sent || was_announced);
                 let details = details.map(|(k, v)| format!("{k} {v}"));
                 self.task.witness.landed(witness::Input {
                     label: &label,
                     said: typed(input).into_iter().chain(details).collect(),
+                    line: line_typed(input, &screen),
                     sent,
                     effect: &effect,
                     reach: reach(input, &screen),
@@ -547,7 +552,7 @@ impl Session {
                     effect,
                     was_announced,
                     silence,
-                    sent,
+                    out,
                     before: screen,
                 })
             }
@@ -644,6 +649,16 @@ fn is_quiet(input: &Input, screen: &Snapshot) -> bool {
     keys == "cmd+c" || ((moves || keys == "cmd+a") && screen.focus.is_some_and(has_text))
 }
 
+/// What was typed into a field of one line, which mostly has to be confirmed before it counts.
+fn line_typed(input: &Input, screen: &Snapshot) -> Option<String> {
+    let Input::Type { target, text, .. } = input else {
+        return None;
+    };
+    let mut all = screen.elements.iter();
+    let is_long = all.any(|e| e.r == target.r && e.multiline);
+    (!is_long).then(|| text.clone())
+}
+
 fn typed(input: &Input) -> Option<String> {
     match input {
         Input::Type { text, .. } => Some(text.clone()),
@@ -693,12 +708,27 @@ fn reach(input: &Input, screen: &Snapshot) -> Reach {
 }
 
 fn hidden(app: AppInfo) -> Snapshot {
+    empty(app, "private, not readable")
+}
+
+/// An app without a window is nothing unusual on a Mac. Its menus and shortcuts work, and mostly open one.
+fn or_bare(
+    snapshot: Result<Snapshot, ControlError>,
+    front: AppInfo,
+) -> Result<Snapshot, ControlError> {
+    match snapshot {
+        Err(ControlError::NotFound { .. }) => Ok(empty(front, "no window is open")),
+        other => other,
+    }
+}
+
+fn empty(app: AppInfo, title: &str) -> Snapshot {
     Snapshot {
         id: 0,
         app,
         window: WindowInfo {
             window: WindowRef(0),
-            title: "private, not readable".into(),
+            title: title.into(),
             frame: Rect::default(),
             modal: false,
         },

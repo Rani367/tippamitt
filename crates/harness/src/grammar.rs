@@ -5,10 +5,13 @@
 //! References are limited only after a thought. A model that is held back in the middle of a step it has already decided
 //! on writes the next best number instead, and presses something else.
 
-use crate::codec::ON;
+use crate::codec::{LEFT, ON};
 use crate::snapshot::prune;
 use contract::{Element, Ref, Snapshot, Turn};
 use serde_json::{Map, Value, json};
+
+/// Written by the model for what a step before will bring up, which has no reference of its own yet.
+pub const AHEAD: Ref = Ref(0);
 
 /// Longer lists of references would slow the engine down more than they help.
 const MOST_REFS: usize = 500;
@@ -22,31 +25,27 @@ pub enum Thought {
     /// Nothing. For a single command, speed is everything.
     #[default]
     None,
-    /// The parts of the task, before the first step of a longer one.
+    /// The parts of the task, before the first step of a longer one, and what of them these steps leave open.
     Plan,
-    /// What is still to be done, carried from turn to turn.
+    /// What will still be left to do, carried from turn to turn.
     Left,
     /// What went wrong and what else could work, after a surprise.
     Think,
 }
 
 impl Thought {
-    /// The name of the field and its form. The length is the budget for thinking.
-    fn field(self) -> Option<(&'static str, Value)> {
+    /// The fields and their forms. The length is the budget for thinking.
+    fn fields(self) -> Vec<(&'static str, Value)> {
+        let text =
+            |min: u32, max: u32| json!({"type": "string", "minLength": min, "maxLength": max});
+        let left = (LEFT, text(4, 200));
+        let part = json!({"type": "string", "maxLength": 100});
+        let plan = json!({"type": "array", "minItems": 1, "maxItems": 6, "items": part});
         match self {
-            Thought::None => None,
-            Thought::Plan => Some((
-                "plan",
-                json!({"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string", "maxLength": 140}}),
-            )),
-            Thought::Left => Some((
-                "left",
-                json!({"type": "string", "minLength": SHORTEST, "maxLength": 200}),
-            )),
-            Thought::Think => Some((
-                "think",
-                json!({"type": "string", "minLength": SHORTEST, "maxLength": 700}),
-            )),
+            Thought::None => Vec::new(),
+            Thought::Plan => vec![("plan", plan), left],
+            Thought::Left => vec![left],
+            Thought::Think => vec![("think", text(SHORTEST, 700))],
         }
     }
 }
@@ -57,6 +56,8 @@ pub struct Choices<'a> {
     pub screen: Option<&'a Snapshot>,
     /// Found by a search or by sight, and whether it takes text.
     pub found: &'a [(Ref, bool)],
+    /// Operations that have led nowhere so often that something else has to be tried.
+    pub worn_out: &'a [String],
 }
 
 pub fn takes_text(e: &Element) -> bool {
@@ -79,21 +80,22 @@ pub fn shape(thought: Thought, choices: &Choices<'_>, is_useless: impl Fn(&str) 
     if let Some(screen) = choices.screen.filter(|_| thought == Thought::Think) {
         let steps = &mut schema["properties"]["steps"]["items"]["anyOf"];
         if let Some(steps) = steps.as_array_mut() {
+            let op = |s: &Value| s["properties"]["op"]["const"].as_str().map(str::to_string);
+            steps.retain(|s| op(s).is_none_or(|op| !choices.worn_out.contains(&op)));
             narrow(steps, screen, choices.found, is_useless);
         }
     }
-    if let Some((name, form)) = thought.field() {
-        let before = schema["properties"].as_object().cloned();
-        let mut properties = Map::new();
-        for (key, value) in before.unwrap_or_default() {
-            if key == "steps" {
-                properties.insert(name.into(), form.clone());
-            }
-            properties.insert(key, value);
+    let before = schema["properties"].as_object().cloned();
+    let mut properties = Map::new();
+    for (key, value) in before.unwrap_or_default() {
+        if key == "steps" {
+            let fields = thought.fields().into_iter();
+            properties.extend(fields.map(|(name, form)| (name.to_string(), form)));
         }
-        schema["required"] = properties.keys().cloned().collect();
-        schema["properties"] = Value::Object(properties);
+        properties.insert(key, value);
     }
+    schema["required"] = properties.keys().cloned().collect();
+    schema["properties"] = Value::Object(properties);
     schema
 }
 
@@ -115,7 +117,7 @@ fn name_target(step: &mut Value) {
 }
 
 fn narrow(
-    steps: &mut Vec<Value>,
+    steps: &mut [Value],
     screen: &Snapshot,
     found: &[(Ref, bool)],
     is_useless: impl Fn(&str) -> bool,
@@ -128,26 +130,21 @@ fn narrow(
     if all.is_empty() || all.len() > MOST_REFS {
         return;
     }
-    steps.retain_mut(|step| {
+    for step in steps {
         let op = step["properties"]["op"]["const"].as_str();
         let op = op.unwrap_or_default().to_string();
         let Some(form) = step["properties"].get_mut("r") else {
-            return true;
+            continue;
         };
         let fits = |(r, text): &&(Ref, bool)| match op.as_str() {
             "type" => *text,
             "click" | "double_click" | "right_click" => !is_useless(&format!("{op} {r}")),
             _ => true,
         };
-        let refs: Vec<String> = all
-            .iter()
-            .filter(fits)
-            .map(|(r, _)| r.to_string())
-            .collect();
-        let is_possible = !refs.is_empty();
+        let known = all.iter().filter(fits).map(|(r, _)| *r);
+        let refs: Vec<String> = known.chain([AHEAD]).map(|r| r.to_string()).collect();
         *form = json!({ "enum": refs });
-        is_possible
-    });
+    }
 }
 
 #[cfg(test)]
@@ -170,17 +167,28 @@ mod tests {
         serde_json::from_value(step["properties"]["r"]["enum"].clone()).ok()
     }
 
+    fn ops(schema: &Value) -> Vec<String> {
+        let steps = schema["properties"]["steps"]["items"]["anyOf"].as_array();
+        let op = |s: &Value| s["properties"]["op"]["const"].as_str().map(str::to_string);
+        steps.into_iter().flatten().filter_map(op).collect()
+    }
+
     #[test]
     fn only_what_is_there_and_not_known_to_be_useless_can_be_pointed_at() {
         let screen = screen();
         let choices = Choices {
             screen: Some(&screen),
             found: &[(Ref(9), true)],
+            worn_out: &["key".into()],
         };
         let schema = shape(Thought::Think, &choices, |a| a == "click r1");
-        assert_eq!(refs(&schema, "click").unwrap(), ["r2", "r9"]);
-        assert_eq!(refs(&schema, "double_click").unwrap(), ["r1", "r2", "r9"]);
-        assert_eq!(refs(&schema, "type").unwrap(), ["r2", "r9"]);
+        assert_eq!(refs(&schema, "click").unwrap(), ["r2", "r9", "r0"]);
+        assert_eq!(
+            refs(&schema, "double_click").unwrap(),
+            ["r1", "r2", "r9", "r0"]
+        );
+        assert_eq!(refs(&schema, "type").unwrap(), ["r2", "r9", "r0"]);
+        assert!(!ops(&schema).contains(&"key".into()) && ops(&schema).contains(&"menu".into()));
         for thought in [Thought::None, Thought::Plan, Thought::Left] {
             let schema = shape(thought, &choices, |_| true);
             assert_eq!(refs(&schema, "click"), None, "nothing is limited");
@@ -189,15 +197,16 @@ mod tests {
     }
 
     #[test]
-    fn an_operation_without_a_target_is_not_offered() {
+    fn what_is_not_there_yet_can_always_be_pointed_at() {
         let bare = snapshot("App", "", vec![el(1, "button", "Go")]);
         let choices = Choices {
             screen: Some(&bare),
             found: &[],
+            worn_out: &[],
         };
         let schema = shape(Thought::Think, &choices, |_| false);
-        assert_eq!(refs(&schema, "type"), None);
-        assert!(refs(&schema, "click").is_some());
+        assert_eq!(refs(&schema, "type").unwrap(), ["r0"]);
+        assert_eq!(refs(&schema, "click").unwrap(), ["r1", "r0"]);
     }
 
     #[test]
@@ -223,15 +232,17 @@ mod tests {
 
     #[test]
     fn a_thought_comes_before_the_steps() {
-        for (thought, name) in [
-            (Thought::Plan, "plan"),
-            (Thought::Left, "left"),
-            (Thought::Think, "think"),
+        for (thought, names) in [
+            (Thought::None, vec![]),
+            (Thought::Plan, vec!["plan", LEFT]),
+            (Thought::Left, vec![LEFT]),
+            (Thought::Think, vec!["think"]),
         ] {
             let schema = shape(thought, &Choices::default(), |_| false);
             let keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
-            assert_eq!(keys, ["say", name, "steps"]);
-            assert_eq!(schema["required"], json!(["say", name, "steps"]));
+            let expected = [vec!["say"], names, vec!["steps"]].concat();
+            assert_eq!(keys, expected);
+            assert_eq!(schema["required"], json!(expected));
         }
     }
 }

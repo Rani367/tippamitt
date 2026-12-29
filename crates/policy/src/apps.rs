@@ -19,7 +19,6 @@ pub(crate) fn is_system_prompt(bundle_id: &str) -> bool {
             "com.apple.tcc",
             "com.apple.authorizationhost",
             "com.apple.screensaver",
-            "com.apple.systempreferences.securityremoteservice",
         ],
     )
 }
@@ -190,6 +189,35 @@ pub(crate) fn is_settings(bundle_id: &str) -> bool {
     starts_with_any(
         bundle_id,
         &["com.apple.systempreferences", "com.apple.systemsettings"],
+    )
+}
+
+/// Where software comes from, so that "Update" there means an update.
+pub(crate) fn installs(bundle_id: &str) -> bool {
+    is_settings(bundle_id)
+        || starts_with_any(
+            bundle_id,
+            &[
+                "com.apple.appstore",
+                "com.apple.installer",
+                "com.apple.softwareupdate",
+                "com.setapp.",
+                "com.macpaw.site",
+            ],
+        )
+}
+
+/// Calendars, where changing an entry can also tell the guests.
+pub(crate) fn is_calendar(bundle_id: &str) -> bool {
+    starts_with_any(
+        bundle_id,
+        &[
+            "com.apple.ical",
+            "com.flexibits.fantastical",
+            "com.busymac.",
+            "com.microsoft.outlook",
+            "notion.calendar",
+        ],
     )
 }
 

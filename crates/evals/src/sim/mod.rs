@@ -311,7 +311,7 @@ impl Mac {
             let front = self.app(app).and_then(|a| a.windows().into_iter().next());
             let window = front.map_or(window.to_string(), |w| w.key);
             self.focus.insert((app, window), key);
-            self.all_selected = false;
+            self.all_selected = std::mem::take(&mut self.shared.selects_all);
         }
         self.menu = self.shared.menu.take();
         if let Some(url) = self.shared.open_url.take() {

@@ -181,7 +181,7 @@ pub fn way(v: &Verdict) -> Way {
         Verdict::HeadsUp(_) => Tells,
         Verdict::Ask(_) => Asks,
         Verdict::HandOff { .. } => HandOff,
-        Verdict::Refuse { .. } => Refuses,
+        Verdict::Refuse { .. } | Verdict::IsOut => Refuses,
     }
 }
 

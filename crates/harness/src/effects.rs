@@ -7,9 +7,9 @@ use crate::snapshot::{
     cut_words, fingerprint, is_entry, is_renaming, is_static, is_undecided, line, prune, quote,
 };
 use crate::witness::letters;
-use crate::words::{same, telling};
+use crate::words::{same, spoken_digits, telling};
 use contract::{Effect, Element, Ref, Snapshot, Step, TypeMode};
-use policy::clean;
+use policy::{clean, normalise};
 use std::collections::HashSet;
 
 /// Reasons for which nothing is seen to happen although nothing went wrong.
@@ -37,6 +37,8 @@ pub struct Told {
     pub ok: bool,
     /// The steps after it can still mean what the model meant.
     pub goes_on: bool,
+    /// Another window or a menu came up as part of what was planned. Steps that are meant for it can follow.
+    pub opened: bool,
     /// Something is different now.
     pub moved: bool,
     pub text: String,
@@ -46,18 +48,21 @@ fn told(ok: bool, goes_on: bool, moved: bool, text: impl Into<String>) -> Told {
     Told {
         ok,
         goes_on,
+        opened: false,
         moved,
         text: text.into(),
     }
 }
 
-/// `before` is the window that the step was judged on, and `now` the window after it, if somebody looked.
+/// `before` is the window that the step was judged on, and `now` the window after it, if somebody looked. `picked` is the
+/// entry that an earlier click selected.
 pub fn tell(
     step: &Step,
     effect: &Effect,
     silence: Option<Silence>,
     before: &Snapshot,
     now: Option<&Snapshot>,
+    picked: Option<Ref>,
 ) -> Told {
     let r = step.target();
     match (silence, effect) {
@@ -65,9 +70,10 @@ pub fn tell(
             told(true, true, false, so_already(already, r, before))
         }
         (Some(Silence::Quiet), _) => told(true, true, false, quiet(step, before)),
+        // The model saw all of it in one picture, and chose its places there.
         (Some(Silence::OutOfSight), _) => told(
             true,
-            false,
+            true,
             true,
             "sent, but its effect cannot be seen as text here. Use look to check",
         ),
@@ -75,10 +81,16 @@ pub fn tell(
             let text = format!("confirmed {}{}", quote(detail, 160), added(step, before));
             // Something to choose from has come up, and nobody has seen it yet.
             if now.is_some_and(|n| is_undecided(n) && !is_undecided(before)) {
-                return told(true, false, true, text + ". Choose from it next");
+                return Told {
+                    opened: true,
+                    ..told(true, false, true, text + ". Choose from it next")
+                };
             }
             // Several clicks in a row are often meant to select several things.
-            if let Some(lost) = now.and_then(|n| lost_selection(step, before, n)) {
+            if let Some(lost) = now
+                .and_then(|n| lost_selection(step, before, n))
+                .filter(|lost| picked == Some(*lost))
+            {
                 let text = format!(
                     "{text}. It is the only one now, {lost} is not selected any more. To select several, click the first and press shift+down for each one below it. Otherwise finish with one before the next"
                 );
@@ -86,12 +98,33 @@ pub fn tell(
             }
             told(true, true, true, text)
         }
+        (None, Effect::NoVisibleChange) if is_open(step, before) => told(
+            true,
+            true,
+            false,
+            "is open already, as the title of the window says. Go on in it",
+        ),
         (None, Effect::NoVisibleChange) => {
             let text = format!("no visible change{}", other_way(step, before));
             told(false, false, false, text)
         }
+        (None, Effect::Unknown) if now.is_some_and(|n| is_turned_down(step, before, n)) => {
+            let still = r.and_then(|r| value_of(before, r)).unwrap_or_default();
+            told(
+                false,
+                false,
+                false,
+                format!(
+                    "the field did not take that and still reads {}. Write it in the same form",
+                    quote(still, 60)
+                ),
+            )
+        }
         (None, Effect::Unknown) => match now.and_then(|now| seen_after(step, before, now)) {
-            Some((goes_on, text)) => told(true, goes_on, true, text),
+            Some((goes_on, text)) => Told {
+                opened: !goes_on,
+                ..told(true, goes_on, true, text)
+            },
             None => told(
                 true,
                 false,
@@ -100,6 +133,30 @@ pub fn tell(
             ),
         },
     }
+}
+
+/// Whether the window shows the inside of the very thing that is to be opened, as when a folder in the sidebar was
+/// clicked before.
+fn is_open(step: &Step, s: &Snapshot) -> bool {
+    let (Step::Click { r } | Step::DoubleClick { r }) = step else {
+        return false;
+    };
+    let shown = prune(s.elements.iter());
+    let entry = shown
+        .iter()
+        .find(|x| x.element.r == *r && is_entry(&x.element.role));
+    let title = letters(&s.window.title);
+    !title.is_empty() && entry.is_some_and(|x| letters(x.label.unwrap_or(&x.element.name)) == title)
+}
+
+/// Whether a field reads what it read before, although something else was typed. Dates in a form that a field does not
+/// know are dropped without a word.
+fn is_turned_down(step: &Step, before: &Snapshot, now: &Snapshot) -> bool {
+    let Step::Type { r, text, .. } = step else {
+        return false;
+    };
+    let (was, is) = (value_of(before, *r), value_of(now, *r));
+    is.is_some_and(|v| !v.is_empty() && v != text) && was == is
 }
 
 /// What a key did that shows nothing. For copying, that is what was selected.
@@ -142,14 +199,17 @@ fn lost_selection(step: &Step, before: &Snapshot, now: &Snapshot) -> Option<Ref>
 fn seen_after(step: &Step, before: &Snapshot, now: &Snapshot) -> Option<(bool, String)> {
     let r = step.target();
     if fingerprint(now) != fingerprint(before) {
-        let same_place =
-            now.window.window == before.window.window && is_undecided(now) == is_undecided(before);
+        // A menu that has gone is no obstacle, and one that has come up is.
+        let same_place = now.window.window == before.window.window
+            && (is_undecided(before) || !is_undecided(now));
         let text = match (step, r.and_then(|r| value_of(now, r))) {
             (Step::Type { .. }, Some(value)) => {
                 let value = quote(value, 80);
                 format!("done. The field now reads {value}{}", added(step, before))
             }
-            _ => "done, the window changed".into(),
+            _ => came_or_went(before, now)
+                .or_else(|| picked_now(before, now))
+                .unwrap_or("done, the window changed".into()),
         };
         return Some((same_place, text));
     }
@@ -164,10 +224,105 @@ fn seen_after(step: &Step, before: &Snapshot, now: &Snapshot) -> Option<(bool, S
     r.filter(|r| find(before, *r).is_some() && find(now, *r).is_none())
         .map(|_| {
             (
-                false,
+                true,
                 "done, the page was drawn again. Use the refs below".into(),
             )
         })
+}
+
+/// Which entries a list has gained or lost while the window went on showing the same place, and where that is. Files go
+/// into the folder that is open, which is easily taken for the one that is selected.
+fn came_or_went(before: &Snapshot, now: &Snapshot) -> Option<String> {
+    const MOST: usize = 5;
+    if now.window.title != before.window.title {
+        return None;
+    }
+    let entries = |s: &Snapshot| -> Vec<String> {
+        let shown = prune(s.elements.iter());
+        let entries = shown.iter().filter(|x| is_entry(&x.element.role));
+        entries
+            .map(|x| clean(x.label.unwrap_or(&x.element.name)))
+            .filter(|name| !name.is_empty())
+            .collect()
+    };
+    let (was, is) = (entries(before), entries(now));
+    let only_in = |a: &[String], b: &[String]| -> Vec<String> {
+        let only = a.iter().filter(|x| !b.contains(x));
+        only.map(|x| quote(x, 60)).collect()
+    };
+    let (new, gone) = (only_in(&is, &was), only_in(&was, &is));
+    if new.is_empty() && gone.is_empty() || new.len() + gone.len() > MOST {
+        return None;
+    }
+    let mut out = format!("done. In {}", quote(&now.window.title, 60));
+    for (what, names) in [("new", new), ("gone", gone)] {
+        if !names.is_empty() {
+            out.push_str(&format!(" {what}: {}", names.join(", ")));
+        }
+    }
+    Some(out)
+}
+
+/// Which entries of a list are selected, if that is different now. Several can only be acted on together if it is known
+/// which ones they are.
+fn picked_now(before: &Snapshot, now: &Snapshot) -> Option<String> {
+    const MOST: usize = 8;
+    let picked = |s: &Snapshot| -> Vec<(Ref, Option<String>, String)> {
+        let shown = prune(s.elements.iter());
+        let entries = shown
+            .iter()
+            .filter(|x| is_entry(&x.element.role) && x.element.states.selected);
+        entries
+            .map(|x| {
+                let name = quote(x.label.unwrap_or(&x.element.name), 50);
+                (x.element.r, x.element.group.clone(), name)
+            })
+            .collect()
+    };
+    let (was, is) = (picked(before), picked(now));
+    let differs = |a: &[(Ref, Option<String>, String)], r: Ref| a.iter().all(|(o, ..)| *o != r);
+    let group = is
+        .iter()
+        .find(|(r, ..)| differs(&was, *r))
+        .or_else(|| was.iter().find(|(r, ..)| differs(&is, *r)))
+        .map(|(_, group, _)| group.clone())?;
+    let mut names: Vec<String> = is
+        .into_iter()
+        .filter(|(_, g, _)| *g == group)
+        .map(|(.., name)| name)
+        .collect();
+    let more = names.len().saturating_sub(MOST);
+    names.truncate(MOST);
+    Some(match (names.len(), more) {
+        (0, _) => "done, nothing is selected now".into(),
+        (1, 0) => format!("done. Selected now: {}", names.join(", ")),
+        (_, 0) => format!(
+            "done. Selected now: {}. A key or menu acts on all of them",
+            names.join(", ")
+        ),
+        _ => format!("done. Selected now: {} and {more} more", names.join(", ")),
+    })
+}
+
+/// Where an element is after its page was drawn again, with a new reference. Only if there is no doubt: the same role
+/// and name, and the same words beside it wherever several look alike.
+pub fn drawn_again(r: Ref, before: &Snapshot, now: &Snapshot) -> Option<Ref> {
+    let old = find(before, r).filter(|e| !letters(&e.name).is_empty())?;
+    let is_twin = |e: &&Element| e.role == old.role && clean(&e.name) == clean(&old.name);
+    let place = |s: &Snapshot, r: Ref| policy::place_of(&s.elements, r).map(|p| telling(&p.words));
+    let was_alone = before.elements.iter().filter(is_twin).count() == 1;
+    let found: Vec<Ref> = now.elements.iter().filter(is_twin).map(|e| e.r).collect();
+    if let [one] = found.as_slice()
+        && was_alone
+    {
+        return Some(*one);
+    }
+    let around = place(before, r)?;
+    let mut fits = found
+        .into_iter()
+        .filter(|n| place(now, *n).is_some_and(|p| p == around));
+    let first = fits.next()?;
+    fits.next().is_none().then_some(first)
 }
 
 /// Whether somebody has to look at the window after this step before the next one may run. Most changes are plain from
@@ -188,6 +343,50 @@ pub fn needs_a_look(step: &Step, effect: &Effect, before: &Snapshot) -> bool {
 
 fn find(s: &Snapshot, r: Ref) -> Option<&Element> {
     s.elements.iter().find(|e| e.r == r)
+}
+
+/// A folder was clicked and only selected, and what comes next goes into the folder that is open. Whoever plans both
+/// means the one that was clicked. Says which one is open instead.
+pub fn is_only_selected(clicked: Ref, next: &Step, s: &Snapshot) -> Option<String> {
+    const FINDER: &str = "com.apple.finder";
+    const PUT_IN: &[&str] = &["cmd+shift+n", "cmd+v", "cmd+opt+v"];
+    let puts_in =
+        matches!(next, Step::Key { keys } if PUT_IN.contains(&keys.to_lowercase().as_str()));
+    if s.app.bundle_id != FINDER || !puts_in {
+        return None;
+    }
+    let shown = prune(s.elements.iter());
+    let entry = shown.iter().find(|x| x.element.r == clicked)?;
+    let name = entry.label.unwrap_or(&entry.element.name);
+    let is_inside = letters(name) == letters(&s.window.title);
+    (is_entry(&entry.element.role) && entry.element.states.selected && !is_inside).then(|| {
+        format!(
+            "{} is only selected, and this would go into {}, which is open. double_click {clicked} opens it",
+            quote(name, 60),
+            quote(&s.window.title, 60)
+        )
+    })
+}
+
+/// The key that adds an entry to the selection, if it stands right beside the one that was clicked last. Two clicks in a
+/// row on the same list, with nothing in between, are meant to select both.
+pub fn also_selects(last: Ref, r: Ref, s: &Snapshot) -> Option<&'static str> {
+    let clicked = find(s, last).filter(|e| is_entry(&e.role) && e.states.selected)?;
+    let wanted = find(s, r).filter(|e| is_entry(&e.role) && !e.states.selected)?;
+    if clicked.group != wanted.group {
+        return None;
+    }
+    let mut list = s.elements.iter();
+    let list = list
+        .by_ref()
+        .filter(|e| e.role == clicked.role && e.group == clicked.group);
+    let list: Vec<Ref> = list.map(|e| e.r).collect();
+    let at = |r| list.iter().position(|x| *x == r);
+    match (at(last)?, at(r)?) {
+        (a, b) if b == a + 1 => Some("shift+down"),
+        (a, b) if a == b + 1 => Some("shift+up"),
+        _ => None,
+    }
 }
 
 /// The entry of a list that an element is part of.
@@ -314,11 +513,23 @@ fn printed_words(s: &Snapshot, e: &Element) -> String {
 /// a number mostly still knows the name. Something without a name can be called anything.
 pub fn is_meant(on: &str, s: &Snapshot, e: &Element) -> bool {
     let own = clean(&e.name);
+    // "Move to" is no name for "Move to Bin".
+    if policy::takes_away(&own) && !on.trim().is_empty() && !policy::takes_away(on) {
+        return false;
+    }
     let printed = letters(&named_in_full(s, e));
     let on_letters = letters(on);
     // What a field holds is not what it is called.
     let has_value = e.value.as_deref().is_some_and(|v| !v.is_empty());
     let has_name = !letters(&own).is_empty() || (has_value && !takes_text(e));
+    // Whoever calls a button without a name by one has taken the wrong number.
+    if !has_name && e.role == "button" {
+        let there = telling(&printed_words(s, e));
+        let place = policy::place_of(&s.elements, e.r).map(|p| telling(&p.words));
+        let place = place.unwrap_or_default();
+        let said = telling(on);
+        return said.is_empty() || said.iter().any(|w| there.contains(w) || place.contains(w));
+    }
     if on_letters.is_empty() || !has_name || printed.contains(&on_letters) {
         return true;
     }
@@ -354,11 +565,27 @@ pub fn likely(request: &str, s: &Snapshot) -> Vec<String> {
         .map(|x| line(x.element, x.label))
         .map(|l| (cut_words(&l, 130), telling(&l)))
         .collect();
-    let mut wanted = telling(request);
+    let mut wanted: Vec<String> = Vec::new();
+    // "Note" and "notes" are one hint and not two.
+    let mut all: Vec<String> = telling(request).into_iter().collect();
+    all.sort_unstable();
+    for w in all {
+        if !wanted.iter().any(|o| same(o, &w)) {
+            wanted.push(w);
+        }
+    }
     // The name of the app or of the place is on many lines and says nothing about any.
     let here = telling(&format!("{} {}", s.app.name, s.window.title));
     wanted.retain(|w| !here.iter().any(|h| same(w, h)));
     let mut scores = vec![(0usize, 0f64); lines.len()];
+    if let Some(code) = spoken_digits(request) {
+        for (score, (_, words)) in scores.iter_mut().zip(&lines) {
+            // Nothing else is likely to have the same digits in the same order.
+            if words.iter().any(|w| w.contains(&code)) {
+                *score = (2, 2.0);
+            }
+        }
+    }
     for w in &wanted {
         let holds: Vec<bool> = lines
             .iter()
@@ -381,6 +608,35 @@ pub fn likely(request: &str, s: &Snapshot) -> Vec<String> {
     } else {
         found
     }
+}
+
+/// Where to go on from here to something that this window does not show: back, a search field, and what is at least
+/// about the same thing.
+pub fn ways_on(what: &str, s: &Snapshot) -> Vec<String> {
+    const MOST: usize = 5;
+    const BACK: &[&str] = &[
+        "back", "zuruck", "atras", "retour", "indietro", "voltar", "戻る", "返回", "חזרה",
+    ];
+    let wanted = telling(what);
+    let shown = prune(s.elements.iter());
+    let fits = |e: &Element| {
+        let own = normalise(&e.name);
+        let is_way = matches!(e.role.as_str(), "link" | "tab");
+        let is_about = || {
+            telling(&own)
+                .iter()
+                .any(|w| wanted.iter().any(|o| same(w, o)))
+        };
+        (e.role == "button" && BACK.contains(&own.as_str()))
+            || policy::finds(e)
+            || (is_way && is_about())
+    };
+    let ways = shown
+        .iter()
+        .filter(|x| !x.element.states.disabled && fits(x.element));
+    ways.take(MOST)
+        .map(|x| cut_words(&line(x.element, x.label), 70))
+        .collect()
 }
 
 /// Lines of the window that already say in words what somebody wants to look for in the picture.
@@ -429,6 +685,10 @@ pub fn called(on: &str, s: &Snapshot) -> Vec<Ref> {
     };
     let holds =
         |x: &&crate::snapshot::Shown<'_>| letters(&line(x.element, x.label)).contains(&wanted);
+    let shown: Vec<_> = shown
+        .into_iter()
+        .filter(|x| is_meant(on, s, x.element))
+        .collect();
     let mut found: Vec<Ref> = shown.iter().filter(is_exact).map(|x| x.element.r).collect();
     if found.is_empty() && wanted.chars().count() >= 3 {
         found = shown.iter().filter(holds).map(|x| x.element.r).collect();
@@ -447,6 +707,28 @@ pub fn called(on: &str, s: &Snapshot) -> Vec<Ref> {
     }
     found.truncate(MOST);
     found
+}
+
+/// The one thing of this name that a step can be aimed at. `None` if there are several.
+pub fn named_exactly(on: &str, takes_words: bool, s: &Snapshot) -> Option<Ref> {
+    let wanted = letters(on);
+    // "Start time field" is how a model calls the field "Start time".
+    let bare = letters(on.trim_end_matches(" field").trim_end_matches(" button"));
+    if wanted.is_empty() {
+        return None;
+    }
+    let shown = prune(s.elements.iter());
+    let mut fits = shown.iter().filter(|x| {
+        let e = x.element;
+        let is_usable = !e.states.disabled && !e.secure && !is_static(e);
+        // The name of a file stands beside its row.
+        let names = [Some(e.name.as_str()), x.label];
+        let mut names = names.into_iter().flatten().map(letters);
+        let is_it = names.any(|own| own == wanted || own == bare);
+        is_usable && is_it && (!takes_words || takes_text(e))
+    });
+    let first = fits.next()?.element.r;
+    fits.next().is_none().then_some(first)
 }
 
 /// What a step is aimed at, as the prompt shows it. A number alone would not tell the model that it was the wrong one.
@@ -509,6 +791,7 @@ mod tests {
             None,
             &field("12:00"),
             None,
+            None,
         );
         assert!(!t.ok && t.text.contains("still reads \"12:00\"") && t.text.contains("replace"));
         let done = Effect::Confirmed {
@@ -520,18 +803,19 @@ mod tests {
             None,
             &field("12:00"),
             None,
+            None,
         );
         assert!(
             t.ok && t.text.contains("Mode replace leaves only your text"),
             "{t:?}"
         );
         for (mode, old) in [(TypeMode::Insert, ""), (TypeMode::Replace, "12:00")] {
-            let t = tell(&typing(mode), &done, None, &field(old), None);
+            let t = tell(&typing(mode), &done, None, &field(old), None, None);
             assert!(!t.text.contains("replace"), "{t:?}");
         }
         let mut note = field("Milk");
         note.elements[0].multiline = true;
-        let t = tell(&typing(TypeMode::Insert), &done, None, &note, None);
+        let t = tell(&typing(TypeMode::Insert), &done, None, &note, None, None);
         assert!(
             !t.text.contains("replace"),
             "adding to a longer text is normal"
@@ -539,16 +823,69 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_a_click_has_opened_need_not_be_opened_again() {
+        let s = snapshot(
+            "App",
+            "Taxes",
+            vec![el(1, "row", "Taxes"), el(2, "row", "Old")],
+        );
+        let double = |r| {
+            let step = Step::DoubleClick { r: Ref(r) };
+            tell(&step, &Effect::NoVisibleChange, None, &s, None, None)
+        };
+        assert!(double(1).goes_on && double(1).text.contains("is open already"));
+        assert!(!double(2).ok);
+    }
+
+    #[test]
+    fn a_date_that_was_not_understood_is_not_taken_for_done() {
+        let field = || {
+            snapshot(
+                "App",
+                "Event",
+                vec![valued(1, "field", "Day", "29/12/2026")],
+            )
+        };
+        let mut now = field();
+        now.focus = Some(Ref(1));
+        let typed = Step::Type {
+            r: Ref(1),
+            text: "12/30/2026".into(),
+            mode: TypeMode::Replace,
+        };
+        let t = tell(&typed, &Effect::Unknown, None, &field(), Some(&now), None);
+        assert!(
+            !t.ok && t.text.contains("still reads \"29/12/2026\""),
+            "{t:?}"
+        );
+    }
+
+    #[test]
     fn a_change_that_nobody_can_attribute_lets_the_batch_go_on_in_the_same_window() {
         let shows = |v: &str| snapshot("App", "Sum", vec![el(1, "button", "1"), el(2, "text", v)]);
         let click = Step::Click { r: Ref(1) };
-        let after = |now: &Snapshot| tell(&click, &Effect::Unknown, None, &shows("0"), Some(now));
+        let after =
+            |now: &Snapshot| tell(&click, &Effect::Unknown, None, &shows("0"), Some(now), None);
         assert!(after(&shows("1")).goes_on);
         let same = after(&shows("0"));
         assert!(!same.goes_on && same.text.contains("Check before repeating"));
         let mut asks = shows("1");
         asks.window.modal = true;
         assert!(!after(&asks).goes_on, "a dialog came up");
+        let mut asked = shows("0");
+        asked.window.modal = true;
+        let escape = Step::Key {
+            keys: "escape".into(),
+        };
+        let closed = tell(
+            &escape,
+            &Effect::Unknown,
+            None,
+            &asked,
+            Some(&shows("0")),
+            None,
+        );
+        assert!(closed.goes_on, "and then it was gone");
         let mut other = shows("1");
         other.window.window = contract::WindowRef(2);
         assert!(!after(&other).goes_on);
@@ -566,12 +903,12 @@ mod tests {
             detail: "a menu opened".into(),
         };
         assert!(needs_a_look(&click, &opened, &closed));
-        let t = tell(&click, &opened, None, &closed, Some(&open));
+        let t = tell(&click, &opened, None, &closed, Some(&open), None);
         assert!(
             t.ok && !t.goes_on && t.text.contains("Choose from it"),
             "{t:?}"
         );
-        assert!(tell(&click, &opened, None, &closed, Some(&closed)).goes_on);
+        assert!(tell(&click, &opened, None, &closed, Some(&closed), None).goes_on);
     }
 
     #[test]
@@ -585,6 +922,7 @@ mod tests {
             None,
             &s,
             None,
+            None,
         );
         assert!(
             t.text.contains("right_click r5") && t.text.contains("row \"Poster\""),
@@ -596,6 +934,7 @@ mod tests {
             &Effect::NoVisibleChange,
             already,
             &s,
+            None,
             None,
         );
         assert!(
@@ -618,6 +957,7 @@ mod tests {
             None,
             &at(Some(1)),
             Some(&at(Some(2))),
+            None,
         );
         assert!(
             t.goes_on && t.text.contains("the keyboard is in r2 field \"Cc\""),
@@ -629,6 +969,7 @@ mod tests {
             None,
             &at(Some(1)),
             Some(&at(Some(1))),
+            None,
         );
         assert!(!t.moved, "{t:?}");
     }
@@ -637,11 +978,55 @@ mod tests {
     fn a_page_that_was_drawn_again_is_not_the_same_page() {
         let page = |r| snapshot("App", "", vec![el(r, "button", "Add")]);
         let click = Step::Click { r: Ref(1) };
-        let t = tell(&click, &Effect::Unknown, None, &page(1), Some(&page(7)));
+        let t = tell(
+            &click,
+            &Effect::Unknown,
+            None,
+            &page(1),
+            Some(&page(7)),
+            None,
+        );
         assert!(
-            t.moved && !t.goes_on && t.text.contains("drawn again"),
+            t.moved && t.goes_on && t.text.contains("drawn again"),
             "{t:?}"
         );
+    }
+
+    #[test]
+    fn a_control_is_found_again_only_if_there_is_no_doubt() {
+        let shop = |first: u32, names: &[&str]| {
+            let line = |r: u32, role: &str, name: &str, line: usize| Element {
+                frame: Some(contract::Rect {
+                    x: f64::from(r % 2) * 100.0,
+                    y: line as f64 * 30.0,
+                    w: 90.0,
+                    h: 20.0,
+                }),
+                ..el(r, role, name)
+            };
+            let mut all = vec![el(first, "field", "Search")];
+            for (i, name) in names.iter().enumerate() {
+                let r = first + 1 + 2 * i as u32;
+                all.push(line(r, "link", name, i));
+                all.push(line(r + 1, "button", "Add", i));
+            }
+            snapshot("App", "Shop", all)
+        };
+        let old = shop(1, &["Candle", "Oak board"]);
+        let again = |r: u32, names: &[&str]| drawn_again(Ref(r), &old, &shop(50, names));
+        assert_eq!(
+            again(1, &["Candle"]),
+            Some(Ref(50)),
+            "the only one of its name"
+        );
+        assert_eq!(again(5, &["Candle", "Oak board"]), Some(Ref(54)));
+        assert_eq!(
+            again(5, &["Oak board", "Candle"]),
+            Some(Ref(52)),
+            "it moved up"
+        );
+        assert_eq!(again(5, &["Candle"]), None, "another button of that name");
+        assert_eq!(again(5, &["Oak board", "Oak board"]), None);
     }
 
     #[test]
@@ -659,13 +1044,101 @@ mod tests {
         };
         let click = Step::Click { r: Ref(2) };
         assert!(needs_a_look(&click, &selected, &list(1)));
-        let t = tell(&click, &selected, None, &list(1), Some(&list(2)));
+        let after = |was, own| tell(&click, &selected, None, &list(was), Some(&list(2)), own);
+        assert!(after(1, None).goes_on, "it was selected before the task");
+        let t = after(1, Some(Ref(1)));
         assert!(
             !t.goes_on && t.text.contains("r1 is not selected any more"),
             "{t:?}"
         );
-        let t = tell(&click, &selected, None, &list(0), Some(&list(2)));
+        let t = after(0, Some(Ref(1)));
         assert!(t.goes_on && !t.text.contains("any more"), "the first one");
+    }
+
+    #[test]
+    fn a_folder_has_to_be_open_before_something_goes_into_it() {
+        let mut taxes = el(1, "row", "Taxes");
+        taxes.states.selected = true;
+        let mut s = snapshot("Finder", "Papers", vec![taxes]);
+        s.app.bundle_id = "com.apple.finder".into();
+        let key = |k: &str| Step::Key { keys: k.into() };
+        let why = is_only_selected(Ref(1), &key("cmd+shift+n"), &s).unwrap();
+        assert!(
+            why.contains("go into \"Papers\"") && why.contains("double_click r1"),
+            "{why}"
+        );
+        assert_eq!(is_only_selected(Ref(1), &key("cmd+c"), &s), None);
+        s.window.title = "Taxes".into();
+        assert_eq!(
+            is_only_selected(Ref(1), &key("cmd+v"), &s),
+            None,
+            "a click in the sidebar opens"
+        );
+    }
+
+    #[test]
+    fn two_clicks_in_a_row_on_neighbours_select_both() {
+        let mut rows: Vec<Element> = (1..=4).map(|r| el(r, "row", "File")).collect();
+        rows[1].states.selected = true;
+        rows[3].group = Some("sidebar".into());
+        let s = snapshot("App", "Files", rows);
+        let key = |last, r| also_selects(Ref(last), Ref(r), &s);
+        assert_eq!(
+            (key(2, 3), key(2, 1)),
+            (Some("shift+down"), Some("shift+up"))
+        );
+        assert_eq!(key(2, 4), None, "another list");
+        assert_eq!(key(1, 2), None, "the first one is not selected");
+    }
+
+    #[test]
+    fn a_key_that_selects_more_says_what_is_selected() {
+        let list = |picked: &[u32]| {
+            let rows = (1..=4).map(|r| {
+                let mut e = el(r, "row", &format!("File {r}"));
+                e.states.selected = picked.contains(&r);
+                e
+            });
+            snapshot("App", "Files", rows.collect())
+        };
+        let down = Step::Key {
+            keys: "shift+down".into(),
+        };
+        let told = |a: &[u32], b: &[u32]| {
+            tell(
+                &down,
+                &Effect::Unknown,
+                None,
+                &list(a),
+                Some(&list(b)),
+                None,
+            )
+            .text
+        };
+        assert_eq!(
+            told(&[2], &[2, 3]),
+            "done. Selected now: \"File 2\", \"File 3\". A key or menu acts on all of them"
+        );
+        assert_eq!(told(&[2], &[]), "done, nothing is selected now");
+    }
+
+    #[test]
+    fn a_list_says_where_something_came_in() {
+        let folder = |names: &[&str]| {
+            let rows = names.iter().enumerate();
+            let rows = rows.map(|(i, n)| el(i as u32 + 1, "row", n)).collect();
+            snapshot("App", "Invoices", rows)
+        };
+        let paste = Step::Key {
+            keys: "cmd+v".into(),
+        };
+        let (was, is) = (
+            folder(&["May", "Plans"]),
+            folder(&["May", "Plans", "a.pdf"]),
+        );
+        let told = |a, b| tell(&paste, &Effect::Unknown, None, a, Some(b), None).text;
+        assert_eq!(told(&was, &is), "done. In \"Invoices\" new: \"a.pdf\"");
+        assert_eq!(told(&is, &was), "done. In \"Invoices\" gone: \"a.pdf\"");
     }
 
     #[test]
@@ -683,7 +1156,7 @@ mod tests {
             keys: "cmd+c".into(),
         };
         let quiet = Some(Silence::Quiet);
-        let t = tell(&copy, &Effect::NoVisibleChange, quiet, &s, None);
+        let t = tell(&copy, &Effect::NoVisibleChange, quiet, &s, None, None);
         assert!(
             t.goes_on && t.text.starts_with("copied \"1.pdf\", \"2.pdf\"."),
             "{t:?}"
@@ -726,6 +1199,10 @@ mod tests {
             "too many"
         );
         assert!(likely("make a note", &s).is_empty());
+        rows[30].name = "scan0042.pdf".into();
+        let s = snapshot("Mail", "Inbox", rows.clone());
+        let spelled = "open the scan, zero zero four two";
+        assert_eq!(likely(spelled, &s), ["r31 row \"scan0042.pdf\""]);
         rows.truncate(30);
         assert!(
             likely(words, &snapshot("Mail", "", rows)).is_empty(),
@@ -769,6 +1246,7 @@ mod tests {
             el(5, "button", ""),
             valued(6, "popup", "Country", "Choose"),
             valued(7, "field", "", "Milk and eggs"),
+            el(8, "menuitem", "Move to Bin"),
         ];
         let s = snapshot("App", "", elements);
         let fits = |r: usize, on: &str| is_meant(on, &s, &s.elements[r - 1]);
@@ -779,11 +1257,14 @@ mod tests {
             (3, "renew button"),
             (4, "Dana, Lunch on Thursday"),
             (4, "Lunch on Thursday?"),
-            (5, "the heart"),
+            (5, "(no label)"),
+            (5, "button"),
             (6, "Country"),
             (6, "Choose"),
             (7, "the text of the note"),
             (1, ""),
+            (8, "Move to Bin"),
+            (8, "bin it, Move to Bin"),
         ] {
             assert!(fits(r, on), "{r} {on}");
         }
@@ -791,14 +1272,16 @@ mod tests {
             (1, "8"),
             (2, "128"),
             (3, "Return"),
+            (5, "the heart"),
             (4, "Q3 numbers"),
             (6, "City"),
+            (8, "Move to"),
         ] {
             assert!(!fits(r, on), "{r} {on}");
         }
         assert_eq!(called("8", &s), [Ref(2)]);
         assert_eq!(called("lunch on thursday", &s), [Ref(4)]);
-        assert!(called("Send", &s).is_empty());
+        assert!(called("Send", &s).is_empty() && called("Move to", &s).is_empty());
     }
 
     #[test]

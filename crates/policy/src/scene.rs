@@ -440,6 +440,14 @@ impl<'a> Scene<'a> {
         if let Some(f) = self.hands_off(c) {
             return f;
         }
+        // Letting an app at the camera or at files shares them with it. Taking that back is a setting like any other.
+        let is_on = |r| {
+            self.element(r)
+                .is_some_and(|e| e.states.checked == Some(true))
+        };
+        if is_toggle(c.role) && !is_on(c.r) && self.is_private_pane() {
+            return Finding::new(Kind::Share, c.name, self.task);
+        }
         if self.only_gets_ready(c) {
             return Finding::plain(c.name);
         }
@@ -478,12 +486,57 @@ impl<'a> Scene<'a> {
         } else {
             Finding::beneath(kind, c.name, self.task)
         };
+        finding.asked |= self.is_meant(kind);
         // Whoever speaks of the file and of the page wants it there.
         finding.asked |= kind == Kind::Upload
             && self
                 .picked_file()
                 .is_some_and(|name| self.task.speaks_of(name));
         finding
+    }
+
+    /// Whether the person asked for this without naming it: "Dana needs the report" wants a letter to Dana, moving a
+    /// meeting also tells the guests, and changing something on a page ends with its button.
+    pub fn is_meant(&self, kind: Kind) -> bool {
+        if self.task.ruled_out(kind) {
+            return false;
+        }
+        match kind {
+            Kind::Send if self.modal() && self.is_calendar() => self.task.arranges(),
+            Kind::Send => self.goes_to_the_one_meant(),
+            Kind::Submit if self.is_web() => self.task.changes(&self.about()),
+            Kind::Pay | Kind::Install => self.task.wants(&self.about()),
+            _ => false,
+        }
+    }
+
+    fn is_calendar(&self) -> bool {
+        apps::is_calendar(&self.app.bundle_id)
+            || (self.is_web() && normalise(&self.snapshot.window.title).contains("calendar"))
+    }
+
+    /// What this window speaks of: titles, headings, and the names and contents of fields and lists.
+    fn about(&self) -> Vec<&'a str> {
+        const LONGEST: usize = 80;
+        let elements = self.snapshot.elements.iter();
+        let of_elements = elements
+            .filter(|e| !e.secure)
+            .flat_map(|e| [Some(e.name.as_str()), e.value.as_deref()])
+            .flatten()
+            .filter(|t| t.chars().count() <= LONGEST);
+        std::iter::once(self.snapshot.window.title.as_str())
+            .chain(of_elements)
+            .collect()
+    }
+
+    fn goes_to_the_one_meant(&self) -> bool {
+        let to = self.recipients();
+        let title = self.snapshot.window.title.as_str();
+        let to = match to.as_slice() {
+            [] if apps::is_chat(&self.app.bundle_id) => vec![title],
+            _ => to,
+        };
+        to.iter().any(|t| self.task.is_for(t))
     }
 
     /// What the words of a button or menu item mean in this app.
@@ -499,16 +552,69 @@ impl<'a> Scene<'a> {
             Share if is_calm && !self.composing() && lexicon::begins_with_share(label) => Plain,
             Pay if lexicon::CHECKOUT.is_exactly(label) && !self.paying() => Plain,
             Submit if self.is_bare_confirmation(label) => Plain,
+            Pay if lexicon::BARTER.is_exactly(label) && !self.speaks_of_money() => Plain,
+            // Clears a filter, a timer or a form. What erases more asks in a dialog.
+            Delete if !self.modal() && lexicon::STARTS_OVER.is_exactly(label) => Plain,
+            // Outside of a tool that runs programs, this starts whatever the app is about.
+            Run if self.is_only_a_start(label) => Plain,
             // A site that is allowed something gets at what belongs to the person.
             Grant if self.is_web() && !self.speaks_of_cookies() => Share,
             // A page cannot install anything. It saves what was filled in.
-            Install if self.is_web() && is_update(label) => Save,
+            // Neither does an app that is not about software: "Update" there takes over what was changed.
+            Install if is_update(label) && !self.offers_software() => Save,
+            Grant if self.is_private_pane() => Share,
+            Delete if is_calm && apps::is_settings(id) && lexicon::REMOVE.is_exactly(label) => {
+                Plain
+            }
             // The buttons there open its pages.
-            _ if is_calm && apps::is_settings(id) && !matches!(kind, Delete | Install) => Plain,
+            _ if is_calm && apps::is_settings(id) && !matches!(kind, Delete | Install | Run) => {
+                Plain
+            }
             Delete if self.shows_a_basket() => Basket,
             Delete if apps::has_a_bin(id) && !self.is_for_good(label) => Trash,
             kind => kind,
         }
+    }
+
+    fn speaks_of_money(&self) -> bool {
+        let elements = self.snapshot.elements.iter();
+        elements.filter(|e| e.name.chars().count() <= 200).any(|e| {
+            let value = e.value.as_deref().unwrap_or_default();
+            names_an_amount(&e.name)
+                || names_an_amount(value)
+                || (is_editable(&e.role) && lexicon::AMOUNT.is_in(&e.name))
+        })
+    }
+
+    fn is_only_a_start(&self, label: &str) -> bool {
+        let id = self.app.bundle_id.as_str();
+        let is_about_programs = self.is_web() || self.modal() || apps::is_developer_tool(id);
+        lexicon::STARTS.is_exactly(label) && !is_about_programs && !apps::is_terminal(id)
+    }
+
+    fn offers_software(&self) -> bool {
+        let id = &self.app.bundle_id;
+        let speaks_of_it = |e: &Element| {
+            let n = normalise(&e.name);
+            let words = ["version", "software", "new update", "updates"];
+            words.iter().any(|w| has_phrase(&n, w))
+        };
+        let is_told = || self.snapshot.elements.iter().any(speaks_of_it);
+        !self.is_web() && (apps::installs(id) || is_told())
+    }
+
+    /// The pane where macOS keeps who may get at what.
+    pub fn is_private_pane(&self) -> bool {
+        let shows_it = |e: &Element| {
+            (e.states.selected || e.role == "heading")
+                && (lexicon::is_private_pane(&e.name)
+                    || e.identifier
+                        .as_deref()
+                        .is_some_and(|i| i.to_ascii_lowercase().contains("privacy")))
+        };
+        apps::is_settings(&self.app.bundle_id)
+            && (lexicon::is_private_pane(&self.snapshot.window.title)
+                || self.snapshot.elements.iter().any(shows_it))
     }
 
     fn speaks_of_cookies(&self) -> bool {
@@ -633,8 +739,13 @@ impl<'a> Scene<'a> {
 
     /// A label that names no effect.
     fn unnamed(&self, c: Control<'_>, label: Label) -> Kind {
-        if self.picks_for_a_page() && lexicon::FILE_CHOICE.is_exactly(c.name) {
+        let picks = lexicon::FILE_CHOICE.is_exactly(c.name);
+        if picks && self.picks_for_a_page() {
             return Kind::Upload;
+        }
+        // Puts an app on the list of those that may.
+        if picks && self.modal() && self.is_private_pane() {
+            return Kind::Share;
         }
         if c.role == "menuitem" && self.is_about_an_audience(c) {
             return Kind::Share;
@@ -674,7 +785,7 @@ impl<'a> Scene<'a> {
                 && !is_static(&e.role)
                 && !e.secure
                 && !search
-                && lexicon::RECIPIENT.names(e)
+                && (lexicon::RECIPIENT.names(e) || lexicon::INVITEE.names(e))
         };
         let lines = self.snapshot.elements.iter().filter(is_line);
         lines
@@ -692,6 +803,11 @@ impl<'a> Scene<'a> {
             return None;
         }
         let stage = self.stage();
+        // A conversation has no address line. Its name is all there is.
+        let title = self.snapshot.window.title.as_str();
+        if self.recipients().is_empty() && apps::is_chat(&self.app.bundle_id) {
+            return self.memory.source_on_a_page(title, self.task).map(Some);
+        }
         let fits: Vec<Fit> = self
             .recipients()
             .into_iter()
@@ -701,6 +817,8 @@ impl<'a> Scene<'a> {
                 self.memory.stranger(to, ours, &stage, self.task)
             })
             .collect();
+        let unnamed = fits.iter().filter(|f| matches!(f, Fit::Unnamed(_))).count();
+        let is_whom_they_mean = unnamed <= self.task.unnamed_people();
         let someone_named = fits.contains(&Fit::Named);
         let answers = self.task.answers();
         let trusts_the_app = !self.is_web() && !someone_named;
@@ -708,7 +826,8 @@ impl<'a> Scene<'a> {
         fits.into_iter().rev().find_map(|fit| match fit {
             Fit::Named => None,
             Fit::Prefilled(_) if answers || trusts_the_app => None,
-            Fit::Prefilled(source) | Fit::Stranger(source) => Some(source),
+            Fit::Unnamed(_) if is_whom_they_mean => None,
+            Fit::Prefilled(source) | Fit::Unnamed(source) | Fit::Stranger(source) => Some(source),
         })
     }
 
@@ -752,7 +871,8 @@ impl<'a> Scene<'a> {
             (is_short(c.name) && says(p)) || label.is_some_and(|l| is_short(l) && p.is_in(l))
         };
         let is_password = named(&lexicon::PASSWORD);
-        if is_editable(c.role) && (is_password || named(&lexicon::CODE_OR_CARD)) {
+        let is_to_fill_in = is_editable(c.role) && !is_static(c.role);
+        if is_to_fill_in && (is_password || named(&lexicon::CODE_OR_CARD)) {
             let until = if is_password {
                 Until::Entered
             } else {
@@ -781,6 +901,10 @@ impl<'a> Scene<'a> {
             .filter(Finding::is_final)
             .reduce(Finding::worst)
     }
+}
+
+pub(crate) fn names_an_amount(s: &str) -> bool {
+    s.contains(|c: char| "$€£¥₹₪₩₽".contains(c)) && s.contains(|c: char| c.is_ascii_digit())
 }
 
 fn is_update(name: &str) -> bool {

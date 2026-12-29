@@ -30,7 +30,7 @@ fn title(request: &Request) -> String {
 }
 
 fn agree(request: &Request) -> String {
-    json!({"checks": [{"need": "the task", "met": true, "seen": title(request)}]}).to_string()
+    json!({"checks": [{"need": "the task", "met": true, "seen": [title(request)]}]}).to_string()
 }
 
 impl Wit for Idle {

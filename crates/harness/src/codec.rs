@@ -4,6 +4,9 @@
 use contract::{MAX_STEPS, Step};
 use serde_json::Value;
 
+/// The field for what will still be left to do after the steps of a reply.
+pub const LEFT: &str = "rest";
+
 /// The field of a step that names its target. The model writes it before the reference, which it then copies far more
 /// reliably than from memory.
 pub const ON: &str = "on";
@@ -11,6 +14,8 @@ pub const ON: &str = "on";
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
     Say(String),
+    /// What the model says will still be to do after its steps.
+    Left(String),
     /// What the next step is meant for, in the words of the screen.
     On(String),
     Step(Step),
@@ -179,8 +184,10 @@ impl TurnReader {
         let raw = &self.text[self.start..self.at];
         let s: String =
             serde_json::from_str(raw).map_err(|e| CodecError::Malformed(e.to_string()))?;
-        if self.key.as_deref() == Some("say") {
-            return Ok(Some(Piece::Say(s)));
+        match self.key.as_deref() {
+            Some("say") => return Ok(Some(Piece::Say(s))),
+            Some(LEFT) => return Ok(Some(Piece::Left(s))),
+            _ => {}
         }
         self.word = Some(s);
         Ok(None)

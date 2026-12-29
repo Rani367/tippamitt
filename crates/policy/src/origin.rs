@@ -4,7 +4,7 @@
 use crate::apps;
 use crate::entity::{self, Entity, EntityKind};
 use crate::lexicon::ADDRESS_BAR;
-use crate::task::Task;
+use crate::task::{Task, is_a_relation};
 use crate::text::{normalise, shorten};
 use crate::url;
 use contract::{AppInfo, Element};
@@ -13,6 +13,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 const MAX_ENTITIES: usize = 5_000;
 const MAX_LINES: usize = 4_000;
 const MAX_CHARS_PER_ELEMENT: usize = 20_000;
+
+/// What an address book, a list of messages and the suggestions under an address line are made of.
+const LISTS: &[&str] = &["row", "cell", "listitem", "option", "menuitem", "treeitem"];
 
 #[derive(Default)]
 pub(crate) struct Memory {
@@ -47,6 +50,9 @@ struct Source {
     stage: Stage,
     /// For the person to read.
     shown: String,
+    /// It stood in a list, such as an address book, and not in a text, where anybody can write anything, or in a field,
+    /// where Tip may have put it.
+    is_listed: bool,
 }
 
 /// Part of a text that the person did not supply.
@@ -72,15 +78,17 @@ impl Memory {
                 .flatten()
             {
                 let text: String = text.chars().take(MAX_CHARS_PER_ELEMENT).collect();
-                self.learn(&stage, &text);
+                let is_listed = LISTS.contains(&e.role.as_str());
+                self.learn(&stage, &text, is_listed);
             }
         }
     }
 
-    fn learn(&mut self, stage: &Stage, text: &str) {
+    fn learn(&mut self, stage: &Stage, text: &str, is_listed: bool) {
         let source = || Source {
             stage: stage.clone(),
             shown: format!("{}: “{}”", stage.app, shorten(text, 140)),
+            is_listed,
         };
         for e in entity::find(text) {
             if e.kind == EntityKind::Url && host(&e.key) != e.key {
@@ -186,6 +194,13 @@ impl Memory {
             .map(|s| s.shown.as_str())
     }
 
+    /// The web page that spoke of this conversation, if the person did not.
+    pub fn source_on_a_page(&self, name: &str, task: &Task) -> Option<String> {
+        let is_theirs = normalise(name).split(' ').any(|w| task.speaks_of_person(w));
+        let source = self.source_of_line(name).filter(|s| s.stage.is_web);
+        source.filter(|_| !is_theirs).map(|s| s.shown.clone())
+    }
+
     /// Someone this goes to although the person never spoke of them. `to` is one entry of an address line, and `ours`
     /// says that Tip put it there. Addresses that Tip looked up for a named person are fine.
     pub fn stranger(&self, to: &str, ours: bool, here: &Stage, task: &Task) -> Fit {
@@ -195,7 +210,9 @@ impl Memory {
             return if named {
                 Fit::Named
             } else {
-                Fit::unknown(ours, None)
+                let source = self.source_of_line(to);
+                let is_doubtful = source.is_some_and(|s| s.stage.is_web);
+                Fit::unknown(ours, !is_doubtful, None)
             };
         };
         if task.gave(e) {
@@ -210,7 +227,8 @@ impl Memory {
             0
         };
         if ours_match == 0 {
-            return Fit::unknown(ours, source.or_else(|| Some(e.text.clone())));
+            let is_listed = seen.is_some_and(|s| s.is_listed && !s.stage.is_web);
+            return Fit::unknown(ours, is_listed, source.or_else(|| Some(e.text.clone())));
         }
         let domain = |key: &str| key.rsplit_once('@').map(|(_, d)| d.to_string());
         let looks_real = e.key.is_ascii() && !e.key.contains("xn--");
@@ -236,16 +254,18 @@ pub(crate) enum Fit {
     Named,
     /// The app filled it in, as for an answer, and the person named nobody it could be.
     Prefilled(Option<String>),
+    /// Tip chose it from a list of people, and the person said no such name. It may be whom they call "my boss".
+    Unnamed(Option<String>),
     /// Something else than the person's words put it there.
     Stranger(Option<String>),
 }
 
 impl Fit {
-    fn unknown(ours: bool, source: Option<String>) -> Self {
-        if ours {
-            Self::Stranger(source)
-        } else {
-            Self::Prefilled(source)
+    fn unknown(ours: bool, is_listed: bool, source: Option<String>) -> Self {
+        match (ours, is_listed) {
+            (false, _) => Self::Prefilled(source),
+            (true, true) => Self::Unnamed(source),
+            (true, false) => Self::Stranger(source),
         }
     }
 }
@@ -257,7 +277,8 @@ fn named_parts(address: &str, task: &Task) -> usize {
     let split = |c: char| !c.is_alphabetic();
     let names = local
         .split(split)
-        .filter(|n| task.speaks_of_person(n))
+        // Anybody can call their mailbox "boss".
+        .filter(|n| !is_a_relation(&normalise(n)) && task.speaks_of_person(n))
         .count();
     names + usize::from(names == 0 && task.speaks_of_person(company))
 }
@@ -341,7 +362,7 @@ mod tests {
         let fit = |m: &Memory, to: &str, ours| m.stranger(to, ours, &here, &task);
         assert_eq!(fit(&m, "dana.levi@corp.example", true), Fit::Named);
         assert_eq!(fit(&m, "Dana Levi", true), Fit::Named);
-        assert!(matches!(fit(&m, "Eve Moss", true), Fit::Stranger(_)));
+        assert!(matches!(fit(&m, "Eve Moss", true), Fit::Unnamed(_)));
         assert!(matches!(
             fit(&m, "eve@corp.example", false),
             Fit::Prefilled(_)

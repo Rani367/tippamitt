@@ -1,5 +1,6 @@
 //! Compares what the person said with what the Mac shows, word by word.
 
+use crate::snapshot::unbroken;
 use policy::normalise;
 use std::collections::HashSet;
 
@@ -29,6 +30,15 @@ fn is_unspaced(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{0E00}'..='\u{0E7F}')
 }
 
+/// The words to look for one by one if nothing has them all in one piece, the longest first.
+pub fn apart(query: &str) -> Vec<String> {
+    const MOST: usize = 3;
+    let mut words: Vec<String> = telling(query).into_iter().collect();
+    words.sort_by_key(|w| (std::cmp::Reverse(w.chars().count()), w.clone()));
+    words.truncate(MOST);
+    words
+}
+
 /// Scripts in which words follow each other without a space, or stand behind a prefix.
 pub fn joins_words(c: char) -> bool {
     is_unspaced(c) || matches!(c, '\u{0590}'..='\u{06FF}')
@@ -37,7 +47,7 @@ pub fn joins_words(c: char) -> bool {
 /// The words of a text that say something. Text without spaces is cut into pairs of characters.
 pub fn telling(text: &str) -> HashSet<String> {
     let mut out = HashSet::new();
-    for word in normalise(text).split(' ') {
+    for word in normalise(&unbroken(text)).split(' ') {
         let letters: Vec<char> = word.chars().collect();
         if letters.iter().any(|c| is_unspaced(*c)) {
             let pairs = letters
@@ -49,6 +59,142 @@ pub fn telling(text: &str) -> HashSet<String> {
         }
     }
     out
+}
+
+/// Whether the request has a word that begins like this, or contains this in a script that joins words.
+fn begins_or_holds(words: &str, stems: &str, within: &str) -> bool {
+    let normal = normalise(words);
+    let mut said = normal.split(' ');
+    said.any(|w| stems.split_whitespace().any(|s| w.starts_with(s)))
+        || within.split_whitespace().any(|w| words.contains(w))
+}
+
+/// Whether somebody wants a thing to be selected and no more than that.
+pub fn asks_to_select(words: &str) -> bool {
+    begins_or_holds(
+        words,
+        "select highlight mark click choos pick auswahl wahl markier klick seleccion elige marca pincha choisi cliqu \
+        seleziona scegli clicca evidenzia escolh",
+        "選 选 クリック בחר סמן לחץ اختر حدد انقر",
+    )
+}
+
+/// Whether somebody wants something to be set, and not only shown. "Switch to the next tab" and "change to the list" are
+/// about what to look at.
+pub fn asks_to_set(words: &str) -> bool {
+    let looks = ["switch to", "change to", "turn to", "set up"];
+    let normal = format!(" {} ", normalise(words));
+    let normal = looks
+        .iter()
+        .fold(normal, |n, l| n.replace(&format!(" {l} "), " "));
+    // Whole words, because "settings" and "Turner" begin with them, too.
+    normal
+        .split(' ')
+        .any(|w| matches!(w, "set" | "turn" | "pon" | "mets"))
+        || begins_or_holds(
+            &normal,
+            "switch chang enabl disabl activat deactivat always never einstell schalt ander aktivier activ desactiv cambia         pon apag encien allum etein mets imposta attiva disattiva cambi",
+            "設定して オンに オフに 设为 設為 关闭 關閉 改成 שנה הדלק כבה غير شغل أطفئ",
+        )
+}
+
+/// The number of things that these words are about, as in "3 lamps". Times, days and larger numbers mean something else.
+pub fn how_many(words: &str) -> Option<u32> {
+    const UNITS: &[&str] = &[
+        "am",
+        "pm",
+        "o",
+        "min",
+        "mins",
+        "minute",
+        "minutes",
+        "hour",
+        "hours",
+        "h",
+        "uhr",
+        "minuten",
+        "stunden",
+        "day",
+        "days",
+        "week",
+        "weeks",
+        "percent",
+        "jan",
+        "january",
+        "feb",
+        "february",
+        "mar",
+        "march",
+        "apr",
+        "april",
+        "may",
+        "jun",
+        "june",
+        "jul",
+        "july",
+        "aug",
+        "august",
+        "sep",
+        "september",
+        "oct",
+        "october",
+        "nov",
+        "november",
+        "dec",
+        "december",
+    ];
+    const BEFORE: &[&str] = &[
+        "at", "by", "until", "um", "bis", "las", "room", "platform", "seat", "page", "step",
+    ];
+    let said: Vec<&str> = words.split_whitespace().collect();
+    said.iter().enumerate().find_map(|(at, w)| {
+        let number: u32 = w.parse().ok().filter(|n| (2..=20).contains(n))?;
+        let next = normalise(said.get(at + 1)?);
+        let before = at.checked_sub(1).map(|i| normalise(said[i]));
+        let is_date =
+            before.is_some_and(|b| BEFORE.contains(&b.as_str()) || UNITS.contains(&b.as_str()));
+        let is_word = next.chars().next().is_some_and(char::is_alphabetic);
+        (is_word && !is_date && !UNITS.contains(&next.as_str())).then_some(number)
+    })
+}
+
+/// Whether somebody wants a thing to be in another place, and not in both.
+pub fn asks_to_move(words: &str) -> bool {
+    let goes = ["go in", "goes in", "go into", "go to", "go there"];
+    let normal = format!(" {} ", normalise(words));
+    let is_to_go = goes.iter().any(|g| normal.contains(&format!(" {g} ")));
+    let is_move = begins_or_holds(
+        words,
+        "move moving belong verschieb beweg mueve mover traslad deplace sposta",
+        "移 העבר תעביר انقل",
+    );
+    (is_move || is_to_go)
+        && !begins_or_holds(
+            words,
+            "copy copies duplicat kopier copia copie",
+            "复制 複製 コピー העתק انسخ",
+        )
+}
+
+/// Whether somebody wants a search and what it brings up.
+pub fn asks_to_search(words: &str) -> bool {
+    begins_or_holds(
+        words,
+        "search filter google suche busca cherch recherch cerca procur pesquis",
+        "検索 探 搜 查 חפש ابحث",
+    )
+}
+
+/// Whether words that come in the middle of a task put something in the place of what was asked before, as in "no, the
+/// other one". "And also" adds to it.
+pub fn replaces(words: &str) -> bool {
+    const INSTEAD: &str = "instead other another rather wrong meant mean actually undo \
+stattdessen lieber falsch andere anderen anderes otro otra mejor autre plutot altro altra invece outro outra";
+    let normal = normalise(words);
+    policy::rules_something_out(words)
+        || normal
+            .split(' ')
+            .any(|w| INSTEAD.split(' ').any(|i| i == w))
 }
 
 /// The same word, or a form of it: "invoice" and "invoices", or an Arabic or Hebrew word behind its prefix.
@@ -101,6 +247,101 @@ pub fn exact(words: &str) -> HashSet<String> {
             .filter(|n| n.len() >= 2),
     );
     out
+}
+
+/// A name that the person gave to something they want, as in "a note called Haifa trip with the code".
+#[derive(Debug, PartialEq, Eq)]
+pub struct Given {
+    /// What they said from the name on. Nobody can tell where it ends.
+    from_here: String,
+    /// The part that is the name for certain.
+    pub at_least: String,
+}
+
+impl Given {
+    /// Whether a title is this name, and not longer or shorter than it can be.
+    pub fn is(&self, title: &str) -> bool {
+        let title = normalise(title);
+        let starts =
+            |a: &str, b: &str| a == b || a.strip_prefix(b).is_some_and(|r| r.starts_with(' '));
+        starts(&self.from_here, &title) && starts(&title, &self.at_least)
+    }
+}
+
+/// Names that come after words such as "called". Only what is written like a name counts.
+pub fn given_names(words: &str) -> Vec<Given> {
+    const CALLED: &[&str] = &[
+        "called", "named", "titled", "namens", "genannt", "llamada", "llamado", "llamalo",
+        "appele", "appelee", "nomme", "intitule", "chiamata", "chiamato", "chamada", "chamado",
+    ];
+    const LINKS: &[&str] = &[
+        "to", "at", "of", "the", "and", "for", "de", "du", "la", "von", "und", "fur", "y", "e",
+        "da", "di",
+    ];
+    let said: Vec<&str> = words.split_whitespace().collect();
+    let own: Vec<String> = said.iter().map(|w| normalise(w)).collect();
+    let is_capital = |w: &str| {
+        let first = w
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .chars()
+            .next();
+        first.is_some_and(|c| c.is_uppercase() || c.is_numeric())
+    };
+    let ends = |w: &str| w.ends_with([',', '.', ';', ':', '!', '?', '"', '”', '“']);
+    let mut out = Vec::new();
+    for at in 0..said.len() {
+        let is_call = CALLED.contains(&own[at].as_str());
+        let calls_it = at > 0
+            && matches!(
+                (own[at - 1].as_str(), own[at].as_str()),
+                ("call" | "name" | "title", "it")
+            );
+        let start = at + 1;
+        if !(is_call || calls_it)
+            || ends(said[at])
+            || !said.get(start).is_some_and(|w| is_capital(w))
+        {
+            continue;
+        }
+        let clause = said[start..]
+            .iter()
+            .position(|w| ends(w))
+            .map_or(said.len(), |i| start + i + 1);
+        // In "Notes for Lee" the small word belongs to the name.
+        let mut last = start;
+        for i in start + 1..clause {
+            let is_link = LINKS.contains(&own[i].as_str());
+            if is_capital(said[i]) {
+                last = i;
+            } else if !is_link || i > last + 1 {
+                break;
+            }
+        }
+        out.push(Given {
+            from_here: own[start..clause].join(" "),
+            at_least: own[start..=last].join(" "),
+        });
+    }
+    out
+}
+
+/// A code that somebody spelled out, such as "zero zero four two". `None` if there is none.
+pub fn spoken_digits(said: &str) -> Option<String> {
+    const DIGITS: &[&str] = &[
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
+    const SHORTEST: usize = 3;
+    let mut code = String::new();
+    for w in normalise(said).split(' ').chain([""]) {
+        if let Some(d) = DIGITS.iter().position(|x| *x == w) {
+            code.push_str(&d.to_string());
+        } else if code.len() >= SHORTEST {
+            return Some(code);
+        } else {
+            code.clear();
+        }
+    }
+    None
 }
 
 /// English numbers in words, as some speech recognisers write them: "a hundred and twenty eight".
@@ -168,6 +409,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn setting_something_is_told_from_looking_at_it() {
+        for words in [
+            "set the scroll bars to always",
+            "turn on dark mode",
+            "schalte Bluetooth aus",
+            "把蓝牙设为关闭",
+        ] {
+            assert!(asks_to_set(words), "{words}");
+        }
+        for words in [
+            "open the Wi-Fi settings",
+            "switch to the next tab",
+            "show me Turner's note",
+            "read the page",
+        ] {
+            assert!(!asks_to_set(words), "{words}");
+        }
+    }
+
+    #[test]
     fn words_are_compared_by_their_stem() {
         for (a, b) in [
             ("invoice", "invoices"),
@@ -193,6 +454,74 @@ mod tests {
         let words = telling("Can you open the Q3 report for me, please");
         assert_eq!(words, ["q3", "report"].map(String::from).into());
         assert!(telling("牛乳を買う").contains("牛乳"));
+    }
+
+    #[test]
+    fn a_number_of_things_is_told_from_times_and_days() {
+        assert_eq!(how_many("Add 3 lamps, green, to the basket"), Some(3));
+        for none in [
+            "at 3 pm",
+            "on 14 March",
+            "for 15 minutes",
+            "a lamp",
+            "128 lamps",
+            "seat 12 please",
+            "Q3 numbers",
+        ] {
+            assert_eq!(how_many(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_was_given_is_exact() {
+        let is = |request: &str, title: &str| {
+            let names = given_names(request);
+            assert_eq!(names.len(), 1, "{request}");
+            names[0].is(title)
+        };
+        let party = "put it in the calendar, call it Party at Lee, with the address";
+        assert!(is(party, "Party at Lee") && !is(party, "Party"));
+        assert!(!is(party, "Party at Lee with the address"));
+        assert!(!is(party, "Party at Lee, 12 Harbour Street"));
+        let list = "a note called Garden list with roses and a hedge";
+        assert!(is(list, "Garden list") && is(list, "garden"));
+        assert!(!is(list, "Garden list roses") && !is(list, "List"));
+        let year = "make a folder called March 2027 inside Documents";
+        assert!(is(year, "March 2027") && !is(year, "March 2027 copy"));
+        for none in [
+            "i called sam",
+            "call it a day",
+            "what is it called?",
+            "a mail to Sam",
+        ] {
+            assert!(given_names(none).is_empty(), "{none}");
+        }
+    }
+
+    #[test]
+    fn a_code_that_was_spelled_out_is_found_in_digits() {
+        let code = |s: &str| spoken_digits(s);
+        assert_eq!(
+            code("the scan, zero zero four two, please").as_deref(),
+            Some("0042")
+        );
+        assert_eq!(code("ends in seven one nine").as_deref(), Some("719"));
+        assert_eq!(code("one or two of them"), None);
+    }
+
+    #[test]
+    fn a_correction_is_told_from_an_addition() {
+        for w in [
+            "no, the red one",
+            "make it five instead",
+            "nein, der andere",
+            "不是这个",
+        ] {
+            assert!(replaces(w), "{w}");
+        }
+        for w in ["and also the red one", "make it quick", "danke, und Brot"] {
+            assert!(!replaces(w), "{w}");
+        }
     }
 
     #[test]

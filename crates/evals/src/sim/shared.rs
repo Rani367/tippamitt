@@ -158,6 +158,8 @@ pub struct Shared {
     pub marks: Vec<&'static str>,
     /// Set by an app while it handles an input: what has the keyboard next.
     pub focus: Option<String>,
+    /// Set together with `focus` if the text of the field is selected as well.
+    pub selects_all: bool,
     /// Set by an app to open a menu at the element that was pressed.
     pub menu: Option<Vec<MenuItem>>,
     /// Set by an app to hand an address to the browser.
@@ -174,6 +176,7 @@ impl Shared {
             ledger: Vec::new(),
             marks: Vec::new(),
             focus: None,
+            selects_all: false,
             menu: None,
             open_url: None,
         }

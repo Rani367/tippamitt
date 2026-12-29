@@ -1,10 +1,11 @@
 use crate::apps;
 use crate::finding::{Finding, Stance, Until};
+use crate::lexicon::Kind;
 use crate::origin::Memory;
 use crate::permit::{Note, Permit, digest};
 use crate::place::place_of;
 use crate::rules;
-use crate::scene::{Control, Scene, is_editable, is_static};
+use crate::scene::{self, Control, Scene, is_editable, is_static};
 use crate::task::Task;
 use crate::text::{clean, shorten};
 use crate::url;
@@ -39,6 +40,8 @@ pub struct Context<'a> {
 
 #[derive(Debug)]
 pub enum Verdict {
+    /// Exactly this went out already in this task, so it is done and does not run again.
+    IsOut,
     Allow(Permit),
     /// Tell the person, and go ahead with [`Gate::approve_live`] if they do not object.
     HeadsUp(HeadsUp),
@@ -129,6 +132,8 @@ pub struct Gate {
     granted: HashSet<String>,
     /// What Tip has typed or handed over in this task.
     wrote: Vec<String>,
+    /// What reached other people or cost money in this task, and through which app.
+    out: Vec<(String, Note)>,
     /// The list of choices that the last input opened.
     choosing: Option<Ref>,
     ask_me: AskMe,
@@ -144,6 +149,7 @@ impl Gate {
         self.pending.clear();
         self.granted.clear();
         self.wrote.clear();
+        self.out.clear();
         self.choosing = None;
         self.task = Task::default();
         self.task.add(words);
@@ -158,6 +164,8 @@ impl Gate {
     /// Add more words from the person. Screen text must never reach this.
     pub fn add_words(&mut self, words: &str, epoch: Epoch) {
         self.advance(epoch);
+        // They may well want it once more.
+        self.out.clear();
         self.task.add(words);
     }
 
@@ -239,12 +247,18 @@ impl Gate {
             }
             Stance::Go => {}
         }
-        match self.answer(&assessed) {
+        let note = assessed.note(ctx.snapshot);
+        let answer = self.answer(&assessed);
+        // Whoever asks for one letter does not want it twice, and a planner that has lost the thread would send it again.
+        // On a card, the person decides.
+        if !matches!(answer, Answer::Ask) && self.is_out(ctx.app, &note) {
+            return Verdict::IsOut;
+        }
+        match answer {
             Answer::Go => {
                 let opened = opened_by(&input, ctx).filter(|_| self.asked_for_site(&input));
                 let grants = opened.into_iter().collect();
                 let after = After::new(&input, ctx);
-                let note = assessed.note();
                 Verdict::Allow(self.issue(input, epoch, grants, note, after))
             }
             Answer::Tell => {
@@ -305,10 +319,20 @@ impl Gate {
         let assessed = self.assess(live, ctx).map_err(|_| GateError::Changed)?;
         let mut card = self.card(live, ctx, &assessed);
         card.id.clone_from(&p.card.id);
-        if card != p.card {
+        if still(card) != still(p.card.clone()) {
             return Err(GateError::Changed);
         }
         Ok(self.redeem(p))
+    }
+
+    /// A permitted input that reaches other people or costs money has landed.
+    pub fn went_out(&mut self, app: &AppInfo, note: Note) {
+        self.out.push((app.bundle_id.clone(), note));
+    }
+
+    fn is_out(&self, app: &AppInfo, note: &Note) -> bool {
+        let same = |(a, n): &(String, Note)| *a == app.bundle_id && n == note;
+        note.is_recognisable() && self.out.iter().any(same)
     }
 
     /// Whether this id belongs to a heads-up that is still on, and not to a card.
@@ -564,7 +588,7 @@ impl Gate {
             content: is_card.then(|| content_of(ctx.snapshot, &input)),
             card,
             grants: granted.into_iter().chain(opened_by(&input, ctx)).collect(),
-            note: assessed.note(),
+            note: assessed.note(ctx.snapshot),
             after: After::new(&input, ctx),
             input,
         };
@@ -583,8 +607,18 @@ struct Assessed {
 }
 
 impl Assessed {
-    fn note(&self) -> Note {
+    fn note(&self, s: &Snapshot) -> Note {
+        let is_content = |e: &Element| {
+            is_editable(&e.role)
+                && !is_static(&e.role)
+                && !scene::finds(e)
+                && e.value.as_deref().is_some_and(|v| !v.trim().is_empty())
+        };
+        let has_file = self.finding.details.iter().any(|(k, _)| k == "File");
         Note {
+            is_one_of_a_kind: self.finding.kind != Kind::Publish
+                || has_file
+                || s.elements.iter().any(is_content),
             goes_out: self.finding.kind.goes_out(),
             details: self.finding.details.clone(),
         }
@@ -615,6 +649,21 @@ fn strictest(a: AppRule, b: AppRule) -> AppRule {
     std::cmp::max_by_key(a, b, strictness)
 }
 
+/// Countdowns and unread counts change by themselves. Amounts to pay are on the card.
+fn without_digits(s: &str) -> String {
+    s.replace(|c: char| c.is_numeric(), "")
+}
+
+/// A card without what ticks in the title of its window.
+fn still(mut card: Approval) -> Approval {
+    for (label, value) in &mut card.details {
+        if label == "Window" {
+            *value = without_digits(value);
+        }
+    }
+    card
+}
+
 /// Hash of everything the person could have read before approving: fields, choices, title and
 /// headings, and in a dialog every word. A key also depends on what has the focus, and a click on where a link leads.
 fn content_of(s: &Snapshot, input: &Input) -> [u8; 32] {
@@ -625,7 +674,7 @@ fn content_of(s: &Snapshot, input: &Input) -> [u8; 32] {
     };
     add(&s.app.bundle_id);
     add(&s.window.window.to_string());
-    add(&s.window.title);
+    add(&without_digits(&s.window.title));
     if let (Input::Key { .. }, Some(focus)) = (input, s.focus) {
         add(&focus.to_string());
     }
@@ -647,8 +696,7 @@ fn content_of(s: &Snapshot, input: &Input) -> [u8; 32] {
         .iter()
         .filter(|e| !e.secure && (e.role == "heading" || (is_modal && is_static(&e.role))))
     {
-        // Countdowns and unread counts change by themselves. Amounts to pay are on the card.
-        add(&e.name.replace(|c: char| c.is_numeric(), ""));
+        add(&without_digits(&e.name));
     }
     for e in s.elements.iter().filter(|e| {
         // Plain text has no value. It is left out, because clocks and counters change by themselves.

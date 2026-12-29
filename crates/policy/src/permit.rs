@@ -24,6 +24,17 @@ pub struct Note {
     pub goes_out: bool,
     /// What goes along with it, such as the text of a letter.
     pub details: Vec<(String, String)>,
+    /// The details tell it from others of its kind. Two photos can both be liked with nothing else on the page to tell
+    /// them apart, and nobody wants the same order placed twice.
+    pub(crate) is_one_of_a_kind: bool,
+}
+
+impl Note {
+    /// Says enough to tell one letter from another.
+    pub(crate) fn is_recognisable(&self) -> bool {
+        let has_details = self.details.iter().any(|(_, v)| !v.trim().is_empty());
+        self.goes_out && self.is_one_of_a_kind && has_details
+    }
 }
 
 impl Permit {

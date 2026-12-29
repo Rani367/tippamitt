@@ -78,9 +78,17 @@ async fn a_click_on_what_is_selected_is_true_and_not_offered_again() {
     rig.phase(Phase::Asking).await;
     let all = requests(&rig);
     assert_eq!(offered(&all[0], "click"), None, "nothing is limited yet");
-    assert_eq!(offered(&all[1], "click").unwrap(), ["r2"]);
-    assert_eq!(offered(&all[1], "double_click").unwrap(), ["r1", "r2"]);
-    assert_eq!(offered(&all[1], "type"), None, "there is no field");
+    // r0 stands for what a step before brings up.
+    assert_eq!(offered(&all[1], "click").unwrap(), ["r2", "r0"]);
+    assert_eq!(
+        offered(&all[1], "double_click").unwrap(),
+        ["r1", "r2", "r0"]
+    );
+    assert_eq!(
+        offered(&all[1], "type").unwrap(),
+        ["r0"],
+        "there is no field"
+    );
     assert_eq!(thought(&all[1]).as_deref(), Some("think"));
 }
 
@@ -121,7 +129,7 @@ async fn only_longer_requests_begin_with_a_plan() {
     rig.say("write a letter to my aunt, then one to my uncle, and put both in the note");
     rig.phase(Phase::Asking).await;
     let forms: Vec<_> = requests(&rig).iter().map(thought).collect();
-    assert_eq!(forms, [Some("plan".into()), Some("left".into())]);
+    assert_eq!(forms, [Some("plan".into()), Some("rest".into())]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -316,4 +324,311 @@ async fn the_same_question_is_asked_once() {
         matches!(e, UiEvent::Finished { .. }).then_some(())
     })
     .await;
+}
+
+/// A window with a list, whose button opens a form with a field that has the keyboard.
+fn list_with_form(m: &mut Mac) {
+    m.open("App", "People", vec![el("button", "Add")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_can_go_on_in_what_its_own_steps_open() {
+    let mut rig = rig(list_with_form);
+    rig.mac.on(|input, m| match input {
+        Input::Click { target, .. } if target.name == "Add" => {
+            let form = m.open(
+                "App",
+                "New person",
+                vec![field("Name", ""), field("Phone", "")],
+            );
+            m.front = form;
+            m.window().focus = m.window().elements.first().map(|e| e.r);
+            Some(Ok(Effect::Unknown))
+        }
+        _ => None,
+    });
+    let ahead = |on: &str, text: &str| {
+        format!(r#"{{"op":"type","on":"{on}","r":"r0","text":"{text}","mode":"insert"}}"#)
+    };
+    let add = steps(&[
+        r#"{"op":"click","on":"Add","r":"r1"}"#.into(),
+        ahead("focused", "Lee Wong"),
+        // A number that was made up, with the right name.
+        ahead("Phone field", "555 0134").replace("r0", "r77"),
+    ]);
+    rig.turn(move |_| add.clone());
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 3/3 ok"), "{}", v.last);
+        steps(&[op("ask", "question", "Anything else?")])
+    });
+    rig.say("add Lee Wong");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.model.turn_count(), 2);
+    let value = |name: &str| rig.mac.mac().named(name).value.clone();
+    assert_eq!(value("Name").as_deref(), Some("Lee Wong"));
+    assert_eq!(value("Phone").as_deref(), Some("555 0134"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reference_instead_of_a_name_is_not_followed_blindly() {
+    let mut rig = rig(list_with_form);
+    rig.turn(|_| steps(&[r#"{"op":"click","on":"r1","r":"r1"}"#.into()]));
+    rig.turn(|v| {
+        assert!(v.last.contains("has to be the name"), "{}", v.last);
+        ask("Which one?")
+    });
+    rig.say("add Lee Wong");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_one_part_is_not_the_end_of_the_task() {
+    let mut rig = rig(note);
+    let first = |v: &View| {
+        let write = typing(&v.r("Note"), "milk");
+        format!(
+            r#"{{"say":"","plan":["milk","bread"],"rest":"add bread","steps":[{write},{}]}}"#,
+            r#"{"op":"done","status":"complete","evidence":"milk is there"}"#
+        )
+    };
+    rig.turn(first);
+    rig.turn(|v| {
+        assert!(v.last.contains("still left: \"add bread\""), "{}", v.last);
+        ask("Which bread?")
+    });
+    rig.say("write milk in the note and then also add the bread that we always buy");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.model.turn_count(), 2, "and nothing was checked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_does_not_start_all_over_again() {
+    let mut rig = rig(|m| {
+        note(m);
+        m.open("Mail", "Inbox", vec![el("button", "Archive")]);
+    });
+    let all_over = || {
+        let open = |app| op("open", "app", app);
+        steps(&[open("Notes"), open("Mail"), op("wait_for", "text", "x")])
+    };
+    rig.turn(move |_| all_over());
+    rig.turn(move |_| all_over());
+    rig.turn(|v| {
+        assert!(v.last.contains("not from the beginning"), "{}", v.last);
+        ask("What now?")
+    });
+    rig.say("compare the two");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 3, "the second round ends at once");
+    assert_eq!(thought(&requests(&rig)[2]).as_deref(), Some("think"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_fits_two_things_is_not_guessed_at() {
+    let mut rig = rig(|m| {
+        m.open(
+            "App",
+            "Shop",
+            vec![el("button", "Buy"), el("button", "Buy")],
+        );
+    });
+    rig.turn(|_| steps(&[r#"{"op":"click","on":"Buy","r":"r0"}"#.into()]));
+    rig.turn(|v| {
+        assert!(v.last.contains("there is no single \"Buy\""), "{}", v.last);
+        steps(&[op("ask", "question", "Which one?")])
+    });
+    rig.say("press the button");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_a_request_names_opens_before_the_model_is_asked() {
+    let mut rig = rig(|m| {
+        note(m);
+        m.open("Mail", "Inbox", vec![el("button", "Archive")]);
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("app=\"Mail\""), "{}", v.last);
+        steps(&[op("ask", "question", "Which one?")])
+    });
+    rig.say("in Mail, archive the newest message");
+    rig.phase(Phase::Asking).await;
+    assert_eq!((rig.mac.inputs(), rig.model.turn_count()), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_without_a_window_is_still_an_app() {
+    let mut rig = rig(|m| {
+        m.open("App", "Doc", vec![el("button", "Go")]);
+    });
+    rig.mac.on(|input, m| match input {
+        Input::Click { .. } => {
+            m.is_bare = true;
+            Some(Ok(Effect::Unknown))
+        }
+        Input::Key { .. } => {
+            m.is_bare = false;
+            Some(Ok(Effect::Unknown))
+        }
+        _ => None,
+    });
+    rig.turn(|v| steps(&[click(&v.r("Go"))]));
+    rig.turn(|v| {
+        assert!(v.last.contains("no window is open"), "{}", v.last);
+        steps(&[op("key", "keys", "cmd+n")])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("button \"Go\""), "{}", v.last);
+        steps(&[op("ask", "question", "And now?")])
+    });
+    rig.say("close it and start again");
+    rig.phase(Phase::Asking).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_opened_on_the_way_is_not_lost() {
+    let mut rig = rig(|m| {
+        m.open("Notes", "Notes", vec![el("row", "Party")]);
+        m.open("Mail", "Inbox", vec![el("button", "Archive")]);
+        m.front = 0;
+    });
+    rig.mac.on(|input, m| match input {
+        Input::Click { .. } => {
+            m.window().elements.push(field("Text", "bring candles"));
+            Some(Ok(Effect::Unknown))
+        }
+        _ => None,
+    });
+    rig.turn(|v| steps(&[click(&v.r("Party")), op("open", "app", "Mail")]));
+    rig.turn(|v| {
+        assert!(v.last.contains("bring candles"), "{}", v.last);
+        assert!(v.last.contains("button \"Archive\""), "{}", v.last);
+        ask("Whom shall I tell?")
+    });
+    rig.say("tell them what is in the party note");
+    rig.phase(Phase::Asking).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_reply_is_not_possible_a_third_time() {
+    let mut rig = rig(|m| {
+        m.open("App", "List", vec![el("row", "Lunch")]);
+    });
+    let again = || steps(&[op("key", "keys", "cmd+click")]);
+    rig.turn(move |_| again()).turn(move |_| again());
+    rig.turn(|_| ask("How?"));
+    rig.say("select them all");
+    rig.phase(Phase::Asking).await;
+    let ops = |r: &Request| {
+        let schema = r.schema.as_ref().unwrap();
+        let steps = &schema["properties"]["steps"]["items"]["anyOf"];
+        steps
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["properties"]["op"]["const"] == "key")
+    };
+    let all: Vec<bool> = requests(&rig).iter().map(ops).collect();
+    assert_eq!(all, [true, true, false]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_that_was_left_behind_is_remembered_with_its_place() {
+    let mut rig = rig(|m| {
+        m.open("App", "Plans", vec![el("row", "Garden")]);
+        m.open("Mail", "Inbox", vec![el("row", "Lee")]);
+    });
+    rig.turn(|_| steps(&[op("open", "app", "Mail"), op("find", "query", "Garden")]));
+    rig.turn(|v| {
+        assert!(
+            v.last
+                .contains("\"Garden\" was seen in the window \"Plans\" before"),
+            "{}",
+            v.last
+        );
+        ask("Shall I go back?")
+    });
+    rig.say("tell Lee about the garden");
+    rig.phase(Phase::Asking).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_form_is_not_filled_blindly() {
+    let mut rig = rig(list_with_form);
+    rig.mac.on(|input, m| match input {
+        Input::Click { .. } => {
+            let fields = ["Name", "Company", "Phone"].map(|n| field(n, ""));
+            m.front = m.open("App", "New person", fields.into());
+            m.window().focus = m.window().elements.first().map(|e| e.r);
+            Some(Ok(Effect::Unknown))
+        }
+        _ => None,
+    });
+    let next = |text: &str| {
+        format!(r#"{{"op":"type","on":"focused","r":"r0","text":"{text}","mode":"insert"}}"#)
+    };
+    let add = steps(&[
+        r#"{"op":"click","on":"Add","r":"r1"}"#.into(),
+        next("Lee Wong"),
+        next("555 0134"),
+    ]);
+    rig.turn(move |_| add.clone());
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 2/3 ok"), "{}", v.last);
+        assert!(v.last.contains("\"Company\", r4 \"Phone\""), "{}", v.last);
+        ask("Which field?")
+    });
+    rig.say("add Lee Wong");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(
+        rig.mac.mac().named("Name").value.as_deref(),
+        Some("Lee Wong")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_button_is_not_pressed_without_end() {
+    let mut rig = rig(|m| {
+        m.open("App", "Shop", vec![el("button", "Add"), el("text", "")]);
+    });
+    rig.mac.on(|_, m| {
+        // Every press changes the window, so nothing looks like a dead end.
+        m.window().elements[1].name.push('x');
+        Some(Ok(Effect::Unknown))
+    });
+    rig.always(|v| {
+        if v.last.contains("10 times in a row") {
+            ask("Is that enough?")
+        } else {
+            steps(&vec![click(&v.r("Add")); 8])
+        }
+    });
+    rig.say("add some");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 10);
+    let told = requests(&rig)[1].messages.last().unwrap().text.clone();
+    assert!(told.contains("That was 5 times in a row"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_to_be_moved_is_not_thrown_away() {
+    let mut rig = rig(|m| {
+        m.open(
+            "Finder",
+            "Papers",
+            vec![el("menuitem", "Move to Bin"), el("row", "a.pdf")],
+        );
+    });
+    rig.always(|v| {
+        if v.last.contains("asked to move it") {
+            ask("Where to?")
+        } else {
+            steps(&[click(&v.r("Move to Bin"))])
+        }
+    });
+    rig.say("move a.pdf to the folder Taxes");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 0);
 }

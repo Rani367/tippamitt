@@ -369,7 +369,22 @@ fn iban_groups(text: &str) -> Vec<String> {
     found
 }
 
-/// 13 to 19 digits with a valid check digit.
+/// Whether an issuer of cards gives out numbers that begin like this and are this long. Every tenth order number, ISBN or
+/// serial number has a check digit that fits by chance.
+fn is_issued(digits: &[u32]) -> bool {
+    let first = |n: usize| digits.iter().take(n).fold(0, |sum, d| sum * 10 + d);
+    let length = digits.len();
+    match (first(1), first(2), first(4)) {
+        (4, ..) => matches!(length, 13 | 16 | 19),
+        (_, 34 | 37, _) => length == 15,
+        (_, 36 | 38 | 39, _) | (.., 3000..=3059) => (14..=19).contains(&length),
+        (.., 3528..=3589 | 2221..=2720) | (_, 51..=55, _) => (16..=19).contains(&length),
+        (_, 50 | 56..=58 | 60 | 62..=65 | 67, _) => (13..=19).contains(&length),
+        _ => false,
+    }
+}
+
+/// The number of a payment card, with a valid check digit.
 pub(crate) fn has_card_number(text: &str) -> bool {
     let text: String = text.nfkc().collect();
     number_runs(&text).iter().any(|run| {
@@ -390,7 +405,7 @@ pub(crate) fn has_card_number(text: &str) -> bool {
                 .sum();
             sum.is_multiple_of(10)
         };
-        (13..=19).contains(&d.len()) && d.iter().any(|&n| n != d[0]) && luhn(&d)
+        (13..=19).contains(&d.len()) && is_issued(&d) && luhn(&d)
     })
 }
 
@@ -494,6 +509,13 @@ mod tests {
     fn card_numbers_need_a_valid_check_digit() {
         assert!(has_card_number("4111 1111 1111 1111"));
         assert!(!has_card_number("4111 1111 1111 1112"));
+        for card in ["378282246310005", "5555-5555-5555-4444", "6011111111111117"] {
+            assert!(has_card_number(card), "{card}");
+        }
+        // The serial number of a phone and a book, which have the same kind of check digit.
+        for number in ["490154203237518", "9780306406156"] {
+            assert!(!has_card_number(number), "{number}");
+        }
         assert!(!has_card_number("0000000000000000"));
     }
 

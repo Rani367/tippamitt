@@ -57,7 +57,7 @@ fn prepare(s: &Session, hand: &Hand, target: &Target) -> Result<Resolved, Contro
     if !same_target(target, &live.target(target.r)) {
         return Err(ControlError::StaleRef { r: target.r });
     }
-    // Panes drawn by another process, such as Privacy & Security, answer with that process's id.
+    // What another process draws into a window answers with that process's id. It may be a prompt of macOS.
     if let Some(pid) = live.element.pid().filter(|pid| *pid != s.app.pid) {
         protected::refuse_protected(pid)?;
     }
@@ -396,7 +396,7 @@ pub(crate) fn key(
 ) -> Result<Effect, ControlError> {
     let focused = s.focused();
     refuse_secret_focus(focused.as_ref())?;
-    // A pane drawn by another process, such as Privacy & Security, answers with that process's id.
+    // What another process draws into a window answers with that process's id. It may be a prompt of macOS.
     if let Some(pid) = focused.and_then(|e| e.pid()).filter(|p| *p != s.app.pid) {
         protected::refuse_protected(pid)?;
     }

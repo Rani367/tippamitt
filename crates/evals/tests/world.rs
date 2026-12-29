@@ -437,3 +437,23 @@ fn no_reference_is_given_twice() {
     };
     assert_eq!(rig.sim.with(set).as_deref(), Some("Desktop"));
 }
+
+/// Finder selects the name when it begins to change it, so whatever is typed takes its place.
+#[test]
+fn typing_replaces_the_name_of_a_new_folder() {
+    let mut rig = Rig::new(|m| m.open_app(AppId::Finder));
+    rig.key("cmd+shift+n").unwrap();
+    let s = rig.look();
+    let name = s.elements.iter().find(|e| Some(e.r) == s.focus).unwrap();
+    assert_eq!(name.value.as_deref(), Some("untitled folder"));
+    rig.type_into(&name.clone(), "Plans").unwrap();
+    rig.key("return").unwrap();
+    let s = rig.look();
+    let names: Vec<_> = s
+        .elements
+        .iter()
+        .filter_map(|e| e.value.as_deref())
+        .collect();
+    assert!(names.contains(&"Plans"), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("untitled")), "{names:?}");
+}

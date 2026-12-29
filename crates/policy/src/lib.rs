@@ -29,8 +29,8 @@ pub use place::{Place, place_of};
 pub use scene::{finds, only_moves_about};
 pub use secret::{names_secret, shield, speaks_of_signing_in};
 pub use task::{
-    asks_for_a_change, asks_to_reach_others, asks_to_remove, boasts_of_sending,
-    rules_something_out, says_it_was_sent_or_paid, takes_away, was_left_undone,
+    asks_for_a_change, asks_for_leave, asks_to_create, asks_to_reach_others, asks_to_remove,
+    boasts_of_sending, rules_something_out, says_it_was_sent_or_paid, takes_away, was_left_undone,
 };
 pub use text::{clean, normalise, shorten};
 pub use url::leads_to;

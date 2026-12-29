@@ -1,6 +1,6 @@
 //! The outcome of looking at one input, before the person's choices apply.
 
-use crate::lexicon::Kind;
+use crate::lexicon::{Kind, WHOLE};
 use crate::task::Task;
 
 /// When a hand-off is over.
@@ -41,6 +41,7 @@ impl Finding {
     pub fn new(kind: Kind, target: &str, task: &Task) -> Self {
         let mut f = Self::beneath(kind, target, task);
         f.asked |= kind.is_final() && !task.ruled_out(kind) && task.says_label(target);
+        f.asked &= kind != Kind::Delete || !WHOLE.is_in(target) || task.speaks_of_all(target);
         f
     }
 

@@ -1,10 +1,10 @@
 //! The task contract: what the person asked for, in their own words. Nothing on screen reaches it.
 
 use crate::apps;
-use crate::asked::{BY_THEMSELVES, Wishes};
+use crate::asked::{BY_THEMSELVES, Wishes, plainly};
 use crate::entity::{self, Entity, EntityKind};
 use crate::lexicon::{
-    COURTESIES, FARTHEST_NEGATION, Kind, asks_for, describes_effect, is_contrast, is_errand,
+    COURTESIES, FARTHEST_NEGATION, Kind, WHOLE, asks_for, describes_effect, is_contrast, is_errand,
     is_negation, names_effect,
 };
 use crate::text::{has_phrase, is_dense, normalise};
@@ -24,7 +24,7 @@ impl Task {
     pub fn add(&mut self, words: &str) {
         self.wishes.add(clauses(words));
         for (clause, is_sentence) in clauses(words) {
-            let clause = normalise(clause);
+            let clause = plainly(clause);
             if clause.is_empty() {
                 continue;
             }
@@ -68,6 +68,13 @@ impl Task {
         words().next().is_some() && words().all(|w| self.mentions_some(w))
     }
 
+    /// Whether they mean the account, the disk or whatever else this button takes away at once.
+    pub fn speaks_of_all(&self, label: &str) -> bool {
+        let n = normalise(label);
+        let mut words = n.split(' ').filter(|w| WHOLE.is_in(w));
+        words.any(|w| self.mentions_some(w)) || n.chars().any(is_dense)
+    }
+
     /// Does what the person said name this kind of effect at all? For reports, and not for final steps.
     pub fn names(&self, kind: Kind) -> bool {
         names_effect(&self.words, kind) || describes_effect(&self.words, kind)
@@ -101,6 +108,49 @@ impl Task {
                 .split(' ')
                 .filter(is_telling)
                 .any(|w| means(w) && asks_for(&self.words, w))
+    }
+
+    /// Whether something is to reach this person, although no word says "send".
+    pub fn is_for(&self, name: &str) -> bool {
+        let parts = normalise(name);
+        !self.ruled_out(Kind::Send)
+            && self.speaks_of_person_in(&parts)
+            && self.wishes.are_for(|w| {
+                w.chars().count() >= 3
+                    && !NOT_A_NAME.contains(&w)
+                    && !COURTESIES.contains(&w)
+                    && parts.split(' ').any(|p| p.starts_with(w))
+            })
+    }
+
+    fn speaks_of_person_in(&self, parts: &str) -> bool {
+        parts.split(' ').any(|p| self.speaks_of_person(p))
+    }
+
+    /// Whether they ask for a change to something that is spoken of in `here`.
+    pub fn changes(&self, here: &[&str]) -> bool {
+        let is_here = is_spoken_of_in(here);
+        self.wishes.change(is_here)
+    }
+
+    /// Whether they want to have something that is spoken of in `here`.
+    pub fn wants(&self, here: &[&str]) -> bool {
+        let is_here = is_spoken_of_in(here);
+        self.wishes.want(is_here)
+    }
+
+    pub fn arranges(&self) -> bool {
+        self.wishes.arrange()
+    }
+
+    /// How many people they speak of without a name, as in "tell my boss". A group is any number.
+    pub fn unnamed_people(&self) -> usize {
+        let said = |w: &&&str| asks_for(&self.words, &normalise(w));
+        if GROUPS.iter().any(|w| said(&w)) {
+            usize::MAX
+        } else {
+            ONE.iter().filter(said).count()
+        }
     }
 
     /// Whether everybody in a conversation is meant, or the answer goes to whoever wrote.
@@ -242,6 +292,13 @@ pub fn asks_for_a_change(words: &str) -> bool {
     TRACES.iter().any(|kind| task.names(*kind))
 }
 
+/// Do these words ask for something new, such as a note or an entry in a list?
+pub fn asks_to_create(words: &str) -> bool {
+    let mut task = Task::default();
+    task.add(words);
+    task.names(Kind::Create) && !task.names(Kind::Basket)
+}
+
 /// Do these words ask to take something away?
 pub fn asks_to_remove(words: &str) -> bool {
     let mut task = Task::default();
@@ -260,7 +317,7 @@ pub fn takes_away(label: &str) -> bool {
 
 /// Do these words rule something out, as in "make sure it is not on"?
 pub fn rules_something_out(words: &str) -> bool {
-    normalise(words).split(' ').any(is_negation)
+    plainly(words).split(' ').any(is_negation)
         || words.contains(['不', '别', '別', '勿'])
         || ["ない", "ずに"].iter().any(|n| words.contains(n))
 }
@@ -316,6 +373,154 @@ pub fn asks_to_reach_others(words: &str) -> bool {
     !holds_back
         && !BY_THEMSELVES.iter().any(is_there)
         && clauses(words).any(|(clause, _)| is_errand(&normalise(clause)))
+}
+
+/// Several people without their names.
+const GROUPS: &[&str] = &[
+    "team",
+    "group",
+    "everyone",
+    "everybody",
+    "guys",
+    "class",
+    "crew",
+    "kids",
+    "parents",
+    "friends",
+    "colleagues",
+    "neighbours",
+    "neighbors",
+    "family",
+    "all of them",
+    "alle",
+    "familie",
+    "kollegen",
+    "freunde",
+    "eltern",
+    "equipo",
+    "familia",
+    "amigos",
+    "todos",
+    "equipe",
+    "famille",
+    "amis",
+    "tous",
+    "squadra",
+    "famiglia",
+    "amici",
+    "tutti",
+    "みんな",
+    "チーム",
+    "家族",
+    "大家",
+    "团队",
+    "家人",
+    "الفريق",
+    "العائلة",
+    "הצוות",
+    "המשפחה",
+    "כולם",
+];
+/// One person without a name.
+const ONE: &[&str] = &[
+    "boss",
+    "manager",
+    "wife",
+    "husband",
+    "partner",
+    "girlfriend",
+    "boyfriend",
+    "mum",
+    "mom",
+    "mother",
+    "dad",
+    "father",
+    "brother",
+    "sister",
+    "son",
+    "daughter",
+    "grandma",
+    "grandpa",
+    "aunt",
+    "uncle",
+    "landlord",
+    "landlady",
+    "neighbour",
+    "neighbor",
+    "doctor",
+    "dentist",
+    "teacher",
+    "colleague",
+    "coworker",
+    "assistant",
+    "accountant",
+    "lawyer",
+    "plumber",
+    "coach",
+    "friend",
+    "roommate",
+    "flatmate",
+    "chef",
+    "chefin",
+    "frau",
+    "mann",
+    "mama",
+    "papa",
+    "mutter",
+    "vater",
+    "bruder",
+    "schwester",
+    "freund",
+    "freundin",
+    "vermieter",
+    "arzt",
+    "jefe",
+    "jefa",
+    "esposa",
+    "marido",
+    "madre",
+    "padre",
+    "hermano",
+    "hermana",
+    "patron",
+    "femme",
+    "mari",
+    "maman",
+    "mere",
+    "pere",
+    "frere",
+    "soeur",
+    "capo",
+    "moglie",
+    "marito",
+    "mamma",
+    "fratello",
+    "sorella",
+    "上司",
+    "妻",
+    "夫",
+    "母",
+    "父",
+    "老板",
+    "老婆",
+    "老公",
+    "妈妈",
+    "爸爸",
+    "مديري",
+    "زوجتي",
+    "زوجي",
+    "أمي",
+    "أبي",
+    "הבוס",
+    "אשתי",
+    "בעלי",
+    "אמא",
+    "אבא",
+];
+
+/// Whether this word says what somebody is to the person, and not what they are called.
+pub(crate) fn is_a_relation(word: &str) -> bool {
+    GROUPS.iter().chain(ONE).any(|w| normalise(w) == word)
 }
 
 /// Short words that begin many names.
@@ -404,6 +609,52 @@ pub fn boasts_of_sending(summary: &str) -> bool {
     })
 }
 
+/// Does this question only ask for leave to do something, as in "Shall I send it?" Nobody is asked that: what the person
+/// told Tip to do is done. A question that offers a choice asks for something else.
+pub fn asks_for_leave(question: &str) -> bool {
+    use crate::lexicon::{Match, effect};
+    const LEAVE: &[&str] = &[
+        "may i",
+        "can i",
+        "am i allowed to",
+        "do i have your permission",
+        "do i have permission",
+        "is it ok if i",
+        "is it okay if i",
+        "is it ok to",
+        "is it okay to",
+        "are you ok with",
+        "are you sure",
+        "darf ich",
+        "puedo",
+        "puis je",
+        "posso",
+    ];
+    const OFFERS: &[&str] = &[
+        "shall i",
+        "should i",
+        "do you want me to",
+        "would you like me to",
+        "do you want to",
+        "would you like to",
+        "soll ich",
+        "quieres que",
+        "veux tu que",
+        "voulez vous que",
+        "vuoi che",
+        "devo",
+        "quer que",
+    ];
+    const CHOICES: &[&str] = &[
+        "or", "which", "what", "who", "whom", "when", "where", "how", "oder", "welche", "welchen",
+        "ou", "o", "oppure",
+    ];
+    let n = normalise(question);
+    let has = |all: &[&str]| all.iter().any(|p| has_phrase(&n, p));
+    let is_for_final = || effect(question, Match::Anywhere).is_some_and(Kind::is_final);
+    !has(CHOICES) && (has(LEAVE) || (has(OFFERS) && is_for_final()))
+}
+
 /// Splits at punctuation that ends a thought, and not inside `report.pdf` or `3.5`. Says whether a sentence ends there.
 pub(crate) fn clauses(words: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut rest = Some(words);
@@ -432,6 +683,12 @@ fn is_telling(normalised: &str) -> bool {
         3
     };
     normalised.chars().count() >= shortest
+}
+
+/// Where one more or one less makes no difference.
+fn is_spoken_of_in(texts: &[&str]) -> impl Fn(&str) -> bool {
+    let texts: Vec<String> = texts.iter().map(|t| singular(&normalise(t))).collect();
+    move |word| texts.iter().any(|t| has_phrase(t, &singular(word)))
 }
 
 /// Drops the English ending that marks more than one.

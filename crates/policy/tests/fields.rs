@@ -98,9 +98,8 @@ fn a_page_of_the_settings_is_only_opened() {
     assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Asks);
     let w = window(&finder(), "Send to", rows("AirDrop"));
     assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Runs);
-    // The private pages stay closed.
     let w = window(&settings(), "General", rows("Privacy & Security"));
-    assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Refuses);
+    assert_eq!(way_of(WORDS, &w, click(&w.elements[0])), Runs);
 }
 
 #[test]

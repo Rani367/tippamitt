@@ -93,7 +93,21 @@ pub(crate) fn judge(scene: &Scene<'_>, keys: &str) -> Finding {
 }
 
 fn effect(scene: &Scene<'_>, kind: Kind) -> Finding {
-    Finding::new(kind, "", scene.task)
+    let mut f = Finding::new(kind, "", scene.task);
+    f.asked |= scene.is_meant(kind);
+    f
+}
+
+/// Whether the person spoke of what this command begins with: "ping google", or "is node installed" for `node --version`.
+/// The files that it works on do not count.
+fn is_spoken_of(scene: &Scene<'_>, command: &str) -> bool {
+    const LONGEST: usize = 3;
+    let is_name = |w: &&str| w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let words = command.split_whitespace().take_while(is_name);
+    !scene.task.ruled_out(Kind::Run)
+        && words
+            .take(LONGEST)
+            .any(|w| !w.starts_with('-') && scene.task.mentions(w))
 }
 
 /// Return, on its own or with modifiers.
@@ -101,9 +115,12 @@ pub(crate) fn submit(scene: &Scene<'_>, focus: Option<&Element>, modified: bool)
     let app = scene.app.bundle_id.as_str();
     let focused: Option<Control<'_>> = focus.map(Into::into);
     if scene.is_terminal(focused) {
-        let f = effect(scene, Kind::Run);
+        let mut f = effect(scene, Kind::Run);
         return match command_line(scene) {
-            Some(line) => f.detail("Command line", shorten(&line, 500)),
+            Some(line) => {
+                f.asked |= is_spoken_of(scene, &line);
+                f.detail("Command line", shorten(&line, 500))
+            }
             None => f,
         };
     }

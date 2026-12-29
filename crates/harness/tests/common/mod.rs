@@ -92,6 +92,8 @@ pub struct Mac {
     pub entry: Option<Entry>,
     /// Apps by name that macOS does not let us read or control.
     pub denied: Vec<&'static str>,
+    /// The app in front has no window.
+    pub is_bare: bool,
     next: u32,
     ids: u64,
 }
@@ -333,6 +335,10 @@ impl<G: Guard> Perceive for FakeMac<G> {
                 name: app.name,
             });
         }
+        if m.is_bare {
+            let what = "an open window".into();
+            return Err(ControlError::NotFound { what });
+        }
         m.ids += 1;
         let id = m.ids;
         let name = m.window().app.name.clone();
@@ -495,7 +501,7 @@ impl FakeModel {
         let system = &request.messages[0].text;
         if system.starts_with("You check whether") {
             return self.verify.lock().unwrap().pop_front().unwrap_or_else(|| {
-                r#"{"checks":[{"need":"proof","met":false,"seen":""}]}"#.into()
+                r#"{"checks":[{"need":"proof","met":false,"seen":[]}]}"#.into()
             });
         }
         if system.starts_with("You locate one thing") {
@@ -611,7 +617,9 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
             watch: ms(5),
             poll: ms(5),
             settle: ms(30),
+            load: ms(300),
             wait_for: ms(100),
+            quiet: ms(100),
             launch: ms(100),
             silence: ms(150),
             final_words: ms(400),
@@ -646,7 +654,7 @@ impl Rig {
     pub fn verify(&self, checks: &[(&str, bool, &str)]) -> &Self {
         let checks: Vec<_> = checks
             .iter()
-            .map(|(n, m, s)| serde_json::json!({"need": n, "met": m, "seen": s}))
+            .map(|(n, m, s)| serde_json::json!({"need": n, "met": m, "seen": [s]}))
             .collect();
         self.model
             .verify

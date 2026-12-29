@@ -174,7 +174,9 @@ impl Tree {
                 .filter(|s| !s.is_empty())
                 .or(given)
                 .unwrap_or_default(),
-            Kind::Control if !role::is_editable(role) => given.unwrap_or_else(|| self.words(index)),
+            Kind::Control if !role::is_editable(role) => given
+                .or_else(|| role::window_button(&facts.subrole).map(str::to_owned))
+                .unwrap_or_else(|| self.words(index)),
             _ => given.unwrap_or_default(),
         }
     }

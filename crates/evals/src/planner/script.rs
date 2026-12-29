@@ -386,7 +386,7 @@ impl Script {
         let checks: Vec<Value> = proof
             .unwrap_or_default()
             .iter()
-            .map(|(need, seen)| json!({"need": need, "met": true, "seen": seen}))
+            .map(|(need, seen)| json!({"need": need, "met": true, "seen": [seen]}))
             .collect();
         json!({ "checks": checks }).to_string()
     }

@@ -150,9 +150,19 @@ impl Session {
         }
     }
 
+    /// Whether an answer to these words is on its way.
+    pub(super) fn has_ahead(&self, words: &str) -> bool {
+        let ahead = self.ahead.as_ref();
+        ahead.is_some_and(|a| same_words(&a.words, words))
+    }
+
     /// The final words are known. Use the answer that is on its way if it is an answer to them.
     pub(super) fn adopt_ahead(&mut self, words: &str) -> bool {
-        let Some(ahead) = self.ahead.take().filter(|a| same_words(&a.words, words)) else {
+        if !self.has_ahead(words) {
+            self.ahead = None;
+            return false;
+        }
+        let Some(ahead) = self.ahead.take() else {
             return false;
         };
         self.context = ahead.context;

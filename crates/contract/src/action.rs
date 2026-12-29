@@ -132,6 +132,20 @@ impl Step {
         )
     }
 
+    /// The same step on another element. Steps without a target stay as they are.
+    pub fn with_target(mut self, new: Ref) -> Step {
+        if let Step::Click { r }
+        | Step::DoubleClick { r }
+        | Step::RightClick { r }
+        | Step::Type { r, .. }
+        | Step::Scroll { r, .. }
+        | Step::Show { r, .. } = &mut self
+        {
+            *r = new;
+        }
+        self
+    }
+
     pub fn target(&self) -> Option<Ref> {
         match self {
             Step::Click { r }

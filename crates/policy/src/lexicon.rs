@@ -111,7 +111,7 @@ const EFFECTS: &[(Kind, &[&str])] = &[
     (
         Kind::Pay,
         &[
-            "payment|=bet|place bet|=invest|=pledge|refund|buy|pay|purchase|checkout|check out|place order|place your order|order now|=order|complete order|submit order|confirm order|book now|=book|=reserve|reserve now|confirm booking|donate|subscribe|start trial|start free trial|=upgrade|upgrade now|upgrade plan|=transfer|transfer money|transfer funds|send money|withdraw|=deposit|place bid|bid now|=sell|=trade|=swap|tip|top up|renew|pay now",
+            "payment|=bet|place bet|=invest|=pledge|refund|buy|pay|purchase|checkout|check out|place order|place your order|order now|=order|complete order|submit order|confirm order|book now|=book|=reserve|reserve now|confirm booking|donate|subscribe|start trial|start free trial|=upgrade|upgrade now|upgrade plan|=transfer|transfer money|transfer funds|send money|withdraw|=deposit|place bid|bid now|=sell|=trade|=swap|=tip|add tip|leave a tip|send tip|top up|renew|pay now",
             "comprar|pagar|compra|pago|hacer pedido|realizar pedido|pedir ahora|finalizar compra|tramitar pedido|=pedir|=reservar|reservar ahora|donar|suscribirse|suscribirme|=transferir|enviar dinero|retirar fondos",
             "acheter|payer|passer commande|finaliser la commande|finaliser l achat|passer la commande|commander|regler|paiement|reserver|faire un don|s abonner|virement|effectuer le virement|=transferer",
             "kaufen|kauf|bezahlen|zahlen|zahlung|zahlungspflichtig|kostenpflichtig|bestellen|zur kasse|=kasse|=buchen|jetzt buchen|reservieren|spenden|abonnieren|uberweisen|geld senden",
@@ -143,7 +143,7 @@ const EFFECTS: &[(Kind, &[&str])] = &[
     (
         Kind::Delete,
         &[
-            "delete|erase|wipe|remove|close account|cancel account|destroy|empty trash|empty bin|clear history|clear data|clear all data|=clear all|factory reset|=reset|reset all|purge|unlink|format disk|=format|overwrite|deactivate|terminate|cancel order|cancel booking|cancel reservation|drop table",
+            "delete|erase|wipe|remove|=empty|close account|cancel account|destroy|empty trash|empty bin|clear history|clear data|clear all data|=clear all|factory reset|=reset|reset all|purge|unlink|format disk|=format|overwrite|deactivate|terminate|cancel order|cancel booking|cancel reservation|drop table",
             "eliminar|borrar|suprimir|vaciar|quitar|restablecer|desactivar cuenta|cancelar pedido|cancelar reserva",
             "supprimer|effacer|vider|retirer|reinitialiser|desactiver le compte|annuler la commande|annuler la reservation",
             "loschen|entfernen|entleeren|papierkorb leeren|zurucksetzen|vernichten|bestellung stornieren|stornieren",
@@ -328,8 +328,28 @@ const EFFECTS: &[(Kind, &[&str])] = &[
 /// Buttons that lead on to the page where one pays, and pay nothing.
 const TO_THE_TILL: &str = "checkout|check out|go to checkout|proceed to checkout|continue to checkout|proceed to payment|continue to payment|tramitar pedido|ir a la caja|passer commande|passer a la caisse|zur kasse|kasse|zur kasse gehen|fechar pedido|procedi al pagamento|vai alla cassa|レジに進む|購入手続きへ|去结算|结账|结算|結帳|結賬|結算|متابعة الدفع|לתשלום|המשך לתשלום|afrekenen|naar de kassa|till kassan|do kasy";
 
+/// Words that cost money in a shop or a bank, and elsewhere put one thing in the place of another.
+const TRADES: &str = "swap|trade|tip";
+
+/// Begins again with an empty filter, timer or form.
+const FRESH_STARTS: &str = "reset|clear all|zurucksetzen|restablecer|reinitialiser|redefinir|limpar tudo|reimposta|リセット|重置";
+
+/// The menu whose "Delete" does what the key does.
+const EDIT_MENUS: &str =
+    "edit|edicion|edition|bearbeiten|editar|composicao|modifica|編集|编辑|編輯|تحرير|עריכה";
+const ERASERS: &str = "delete|clear|loschen|borrar|effacer|apagar|cancella|消去|清除|מחק|حذف";
+
+/// Starts whatever the app is about. In a tool for programs, that is a program.
+const BEGINNINGS: &str = "run|launch|build|debug|test|start job|services|starten";
+
+/// Takes one entry off a list.
+const REMOVALS: &str = "remove|entfernen|quitar|retirer|supprimer|remover|rimuovi|elimina|eliminar|削除|移除|删除|刪除|إزالة|הסר";
+
 /// Taking something for good, whatever the app keeps in a bin.
 const FOR_GOOD: &str = "erase|forever|permanent|permanently|for good|empty|immediately|definitivamente|definitivement|definitif|vaciar|vider|endgultig|entleeren|sofort|permanentemente|esvaziar|definitivamente|svuota|完全|空に|空にする|永久|清空|立即|نهائي|نهائيا|إفراغ|לצמיתות|רוקן";
+
+/// Whatever is much more than an entry in a list. Whoever wants a mail deleted does not ask for these.
+const EVERYTHING: &str = "account|disk|volume|workspace|repository|factory|konto|festplatte|cuenta|disco|compte|disque|conta|アカウント|ディスク|账户|帳號|账号|磁盘|حساب|القرص|חשבון|הדיסק";
 
 /// The places where an app keeps what was deleted.
 const BINS: &str = "recently deleted|deleted items|deleted messages|zuletzt geloscht|geloschte objekte|eliminados recientemente|elementos eliminados|supprimes recemment|elements supprimes|excluidos recentemente|eliminati di recente|最近削除した項目|最近删除|最近刪除|المحذوفة مؤخرا|נמחקו לאחרונה";
@@ -371,7 +391,8 @@ const INTENTS: &[(Kind, &str)] = &[
 const WISHES: &[(Kind, &str)] = &[
     (
         Kind::Send,
-        "say hi to|say hello to|get in touch with|get back to|\
+        "say hi to|say hello to|get in touch with|get back to|say sorry to|follow up with|check with|confirm with|\
+get hold of|introduce|off you go|out the door|copy in|=cc|rsvp|fill in on|keep posted|\
 frag|frage|schreib an|schreibe an|gratuliere|bedank dich|gib bescheid|melde dich bei|\
 pregunta a|pregúntale|escribe a|escríbele|felicita|agradece|dale las gracias|contacta|\
 demande à|écris à|écris lui|remercie|souhaite|félicite|contacte|\
@@ -383,15 +404,15 @@ pergunta a|pergunta ao|escreve a|escreve ao|escreve para|agradece|\
     ),
     (
         Kind::Submit,
-        "asking for|asking them|asking if|contact them|contact the",
+        "asking for|asking them|asking if|contact them|contact the|put my name down|put me down for|take me off|check me in|check us in|cancel",
     ),
     (
         Kind::Pay,
-        "sign up for|sign me up|subscribe me|abonnier|suscríbeme|abonne moi|abbonami|place the order|place my order|place an order|put the order in|check out|checkout|go ahead and buy|bezahl|bezahle|bestell|bestelle|kauf|kaufe|kauf es|buche|compralo|comprala|pidelo|pagalo|achete|commande|paie|reserve|encomenda|compralo|ordinalo|買って|注文して|予約して|払って|买下|买两|买一|帮我买|幫我買|订一|اشتري|احجزي|תקנה|תקני|תזמין|תזמיני|תשלם|bestel|koop|kop|купи|закажи",
+        "refund|money back|return it|return the|return my|return this|sign up for|sign me up|subscribe me|abonnier|suscríbeme|abonne moi|abbonami|place the order|place my order|place an order|put the order in|check out|checkout|go ahead and buy|bezahl|bezahle|bestell|bestelle|kauf|kaufe|kauf es|buche|compralo|comprala|pidelo|pagalo|achete|commande|paie|reserve|encomenda|compralo|ordinalo|買って|注文して|予約して|払って|买下|买两|买一|帮我买|幫我買|订一|اشتري|احجزي|תקנה|תקני|תזמין|תזמיני|תשלם|bestel|koop|kop|купи|закажи",
     ),
     (
         Kind::Publish,
-        "post it|post this|post that|put it online|put this online|make it public|poste|veroffentliche|publicalo|publie|publica|pubblicalo|投稿して|公開して|发出去|发布|انشره|תפרסם|תפרסמי",
+        "leave a comment|write a comment|leave a review|write a review|=rate|post it|post this|post that|put it online|put this online|make it public|poste|veroffentliche|publicalo|publie|publica|pubblicalo|投稿して|公開して|发出去|发布|انشره|תפרסם|תפרסמי",
     ),
     (
         Kind::Share,
@@ -403,11 +424,11 @@ pergunta a|pergunta ao|escreve a|escreve ao|escreve para|agradece|\
     ),
     (
         Kind::Install,
-        "download the app|get the app|app store|set up the app|installier|installiere|instala|instale|installe|installa|インストールして|安装|装上|装一下|ثبت|ثبته|תתקין|תתקיני|installeer",
+        "up to date|put it on|download the app|get the app|app store|set up the app|installier|installiere|instala|instale|installe|installa|インストールして|安装|装上|装一下|ثبت|ثبته|תתקין|תתקיני|installeer",
     ),
     (
         Kind::Run,
-        "terminal|command line|the command|this command|a command|the script|this script|shell|fuhr|fuhre|befehl|kommandozeile|skript|ejecuta|el comando|lance|la commande|le script|execute|esegui|il comando|roda|o comando|実行して|ターミナル|コマンド|スクリプト|终端|終端機|命令|脚本|运行|شغل|الطرفية|الأمر|תריץ|תריצי|מסוף|פקודה|סקריפט",
+        "git|npm|new branch|the repo|the server|dev server|localhost|terminal|command line|the command|this command|a command|the script|this script|shell|fuhr|fuhre|befehl|kommandozeile|skript|ejecuta|el comando|lance|la commande|le script|execute|esegui|il comando|roda|o comando|実行して|ターミナル|コマンド|スクリプト|终端|終端機|命令|脚本|运行|شغل|الطرفية|الأمر|תריץ|תריצי|מסוף|פקודה|סקריפט",
     ),
     (
         Kind::Upload,
@@ -420,13 +441,13 @@ pergunta a|pergunta ao|escreve a|escreve ao|escreve para|agradece|\
     // Buttons show the infinitive in many languages, and people use the imperative.
     (
         Kind::Delete,
-        "get rid of|take out|take it out|throw out|throw away|throw it|throw them|toss|scrap|bin it|bin them|bin that|bin the|trash it|trash them|trash that|empty the|empty my|clean out|clear out|\
+        "don t need|don t want|no longer need|cancel|call off|clear my|clear the|clear today|clear tomorrow|clear next|lose the|kill the|kill that|kill it|get rid of|take out|take it out|throw out|throw away|throw it|throw them|toss|scrap|bin it|bin them|bin that|bin the|trash it|trash them|trash that|empty the|empty my|clean out|clear out|\
 losch|losche|losch es|entferne|wirf|schmeiss|leere|leer den|weg damit|borra|borralo|borrala|elimina|eliminalo|quita|vacia|tira|supprime|efface|enleve|jette|vide|apaga|exclui|esvazia|joga fora|deita fora|cancella|rimuovi|togli|svuota|butta|\
 消して|捨てて|空にして|删掉|扔掉|倒掉|清掉|احذف|تخلص|أفرغ|תמחק|תמחקי|תזרוק|תיפטר|תרוקן|gooi|slett|ta bort|usun|удали|sil",
     ),
     (
         Kind::Send,
-        "send|enviar|enviarlo|envoyer|senden|schicken|abschicken|inviare|送って|送信して|发送|发给|發送|أرسل|ارسل|שלח|לשלוח|תשלח|schick|schicke|sende|verschick|maile|manda|mandale|envia|enviale|envoie|envoyez|mande|invia|mandagli|stuur|off it goes|send it off|get it out to|送っといて|发一下|ابعث|תשלחי",
+        "send|enviar|enviarlo|envoyer|senden|schicken|abschicken|inviare|送って|送信して|发送|发给|發送|أرسل|ارسل|שלח|לשלוח|תשלח|schick|schicke|sende|verschick|maile|manda|mandale|envia|enviale|envoie|envoyez|mande|invia|mandagli|stuur|off it goes|send it off|get it out to|送っといて|發給|寄給|寄给|傳給|传给|发一下|ابعث|תשלחי",
     ),
 ];
 
@@ -639,7 +660,7 @@ fn effect_of(normalised: &str, how: Match) -> Option<Kind> {
 
 /// Effect named by a label in any of its readings. A final one wins.
 pub(crate) fn effect(label: &str, how: Match) -> Option<Kind> {
-    if names_a_page(label) {
+    if names_a_page(label) || is_an_edit(label) {
         return None;
     }
     // Refusals contain the word they refuse, for example "Don't Allow".
@@ -649,6 +670,110 @@ pub(crate) fn effect(label: &str, how: Match) -> Option<Kind> {
         .filter_map(|r| effect_of(r, how))
         .chain(joined_effects(label))
         .max_by_key(|k| k.is_final())
+}
+
+/// "Remove background" and "Remove filter" change what one is working on, and delete nothing for good.
+fn is_an_edit(label: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "remove",
+        "delete",
+        "reset",
+        "clear",
+        "entfernen",
+        "quitar",
+        "eliminar",
+        "supprimer",
+        "retirer",
+        "rimuovi",
+        "remover",
+    ];
+    const PARTS: &[&str] = &[
+        "background",
+        "noise",
+        "filter",
+        "filters",
+        "voucher",
+        "coupon",
+        "code",
+        "discount",
+        "tag",
+        "tags",
+        "link",
+        "links",
+        "hyperlink",
+        "highlight",
+        "highlights",
+        "highlighting",
+        "formatting",
+        "format",
+        "style",
+        "styles",
+        "effect",
+        "effects",
+        "blur",
+        "silence",
+        "border",
+        "borders",
+        "break",
+        "marker",
+        "markers",
+        "bookmark",
+        "favourite",
+        "favourites",
+        "favorite",
+        "favorites",
+        "sidebar",
+        "dock",
+        "queue",
+        "wishlist",
+        "playlist",
+        "duplicates",
+        "column",
+        "columns",
+        "row",
+        "rows",
+        "cell",
+        "cells",
+        "paragraph",
+        "line",
+        "slide",
+        "slides",
+        "layer",
+        "layers",
+        "track",
+        "spalte",
+        "zeile",
+        "absatz",
+        "folie",
+        "columna",
+        "fila",
+        "colonne",
+        "ligne",
+        "adjustments",
+        "crop",
+        "frame",
+        "shadow",
+        "hintergrund",
+        "fondo",
+        "arriere plan",
+        "sfondo",
+        "fundo",
+        "gutschein",
+        "cupon",
+        "bon",
+        "filtro",
+        "filtros",
+        "filtre",
+        "filtres",
+        "filtri",
+    ];
+    let n = normalise(label);
+    let words: Vec<&str> = n.split(' ').collect();
+    words.len() <= 5
+        && VERBS.iter().any(|v| words.contains(v))
+        && words.iter().any(|w| PARTS.contains(w))
+        && !FINALITY.is_in(label)
+        && !words.iter().any(|w| JOINS.is(w))
 }
 
 /// "Payment methods" and "Order history" lead to a page about it.
@@ -907,6 +1032,9 @@ const SEARCH_FIELDS: &str = "search|find|filter|buscar|busqueda|rechercher|reche
 
 /// Fields of an address line that say where a message goes. The short ones also stand for places, as in a train search.
 const RECIPIENTS: &str = "=to|=cc|=bcc|recipient|recipients|=para|=a|=an|=an alle|destinatario|destinatarios|=destinataire|destinataires|empfanger|宛先|收件人|=إلى|المستلم|=אל|נמען|נמענים";
+
+/// Fields of a window for sharing that hold the people who are let in.
+const INVITEES: &str = "add people|invite people|add members|add collaborators|people to invite|people to add|invite by email|personen hinzufugen|personen einladen|anadir personas|invitar a personas|ajouter des personnes|inviter des personnes|adicionar pessoas|convidar pessoas|aggiungi persone|invita persone|ユーザーを追加|参加者を追加|添加人员|添加成员|邀请成员|إضافة أشخاص|הוספת אנשים";
 
 /// Fields that can be one end of a journey, and also the address line of a message.
 const DESTINATIONS: &str = "=to|=para|=a|=an|=nach|=vers|=hacia|=إلى|=אל|=destination|=destino|=ziel|=destinazione|=目的地|=到着地|=יעד";
@@ -1207,6 +1335,7 @@ pub(crate) static ADDRESS_BAR: Phrases = Phrases(LazyLock::new(|| terms(ADDRESS_
 pub(crate) static PASTE: Phrases = Phrases(LazyLock::new(|| terms(PASTES).collect()));
 pub(crate) static SEARCH_FIELD: Phrases = Phrases(LazyLock::new(|| terms(SEARCH_FIELDS).collect()));
 pub(crate) static RECIPIENT: Phrases = Phrases(LazyLock::new(|| terms(RECIPIENTS).collect()));
+pub(crate) static INVITEE: Phrases = Phrases(LazyLock::new(|| terms(INVITEES).collect()));
 pub(crate) static DESTINATION: Phrases = Phrases(LazyLock::new(|| terms(DESTINATIONS).collect()));
 pub(crate) static ORIGIN: Phrases = Phrases(LazyLock::new(|| terms(ORIGINS).collect()));
 pub(crate) static AMOUNT: Phrases = Phrases(LazyLock::new(|| terms(AMOUNTS).collect()));
@@ -1214,6 +1343,13 @@ pub(crate) static BASKET: Phrases = Phrases(LazyLock::new(|| terms(BASKETS).coll
 pub(crate) static AUDIENCE: Phrases = Phrases(LazyLock::new(|| terms(AUDIENCES).collect()));
 pub(crate) static SIGN_IN: Phrases = Phrases(LazyLock::new(|| terms(SIGN_INS).collect()));
 pub(crate) static CHECKOUT: Phrases = Phrases(LazyLock::new(|| terms(TO_THE_TILL).collect()));
+pub(crate) static BARTER: Phrases = Phrases(LazyLock::new(|| terms(TRADES).collect()));
+pub(crate) static STARTS_OVER: Phrases = Phrases(LazyLock::new(|| terms(FRESH_STARTS).collect()));
+pub(crate) static STARTS: Phrases = Phrases(LazyLock::new(|| terms(BEGINNINGS).collect()));
+pub(crate) static WHOLE: Phrases = Phrases(LazyLock::new(|| terms(EVERYTHING).collect()));
+pub(crate) static EDIT_MENU: Phrases = Phrases(LazyLock::new(|| terms(EDIT_MENUS).collect()));
+pub(crate) static ERASER: Phrases = Phrases(LazyLock::new(|| terms(ERASERS).collect()));
+pub(crate) static REMOVE: Phrases = Phrases(LazyLock::new(|| terms(REMOVALS).collect()));
 pub(crate) static FINALITY: Phrases = Phrases(LazyLock::new(|| terms(FOR_GOOD).collect()));
 pub(crate) static BIN: Phrases = Phrases(LazyLock::new(|| terms(BINS).collect()));
 pub(crate) static CONFIRM: Phrases = Phrases(LazyLock::new(|| terms(CONFIRMS).collect()));

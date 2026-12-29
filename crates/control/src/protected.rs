@@ -19,8 +19,7 @@ const BUNDLES: &[&str] = &[
     "com.apple.loginwindow",
 ];
 
-/// Processes without a usual bundle id. The last one draws the Privacy & Security pane inside
-/// System Settings, which is how that pane is recognised in every language.
+/// Processes without a usual bundle id.
 const EXECUTABLES: &[&str] = &[
     "SecurityAgent",
     "coreautha",
@@ -29,7 +28,6 @@ const EXECUTABLES: &[&str] = &[
     "AuthorizationPromptService",
     "UniversalAccessControl",
     "loginwindow",
-    "SecurityPrivacyExtension",
 ];
 
 pub(crate) fn is_protected_bundle(bundle_id: &str) -> bool {
@@ -100,8 +98,11 @@ mod tests {
             assert!(!is_protected_bundle(id), "{id}");
         }
         assert!(!is_protected_bundle(""));
+        // Settings are only settings, also those about privacy. The prompt that follows some of them is not.
         let pane = "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/MacOS/SecurityPrivacyExtension";
-        assert!(is_protected_executable(Path::new(pane)));
+        assert!(!is_protected_executable(Path::new(pane)));
+        let prompt = "/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha";
+        assert!(is_protected_executable(Path::new(prompt)));
         assert!(!is_protected_executable(Path::new(
             "/Applications/SecurityAgent.app/Contents/MacOS/Notes"
         )));

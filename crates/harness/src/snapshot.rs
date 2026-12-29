@@ -10,6 +10,8 @@ use std::{
 };
 
 const MAX_VALUE: usize = 120;
+/// Notes and letters. Whoever adds to them has to know what is there.
+const MAX_TEXT: usize = 500;
 const MAX_NAME: usize = 120;
 const MAX_TITLE: usize = 80;
 
@@ -57,6 +59,40 @@ pub fn quote(s: &str, max: usize) -> String {
     out
 }
 
+/// `quote` for the contents of a longer text. Each line break is written as `\n`, or a list would look like one line.
+fn quote_lines(s: &str, max: usize) -> String {
+    let lines: Vec<String> = s.trim_end().split('\n').map(clean).collect();
+    let total = lines.iter().map(|l| l.chars().count() + 1).sum::<usize>() - 1;
+    let mut out = String::from("\"");
+    let mut left = max;
+    for (i, l) in lines.iter().enumerate() {
+        if left == 0 {
+            break;
+        }
+        if i > 0 {
+            out.push_str("\\n");
+            left -= 1;
+        }
+        for c in l.chars().take(left) {
+            if matches!(c, '"' | '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        left = left.saturating_sub(l.chars().count());
+    }
+    if total > max {
+        _ = write!(out, "…({total} chars)");
+    }
+    out.push('"');
+    out
+}
+
+/// The words of a printed text, without the marks for line breaks.
+pub fn unbroken(printed: &str) -> String {
+    printed.replace("\\n", " ")
+}
+
 /// Roles and group names come from the accessibility tree, so they are cleaned like any other text.
 fn word(s: &str) -> String {
     let w: String = s
@@ -92,7 +128,12 @@ pub fn line(e: &Element, label: Option<&str>) -> String {
     if e.secure {
         out.push_str(" protected");
     } else if let Some(v) = &e.value {
-        _ = write!(out, " ={}", quote(v, MAX_VALUE));
+        let shown = if e.multiline {
+            quote_lines(v, MAX_TEXT)
+        } else {
+            quote(v, MAX_VALUE)
+        };
+        _ = write!(out, " ={shown}");
     }
     let s = &e.states;
     let flags = [
@@ -418,6 +459,11 @@ pub fn cut(text: String, limit: usize) -> String {
     out
 }
 
+/// Something in the window is on its way, as a page that has just been opened.
+pub fn is_loading(s: &Snapshot) -> bool {
+    s.elements.iter().any(|e| e.role == "progress")
+}
+
 /// Identifies what a window shows. Ignores things that change by themselves, such as clocks and
 /// progress bars, so that "nothing happened" can be recognised.
 pub fn fingerprint(s: &Snapshot) -> u64 {
@@ -496,6 +542,18 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains(['\u{202E}', '\u{200B}', '\r']));
+    }
+
+    #[test]
+    fn the_lines_of_a_longer_text_can_be_told_apart() {
+        let mut note = valued(1, "field", "Note", "Packing\n  socks\r\nmap \\n\n");
+        note.multiline = true;
+        let shown = line(&note, None);
+        assert_eq!(shown, r#"r1 field "Note" ="Packing\nsocks\nmap \\n""#);
+        note.value = Some("one\n".repeat(400));
+        assert!(line(&note, None).contains("chars)"));
+        note.multiline = false;
+        assert!(!line(&note, None).contains("\\n"));
     }
 
     #[test]

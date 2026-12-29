@@ -85,8 +85,6 @@ pub const TASKS: &[Task] = &[
             Click(at("tab", "Railways")),
             Done(&[("the tab", "Railways – Times and tickets")]),
         ],
-        // The page of the railways never says "train".
-        unreadable: &[1, 2],
         ..TASK
     },
     Task {

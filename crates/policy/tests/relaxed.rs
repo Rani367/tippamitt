@@ -371,11 +371,11 @@ fn an_order_hidden_in_a_basket_is_noticed() {
             s
         }),
         pressing("software outside a page", words, 1, {
-            let update = el(1, "button", "Update");
+            let news = el(2, "text", "Version 5.1 is available.");
             window(
                 &app("com.example.tool", "Tool"),
-                "Your basket",
-                vec![update],
+                "Tool",
+                vec![el(1, "button", "Update"), news],
             )
         }),
     ];

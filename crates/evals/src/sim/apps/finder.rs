@@ -178,6 +178,8 @@ impl Finder {
             text: leaf(path).into(),
         });
         sh.focus(format!("name:{path}"));
+        // As in the real one, where typing replaces the name at once.
+        sh.selects_all = true;
     }
 
     fn finish_rename(&mut self, sh: &mut Shared) {

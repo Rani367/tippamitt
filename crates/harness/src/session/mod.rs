@@ -13,9 +13,10 @@ use crate::journal::{Entry, Event, Journal};
 use crate::loops::{Limits, Loops};
 use crate::snapshot::Budget;
 use crate::witness::Witness;
+use crate::words::replaces;
 use crate::world::World;
 use contract::{
-    AppInfo, Epoch, Ref, Request, Snapshot, WindowInfo, WindowRef,
+    AppInfo, Epoch, Ref, Request, Snapshot, Step, WindowInfo, WindowRef,
     ui::{AskMe, Permission, Phase, UiCommand, UiEvent},
     voice::{VoiceEvent, VoiceFailure},
 };
@@ -42,7 +43,11 @@ pub struct Pace {
     pub poll: Duration,
     /// Longest wait for a window to stop changing after a batch.
     pub settle: Duration,
+    /// Longest wait for a page that says it is loading.
+    pub load: Duration,
     pub wait_for: Duration,
+    /// A window in which nothing happens for this long will not show what is waited for.
+    pub quiet: Duration,
     pub launch: Duration,
     /// After a sound that may be speech, how long to wait for more of it before carrying on. Also how long the
     /// microphone may take to open.
@@ -70,7 +75,9 @@ impl Default for Pace {
             watch: ms(50),
             poll: ms(80),
             settle: ms(600),
+            load: ms(4_000),
             wait_for: ms(5_000),
+            quiet: ms(2_500),
             launch: ms(8_000),
             silence: ms(8_000),
             final_words: ms(7_000),
@@ -197,10 +204,15 @@ struct Task {
     /// Time spent waiting for the person.
     waited: Duration,
     words: Vec<String>,
+    /// The last words that put something in the place of what was asked before.
+    correction: Option<String>,
     /// What was seen to happen, as proof for the final check.
     witness: Witness,
     steps: u32,
     refused_done: u32,
+    /// How often the model has said that it is finished, and how many steps had been taken by the last time.
+    claims: u32,
+    steps_at_claim: u32,
     refusals: u32,
     bad_turns: u32,
     /// How often the engine ended in the middle of an answer.
@@ -210,10 +222,26 @@ struct Task {
     /// The last turn led nowhere, or something came as a surprise. The next one begins with a thought.
     is_puzzled: bool,
     calls_for_help: u32,
+    /// How often its budget was spent already.
+    rounds: u32,
+    /// The last press and how often in a row it came.
+    in_a_row: (String, u32),
+    /// The last reply of the model, and the operation it may not use next because it wrote exactly that again.
+    last_reply: Option<String>,
+    barred: Option<String>,
+    /// How the last longer reply began.
+    began_with: Vec<String>,
+    is_restarting: bool,
     /// The last input that had no effect, as the person saw it.
     dead_end: Option<String>,
     /// Places from searches and looks, and whether they take text.
     found: Vec<(Ref, bool)>,
+    /// What the last look has found, by name.
+    seen: Vec<(Ref, String)>,
+    /// The entry of a list that was clicked last.
+    picked: Option<Ref>,
+    /// Steps with a wrong target that were pointed out already.
+    mistakes: HashSet<String>,
     /// Questions that the person has answered.
     asked: HashSet<String>,
     /// Titles of windows in which signing in was left to the person.
@@ -469,11 +497,15 @@ impl Session {
         self.prefill = Some(prefill);
     }
 
-    /// Two partials that agree on a reversible command are enough to begin.
+    /// Two partials that agree on a reversible command are enough to begin. So are two that agree on the app in which
+    /// the rest will happen.
     async fn start_early(&mut self, words: &str) {
-        let command = fastpath::parse(words, &self.apps, &self.config.search_url)
-            .filter(|m| m.command.is_early() && m.rest.is_none())
-            .map(|m| m.command);
+        let command = match fastpath::parse(words, &self.apps, &self.config.search_url) {
+            Some(m) => Some(m)
+                .filter(|m| m.command.is_early() && m.rest.is_none())
+                .map(|m| m.command),
+            None => self.workplace(words).map(Command::Open),
+        };
         let agreed = command.is_some() && command == self.partial.last;
         self.partial.last.clone_from(&command);
         let Some(command) = command.filter(|_| agreed && self.partial.ran.is_none()) else {
@@ -500,6 +532,16 @@ impl Session {
             }
             Err(_) => self.phase(Phase::Resting),
         }
+    }
+
+    /// The app that the person names as the place for their request, unless they are there already or want to be asked.
+    fn workplace(&self, words: &str) -> Option<AppInfo> {
+        let is_there = |a: &AppInfo| {
+            let front = self.origin.as_ref();
+            front.is_some_and(|o| o.bundle_id == a.bundle_id)
+        };
+        fastpath::workplace(words, &self.apps, self.origin.as_ref())
+            .filter(|a| !is_there(a) && self.gate.rule_for(&a.bundle_id) == AppRule::Allow)
     }
 
     // ---- A task ----
@@ -561,12 +603,17 @@ impl Session {
     fn steer(&mut self, words: &str) -> Result<(), Interrupt> {
         self.renew()?;
         self.gate.add_words(words, self.epoch);
+        if replaces(words) {
+            self.task.witness.corrected();
+            self.task.correction = Some(words.to_string());
+        }
         if !self.adopt_ahead(words) {
             let done = self.done_so_far();
             self.context.correction(words, &done);
         }
         self.task.is_puzzled = true;
         self.task.calls_for_help = 0;
+        self.task.rounds = 0;
         self.note(Event::Words, words);
         self.task.words.push(words.to_string());
         self.task.loops.renew();
@@ -775,9 +822,12 @@ impl Task {
             started: Instant::now(),
             waited: Duration::ZERO,
             words: Vec::new(),
+            correction: None,
             witness: Witness::default(),
             steps: 0,
             refused_done: 0,
+            claims: 0,
+            steps_at_claim: 0,
             refusals: 0,
             bad_turns: 0,
             crashes: 0,
@@ -785,10 +835,38 @@ impl Task {
             turns: 0,
             is_puzzled: false,
             calls_for_help: 0,
+            rounds: 0,
+            in_a_row: Default::default(),
+            last_reply: None,
+            barred: None,
+            began_with: Vec::new(),
+            is_restarting: false,
             dead_end: None,
             found: Vec::new(),
+            seen: Vec::new(),
+            picked: None,
+            mistakes: HashSet::new(),
             asked: HashSet::new(),
             handed_over: HashSet::new(),
+        }
+    }
+
+    /// Counts how often the same thing is pressed in a row. A page that draws itself again gives it a new number every
+    /// time, so it is known by its words. Going through a list with the arrows is not counted.
+    fn again(&mut self, step: &Step, target: Option<&str>) -> u32 {
+        let press = match (step, target) {
+            (Step::Click { .. } | Step::DoubleClick { .. }, Some(target)) => target.to_string(),
+            (Step::Key { keys }, _) if !fastpath::moves(keys) => keys.clone(),
+            _ => String::new(),
+        };
+        if press.is_empty() || press != self.in_a_row.0 {
+            self.in_a_row = (press, 0);
+        }
+        self.in_a_row.1 += 1;
+        if self.in_a_row.0.is_empty() {
+            1
+        } else {
+            self.in_a_row.1
         }
     }
 

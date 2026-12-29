@@ -3,7 +3,7 @@
 
 use crate::lexicon::{
     ASKS, Ask, COURTESIES, FARTHEST_NEGATION, FOR_ONESELF, JOINS, Kind, NAMED, NAMING, NEGATION,
-    NOT_AN_ERRAND, negated_within,
+    NOT_AN_ERRAND, is_negation, negated_within,
 };
 use crate::text::{has_phrase, is_dense, normalise, phrase_at};
 use std::{collections::HashSet, sync::LazyLock};
@@ -13,7 +13,7 @@ use std::{collections::HashSet, sync::LazyLock};
 fn ways_to_say(kind: Kind) -> &'static [Kind] {
     use Kind::*;
     match kind {
-        Send => &[Send, Publish],
+        Send => &[Send, Publish, Share],
         Publish => &[Publish, Send, Share],
         Submit => &[Submit, Send, Publish, Pay, Share, Account],
         Share => &[Share, Grant, Send, Publish],
@@ -70,7 +70,7 @@ impl Wishes {
         let first = self.clauses.len();
         let mut sentence = first;
         for (text, is_end) in clauses {
-            let text = normalise(text);
+            let text = plainly(text);
             if !text.is_empty() {
                 self.clauses.push(Clause {
                     text,
@@ -114,6 +114,82 @@ impl Wishes {
         self.ruled_out.contains(&kind)
     }
 
+    /// Whether something for this person is on the way, without a word for sending it: "Dana needs the report", "get that
+    /// to Dana". `is_them` tells the words that mean them.
+    pub fn are_for(&self, is_them: impl Fn(&str) -> bool) -> bool {
+        const TOWARDS: &[&str] = &["to", "for", "an", "fur", "a", "para", "pour", "per"];
+        const WAITS: &[&str] = &[
+            "needs", "need", "wants", "should", "must", "has", "hasn", "doesn", "waits", "braucht",
+            "soll", "muss", "wartet", "necesita", "quiere", "debe", "doit", "veut", "attend",
+            "deve", "vuole", "aspetta", "precisa",
+        ];
+        self.clauses.iter().any(|c| {
+            let words: Vec<&str> = c.text.split(' ').collect();
+            let named = |i: usize| {
+                let before = i.checked_sub(1).map(|b| words[b]).unwrap_or_default();
+                let mut rest = words[i + 1..]
+                    .iter()
+                    .skip_while(|w| **w == "still" || **w == "also");
+                let after = rest.next().copied().unwrap_or_default();
+                let is_receiver = TOWARDS.contains(&before) && after != "s";
+                is_them(words[i]) && (is_receiver || WAITS.contains(&after))
+            };
+            // "Miriam, ten minutes" is all that some people say.
+            let is_only_them = words.len() <= 2 && words.iter().all(|w| is_them(w));
+            !c.is_plain_no
+                && !c.is_conditional
+                && !is_about_later(&c.text, c.text.len())
+                && !stays_here(&words)
+                && (is_only_them || (0..words.len()).any(named))
+        })
+    }
+
+    /// Whether they ask for a change to something that this page speaks of, as in "move my appointment to Monday".
+    pub fn change(&self, is_here: impl Fn(&str) -> bool) -> bool {
+        let telling = |w: &&&str| w.chars().count() >= 4 && !COURTESIES.contains(*w);
+        self.clauses.iter().any(|c| {
+            let after = follows(&c.text, CHANGES);
+            after.is_some_and(|rest| rest.iter().filter(telling).any(|w| is_here(w)))
+        })
+    }
+
+    /// Whether they ask for a change to a calendar.
+    pub fn arrange(&self) -> bool {
+        let mut clauses = self.clauses.iter();
+        clauses.any(|c| {
+            [CHANGES, ARRANGES]
+                .iter()
+                .any(|v| follows(&c.text, v).is_some())
+        })
+    }
+
+    /// Whether they want to have something that this window is about, in words that are not on any list: "get the Figma
+    /// app" where Figma is on offer.
+    pub fn want(&self, is_here: impl Fn(&str) -> bool) -> bool {
+        const TO_HAVE: &[&str] = &["get", "take", "grab", "want", "need"];
+        const SAYS_LITTLE: &[&str] = &[
+            "this", "that", "with", "from", "page", "some", "thing", "here", "there", "want",
+            "need", "take",
+        ];
+        let is_telling = |w: &str| {
+            let is_long =
+                w.chars().count() >= 4 && !COURTESIES.contains(&w) && !SAYS_LITTLE.contains(&w);
+            is_long || w.contains(|c: char| c.is_ascii_digit())
+        };
+        self.clauses.iter().any(|c| {
+            let words: Vec<&str> = c.text.split(' ').collect();
+            let has = |all: &[&str]| words.iter().any(|w| all.contains(w));
+            !c.is_plain_no
+                && !c.is_conditional
+                && has(TO_HAVE)
+                && !has(TO_KNOW)
+                && !has(LOOKING)
+                && !words.iter().any(|w| is_negation(w))
+                && !is_about_later(&c.text, c.text.len())
+                && words.iter().any(|w| is_telling(w) && is_here(w))
+        })
+    }
+
     /// The last word counts: "reply to Dana, but don't send it yet", and later "ok, send it".
     fn last_wish(&self, kind: Kind) -> Option<Wish> {
         let mut last = None;
@@ -132,7 +208,11 @@ impl Wishes {
                 .flatten()
                 .flat_map(|ask| uses(ask, &clause.text))
                 // "Do not, please, send it" is one thought with commas in it.
-                .chain(in_parts(kind, &clause.text))
+                .chain(
+                    ways_to_say(kind)
+                        .iter()
+                        .filter_map(|k| in_parts(*k, &clause.text)),
+                )
                 .map(|(at, wish)| match wish {
                     _ if spilled => (at, Wish::Forbids),
                     _ if is_reminder => (at, Wish::Later),
@@ -162,13 +242,29 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
     type Parts = (&'static [&'static str], &'static [&'static str]);
     const OUT: Parts = (
         &["take", "throw", "nimm", "wirf", "mach"],
-        &["out", "off", "away", "raus", "heraus", "weg"],
+        &[
+            "out",
+            "off",
+            "away",
+            "raus",
+            "heraus",
+            "weg",
+            "photo down",
+            "picture down",
+            "video down",
+            "post down",
+            "comment down",
+            "page down",
+        ],
     );
     const TO_SOMEONE: &[Parts] = &[
         (&["let"], &["know"]),
         (
             &["write", "compose", "shoot", "drop", "fire off", "give"],
             &[
+                "channel",
+                "chat",
+                "group",
                 "email",
                 "e mail",
                 "mail",
@@ -180,6 +276,7 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
                 "ring",
             ],
         ),
+        (&["bitte"], &["um"]),
         (
             &["schreib", "schreibe"],
             &["dass", "mail", "e mail", "nachricht", "sms", "brief an"],
@@ -187,6 +284,11 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
         (
             &[
                 "ask",
+                "apologise",
+                "apologize",
+                "warn",
+                "chase",
+                "nudge",
                 "thank",
                 "wish",
                 "congratulate",
@@ -197,6 +299,63 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
             &[""],
         ),
     ];
+    // "Get me the blue one" costs money, and "get me her address" does not.
+    const TAKEN: Parts = (
+        &[
+            "i ll take",
+            "i ll have",
+            "we ll take",
+            "we ll have",
+            "get me",
+            "get us",
+            "get one",
+            "get two",
+            "get tickets",
+            "get three",
+            "get four",
+            "get a",
+            "get some",
+            "get another",
+            "get the cheapest",
+            "get the best",
+            "grab me",
+            "grab us",
+            "grab one",
+            "grab two",
+            "pick me up",
+            "pick up",
+        ],
+        &[""],
+    );
+    // Alone, or it is "get it ready".
+    const TAKEN_AS_IT_IS: &[&str] = &["get it", "get this", "get that", "get them"];
+    const ONLINE: &[Parts] = &[
+        (&["give"], &["stars", "star", "thumbs up", "a like"]),
+        (&["leave"], &["comment", "review"]),
+        (
+            &["put"],
+            &[
+                "on my blog",
+                "on the blog",
+                "on my site",
+                "on the website",
+                "online",
+            ],
+        ),
+    ];
+    const TIPPED: Parts = (&["give", "leave", "add"], &["tip"]);
+    const ON_THIS_MAC: Parts = (
+        &["put", "get", "download", "bring"],
+        &[
+            "on here",
+            "on this mac",
+            "on my mac",
+            "new version",
+            "latest version",
+            "newest version",
+        ],
+    );
+    const SENT_BACK: Parts = (&["send", "give", "schick"], &["back", "zuruck"]);
     const BOOKED: Parts = (
         &[
             "get me",
@@ -213,16 +372,25 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
     );
     const ACCESS: Parts = (
         &["give", "grant", "gib", "da", "dale", "donne", "dai", "let"],
-        &["access", "zugriff", "acceso", "acces", "accesso", "edit"],
+        &[
+            "access", "zugriff", "acceso", "acces", "accesso", "edit", "see", "view", "in on",
+            "have",
+        ],
     );
     let all: &[Parts] = match kind {
         Kind::Delete => &[OUT],
-        Kind::Send | Kind::Publish | Kind::Submit => TO_SOMEONE,
-        Kind::Pay => &[BOOKED],
+        Kind::Send | Kind::Submit => TO_SOMEONE,
+        Kind::Publish => ONLINE,
+        Kind::Install => &[ON_THIS_MAC],
+        Kind::Pay => &[BOOKED, TAKEN, TIPPED, SENT_BACK],
         Kind::Share => &[ACCESS],
         _ => &[],
     };
-    all.iter().find_map(|(verbs, rest)| {
+    let alone = TAKEN_AS_IT_IS.iter().find_map(|v| {
+        let at = clause.strip_suffix(*v)?.len();
+        (kind == Kind::Pay && begins_a_wish(clause, at)).then_some((at, Wish::Asks))
+    });
+    let parts = all.iter().find_map(|(verbs, rest)| {
         let (at, verb) = verbs.iter().find_map(|v| {
             phrase_at(clause, v)
                 .filter(|at| begins_a_wish(clause, *at))
@@ -232,20 +400,291 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
         let next = after.split(' ').next().unwrap_or_default();
         // "Let me know" and "ask me first" are about the person at the Mac.
         let is_for_them = kind != Kind::Pay && NOT_AN_ERRAND.contains(&next);
+        let gets_to_know = kind == Kind::Pay
+            && rest.contains(&"")
+            && after
+                .split(' ')
+                .any(|w| TO_KNOW.contains(&w) || NOT_BOUGHT.contains(&w));
         // The rest follows a comma: "schreib Dana, dass ich später komme".
-        let is_name =
-            verb.starts_with("schreib") && (1..=2).contains(&after.split_whitespace().count());
+        let is_name = match *verb {
+            "schreib" | "schreibe" => (1..=2).contains(&after.split_whitespace().count()),
+            // "Write my landlord that it is broken", and not "write a note that ..." or "write that down".
+            "write" => !NOT_WRITTEN_TO.contains(&next) && has_phrase(after, "that"),
+            _ => false,
+        };
         let is_whole = is_name
-            || rest
-                .iter()
-                .any(|r| has_phrase(after, r) || (r.is_empty() && !after.is_empty()));
-        if !is_whole || is_for_them {
+            || rest.iter().any(|r| {
+                has_phrase(after, r) || (r.is_empty() && (kind == Kind::Pay || !after.is_empty()))
+            });
+        if !is_whole || is_for_them || gets_to_know {
             return None;
         }
         let forbids = negated_within(clause, at, at + verb.len(), NEGATION)
             || is_left_to_the_person(clause, at);
         Some((at, if forbids { Wish::Forbids } else { Wish::Asks }))
-    })
+    });
+    parts.or(alone)
+}
+
+/// The words after one of these verbs, where it is what somebody should do.
+fn follows<'a>(clause: &'a str, verbs: &[&str]) -> Option<Vec<&'a str>> {
+    let words: Vec<&str> = clause.split(' ').collect();
+    let verb = words.iter().position(|w| verbs.contains(w))?;
+    let at = words[..verb].iter().map(|w| w.len() + 1).sum();
+    let is_wish = begins_a_wish(clause, at) && !negated_within(clause, at, at, NEGATION);
+    is_wish.then(|| words[verb + 1..].to_vec())
+}
+
+/// Verbs that change something which is there already.
+const CHANGES: &[&str] = &[
+    "change",
+    "move",
+    "reschedule",
+    "postpone",
+    "shift",
+    "switch",
+    "update",
+    "correct",
+    "cancel",
+    "extend",
+    "swap",
+    "ander",
+    "andere",
+    "verschieb",
+    "verschiebe",
+    "verleg",
+    "verlege",
+    "cambia",
+    "mueve",
+    "aplaza",
+    "deplace",
+    "decale",
+    "modifie",
+    "sposta",
+    "rimanda",
+    "muda",
+    "adia",
+];
+/// In a calendar these do so, too. On a page they say little: "add the dates on it to my calendar".
+const ARRANGES: &[&str] = &["push", "bring", "set", "make", "add", "put", "fix"];
+
+/// Whether these words only look at something, or make something that stays on this Mac.
+fn stays_here(words: &[&str]) -> bool {
+    let mut wish = words.iter().skip_while(|w| COURTESIES.contains(w));
+    wish.next().is_none_or(|w| LOOKING.contains(w))
+}
+
+const LOOKING: &[&str] = &[
+    "open",
+    "find",
+    "show",
+    "read",
+    "look",
+    "scroll",
+    "name",
+    "type",
+    "fill",
+    "jump",
+    "switch",
+    "listen",
+    "zoom",
+    "search",
+    "check",
+    "copy",
+    "add",
+    "put",
+    "make",
+    "create",
+    "note",
+    "rename",
+    "move",
+    "set",
+    "play",
+    "start",
+    "draft",
+    "prepare",
+    "remind",
+    "save",
+    "summarise",
+    "summarize",
+    "sum",
+    "count",
+    "list",
+    "delete",
+    "remove",
+    "is",
+    "are",
+    "was",
+    "does",
+    "did",
+    "do",
+    "has",
+    "what",
+    "when",
+    "where",
+    "who",
+    "why",
+    "how",
+    "which",
+    "whose",
+    "write",
+    "archive",
+    "flag",
+    "mark",
+    "file",
+    "sort",
+    "print",
+    "compare",
+    "translate",
+    "highlight",
+    "select",
+    "zeig",
+    "such",
+    "suche",
+    "finde",
+    "offne",
+    "lies",
+    "was",
+    "wann",
+    "wo",
+    "wer",
+    "wie",
+    "abre",
+    "busca",
+    "lee",
+    "que",
+    "cuando",
+    "ouvre",
+    "cherche",
+    "lis",
+    "apri",
+    "trova",
+    "leggi",
+];
+
+const NOT_WRITTEN_TO: &[&str] = &[
+    "a", "an", "the", "down", "in", "into", "on", "it", "this", "that", "up", "out",
+];
+
+/// "Get it ready" and "get back to it" buy nothing either.
+const NOT_BOUGHT: &[&str] = &[
+    "out", "off", "away", "back", "to", "into", "done", "ready", "rid", "going", "started",
+];
+
+/// What people get to read or to have open, and do not buy.
+const TO_KNOW: &[&str] = &[
+    "address",
+    "number",
+    "name",
+    "names",
+    "email",
+    "mail",
+    "mails",
+    "message",
+    "messages",
+    "time",
+    "times",
+    "hours",
+    "price",
+    "prices",
+    "news",
+    "weather",
+    "score",
+    "scores",
+    "info",
+    "information",
+    "details",
+    "list",
+    "link",
+    "page",
+    "file",
+    "files",
+    "folder",
+    "document",
+    "report",
+    "picture",
+    "pictures",
+    "photo",
+    "photos",
+    "screenshot",
+    "note",
+    "notes",
+    "summary",
+    "where",
+    "what",
+    "when",
+];
+
+/// Normalised, and without the phrases in which a "not" forbids nothing: "don't forget to send it", "why don't you just
+/// send it".
+pub(crate) fn plainly(clause: &str) -> String {
+    const SPACED: &[&str] = &[
+        "don t forget to",
+        "dont forget to",
+        "do not forget to",
+        "don t you forget to",
+        "never forget to",
+        "why don t you",
+        "why don t we",
+        "why not",
+        "can t you",
+        "couldn t you",
+        "won t you",
+        "don t hesitate to",
+        "i don t care",
+        "i don t mind",
+        "if you don t mind",
+        "don t ask",
+        "don t wait",
+        "no need to ask",
+        "no need to check",
+        "no questions asked",
+        "no problem",
+        "no worries",
+        "no rush",
+        "no matter",
+        "vergiss nicht",
+        "nicht vergessen",
+        "warum nicht",
+        "egal wie",
+        "no olvides",
+        "no te olvides de",
+        "por que no",
+        "n oublie pas de",
+        "n oublie pas d",
+        "pourquoi ne pas",
+        "non dimenticare di",
+        "non dimenticarti di",
+        "perche non",
+        "nao esquecas de",
+        "nao se esqueca de",
+        "nao esqueca de",
+        "por que nao",
+    ];
+    const DENSE: &[&str] = &[
+        "忘れずに",
+        "忘れないで",
+        "别忘了",
+        "別忘了",
+        "不要忘记",
+        "不要忘了",
+        "别忘记",
+        "لا تنسي",
+        "لا تنس",
+        "אל תשכחי",
+        "אל תשכח",
+    ];
+    let mut n = normalise(clause);
+    for phrase in SPACED {
+        while let Some(at) = phrase_at(&n, phrase) {
+            n.replace_range(at..at + phrase.len(), "");
+            n = n.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+    }
+    for phrase in DENSE.iter().map(|p| normalise(p)) {
+        n = n.replace(&phrase, "").trim().to_string();
+    }
+    n
 }
 
 fn begins_a_wish(clause: &str, at: usize) -> bool {

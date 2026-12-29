@@ -109,6 +109,16 @@ const SECRET_WORDS: &[&str] = &[
     "security code",
 ];
 
+/// The buttons in the corner of a window say nothing about themselves, and one of them closes it.
+pub(crate) fn window_button(subrole: &str) -> Option<&'static str> {
+    Some(match subrole {
+        "AXCloseButton" => "Close window",
+        "AXMinimizeButton" => "Minimize window",
+        "AXZoomButton" | "AXFullScreenButton" => "Zoom window",
+        _ => return None,
+    })
+}
+
 /// The subrole decides. The label is a second chance for web pages that build their own fields.
 pub(crate) fn is_secure(role: &str, subrole: &str, labels: [&str; 4]) -> bool {
     if subrole == "AXSecureTextField" {

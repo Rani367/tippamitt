@@ -18,8 +18,68 @@ pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
 
+const MONTHS: &[&[&str]] = &[
+    &[
+        "january", "januar", "enero", "janvier", "gennaio", "janeiro",
+    ],
+    &[
+        "february",
+        "februar",
+        "febrero",
+        "fevrier",
+        "febbraio",
+        "fevereiro",
+    ],
+    &["march", "marz", "marzo", "mars", "marco"],
+    &["april", "abril", "avril", "aprile"],
+    &["may", "mai", "mayo", "maggio", "maio"],
+    &["june", "juni", "junio", "juin", "giugno", "junho"],
+    &["july", "juli", "julio", "juillet", "luglio", "julho"],
+    &["august", "agosto", "aout"],
+    &[
+        "september",
+        "septiembre",
+        "septembre",
+        "settembre",
+        "setembro",
+    ],
+    &[
+        "october", "oktober", "octubre", "octobre", "ottobre", "outubro",
+    ],
+    &["november", "noviembre", "novembre", "novembro"],
+    &[
+        "december",
+        "dezember",
+        "diciembre",
+        "decembre",
+        "dicembre",
+        "dezembro",
+    ],
+];
+
+/// Whether a text names this day, or none at all.
+pub fn is_on(text: &str, day: NaiveDate) -> bool {
+    let written = dates(text);
+    let is_written = written.is_empty() || written.iter().any(|d| d.contains(&day));
+    is_written && in_words(text).is_none_or(|d| d == (day.day(), day.month()))
+}
+
+/// A day and a month in words, as in the heading "Wednesday 30 December".
+fn in_words(text: &str) -> Option<(u32, u32)> {
+    let normal = normalise(text);
+    let words: Vec<&str> = normal.split(' ').collect();
+    let (at, month) = words.iter().enumerate().find_map(|(i, w)| {
+        let month = MONTHS.iter().position(|m| m.contains(w))?;
+        Some((i, month as u32 + 1))
+    })?;
+    let beside = [at.checked_sub(1), Some(at + 1)].into_iter().flatten();
+    let day = beside.filter_map(|i| words.get(i)?.parse::<u32>().ok());
+    let day = day.into_iter().find(|d| (1..=31).contains(d))?;
+    Some((day, month))
+}
+
 /// The one day that a request names in this way. `None` if it names none or several.
-fn meant(request: &str, today: NaiveDate) -> Option<(&'static str, NaiveDate)> {
+pub fn meant(request: &str, today: NaiveDate) -> Option<(&'static str, NaiveDate)> {
     let normal = normalise(request);
     let says = |list: &str, within: &[&str]| {
         normal.split(' ').any(|w| list.split(' ').any(|l| l == w))

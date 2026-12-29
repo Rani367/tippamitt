@@ -6,7 +6,7 @@ use crate::entity;
 use crate::finding::Finding;
 use crate::lexicon::Kind;
 use crate::scene::Scene;
-use crate::text::{identifier_words, shorten};
+use crate::text::shorten;
 use contract::{AppInfo, Button, Element, Input, Snapshot};
 
 /// A link that runs a script of its page instead of leading anywhere.
@@ -67,12 +67,6 @@ pub(crate) fn judge(scene: &Scene<'_>, url: &str) -> Finding {
             Some(kind) => Finding::new(kind, &shown, scene.task),
             None => Finding::plain(&shown),
         },
-        "x-apple.systempreferences" if identifier_words(rest).contains("privacy") => {
-            Finding::refuse(
-                &shown,
-                "macOS lets only you decide about privacy and access.",
-            )
-        }
         _ => Finding::plain(&shown),
     };
     finding.detail("Address", shown)
