@@ -56,7 +56,7 @@ class Cards:
         for d in np.stack([q * np.cos(g), q * np.sin(g), z], -1):
             d = unit(d + s.r.normal(size=3) * .16)
             if d[1] > back: continue
-            p = c + d * A(1, 1, flat) * r * s.r.uniform(.80, 1.04); f = unit(d + A(0, -1, .1) * turn + s.r.normal(size=3) * .34); f = unit(A(f[0], min(f[1], -.22), f[2])); w = .5 - .5 * d[2]
+            p = c + d * A(1, 1, flat) * r * s.r.uniform(.80, 1.04); f = unit(d + A(0, -1, .1) * turn + s.r.normal(size=3) * .34); f = unit(A(f[0], min(f[1], -.60), f[2])); w = .5 - .5 * d[2]
             if whole: w = .45 * w + .55 * np.clip(.5 - .62 * (p[2] - whole[0][2]) / whole[1], 0, 1)
             s.card(p, f, size * s.r.uniform(.82, 1.18), unit(d * A(1, 1, 1 / flat) + f * .22), colour * s.r.uniform(.88, 1.12), w)
         return c, r * .74, flat

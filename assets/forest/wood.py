@@ -84,11 +84,11 @@ class Hole:
     def cut(s, d, p):
         near = np.abs(p[:, 2] - s.z - s.h / 2) < s.h / 2 + .8
         if not near.any(): return d
-        q = p[near]; arch, under, c = s.parts(q); arch = arch + .13; ring = np.sqrt((arch - .13 - s.lip * .55) ** 2 + (under * .9 + .03) ** 2) - s.lip * (1 + .20 * wob(q, 1.9, 8)); x = np.where(under < .8, smin(d[near], ring, .30), d[near])
+        q = p[near]; arch, under, c = s.parts(q); arch = arch + .13; ring = np.sqrt((arch - .13 - s.lip * .55) ** 2 + (under * .9 + .12) ** 2) - s.lip * (1 + .20 * wob(q, 1.9, 8)); x = np.where(under < .8, smin(d[near], ring, .22), d[near])
         hole = np.maximum(arch, s.core - c); h = np.maximum(.10 - np.abs(x + hole), 0) / .10; d[near] = np.maximum(x, -hole) + h * h * .025; return d
     def dark(s, p):
         """How deep inside a point is, 0 to 1."""
-        arch, under, _ = s.parts(p); return sstep(-.04, -.15, arch) * sstep(.06, .34, under)
+        arch, under, _ = s.parts(p); return sstep(.02, .24, under) * np.maximum(sstep(.03, -.08, arch), sstep(.28, .45, under))
     def lips(s, p): arch, under, _ = s.parts(p); return sstep(s.lip * 2.6, s.lip * 1.2, arch) * (under < .7)
 
 class Tree:
@@ -115,7 +115,7 @@ class Tree:
         fine: where the mesh should stay dense, 0 to 1, for points."""
         big = [l for l in s.limbs if l.kind != 'twig']; V, Q = nets(s.f, A(-9, -7.5, -1.2), A(10.5, 8.5, 58), h); V = s.pull(V); n = s.normal(V); own, uv0, uv1, w = s.grain(V, None, big); dark, lip = s.hollow(V)
         k = sample(BARK_COARSE, uv0[:, 0], uv0[:, 1]) * (1 - w) + sample(BARK_COARSE, uv1[:, 0], uv1[:, 1]) * w; thick = np.where(w > .5, np.array([np.interp(.5, [0, 1], [l.r.max(), l.r.max()]) for l in big])[own], 1.); amount = (1 - dark) * (1 - .55 * lip) * (1 - .35 * w * sstep(.6, .3, thick)); V = V + n * ((k - .62) * RELIEF * amount)[:, None]
-        V, T = thin(V, Q, goal, fine(V)); n = s.normal(V); own, _, _, w = s.grain(V, None, big); dark, lip = s.hollow(V); joint = 4 * w * (1 - w)
+        V, T = unfold(*thin(V, Q, goal, fine(V)), s.normal); n = s.normal(V); own, _, _, w = s.grain(V, None, big); dark, lip = s.hollow(V); joint = 4 * w * (1 - w)
         # Corners know their place in the bark. A point on a seam is kept once for each side.
         c = T.ravel(); face = np.repeat(own[T][np.arange(len(T)), w[T].argmax(1)], 3); _, uv0, uv1, _ = s.grain(V[c], face, big); first = np.repeat(np.arange(len(T)) * 3, 3); turns = np.array([l.turns for l in big])[face]
         uv0[:, 0] -= np.round((uv0[:, 0] - uv0[first, 0]) / 4) * 4; uv1[:, 0] -= np.round((uv1[:, 0] - uv1[first, 0]) / turns) * turns; uv1[np.repeat(w[T].max(1) < 1e-3, 3)] = 0; uv0[np.repeat(w[T].min(1) > 1 - 1e-3, 3)] = 0
@@ -149,6 +149,15 @@ def nets(f, lo, hi, h, B=4):
         k = np.stack([cell(i), cell(i - b), cell(i - b - c), cell(i - c)], -1); F.append(np.where((d0 < 0)[:, None], k, k[:, ::-1])); I_.append(k.ravel()); W.append(np.repeat(x, 4, 0))
     ids, inv = np.unique(np.concatenate(I_), return_inverse=True); W = np.concatenate(W); c = np.bincount(inv); V = np.stack([np.bincount(inv, W[:, i]) / c for i in range(3)], -1); return lo + V * h, np.searchsorted(ids, np.concatenate(F))
 
+def unfold(V, T, normal, rounds=8):
+    """Thinning can fold a few triangles over in the deepest cracks. Their corners move to the middle of their neighbours."""
+    E = np.unique(np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1), axis=0); E = np.vstack([E, E[:, ::-1]]); many = np.maximum(np.bincount(E[:, 0], minlength=len(V)), 1)[:, None]
+    for i in range(rounds + 1):
+        n = normal(V); f = unit(np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])); a = (f * unit(n[T].sum(1))).sum(1); bad = a * np.sign(np.median(a)) < .25; print('folded', bad.sum(), end=' ')
+        if i == rounds or not bad.any(): break
+        k = np.unique(T[bad]); mid = np.stack([np.bincount(E[:, 0], V[E[:, 1], j], len(V)) for j in range(3)], -1) / many; V[k] = V[k] * .35 + mid[k] * .65
+    print(); return V, T
+
 def thin(V, Q, goal, keep):
     """Fewer triangles where nobody looks closely."""
     import bpy
@@ -172,5 +181,5 @@ def shells(m, length, n, full):
     """The same shells as Tip's fur, for moss that is close enough to touch. Strands get shorter towards its edge, so it ends without a line."""
     nr = m.at['nsdf']; out_ = []; full = np.clip(full * (1 - m.at.get('dark', 0 * full)), 0, 1); thick = 1 + .45 * wob(m.V, 4.6, 31)
     for i in range(1, n + 1):
-        h = i / n; c = m.copy(m.V + nr * (length * thick * sstep(.02, .85, full) * h)[:, None] - UP * (.30 * length * h * h) * full[:, None]); c.at['h'] = np.full(len(m.V), h); c.at['full'] = full; q = (full[m.Q] > .04).any(1); c.Q = c.Q[q]; c.T = c.T[(full[m.T] > .04).any(1)]; out_.append(c)
+        h = i / n; c = m.copy(m.V + nr * (length * thick * sstep(.02, .85, full) * h)[:, None] - UP * (.30 * length * h * h) * full[:, None]); c.at['h'] = np.full(len(m.V), h); c.at['full'] = full; q = (full[m.Q] > .10).any(1); c.Q = c.Q[q]; c.T = c.T[(full[m.T] > .10).any(1)]; out_.append(c)
     return drop_loose(join(out_))

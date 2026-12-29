@@ -6,7 +6,8 @@
     blender --background --factory-startup --python build.py -- blend poses.json
     python3 check.py raw/start.png start 0 dark 1080 720        (words.html puts the interface's words over a still)
 
-METAL=1 renders on the graphics chip. The stops: start, stays, model, permissions, hello, try, home, and light and climb.
+METAL=1 renders on the graphics chip. The stops: start, stays, model, permissions, hello, try, home and climb.
+For light mode: light (the start) and 'light stays', 'light model' and so on.
 
 Everything is made here from numbers. Tip himself comes from ../tip/source and is not changed.
 """
@@ -26,13 +27,13 @@ ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 
 # ------------------------------------------------------------------ the seven stops
 class Stop:
-    """az: how far the camera has walked around. left, front: Tip's place from the middle of the trunk. tall: units seen from top to bottom."""
-    def __init__(s, i, name, az, left, front, tall, feet, z=None): s.i, s.name, s.az, s.left, s.front, s.tall, s.feet = i, name, az, left, front, tall, feet; s.z = GAP * i if z is None else z; s.right = A(math.cos(rad(az)), math.sin(rad(az)), 0); s.back = A(-math.sin(rad(az)), math.cos(rad(az)), 0); s.seat = axis(s.z) * A(1, 1, 0) + UP * s.z - s.right * left - s.back * front
+    """az: how far the camera has walked around. left, front: Tip's place from the middle of the trunk. tall: units seen from top to bottom. tree: where the trunk stands, as a share of the width."""
+    def __init__(s, i, name, az, left, front, tall, feet, z=None, tree=.745): s.tree = tree; s.i, s.name, s.az, s.left, s.front, s.tall, s.feet = i, name, az, left, front, tall, feet; s.z = GAP * i if z is None else z; s.right = A(math.cos(rad(az)), math.sin(rad(az)), 0); s.back = A(-math.sin(rad(az)), math.cos(rad(az)), 0); s.seat = axis(s.z) * A(1, 1, 0) + UP * s.z - s.right * left - s.back * front
 
-STOPS = [Stop(0, 'Start', 0, 2.02, 1.95, 7.3, .845), Stop(1, 'Stays here', 8, .10, 1.52, 8., .62, 6.5), Stop(2, 'Model', 16, 2.15, .60, 8., .70), Stop(3, 'Permissions', -2, 1.95, .95, 7.8, .70),
-         Stop(4, 'Say hello', -14, 1.9, .9, 8., .73), Stop(5, 'Try it', 6, 2.0, .8, 8.2, .74), Stop(6, 'Home', 0, .55, 1.55, 7.8, .66)]
+STOPS = [Stop(0, 'Start', 0, 2.02, 1.95, 7.3, .845, tree=.705), Stop(1, 'Stays here', 8, .10, 1.52, 8., .62, 6.5), Stop(2, 'Model', 16, 2.15, .60, 8., .70), Stop(3, 'Permissions', -2, 1.78, 1.0, 7.8, .70, tree=.80),
+         Stop(4, 'Say hello', -14, 1.9, .9, 8., .73), Stop(5, 'Try it', 6, 1.80, 1.0, 8.2, .74, tree=.80), Stop(6, 'Home', 0, .55, 1.55, 7.8, .66, tree=.735)]
 STOPS[6].seat[2] += .07; STOPS[0].seat[2] = float(yonder.height(*STOPS[0].seat[:2, None])[0]) + .02
-HOLES = [Hole(STOPS[1].z - .05, -90 + 8 + 2, 2.35, 2.65, core=.22, lip=.25), Hole(STOPS[2].z + .5, -90 + 16 + 8, 1.35, 1.30, core=.55, lip=.20), Hole(STOPS[6].z - .06, -90 - 14, 2.3, 2.85, core=.22, lip=.27)]
+HOLES = [Hole(STOPS[1].z - .05, -90 + 8 + 2, 2.35, 2.65, core=.22, lip=.21), Hole(STOPS[2].z + .5, -90 + 16 + 8, 1.35, 1.30, core=.55, lip=.20), Hole(STOPS[6].z - .06, -90 - 14, 2.3, 2.85, core=.22, lip=.24)]
 
 def grow():
     """The limbs, and the leaves on them."""
@@ -59,16 +60,16 @@ def grow():
     for i in (2, 3, 4, 5):
         s = STOPS[i]; o = axis(s.z); d = s.seat - o; d[2] = 0; far = np.linalg.norm(d); d = unit(d); t = np.cross(UP, d); r = [0, 0, .46, .48, .42, .52][i]; w = [0, 0, .3, .25, -.25, .15][i]; top = s.z - r + .02
         beyond = [0, 0, 1.6, 2.1, 2.9, 3.7][i]; rise = [0, 0, .40, -.10, -.45, .12][i]; P = [(.30, -.95, r * 1.25, 0), (girth(s.z), -.42, r * 1.10, w * .5), (far, 0, r, w * .0), (far + beyond * .5, .02 + rise * .25, r * .74, -w * .5), (far + beyond, rise, r * .30, -w)]
-        l = Limb([(*(o * A(1, 1, 0) + d * a + t * q)[:2], top + h, b) for a, h, b, q in P], 22, .55); limbs.append(l); e, v, _ = l.at(1.); L.spray(e, v + UP * .1, 6, .60); sprig(e + v * .15 - UP * .02, [.62, .78, .90, .80][i - 2], along=v)
-        p, v, _ = l.at(.86); q = twig(p, v * .5 + s.back * .9 + UP * .15, .8, .10, 4, .58); sprig(q, [.50, .62, .72, .60][i - 2], along=v)
-        p, v, _ = l.at(.80); q = twig(p - UP * .1, v * .7 - UP * .9 - s.back * .1, [.45, .85, .55, .40][i - 2], .07, 5, .56, spread=(15, 70)); i in (3, 4) and sprig(q - UP * .1, .46)
+        l = Limb([(*(o * A(1, 1, 0) + d * a + t * q)[:2], top + h, b) for a, h, b, q in P], 22, .55); limbs.append(l); e, v, _ = l.at(1.); L.spray(e, v + UP * .1, 5, .60); sprig(e + v * .15 - UP * .02, [.62, .78, .90, .80][i - 2], along=v)
+        p, v, _ = l.at(.86); q = twig(p, v * .5 + s.back * .9 + UP * .15, .8, .10, 4, .58, fine=False); sprig(q, [.50, .62, .72, .60][i - 2], along=v)
+        p, v, _ = l.at(.80); q = twig(p - UP * .1, v * .7 - UP * .9 - s.back * .1, [.45, .85, .55, .40][i - 2], .07, 5, .56, fine=False, spread=(15, 70)); i in (3, 4) and sprig(q - UP * .1, .46)
     crook = [(A(.74, -2.52, .20), .44)] + [(axis(s.z) + unit((s.seat - axis(s.z)) * A(1, 1, 0)) * (girth(s.z) + .12) - UP * .10, .46) for s in STOPS[2:6]]
     # Limbs in between: no two alike. Long ones carry cushions of leaves to the right, to the back and high above the words.
     for k, (z, az, long, r, up, big) in enumerate([(4.3, 20, 3.4, .30, .9, 0), (5.0, 163, 5.0, .34, 1.2, 1.7), (9.3, 158, 7.0, .42, 1.6, 2.1), (8.4, 6, 5.6, .40, 1.9, 2.0), (12.7, 34, 3.8, .30, 1.2, 0), (17.0, 172, 3.4, .28, 1.4, 0), (16.2, -6, 6.6, .46, 2.2, 2.4), (23.7, 150, 6.6, .38, 1.4, 2.2), (23.7, 26, 4.2, .32, 1.7, 1.3), (27.6, 2, 6.2, .42, 2.3, 2.4), (30.8, 168, 4.6, .32, 1.4, 0), (30.2, 112, 4.4, .30, 1.6, 1.3), (34.2, 28, 5.0, .34, 1.7, 1.8), (35.4, 158, 6.4, .37, 1.4, 2.1), (37.2, 8, 4.4, .34, 1.0, 0)]):
         o = axis(z); d, t = out(az), out(az + 90); w = g.uniform(-.5, .5); l = Limb([(*(o + d * a + t * q)[:2], z + h, b) for a, h, b, q in [(.3, -.5, r * 1.25, 0), (girth(z), 0, r, .1), (girth(z) + long * .5, up * .30, r * .72, w), (girth(z) + long, up, r * .30, w * .3)]], 16, .5); limbs.append(l)
         e, v, _ = l.at(1.)
         if big:
-            fan(l, big * 1.12, k)
+            fan(l, big * 1.28, k)
         else: L.spray(e, v, 6, .70, fine=False); sprig(e + v * .2, .80, .52)
         for q, turn in ((.62, 1), (.82, -1))[:1 if big else 2]: p, v, _ = l.at(q); q_ = twig(p, v * .6 + np.cross(v, UP) * turn * .8 + UP * .35, 1.1, .09, 4, .66, .1, fine=False); big or sprig(q_, .62, .50)
     # The crown: boughs that open like a hand, and one great dome of leaves on them. It leaves the view from the hollow open.
@@ -78,7 +79,7 @@ def grow():
     o = axis(44)
     for x, y, z, big in [(-1.0, .4, 52.6, 4.9), (4.0, .8, 51.2, 4.5), (-6.0, .4, 50.8, 4.5), (8.6, 1.2, 48.8, 3.8), (-10.2, 1.0, 48.6, 3.7), (-3.4, -2.8, 48.9, 3.3), (1.6, -3.0, 49.1, 3.2), (6.0, -2.2, 47.7, 2.9), (-7.6, -2.0, 47.3, 2.9), (1.4, 1.0, 56.4, 3.4), (-13.0, 1.4, 46.4, 2.5), (11.8, .8, 46.8, 2.6), (-4.4, 1.4, 54.8, 3.0), (6.4, 1.0, 54.0, 2.7)]:
         hold(A(o[0] + x, o[1] + y, z), big * 1.12, .92, flat=.76, much=.8, back=.35)
-    for x, y, z, k in [(-8.4, .2, 45.0, 8), (-6.6, -1.0, 45.3, 9), (-4.6, -2.2, 45.7, 8), (-2.6, -2.9, 46.0, 8), (-.4, -3.0, 46.0, 7), (2.9, -2.4, 45.4, 8), (4.6, -1.2, 44.8, 8)]: p = A(o[0] + x, o[1] + y, z); limbs.append(Limb([(*(p + UP * 1.5 + A(.3, .4, 0)), .07), (*(p + UP * .8), .06), (*p, .04)], 6, .1, 'twig')); L.spray(p, A(.1, -.2, -1.), 6, .74, spread=(18, 74), droop=.2, fine=x < -4, group='fringe'); sprig(p + UP * .35 + A(.1, .3, 0), .62, .50)
+    for x, y, z, k in [(-8.4, .2, 45.0, 8), (-6.6, -1.0, 45.3, 9), (-4.6, -2.2, 45.7, 8), (-2.6, -2.9, 46.0, 8), (-.4, -3.0, 46.0, 7), (2.9, -2.4, 45.4, 8), (4.6, -1.2, 44.8, 8)]: p = A(o[0] + x, o[1] + y, z); limbs.append(Limb([(*(p + UP * 1.5 + A(.3, .4, 0)), .07), (*(p + UP * .8), .06), (*p, .04)], 6, .1, 'twig')); L.spray(p, A(.1, -.2, -1.), 6, .74, spread=(18, 74), droop=.2, fine=False, group='fringe'); sprig(p + UP * .35 + A(.1, .3, 0), .62, .50)
     # On the ground
     s_ = A(0, -1, 0)
     for x, y, s, n in [(-5.6, 1.6, 1.0, 9), (-4.7, 2.3, .8, 7), (2.7, -2.9, .85, 9), (3.5, -2.2, 1.05, 9), (5.4, .4, 1.1, 9), (-8.6, 3.4, 1.0, 8), (1.9, -3.6, .6, 7), (-3.4, 3.2, .7, 6), (6.6, 2.4, 1.2, 7)]: z = float(yonder.height(np.array([x]), np.array([y]))[0]); L.spray((x, y, z + .34 * s), UP + s_ * .15, 5, s * .62, spread=(12, 62), droop=.20, fine=x > -5.2 and y < 1, group='ground'); C.puff((x, y, z + .02), .58 * s, .40, green() * .9, .72, 1.5, .7); C.puff((x + .62 * s, y + .15, z - .04), .36 * s, .34, green() * .85, .7, 1.5, .7)
@@ -86,6 +87,8 @@ def grow():
         x, y = g.uniform(-6, 4.5), g.uniform(-3.6, 1.5)
         if math.hypot(x - STOPS[0].seat[0], y - STOPS[0].seat[1]) < 1.4 or math.hypot(x, y) < 2: continue
         a = g.uniform(0, 6.28); L.add((x, y, float(yonder.height(np.array([x]), np.array([y]))[0]) + .07), (math.cos(a), math.sin(a), .1), UP + g.normal(size=3) * .15, g.uniform(.30, .44), None, False, 'fallen')
+    for l in limbs:                                                                  # no bough of the crown ends bare
+        if l.blend == .7: e, v, _ = l.at(1.); inside.append(C.puff(e + v * .3, 1.35, .62, SHADES[2] * .95, .74, 1.2, .5)); C.puff(e - v * .9 + UP * .35, 1.0, .60, SHADES[1], .7, 1.2, .5)
     return Tree(limbs, HOLES), L, C, inside, crook
 
 # ------------------------------------------------------------------ meshes into the scene
@@ -104,16 +107,16 @@ def forest():
     def fine(p):
         """Dense where the camera stops and on the edges of the hollows, sparse at the back."""
         k = np.max([.55 + .45 * sstep(.35, .15, np.abs(h.parts(p)[0])) - .9 * (h.parts(p)[1] > .5) for h in HOLES], 0) * (p[:, 1] < 1); return np.clip(np.maximum(k, .5) * sstep(1.2, -.2, p[:, 1] - axis(p[:, 2])[:, 1]) * sstep(50, 44, p[:, 2]), 0, 1)
-    skins = [T.skin(.135, 36000, fine)] + [T.tip(l, *((9, .30) if l.kind != 'twig' else (4, .34))) for l in T.limbs]; print('skins', round(time.time() - t0, 1), 's')
+    skins = [T.skin(.135, 33800, fine)] + [T.tip(l, *((9, .30) if l.kind != 'twig' else (4, .34))) for l in T.limbs]; print('skins', round(time.time() - t0, 1), 's')
     n['tree'] = skins[0].tris(); n['ends and twigs'] = sum(s.tris() for s in skins[1:]); fuzz = [m for m in (shells(s, .13, 5, near_seat(s)) for s in skins if s.name == 'tree') if m.tris()]
     for c, r in crook: k = yonder.pillow(c, r); skins.append(k); fuzz.append(shells(k, .12, 5, k.at['moss'])); n['ends and twigs'] += k.tris()
     for s in skins: put(s.name, s, P['bark'], near)
-    floor = yonder.ground(); lawn = shells(floor, .11, 5, yonder.lawn(floor, STOPS[0].seat + A(.2, -.2, 0), 4.6)); n['moss shells'] = sum(m.tris() for m in fuzz) + lawn.tris(); n['ground'] = floor.tris()
+    floor = yonder.ground(); lawn = shells(floor, .11, 5, yonder.lawn(floor, STOPS[0].seat + A(.2, -.2, 0), 4.2)); n['moss shells'] = sum(m.tris() for m in fuzz) + lawn.tris(); n['ground'] = floor.tris()
     for m in fuzz: put('moss shells', m, P['moss shells'], near)
-    put('lawn', lawn, P['lawn shells'], near); core = lambda B: join([yonder.blob(c, r, i, 9 if r > 1.2 else 7, 5, f) for i, (c, r, f) in enumerate(B)])
+    put('lawn', lawn, P['lawn shells'], near); core = lambda B: join([yonder.blob(c, r, i, 8 if r > 1.2 else 6, 5, f) for i, (c, r, f) in enumerate(B)])
     for a, b in ((C.mesh('foliage'), P['spray']), (core(inside), P['inside'])): n['foliage' if a.at.get('soft') is not None else 'foliage, inside'] = a.tris(); put('foliage', a, b, near)
     h = HOLES[1]; seeds = [M(yonder.acorn().V * .92 @ np.array(Matrix.Rotation(r, 3, 'Y')).T + h.d * (girth(h.z) - .12 - .10 * (row % 2)) + axis(h.z + .1) * A(1, 1, 0) + h.t * ((i - (cnt - 1) / 2) * .285) + UP * (h.z + .12 + row * .24), yonder.acorn().Q, base=yonder.acorn().at['base']) for row, cnt in enumerate((4, 3, 2, 1)) for i, r in zip(range(cnt), (1.0, -.7, .5, -1.2))]; a = join(seeds); n['acorns'] = a.tris(); put('acorns', a, P['acorn'], near)
-    put('ground', floor, P['ground'], far); a, W, B = yonder.woods(); F = Cards(22); yonder.canopy(F, B); b = join([yonder.blob(c, r, i, *((7, 5) if c[1] < 60 else (5, 4)), f) for i, (c, r, f) in enumerate(B)]); b.name = 'canopy, inside'
+    put('ground', floor, P['ground'], far); a, W, B = yonder.woods(); F = Cards(22); yonder.canopy(F, B); b = join([yonder.blob(c, r, i, *((7, 5) if c[1] < 48 else (5, 4)), f) for i, (c, r, f) in enumerate(B)]); b.name = 'canopy, inside'
     for m, k in ((a, 'far bark'), (W.mesh('crowns'), 'spray'), (F.mesh('canopy'), 'spray'), (b, 'inside')): n[m.name] = m.tris(); put(m.name, m, P[k], far)
     for o in far.objects: o.visible_shadow = o.name == 'ground'                      # the neighbours do not stand in the light
     sunlit = look.new_coll('Sunlit'); SUNLIT.append(sunlit)                          # the sun stays off the crowns behind the words, so that they keep quiet
@@ -153,8 +156,9 @@ def tip(poses, name, seat, yaw):
 
 # ------------------------------------------------------------------ camera
 FOV = 33.
-def camera(s, w, h, tree=.745, pitch=4., tall=None, z=None, eye=None, fov=FOV):
+def camera(s, w, h, tree=None, pitch=4., tall=None, z=None, eye=None, fov=FOV):
     """The trunk stays at one share of the width, whatever the shape of the window."""
+    tree = tree or s.tree
     if w / h < 1.46 and not tall: tree += .055                       # a narrow window keeps its room for the words
     tall = tall or s.tall; o = axis(s.z); D = tall / 2 / math.tan(rad(FOV / 2)); c = o * A(1, 1, 0) - s.right * (tree - .5) * tall * w / h + UP * (s.z + (s.feet - .5) * tall if z is None else z); fwd = unit(s.back * math.cos(rad(pitch)) + UP * math.sin(rad(pitch))); at = c - fwd * D
     cam = bpy.data.objects.get('camera')
@@ -180,7 +184,7 @@ def render(path, w, h, samples, part=None):
 
 def still(poses, name, path, w, h, samples, part=None):
     m = HOURS[name]; s = STOPS[m['stop']]; cam = m.get('camera', {}); at = camera(s, w, h, **cam)
-    if 'eye' not in cam: edge = cam.get('tree', .745) - .5 + .055 * (w / h < 1.46); m = {**m, 'glow at': (m['glow at'][0] + 3 * (w / h < 1.46) + math.degrees(math.atan(edge * w / h * 2 * math.tan(rad(FOV / 2)))) - 12.3, m['glow at'][1])}          # the glow keeps to the tree in every window
+    if 'eye' not in cam: edge = cam.get('tree', s.tree) - .5 + .055 * (w / h < 1.46); m = {**m, 'glow at': (m['glow at'][0] + 3 * (w / h < 1.46) + math.degrees(math.atan(edge * w / h * 2 * math.tan(rad(FOV / 2)))) - 12.3, m['glow at'][1])}          # the glow keeps to the tree in every window
     sun = paint.hour(m, s.seat, s.right, s.back); leaves_above(s.seat, sun, m.get('shade'), s.right, s.back); c = tip(poses, m['pose'], s.seat, facing(at, s.seat, m.get('turn', 14))) if m.get('pose') else None; render(path, w, h, samples, part)
     if c: look.drop(c)
 

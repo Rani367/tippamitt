@@ -63,14 +63,14 @@ def materials():
         i = t.t.nodes.new('ShaderNodeObjectInfo'); at = t.n('ShaderNodeSeparateXYZ', {0: t.attr('tint', True)}).node; along, across = at.outputs[0], at.outputs[1]
         c = t.mix(t.step(-.1, 1.1, along), t.mix(1., i.outputs['Color'], (.62, .66, .78), 'MULTIPLY'), i.outputs['Color']); inner = t.m('MULTIPLY', t.m('SUBTRACT', 1., t.step(.16, .40, across)), t.m('MULTIPLY', t.step(.08, .22, along), t.m('SUBTRACT', 1., t.step(.62, .80, along))))
         return t.mix(t.m('MULTIPLY', inner, .42), c, t.mix(1., c, (.40, .44, .62), 'MULTIPLY'))
-    t, sh, c = felt('leaf', leaf); thin = t.n('ShaderNodeBsdfTranslucent', {'Color': c}); MATS['leaf'] = t.end(t.n('ShaderNodeMixShader', {0: .22, 1: sh, 2: thin}))
+    t, sh, c = felt('leaf', leaf); thin = t.n('ShaderNodeBsdfTranslucent', {'Color': c}); MATS['leaf'] = t.end(t.n('ShaderNodeMixShader', {0: .42, 1: sh, 2: thin}))
 
     # Foliage: the colour runs from deep dusk inside and below to pale fern on top. The light sees the cushion, not the card.
     t = Paint('spray'); im = t.n('ShaderNodeTexImage', {'Vector': t.n('ShaderNodeUVMap')}, image=spray, interpolation='Linear'); form, own, line = t.split(im)[:3]; base = t.attr('base', True); low = t.attr('low'); c = t.mix(t.m('MULTIPLY', own, .55), base, t.mix(.45, base, lin('#5F8FA6')))
     c = t.mix(t.step(.25, .95, form), t.mix(1., c, (.26, .32, .48), 'MULTIPLY'), c); c = t.mix(t.m('MULTIPLY', t.step(.55, 1., form), t.m('MULTIPLY', t.step(.60, .0, low), .55)), c, lin('#9CCBB2')); c = t.mix(t.m('MULTIPLY', t.step(.30, 1., low), .80), c, t.mix(1., c, (.24, .30, .50), 'MULTIPLY'))
     n = t.n('ShaderNodeBump', {'Strength': .55, 'Distance': .12, 'Height': form, 'Normal': t.attr('soft', True)}); sh = t.n('ShaderNodeMixShader', {0: .13, 1: t.bsdf(c, rough=.95, spec=.05, sheen=.35, sheen_col=(.86, .95, .95), normal=n), 2: t.n('ShaderNodeBsdfTranslucent', {'Color': c})})
     MATS['spray'] = t.done(t.n('ShaderNodeMixShader', {0: t.m('GREATER_THAN', line, .5), 1: t.n('ShaderNodeBsdfTransparent'), 2: t.aired(sh)}))
-    t = Paint('inside'); MATS['inside'] = t.end(t.bsdf(lin('#1E424C'), rough=1., spec=0.))
+    t = Paint('inside'); MATS['inside'] = t.end(t.bsdf(lin('#1E424C'), rough=1., spec=0., emis=lin('#1A3A46'), es=.35))
 
     def mossy(name, shell):
         t = Paint(name); big = t.noise(1.1); mid = t.noise(6., 3.); c = t.mix(t.step(.20, .80, mid), t.mix(.45, MOSS_LOW, MOSS), MOSS); c = t.mix(t.m('MULTIPLY', t.step(.40, .75, big), .7), c, lin('#456480'))

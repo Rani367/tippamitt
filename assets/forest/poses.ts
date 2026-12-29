@@ -5,7 +5,7 @@ import { readModel } from "../../ui/src/shared/tip/model.ts";
 import { arm, both, leg, mirror, PARAMS, type Partly, poseOf, type Prop } from "../../ui/src/shared/tip/pose.ts";
 import { KEYS, Skeleton } from "../../ui/src/shared/tip/skeleton.ts";
 
-/* The three moments of the stills, from the app's own rig: node assets/forest/poses.ts poses.json */
+/* What Tip does at each stop, from the app's own rig: node assets/forest/poses.ts poses.json */
 const out = process.argv[2];
 if (!out) throw new Error("usage: node poses.ts out.json");
 const bytes = readFileSync(resolve(import.meta.dirname, "../../ui/src/shared/tip/tip.glb"));
@@ -31,9 +31,10 @@ writeFileSync(out, JSON.stringify({
   start: take({ look: 8, tilt: 6, nod: 1, grin: 0.35, browL: 0.7, browR: 0.5 }),
   // A permission: one mitt up, with what it is for
   permissions: take({ ...score("hold_up", { side: "left", prop: "microphone" }).still }, "microphone"),
+  keys: take({ ...score("hold_up", { side: "left", prop: "key" }).still }, "key"),
   mitt: take({ ...score("hold_up", { side: "left" }).still, open: 0.35 }),
-  // A key of his own, two mitts around an acorn, a mitt behind the ear, and one ready to pat
-  stays: take(poseOf("resting", "key"), "key"),
+  // At home in the burrow, two mitts around an acorn, a mitt behind the ear, and one ready to pat
+  stays: take({ ...poseOf("done"), open: 0, lidLow: 0.35, grin: 0.7, tilt: 5 }),
   model: take(poseOf("thinking"), "acorn"),
   hello: take(across({ ...poseOf("listening"), tilt: -9 })),
   try: take(across(poseOf("ready"))),
