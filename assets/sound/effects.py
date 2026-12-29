@@ -1,7 +1,8 @@
 """The small sounds of the app, from the same recordings as the band.
 
-    python effects.py             every effect as wav and m4a, and effects.m4a with all of them in a row
-    python effects.py sent wake   only these, without the sheet
+    python effects.py             every WAV, the listening tests and both MP3 previews
+    python effects.py sent waking   only these, without the sheet
+    python effects.py previews    rebuild the scenes and MP3s from saved WAVs
     python effects.py check       measures the finished files
 
 All of them happen in one place: the hollow, a very small wooden room. Tip wears knitted mittens, so nothing that he
@@ -11,7 +12,6 @@ music. Nothing is played through the speakers.
 import dataclasses
 import functools
 import pathlib
-import subprocess
 import sys
 
 import numpy as np
@@ -119,7 +119,7 @@ class Take:
         ref = np.sqrt((band.k_weight(y[0]) ** 2).mean() + 1e-12)
         self.add(y * band.REF / ref * amp(curve(s, shape) + level) * ramp(s / 0.01) * (1 - ramp((s - s[-1] + 0.03) / 0.03)), at)
 
-    def done(self, loud, room=1.0, floor=-62):
+    def done(self, loud, room=0.76, floor=-62, duration=None):
         """In the hollow, trimmed to its first sound, at its loudness."""
         x = hollow(self.dry, room)
         x = sosfilt(butter(2, 70 / (SR / 2), "high", output="sos"), x, axis=1)
@@ -129,6 +129,8 @@ class Take:
         live = np.flatnonzero(10 * np.log10(slow + 1e-14) > 10 * np.log10(slow.max()) + floor)
         b = min(x.shape[1], int(live[-1]) + int(0.03 * SR))
         b = max(b, a + int(0.5 * SR))
+        if duration is not None:
+            b = a + round(duration * SR)
         x = np.pad(x, ((0, 0), (0, max(0, b - x.shape[1]))))[:, a:b]
         x[:, : int(0.001 * SR)] *= ramp(np.arange(int(0.001 * SR)) / (0.001 * SR))
         f = min(int(0.12 * SR), x.shape[1] // 3)
@@ -293,13 +295,13 @@ def six(name, count):
 # While he works -----------------------------------------------------------------------------------------------
 
 
-@effect(-21.5)
+@effect(-21.5, duration=0.35)
 def listening():
     """An ear goes up: d, a. It stays open, because a question follows."""
     t = Take(0.8)
-    for at, low, high, v, end in ((0, "d4", "d5", -12, 0.09), (0.105, "a4", "a5", -9, 0.2)):
-        t.note(at, "kalimba", high, v, until=end, damp=0.045)
-        t.note(at, "marimba", low, v - 2, until=end, damp=0.045)
+    for at, low, high, v, end in ((0, "d4", "d5", -12, 0.09), (0.119, "a4", "a5", -10, 0.185)):
+        t.note(at, "kalimba", high, v - 5, until=end, damp=0.035, mitten=1950)
+        t.note(at, "marimba", low, v, until=end, damp=0.04, mitten=1900)
     return t
 
 
@@ -315,75 +317,78 @@ def heard():
 
 @effect(-29.5)
 def thinking():
-    """Three notes that wonder, and an acorn that is turned over between two mittens."""
-    t = Take(5.2, 3)
-    for at, q, end in ((0, "a4", 1.3), (0.62, "b4", 1.9), (2.05, "e5", 3.5)):
-        t.note(at, "marimba", q, -13, until=end, damp=0.3)
-        t.note(at, "kalimba", q, -17, until=end, damp=0.3, mitten=2400)
-        t.note(at, "harp", q, -21, until=end, damp=0.3, mitten=1800)
-    for at in (1.02, 1.32, 2.9):
-        t.air(at, 0.24, "beads", -23, ((0, -14), (0.1, 0), (0.24, -20)), 0.6, ((0, 1100), (0.24, 1700)), 0.6)
+    """Two close thoughts, then a pause before the third. Quiet strings keep the space between them alive."""
+    t = Take(4.2, 3)
+    for at, q, end, v in ((0, "b4", 1.06, -14), (0.49, "f#4", 2.04, -15), (1.9, "a4", 2.78, -16)):
+        t.note(at, "marimba", q, v, until=end, damp=0.24, mitten=1550)
+        t.note(at, "harp", q, v - 3, until=end, damp=0.23, mitten=1550)
+    t.line("viola", [(0.09, 2.74, "f#3")], [(0, -32), (1.17, -22), (1.8, -24), (2.7, -33)], 1200)
+    for at, v in ((1.18, -24), (1.32, -28)):
+        t.wood(at, "log", v, shift=-4, until=at + 0.05, mitten=1200)
     return t
 
 
 @effect(-29.5, *six("step", 6))
 def step(i):
-    """One pat of the mitten. Six of them, never quite the same."""
+    """Knitted cuff first, then the pad of the thumb."""
     t = Take(0.6, 10 + i)
-    q = ["d5", "a4", "b4", "d5", "f#4", "a4"][i]
-    t.note(0, "balafon", q, -13, until=0.05, damp=0.028, mitten=[1500, 1700, 1350, 1250, 1800, 1400][i], take=i % 2)
-    t.wood([0, 0.004, 0, 0.006, 0.002, 0][i], "drumsoft", [-12, -10, -13, -11, -12, -10][i], shift=[0, 2, -2, 3, 1, -1][i], until=0.07, mitten=800, take=i // 2 % 2)
+    shift = [0, 2, -2, 3, 1, -1][i]
+    t.wood(0, "drumsoftlow", -17, shift=shift, until=0.055, damp=0.022, mitten=850)
+    delay = [0.008, 0.005, 0.01, 0.006, 0.012, 0.007][i]
+    t.wood(delay, "log", -10, shift=shift + 11, until=0.048, damp=0.018,
+           mitten=[1250, 1100, 1400, 1000, 1300, 1050][i])
+    t.air(0, 0.085, "beads", -26, ((0, -10), (0.018, 0), (0.085, -24)), 0.58, ((0, 1250),), 0.9)
     return t
 
 
-@effect(-23)
+@effect(-23, duration=2.0)
 def heads_up():
-    """Two seconds of breath: a, b, e. It leans on what comes next, which is `sent`, or a hand that stops it."""
-    t = Take(2.6, 4)
-    t.wood(0, "drumsoft", -19, tune="d3", until=0.08, mitten=900)
-    t.note(0, "kalimba", "a4", -15, until=0.7, damp=0.3, mitten=2200)
-    t.line("clarinet", [(0.06, 0.82, "a4"), (0.82, 1.42, "b4"), (1.42, 1.97, "e5")], [(0, -19), (0.4, -19), (0.8, -15.5), (1.4, -11), (1.85, -6), (2.0, -9)], 2600)
-    t.note(1.42, "harp", "e4", -23, until=2.0, damp=0.1)
-    t.note(0.82, "harp", "b4", -24, until=1.45, damp=0.1)
-    t.air(0.0, 2.1, "breath", -17, ((0, -24), (1.0, -10), (1.75, 0), (1.98, -4), (2.1, -26)), 1.0, ((0, 700), (1.9, 2400)), 0.7)
+    """Leave the fifth and ninth in the air. Two seconds from the first touch, including the release."""
+    t = Take(2.4, 4)
+    t.wood(0, "drumsoft", -18, tune="d3", until=0.07, mitten=800)
+    for at, q, end, v in ((0, "a3", 1.18, -13), (0.73, "b3", 1.55, -12), (1.36, "e4", 1.85, -11)):
+        t.note(at, "harp", q, v, until=end, damp=0.19, mitten=2200)
+        t.note(at + 0.016, "marimba", q, v - 5, until=end, damp=0.16, mitten=1500)
+    t.line("clarinet", [(0.14, 0.75, "a4"), (0.75, 1.38, "b4"), (1.38, 1.89, "e5")],
+           [(0, -32), (0.7, -29), (1.36, -24), (1.7, -26), (1.9, -31)], 1350)
+    t.air(0, 2, "breath", -36, ((0, -26), (1, -8), (1.74, 0), (2, -18)), 0.82, ((0, 650), (1.9, 1450)), 1.15)
     return t
 
 
 @effect(-21.5)
 def sent():
-    """It is done: one clap in mittens, and the chord opens."""
-    t = Take(1.9)
-    t.wood(0, "drumsoft", -9, tune="d3", mitten=1300)
-    for at, q, v in ((0, "d4", -8), (0.05, "a4", -9), (0.105, "d5", -9), (0.17, "f#5", -7.5)):
-        t.note(at, "harp", q, v, until=0.75, damp=0.22, mitten=4200)
-    t.note(0, "kalimba", "d5", -15, until=0.6, damp=0.2)
-    t.note(0.17, "kalimba", "f#5", -12, until=0.7, damp=0.22)
-    t.note(0, "marimba", "d4", -11, until=0.7, damp=0.2)
+    """The e resolves by one step. Let the thumb fall first and the top string sing."""
+    t = Take(1.8)
+    t.wood(0, "drumsoft", -13, tune="d3", until=0.12, mitten=1050)
+    for at, q, v in ((0, "d3", -13), (0.024, "a3", -15), (0.055, "f#4", -14), (0.105, "d5", -11)):
+        t.note(at, "harp", q, v, until=0.65, damp=0.21, mitten=2500)
+    t.note(0, "marimba", "d4", -12, until=0.57, damp=0.16)
+    t.note(0.105, "kalimba", "d5", -19, until=0.5, damp=0.17, mitten=1750)
     return t
 
 
 @effect(-20.5)
 def needs_you():
-    """The third in which people call each other by name: a, f#. Somebody stands at the door and waits."""
-    t = Take(2.6)
-    for at, low, q, high in ((0, "a3", "a4", "a5"), (0.34, "d4", "f#4", "f#5")):
-        end = 0.33 if at == 0 else 1.25
-        t.note(at, "harp", q, -6, until=end + 0.1, damp=0.22, mitten=4200)
-        t.note(at, "marimba", low, -10, until=end + 0.1, damp=0.2)
-        t.note(at, "kalimba", high, -17, until=end, damp=0.2)
-        t.wood(at, "log", -15, tune="d3", until=at + 0.1, mitten=1200)
-    t.line("clarinet", [(0.03, 0.34, "a4"), (0.34, 1.15, "f#4")], [(0, -19), (0.3, -14), (0.6, -12), (1.15, -21)], 2000)
+    """One tentative touch and a lifted end to a single breath."""
+    t = Take(2)
+    t.note(0, "harp", "a3", -13, until=0.55, damp=0.19, mitten=1900)
+    t.note(0, "marimba", "a4", -18, until=0.22, damp=0.08, mitten=1400)
+    t.say("clarinet", 0.03, ((0, "f#4"), (0.19, "a4"), (0.32, "a4"), (0.56, "b4"), (0.87, "b4")),
+          ((0, -24), (0.16, -14), (0.33, -16), (0.52, -12), (0.7, -15), (0.95, -36)),
+          ((0, 0.15), (0.54, 0.39), (0.82, 0.05)), "f#4")
+    t.air(0.02, 0.75, "breath", -36, ((0, -9), (0.4, 0), (0.75, -18)), 0.86)
+    t.note(0.41, "harp", "e4", -19, until=0.83, damp=0.2, mitten=1600)
     return t
 
 
 @effect(-22.5)
 def stopped():
-    """A soft hand on the strings."""
-    t = Take(0.8)
-    for at, q in ((0, "a4"), (0.014, "f#4"), (0.03, "d4")):
-        t.note(at, "harp", q, -8, until=0.115, damp=0.03, mitten=3000)
-    t.wood(0.12, "drumsoftlow", -9, tune="a2", until=0.24, damp=0.05, mitten=700)
-    t.wood(0.12, "drumsoft", -14, tune="d3", until=0.22, damp=0.05, mitten=1000)
+    """Palm down, no upstroke."""
+    t = Take(0.7)
+    t.wood(0, "drumsoftlow", -13, tune="d3", until=0.1, damp=0.035, mitten=750)
+    t.wood(0.084, "log2", -11, shift=-4, until=0.12, mitten=1000)
+    t.note(0.014, "harp", "d4", -11, until=0.105, damp=0.035, mitten=1100)
+    t.air(0, 0.15, "beads", -19, ((0, -8), (0.04, 0), (0.15, -24)), 0.52, ((0, 1350), (0.15, 600)))
     return t
 
 
@@ -394,9 +399,9 @@ def stuck():
     for at, v in ((0, -13), (0.15, -18), (0.235, -22)):
         t.note(at, "balafon", "a4", v, until=at + 0.05, damp=0.03, mitten=1800)
         t.wood(at, "drumsoft", v - 3, until=at + 0.07, mitten=800)
-    t.line("viola", [(0.33, 0.82, "b3"), (0.82, 1.5, "a3")], [(0.3, -15), (0.7, -9), (1.0, -12), (1.5, -20)], 2600)
-    t.line("clarinet", [(0.35, 0.82, "b4"), (0.82, 1.45, "a4")], [(0.3, -21), (0.7, -15), (1.0, -18), (1.45, -25)], 1800)
-    t.note(0.84, "harp", "d3", -15, until=1.5, damp=0.2)
+    t.line("viola", [(0.28, 0.67, "b3"), (0.67, 1.24, "a3")], [(0.28, -25), (0.58, -20), (0.8, -22), (1.24, -30)], 1250)
+    t.note(0.26, "harp", "b3", -16, until=0.62, damp=0.15, mitten=1600)
+    t.note(0.67, "harp", "a3", -15, until=1.17, damp=0.2)
     return t
 
 
@@ -410,22 +415,23 @@ def waking():
     for at, q, v in ((0, "d4", -10), (0.2, "a4", -10), (0.38, "e5", -10)):
         t.note(at, "harp", q, v, until=1.2, damp=0.25, mitten=3600)
     t.note(0, "kalimba", "d4", -14, until=1.1, damp=0.25, mitten=2400)
-    t.note(0.54, "kalimba", "f#5", -10, until=1.25, damp=0.25, mitten=2800)
-    t.note(0.54, "marimba", "d5", -14, until=1.2, damp=0.25)
-    t.air(0, 0.6, "breath", -23, ((0, -20), (0.42, 0), (0.6, -24)), 1.0, ((0, 800), (0.5, 2200)), 0.6)
+    t.note(0.54, "kalimba", "f#5", -15, until=1.25, damp=0.25, mitten=2800)
+    t.note(0.54, "marimba", "d5", -11, until=1.2, damp=0.25)
+    t.air(0, 0.6, "breath", -35, ((0, -20), (0.42, 0), (0.6, -24)), 1.0, ((0, 800), (0.5, 2200)), 0.6)
     return t
 
 
 @effect(-26.5)
 def sleeping():
-    """The same steps down, each a little later than the last, and one long breath out."""
-    t = Take(3.8, 6)
-    for at, q, v in ((0, "e5", -10), (0.3, "a4", -11.5), (0.72, "f#4", -13), (1.28, "d4", -15)):
-        t.note(at, "kalimba", q, v, until=2.1, damp=0.4, mitten=2000)
-        t.note(at, "harp", q, v - 6, until=2.1, damp=0.4, mitten=2000)
-    t.note(1.28, "harp", "d3", -23, until=2.4, damp=0.4, mitten=2200)
-    t.note(1.28, "marimba", "a3", -21, until=2.3, damp=0.4)
-    t.air(1.35, 1.35, "breath", -22, ((0, -30), (0.3, 0), (1.35, -30)), 1.0, ((0, 1700), (1.35, 600)), 0.6)
+    """Fold the waking gesture down over an open fifth. The low string stays behind."""
+    t = Take(4, 6)
+    for at, q, v in ((0, "b4", -14), (0.29, "a4", -15), (0.69, "f#4", -16), (1.23, "d4", -15)):
+        t.note(at, "harp", q, v, until=1.95, damp=0.35, mitten=1800)
+        t.note(at, "kalimba", q, v - 6, until=1.8, damp=0.25, mitten=1750)
+    t.note(0, "harp", "d3", -14, until=2.25, damp=0.33, mitten=1400)
+    t.note(1.23, "marimba", "d3", -14, until=2.1, damp=0.3)
+    t.line("cello", [(0.12, 2.32, "a3")], [(0, -32), (0.83, -24), (1.55, -23), (2.3, -34)], 1100)
+    t.air(1.16, 1.24, "breath", -37, ((0, -30), (0.33, 0), (1.24, -30)), 0.85, ((0, 1250), (1.24, 600)), 1.05)
     return t
 
 
@@ -449,26 +455,27 @@ def memory():
 def tick():
     """Two strokes of a pencil: a short one down, and a small bright one up."""
     t = Take(0.6, 8)
-    t.air(0, 0.05, "beads", -14, ((0, -4), (0.015, 0), (0.05, -20)), 0.8, ((0, 2600), (0.05, 1700)), 0.5)
-    t.note(0.055, "balafon", "a5", -11, until=0.1, damp=0.04, mitten=2600)
-    t.note(0.055, "kalimba", "a5", -15, until=0.13, damp=0.05, mitten=2600)
+    t.air(0, 0.05, "beads", -11, ((0, -4), (0.015, 0), (0.05, -20)), 0.8, ((0, 2600), (0.05, 1700)), 0.5)
+    t.note(0.055, "balafon", "d5", -11, until=0.1, damp=0.04, mitten=2600)
+    t.note(0.055, "kalimba", "d5", -16, until=0.13, damp=0.05, mitten=2600)
     return t
 
 
 @effect(-26.5)
 def button():
     t = Take(0.6)
-    t.note(0, "balafon", "d5", -9, until=0.045, damp=0.03, mitten=2300)
-    t.wood(0, "drumsoft", -11, tune="d3", until=0.07, mitten=1100)
+    t.wood(0, "block3", -12, shift=-8, until=0.055, mitten=1600)
+    t.note(0.018, "marimba", "d4", -13, until=0.088, damp=0.034, mitten=1100)
     return t
 
 
 @effect(-27, "switch-on", "switch-off")
 def switch(i):
+    """The pin and the catch. Leave time to hear which way it travelled."""
     t = Take(0.6)
-    for at, q in zip((0, 0.062), ("a4", "d5") if i == 0 else ("d5", "a4")):
-        t.note(at, "balafon", q, -12 if at else -14, until=at + 0.045, damp=0.03, mitten=2100)
-        t.wood(at, "drumsoft", -12 if at else -15, shift=0 if q == "a4" else 4, until=at + 0.05, mitten=1000)
+    for at, q in zip((0, 0.105), ("a3", "d5") if i == 0 else ("d5", "d4")):
+        t.note(at, "marimba", q, -11, until=at + 0.039, damp=0.026, mitten=1750)
+        t.wood(at, "block" if q == "d5" else "log2", -19, shift=-5, until=at + 0.045, mitten=1300)
     return t
 
 
@@ -479,21 +486,21 @@ def switch(i):
 def page(i):
     """Three steps on tiptoe, and the leaves he brushes past."""
     t = Take(1.3, 20 + i)
-    for at, q, v in zip((0, 0.085, 0.18), ("d4", "f#4", "a4") if i == 0 else ("a4", "f#4", "d4"), (-12, -11, -9) if i == 0 else (-10, -11, -11)):
+    for at, q, v in zip((0, 0.092, 0.197), ("d4", "f#4", "a4") if i == 0 else ("a4", "f#4", "d4"), (-12, -11, -9) if i == 0 else (-10, -11, -11)):
         t.note(at, "viola.pizz", q, v, until=at + 0.22, damp=0.08, mitten=2600)
         t.note(at, "marimba", q, v - 3, until=at + 0.2, damp=0.08)
     way = ((0, 1100), (0.4, 2600)) if i == 0 else ((0, 2600), (0.4, 1100))
-    t.air(0, 0.42, ("shells", "beads"), -22, ((0, -14), (0.14, 0), (0.42, -26)), 0.55, way, 0.55)
+    t.air(0, 0.42, ("shells", "beads"), -25, ((0, -14), (0.14, 0), (0.42, -26)), 0.55, way, 0.55)
     return t
 
 
 @effect(-29, *six("paw", 4))
 def paw(i):
-    """A small foot on wood and moss."""
+    """Weight comes first, then a little give underfoot."""
     t = Take(0.6, 30 + i)
-    t.wood(0, "drumsoft", -9, shift=[2, 5, 3, 6][i], until=0.08, mitten=[900, 1100, 800, 1000][i], take=i % 2)
-    t.note(0, "marimba", ["d4", "a4", "f#4", "b4"][i], -13, until=0.06, damp=0.04, mitten=1200)
-    t.air(0.012, 0.1, "beads", -21, ((0, -12), (0.02, 0), (0.1, -22)), 0.6, ((0, 1500 + 150 * i),), 0.6)
+    t.wood(0, "drumsoftlow", -13, shift=[1, -2, -1, 3][i], until=0.065, damp=0.036, mitten=750)
+    t.note(0.018, "marimba", ["e4", "f#4", "e4", "d4"][i], -14, until=0.066, damp=0.03, mitten=950)
+    t.air(0.012, 0.14, "beads", -23, ((0, -12), (0.055, 0), (0.14, -22)), 0.45, ((0, 950 + 80 * i),), 1.0)
     return t
 
 
@@ -501,9 +508,9 @@ def paw(i):
 def bark(i):
     """A mitten takes hold of the bark: a short rub, and the hold."""
     t = Take(0.6, 40 + i)
-    n = [0.075, 0.06, 0.09, 0.07, 0.085, 0.065][i]
+    n = [0.115, 0.09, 0.12, 0.1, 0.105, 0.085][i]
     hz = [1500, 1900, 1300, 1700, 1400, 2000][i]
-    t.air(0, n, ("beads", "shells"), -13, ((0, -8), (n * 0.35, 0), (n, -16)), 0.6, ((0, hz * 0.8), (n, hz * 1.3)), 0.5)
+    t.air(0, n, ("beads", "shells"), -20, ((0, -8), (n * 0.35, 0), (n, -16)), 0.7, ((0, hz * 0.8), (n, hz * 1.3)), 0.95)
     t.wood(n * 0.75, "log", -12, shift=[7, 10, 5, 9, 12, 6][i], until=n + 0.05, damp=0.03, mitten=1100)
     t.wood(n * 0.75, "drumsoft", -14, shift=[3, 5, 1, 4, 6, 2][i], until=n + 0.05, mitten=900, take=i % 2)
     return t
@@ -515,10 +522,10 @@ def leap():
     t = Take(1.8, 9)
     t.wood(0, "drumsoftlow", -11, tune="d3", until=0.12, mitten=900)
     t.wood(0, "log", -13, shift=5, until=0.1, mitten=1200)
-    for k, (q, v) in enumerate((("d4", -20), ("a4", -18), ("d5", -17), ("f#5", -16), ("a5", -16))):
+    for k, (q, v) in enumerate((("d4", -20), ("a4", -18), ("d5", -20), ("f#5", -23))):
         t.note(0.05 + 0.068 * k, "harp", q, v, until=0.95, damp=0.2, mitten=3200)
-    t.air(0.02, 1.3, ("breath", "drumhand", "breath"), -9, ((0, -24), (0.16, -8), (0.5, 0), (0.85, -7), (1.3, -38)), 0.8, ((0, 450), (0.55, 1500), (1.3, 2600)), 0.75)
-    t.air(0.0, 0.35, ("shells", "beads"), -20, ((0, -6), (0.08, 0), (0.35, -24)), 0.55, ((0, 1800),), 0.6)
+    t.air(0.02, 1.3, "breath", -19, ((0, -24), (0.16, -8), (0.5, 0), (0.85, -7), (1.3, -38)), 0.8, ((0, 450), (0.55, 1190), (1.3, 2150)), 1.18)
+    t.air(0.0, 0.35, ("shells", "beads"), -23, ((0, -6), (0.08, 0), (0.35, -24)), 0.55, ((0, 1800),), 0.6)
     return t
 
 
@@ -528,12 +535,12 @@ def landing():
     t = Take(2.0, 11)
     t.wood(0, "drumsoftlow", -8, tune="d3", until=0.2, damp=0.06, mitten=900)
     t.wood(0, "log", -10, tune="d3", until=0.25, damp=0.08, mitten=1500)
-    t.wood(0.045, "drumsoft", -14, mitten=900)
-    for at, q, v in ((0.0, "d4", -10), (0.02, "a4", -11), (0.05, "f#5", -14)):
+    t.wood(0.097, "drumsoft", -8, mitten=900)
+    for at, q, v in ((0.0, "d4", -10), (0.02, "a4", -11), (0.05, "f#4", -15)):
         t.note(at, "harp", q, v, until=0.7, damp=0.22, mitten=3200)
-    t.note(0.0, "kalimba", "d5", -12, until=0.6, damp=0.2, mitten=2600)
-    t.note(0, "marimba", "d4", -10, until=0.7, damp=0.2)
-    t.air(0.05, 0.6, ("shells", "beads"), -21, ((0, -6), (0.07, 0), (0.28, -14), (0.36, -9), (0.6, -28)), 0.5, ((0, 2300), (0.6, 1300)), 0.6)
+    t.note(0.0, "kalimba", "d5", -16, until=0.6, damp=0.2, mitten=2600)
+    t.note(0, "marimba", "d4", -12, until=0.7, damp=0.2)
+    t.air(0.05, 0.6, ("shells", "beads"), -26, ((0, -6), (0.07, 0), (0.28, -14), (0.36, -9), (0.6, -28)), 0.5, ((0, 2300), (0.6, 1300)), 0.6)
     return t
 
 
@@ -543,9 +550,9 @@ def leaf(i):
     t = Take(1.1, 50 + i)
     beats = [((0, 0), (0.17, -5), (0.36, -11)), ((0, -3), (0.12, 0), (0.33, -8)), ((0, 0), (0.22, -4))][i]
     for at, v in beats:
-        n = 0.13 + 0.05 * t.rng.random()
-        hz = 2300 * 2 ** (-at * 1.6) * t.rng.uniform(0.9, 1.1)
-        t.air(at, n, ("shells", "beads"), -12 + v, ((0, -10), (n * 0.3, 0), (n, -20)), 0.5, ((0, hz), (n, hz * 0.7)), 0.45)
+        n = 0.22 + 0.07 * t.rng.random()
+        hz = 2040 * 2 ** (-at * 1.6) * t.rng.uniform(0.9, 1.1)
+        t.air(at, n, ("shells", "beads", "breath"), -12 + v, ((0, -10), (n * 0.3, 0), (n, -20)), 0.6, ((0, hz), (n, hz * 0.7)), 0.86)
     return t
 
 
@@ -554,11 +561,12 @@ def leaf(i):
 
 @effect(-24)
 def tip_hello():
-    """Two syllables, the second one higher and longer, with a smile at the end."""
+    """Two syllables, a little breath between them."""
     t = Take(1.0, 60)
-    t.say("clarinet", 0, ((0, "f#4"), (0.1, "a4"), (0.17, "a4"), (0.27, "e5"), (0.38, "f#5"), (0.6, "d5")),
-          ((0, -9), (0.07, -6), (0.16, -17), (0.26, -6), (0.42, -5), (0.62, -28)),
-          ((0, 0.1), (0.08, 0.6), (0.17, 0.0), (0.3, 0.9), (0.45, 0.6), (0.62, 0.1)), "a4")
+    t.say("clarinet", 0, ((0, "e4"), (0.1, "f#4"), (0.17, "f#4"), (0.26, "a4"), (0.36, "b4"), (0.55, "a4")),
+          ((0, -15), (0.08, -10), (0.17, -25), (0.27, -11), (0.36, -9), (0.57, -35)),
+          ((0, 0.1), (0.08, 0.55), (0.17, 0.0), (0.3, 0.8), (0.55, 0.05)), "f#4")
+    t.air(0, 0.45, "breath", -30, ((0, -10), (0.18, 0), (0.45, -26)), 0.8)
     return t
 
 
@@ -566,19 +574,21 @@ def tip_hello():
 def tip_curious():
     """Hm? Down a little, and up with the ears."""
     t = Take(1.0, 61)
-    t.say("clarinet", 0, ((0, "b4"), (0.16, "a4"), (0.26, "b4"), (0.42, "e5"), (0.5, 76.6)),
+    t.say("clarinet", 0, ((0, "f#4"), (0.16, "e4"), (0.26, "f#4"), (0.42, "b4"), (0.5, 71.35)),
           ((0, -10), (0.1, -7), (0.24, -8), (0.4, -6), (0.52, -28)),
-          ((0, 0.05), (0.2, 0.1), (0.4, 0.75), (0.52, 0.9)), "a4")
+          ((0, 0.05), (0.2, 0.1), (0.4, 0.75), (0.52, 0.7)), "f#4")
+    t.air(0, 0.45, "breath", -31, ((0, -6), (0.1, 0), (0.45, -20)), 0.9)
     return t
 
 
 @effect(-24)
 def tip_pleased():
-    """A laugh behind a mitten, on the flute: three little ones, and the last one sinks back."""
+    """A soft chuckle. The third pulse barely escapes."""
     t = Take(1.1, 62)
-    t.say("flute", 0, ((0, "d5"), (0.09, "f#5"), (0.15, "e5"), (0.24, "a5"), (0.31, 79.5), (0.4, "a5"), (0.62, "f#5")),
-          ((0, -11), (0.07, -7), (0.145, -19), (0.23, -6), (0.305, -18), (0.4, -6), (0.5, -9), (0.66, -30)),
-          ((0, 0.2), (0.08, 0.8), (0.15, 0.1), (0.24, 1), (0.31, 0.2), (0.42, 0.9), (0.66, 0.1)), "e5")
+    t.say("flute", 0, ((0, "a4"), (0.075, "b4"), (0.15, "a4"), (0.24, "b4"), (0.32, "a4"), (0.43, "a4"), (0.59, "f#4")),
+          ((0, -15), (0.07, -9), (0.15, -25), (0.235, -12), (0.33, -23), (0.41, -17), (0.6, -35)),
+          ((0, 0.2), (0.08, 0.8), (0.15, 0.1), (0.24, 1), (0.31, 0.2), (0.42, 0.5), (0.6, 0.1)), "b4")
+    t.air(0, 0.55, "breath", -27, ((0, -8), (0.09, 0), (0.17, -12), (0.26, 0), (0.34, -12), (0.43, -3), (0.55, -25)))
     return t
 
 
@@ -586,9 +596,10 @@ def tip_pleased():
 def tip_sorry():
     """Oh. The head goes down, and the mitten closes."""
     t = Take(1.2, 63)
-    t.say("clarinet", 0, ((0, "a4"), (0.1, "b4"), (0.3, "a4"), (0.45, "f#4"), (0.62, "f#4"), (0.8, "e4")),
+    t.say("clarinet", 0, ((0, "f#4"), (0.09, 66.4), (0.29, "e4"), (0.49, "d4"), (0.76, "b3")),
           ((0, -11), (0.12, -7), (0.34, -10), (0.52, -10), (0.82, -30)),
-          ((0, 0.2), (0.12, 0.7), (0.4, 0.3), (0.82, 0.0)), "a4")
+          ((0, 0.2), (0.12, 0.6), (0.4, 0.28), (0.82, 0.0)), "e4")
+    t.air(0.19, 0.64, "breath", -28, ((0, -12), (0.28, 0), (0.64, -20)), 0.64)
     return t
 
 
@@ -596,9 +607,9 @@ def tip_sorry():
 def tip_asleep():
     """One breath in, one out, and a very small hum in the middle of it."""
     t = Take(3.4, 64)
-    t.air(0, 0.95, "breath", -14, ((0, -12), (0.55, 0), (0.95, -26)), 1.0, ((0, 900), (0.9, 1900)), 0.55)
-    t.air(1.06, 1.56, "breath", -14, ((0, -34), (0.28, 0), (1.5, -32)), 1.0, ((0, 1500), (1.5, 550)), 0.55)
-    t.say("clarinet", 1.14, ((0, "f#4"), (0.3, "e4"), (1.0, "d4")), ((0, -20), (0.22, -14), (0.6, -17), (1.05, -34)), ((0, 0.25), (0.3, 0.2), (1.05, 0)), "f#4")
+    t.air(0, 0.95, "breath", -24, ((0, -12), (0.55, 0), (0.95, -26)), 0.8, ((0, 800), (0.9, 1450)), 1.18)
+    t.air(1.06, 1.56, "breath", -23, ((0, -34), (0.28, 0), (1.5, -32)), 0.74, ((0, 1000), (1.5, 600)), 1.25)
+    t.say("clarinet", 1.14, ((0, "f#4"), (0.3, "e4"), (1.0, "d4")), ((0, -20), (0.22, -10), (0.6, -13), (1.05, -34)), ((0, 0.25), (0.3, 0.2), (1.05, 0)), "f#4")
     return t
 
 
@@ -629,13 +640,13 @@ def night_forest():
     out = np.zeros((2, n))
     w = wind()
     # The air between the trunks, low and nearly still.
-    y = grains(n, "breath", 0.5, rng, True, 0.5)
-    out += level(band_pass(y, np.stack([grid, 260 * 2 ** (0.5 * w)], 1), 0.5, wrap=True)) * amp(wave(-10 + 3 * w))
+    y = grains(n, "breath", 0.39, rng, True, 0.46)
+    out += level(band_pass(y, np.stack([grid, 190 * 2 ** (0.18 * w)], 1), 1.12, wrap=True)) * amp(wave(-24 + 8 * w))
     # Two breaths of wind that rise in pitch as they rise in strength, one on each side, one after the other.
     for side, late in ((0, 0.0), (1, 2.6)):
         w = wind(late)
-        y = level(band_pass(grains(n, "breath", 0.8, rng, True, 0.4), np.stack([grid, 480 * 2 ** (1.0 * w)], 1), 0.33, wrap=True))
-        out += y * np.array([[1.0], [0.45]] if side == 0 else [[0.45], [1.0]]) * amp(wave(-13 + 5 * w))
+        y = level(band_pass(grains(n, "breath", 0.9, rng, True, 0.25), np.stack([grid, 1900 * 2 ** (0.25 * w)], 1), 0.82, wrap=True))
+        out += y * np.array([[1.0], [0.45]] if side == 0 else [[0.45], [1.0]]) * amp(wave(-33 + 9 * w))
     # The leaves are heard one by one: many when the wind is there, hardly any when it is not.
     w = wind(0.9)
     at = 0.0
@@ -647,38 +658,57 @@ def night_forest():
         m = int(rng.uniform(0.05, 0.16) * SR)
         g = band.read(y, a + rng.uniform(0, max(1, b - a - m * v - 2)) + np.arange(m) * v)[0]
         g = g / (np.sqrt((g**2).mean()) + 1e-9) * ramp(np.arange(m) / (0.3 * m)) * (1 - ramp(np.arange(m) / m)) ** 1.3
-        g = cover(np.pad(g, (0, 2400)), rng.uniform(1900, 3600)) * band.REF * amp(-8.5 + 6 * here + rng.normal(0, 3))
+        g = cover(np.pad(g, (0, 2400)), rng.uniform(1900, 3600)) * band.REF * amp(-28 + 4 * here + rng.normal(0, 1.8))
         pan = rng.uniform(-0.8, 0.8)
         k = (int(at * SR) + np.arange(len(g))) % n
         for c in (0, 1):
             np.add.at(out[c], k, g * np.cos((pan + 1) * np.pi / 4 - c * np.pi / 2))
-        at += rng.exponential(1 / (1.2 + 26 * here**2))
+        at += rng.exponential(1 / (0.32 + 4 * here**2))
     # Now and then, far away: a branch gives a little (the pedal of the old piano), something small drops.
     for at, what, v, shift in ((6.5, "pedaldown", -14, -3), (19.2, "pedalup", -15, -2), (33.8, "pedaldown", -15, -5), (42.1, "pedalup", -16, -4),
                                (12.3, "log", -23, 3), (27.6, "block", -27, -14), (27.95, "block", -31, -13), (38.4, "log2", -23, 5)):
         t = Take(3.0, int(at * 10))
-        t.wood(0, what, v, shift=shift, mitten=900)
+        t.wood(0, what, v - 5 if what.startswith("pedal") else v, shift=shift, mitten=900)
         y, a = t.dry, rng.uniform(-0.6, 0.6)
         y = np.stack([y[0] * np.cos((a + 1) * np.pi / 4), y[1] * np.sin((a + 1) * np.pi / 4)]) * 1.4
         y *= 1 - ramp((np.arange(y.shape[1]) - y.shape[1] + SR // 2) / (SR // 2))
         np.add.at(out, (slice(None), (int(at * SR) + np.arange(y.shape[1])) % n), y)
-    out = hollow(out, 1.6, wrap=True)
+    # Insect calls cut from flute air. Each has a different pace and place in the canopy.
+    for centre, side, pace, start in ((3100, 0.35, 0.27, 2), (4050, 0.72, 0.17, 7), (2480, 0.52, 0.38, 11)):
+        pulse = np.zeros(n)
+        at = start
+        while at < NIGHT:
+            for _ in range(rng.integers(3, 8)):
+                m = round(SR * pace * rng.uniform(0.29, 0.54))
+                u = np.arange(m) / m
+                env = np.sin(np.pi * u) ** 1.6 * (0.76 + 0.24 * np.cos(2 * np.pi * 6 * u))
+                pulse[(round(at * SR) + np.arange(m)) % n] += env * rng.uniform(0.6, 1)
+                at += pace * rng.uniform(0.92, 1.08)
+            at += rng.uniform(2.4, 6.7)
+        y = band_pass(grains(n, "breath", 1.2, rng, True), [(0, centre)], 0.042, wrap=True)
+        out += level(y) * pulse * amp(-14) * np.array([[1 - side], [side]])
+    # Two low, distant calls made by covering the flute. Leave long gaps.
+    for at, pitch, pan in ((14.8, 62, 0.7), (36.1, 57, 0.32)):
+        call = Take(2)
+        call.say("flute", 0, ((0, pitch - 0.5), (0.16, pitch), (0.45, pitch), (0.72, pitch - 0.55)),
+                 ((0, -34), (0.15, -11), (0.4, -13), (0.72, -39)), ((0, 0.06),), "d4")
+        y = call.dry * np.array([[pan], [1 - pan]])
+        out[:, round(at * SR):round(at * SR) + y.shape[1]] += y
+    out = hollow(out, 0.7, wrap=True)
     # Filtered as a circle, so that the end meets the beginning.
     f = np.fft.rfftfreq(n, 1 / SR)
     out = np.fft.irfft(np.fft.rfft(out, axis=1) * (f / 90) ** 2 / np.sqrt(1 + (f / 90) ** 4), n, axis=1)
-    return out * amp(-29.5 - band.lufs(np.concatenate([out, out], 1)))
+    return out * amp(-29.5 - loudest(np.concatenate([out, out[:, :int(0.4 * SR)]], 1)))
 
 
 # ------------------------------------------------------------------------------------------- files
 
-SHEET = [
-    ["listening"], ["heard"], ["thinking"], six("step", 6), ["heads-up", "sent"], ["heads-up", "stopped"], ["sent"], ["needs-you"], ["stopped"], ["stuck"],
-    ["waking"], ["sleeping"], ["memory"], ["tick"], ["button"], ["switch-on"], ["switch-off"],
-    ["page-up"], ["page-down"], six("paw", 4), six("bark", 6), ["leap", "landing"], ["landing"], ["leaf-1"], ["leaf-2"], ["leaf-3"],
-    ["tip-hello"], ["tip-curious"], ["tip-pleased"], ["tip-sorry"], ["tip-asleep"], ["night-forest"],
+ORDER = [
+    "listening", "heard", "thinking", *six("step", 6), "heads-up", "sent", "needs-you", "stopped", "stuck",
+    "waking", "sleeping", "memory", "tick", "button", "switch-on", "switch-off", "page-up", "page-down",
+    *six("bark", 6), *six("paw", 4), "leap", "landing", *six("leaf", 3), "night-forest",
+    "tip-hello", "tip-curious", "tip-pleased", "tip-sorry", "tip-asleep",
 ]
-# How far apart the members of a row are: as they follow each other in the app.
-APART = {"step-1": 0.62, "paw-1": 0.3, "bark-1": 0.34, "heads-up": 2.0, "leap": 1.25}
 
 
 def make(name):
@@ -688,73 +718,120 @@ def make(name):
     return (f() if i is None else f(i)).done(loud, **how)
 
 
-def encode(wav, m4a, rate=160000):
-    subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", str(rate), "-q", "127", "-s", "2", str(wav), str(m4a)], check=True)
-
-
 def read_wav(name):
     x, rate = sf.read(OUT / f"{name}.wav", always_2d=True)
     assert rate == SR
     return x.T
 
 
-def sheet():
-    """Everything in a row with a second in between. Says when each one comes."""
-    now, parts, rows = 0.5, [], []
-    for row in SHEET:
-        rows.append((now, row))
-        if row == ["heads-up", "stopped"]:  # somebody says no after 1.2 s
-            x = read_wav("heads-up")[:, : int(1.24 * SR)]
-            x[:, -int(0.04 * SR) :] *= 1 - ramp(np.arange(int(0.04 * SR)) / (0.04 * SR))
-            pieces = [(0, x), (1.2, read_wav("stopped"))]
-        elif row == ["night-forest"]:
-            x = read_wav("night-forest")
-            x = np.concatenate([x[:, -10 * SR :], x[:, : 10 * SR]], 1)  # across the seam
-            x = x * ramp(np.arange(20 * SR) / SR) * (1 - ramp((np.arange(20 * SR) - 18.5 * SR) / (1.5 * SR)))
-            pieces = [(0, x)]
-        else:
-            pieces = [(k * APART.get(row[0], 0), read_wav(name)) for k, name in enumerate(row)]
-        for at, x in pieces:
-            parts.append((now + at, x))
-        now = max(now + at + x.shape[1] / SR for at, x in pieces) + 1.0
-    out = np.zeros((2, int(now * SR)))
-    for at, x in parts:
-        a = int(at * SR)
-        out[:, a : a + x.shape[1]] += x
-    return out, rows
+def previews():
+    """Make the listening scenes from the actual WAVs, then encode the two previews."""
+    folder = HERE / "scratch"
+    folder.mkdir(exist_ok=True)
+    sounds = {name: read_wav(name) for name in ORDER}
 
+    def scene(name, *events):
+        parts = [(round(t * SR), x) for t, x in events]
+        out = np.zeros((2, max(a + x.shape[1] for a, x in parts)))
+        for a, x in parts:
+            out[:, a:a + x.shape[1]] += x
+        sf.write(folder / f"{name}.wav", out.T, SR, subtype="PCM_24")
+        return out
 
-def stamp(s):
-    return f"{int(s) // 60}:{s % 60:04.1f}"
+    def encode(name, x):
+        sf.write(HERE / f"{name}.mp3", x.T, SR, compression_level=0.05, bitrate_mode="VARIABLE")
+
+    def fade_bed(x):
+        y = x.copy()
+        y[:, :2 * SR] *= ramp(np.linspace(0, 1, 2 * SR))
+        y[:, -SR:] *= ramp(np.linspace(1, 0, SR))
+        return y
+
+    # Vary the interval and gain independently. No neighbouring steps use the same take.
+    order = [1, 4, 2, 5, 3, 6, 4, 3, 1, 2, 5, 6, 3, 1, 4, 6, 2, 5, 4, 3]
+    times = np.cumsum([.3, .42, .45, .6, .64, .47, .8, .62, .51, .4, .41, .43, .6, .8, .7, .4, .46, .9, .5, .52])
+    scene("steps", *((t, sounds[f"step-{i}"] * amp(1.5 * np.sin(j * .56)))
+                     for j, (t, i) in enumerate(zip(times, order))))
+
+    warning = sounds["heads-up"]
+    scene("finish", (0, warning), (2, sounds["sent"]))
+    cut = warning[:, :round(1.24 * SR)].copy()
+    n = round(.04 * SR)
+    cut[:, -n:] *= ramp(np.linspace(1, 0, n))
+    scene("cancel", (0, cut), (1.2, sounds["stopped"]))
+    scene("ask", (2.6, sounds["needs-you"]))
+    task = scene("task", (0, sounds["heard"]), (1.23, sounds["step-3"]), (1.79, sounds["step-1"]),
+                 (2.65, sounds["step-5"]), (3.14, sounds["step-2"]), (4.05, warning), (6.05, sounds["sent"]))
+    encode("task", task)
+
+    bed = sounds["night-forest"]
+    join = np.concatenate([bed[:, -5 * SR:], bed[:, :5 * SR]], axis=1)
+    scene("tour", (0, fade_bed(join)), (2, sounds["page-up"]), (3, sounds["bark-4"]),
+          (3.39, sounds["bark-5"]), (3.73, sounds["bark-1"]), (4.18, sounds["paw-3"]),
+          (4.53, sounds["paw-2"]), (6.4, sounds["tip-hello"]))
+    scene("flight", (0, sounds["leap"]), (1.25, sounds["landing"]))
+
+    # Exact frame offsets, including the entire forest. Fade only the audition copy.
+    sounds["night-forest"] = fade_bed(bed)
+    gap = np.zeros((2, SR))
+
+    def sequence(names, pause):
+        pieces = []
+        for name in names:
+            pieces.extend((sounds[name], pause))
+        return np.concatenate(pieces[:-1], axis=1)
+
+    words = [name for name in ORDER if name.startswith("tip-")]
+    scene("words", (0, sequence(words, gap[:, :round(.32 * SR)])))
+    encode("all", sequence(ORDER, gap))
 
 
 def main():
     what = sys.argv[1:]
     if what == ["check"]:
         return check()
+    if what == ["previews"]:
+        return previews()
     OUT.mkdir(exist_ok=True)
-    names = what or [*EFFECTS, "night-forest"]
-    for name in names:
+    for name in what or ORDER:
         x = make(name)
         band.write(OUT / f"{name}.wav", x)
-        encode(OUT / f"{name}.wav", OUT / f"{name}.m4a")
-        print(f"{name:14s} {x.shape[1] / SR:5.2f} s, loudest {loudest(x):.1f} LUFS, peak {db(band.true_peak(x)):.1f} dB", flush=True)
+        print(f"{name:14s} {x.shape[1] / SR:5.2f} s, loudest {loudest(x):.1f} LUFS", flush=True)
     if not what:
-        x, rows = sheet()
-        tmp = band.SCRATCH / "effects-sheet.wav"
-        band.write(tmp, x)
-        encode(tmp, HERE / "effects.m4a", 192000)
-        for at, row in rows:
-            print(f"| {stamp(at)} | {', '.join(row)} |")
+        check()
+        previews()
 
 
 def check():
+    """Check level, timing and endpoints on disk, including the join of the bed."""
+    if len(ORDER) != 44 or set(ORDER) != {*EFFECTS, "night-forest"} or set(ORDER) != {p.stem for p in OUT.glob("*.wav")}:
+        raise ValueError("The 44 WAV names must match the cue sheet and the renderer")
     print(f"{'':14s}  length  loudest  whole   peak  first  body  end")
-    for path in sorted(OUT.glob("*.wav")):
-        x = read_wav(path.stem)
+    for name in ORDER:
+        info = sf.info(OUT / f"{name}.wav")
+        if (info.samplerate, info.channels, info.subtype) != (48000, 2, "PCM_24"):
+            raise ValueError(f"{name}: expected 48 kHz stereo PCM24")
+        x = read_wav(name)
         e = db(np.sqrt(np.maximum(band.smooth((x**2).sum(0), 0.001), 1e-14)))
         first, body = (np.argmax(e > e.max() - k) / SR * 1000 for k in (40, 12))
-        print(f"{path.stem:14s} {x.shape[1] / SR:5.2f} s {loudest(x):7.1f} {band.lufs(x):7.1f} {db(band.true_peak(x)):6.1f} {first:5.1f} {body:6.1f} {e[-48:].max() - e.max():5.0f}")
+        end = e[-48:].max() - e.max()
+        peak = db(band.true_peak(x))
+        if name == "night-forest":
+            target, duration = -29.5, NIGHT
+            level = loudest(np.concatenate([x, x[:, :round(.4 * SR)]], axis=1))
+            if np.any(abs(x[:, 0] - x[:, -1]) > 6 * np.std(np.diff(x, axis=1), axis=1)):
+                raise ValueError("Unusual jump at forest seam")
+        else:
+            _, _, target, how = EFFECTS[name]
+            duration = how.get("duration")
+            level = loudest(x)
+            if end > -65:
+                raise ValueError(f"{name}: tail still audible")
+        if duration is not None and info.frames != round(duration * SR):
+            raise ValueError(f"{name}: wrong frame count")
+        if first > 5 or peak >= 0 or not (-30 <= level <= -20 and abs(level - target) < 0.05):
+            raise ValueError(f"{name}: check onset, peak or loudness")
+        print(f"{name:14s} {info.duration:5.2f} s {level:7.1f} {band.lufs(x):7.1f} {peak:6.1f} {first:5.1f} {body:6.1f} {end:5.0f}")
 
 
 if __name__ == "__main__":
