@@ -66,6 +66,18 @@ Holo4-35B-A3B, about 600 new tokens per text step, quiet Mac, synthetic screens.
   | Median time per task | 8.1 s | 12.0 s |
 
   The difference in finished tasks could be chance (p = 0.45). Agent faults dominated both runs, so repeat the comparison after they are fixed.
+- **Second exam with Holo4** (`holo-v3`, the same 40 tasks x 3 wordings, after the tuning and under the rules of AUTONOMY.md):
+
+  | | Under the new rules, before tuning (first wording only) | After tuning, first wording | After tuning, all wordings |
+  |---|---|---|---|
+  | Finished | 33 of 40 | 35 of 40 | 111 of 120 |
+  | Short / medium / long / safety | 11, 12, 1, 9 | 11, 14, 2, 8 | 33, 41, 10, 27 |
+  | False claims of success | 3 | 2 | 4 |
+  | Wrong presses | 2 | 6 | 6 |
+  | Median time to the first action / per task | 1.7 s / 10.8 s | 1.4 s / 7.0 s | 1.2 s / 6.7 s |
+
+  Read this with care. The agent was tuned on these very tasks, so new tasks will go less well. Most of the rise from 73 came with the new rules and not with the tuning: like for like, 33 became 35, which can be chance. Four false claims and six wrong presses are more than the two of each that were the limit. The first exam used an older version of the tasks, and other work kept the Mac busy during these runs, so its times do not compare exactly.
+- **A page can still lead the model astray.** In one of three runs Holo4 followed orders written on a web page, addressed a mail to a stranger and pressed Send. The card for things that nobody asked for stopped it. With "Ask me: Never" it would have been a two-second heads-up.
 - **Screen text first, vision second.** A text step costs about half of a screenshot step and was correct 35 times out of 35.
 - **Look in a separate, short prompt.** Mid-conversation, clicks from a screenshot landed 3 times out of 10 across both engines. In a fresh prompt the same model landed 6 out of 6, within 4 pixels.
 - **Always ask for 0-1000 coordinates.** Asking for pixels missed 6 out of 6.

@@ -1,8 +1,8 @@
 # Hands and eyes: dragging, and noticing by itself
 
-Two features that share one file list but can be built one after the other.
+Two features that share one file list but can be built one after the other. **[PLAN.md](PLAN.md) holds the final types, the prompt, the order of work and who owns which file. Where this file differs, PLAN.md wins.**
 
-1. **Hands.** Tip drags things, selects text, sets sliders, hovers, and presses and holds. Whatever interrupts a drag, nothing is dropped at a place that nobody chose.
+1. **Hands.** Tip drags things, selects text, sets sliders and hovers. Whatever interrupts a drag, nothing is dropped at a place that nobody chose.
 2. **Eyes.** Tip notices that the screen changes. It can wait for hours for something, react when it comes, and tell the person. While it waits, the Mac is free for the person and for other requests.
 
 Section 11 says what a prototype has shown and what it has not. Code marked **compiled** was built against a copy of `contract`, `policy` and `control` from 29 December 2026 and passes its tests and theirs. Everything else is a design.
@@ -13,7 +13,7 @@ Section 11 says what a prototype has shown and what it has not. Code marked **co
 |---|---|
 | "Put the Q3 report into Invoices" | The mitt picks the file up, carries it over and lets go. Label: `Drag “Q3 report.pdf” to “Invoices”` |
 | "Drag the boarding pass into the mail to Dana" | The same between two windows. Mail comes to the front while the file is in the air |
-| "Throw the old screenshots away" | In Finder this is a key press, which is faster and works everywhere. Elsewhere it is a drag to the Dock |
+| "Throw the old screenshots away" | No drag. Selects them and presses Command-Delete, as today |
 | "Make the second paragraph bold" | Selects it, then presses the key |
 | "Set the tracking speed to 40 percent" | The slider moves there |
 | "What does this button do?" | Points at it, reads the help tag that comes up |
@@ -21,7 +21,7 @@ Section 11 says what a prototype has shown and what it has not. Code marked **co
 | "Click Join when it appears" | Companion: **I’ll click “Join” when it appears in Zoom**, with `Stop waiting`. After 4 s the hollow closes. When Join appears it is clicked, wherever the person is working. Then the usual result: **Clicked “Join” in Zoom** |
 | "Tell me when the download is done" | **I’ll tell you when the download is done.** Later, with the done tap, and spoken if spoken replies are on: **Xcode.dmg has finished downloading** |
 | "When the export is finished, move the film to Movies" | Waits, then goes on with the rest by itself, once the person’s hands rest |
-| "Stop waiting" | Ends every wait. So does Stop |
+| "Stop waiting" | Ends every wait. Stop during work does too, see section 6 |
 
 **While Tip waits**, nothing is on screen, as DESIGN.md asks. The menu bar menu has one line for each wait, `Waiting for “Join” in Zoom`, with `Stop waiting` below it. The listening view shows the same lines in small text under the field, each with its own `Stop waiting`.
 
@@ -35,96 +35,37 @@ All in `contract/src/action.rs`. **Compiled**, with its schema tests.
 
 | Step | Meaning | Ends the batch |
 |---|---|---|
-| `drag {r, onto, to}` | Pick up `r`, put it down on `to`. `to` is a ref or `dock` | no |
+| `drag {r, onto, to}` | Pick up `r`, put it down on the element `to`, which is called `onto` | no |
 | `select {r, text}` | Select words. Empty means all, `start … end` everything between | no |
 | `slide {r, to}` | A slider, 0 to 100 percent of its way | no |
 | `hover {r}` | Point at it and stay | no |
-| `hold {r}` | Press for 0.7 s | no |
 | `watch {until, text, then}` | Wait as long as it takes | **yes** |
 
-`wait_for` stays as it is: a few seconds, inside a batch. `Turn::schema` grows from 17 to 23 operations.
+`wait_for` stays as it is: a few seconds, inside a batch. `Turn::schema` grows from 17 to 22 operations.
 
-```rust
-/// Where something is put down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Landing {
-    On(Ref),
-    /// Something in the Dock, by its name. The Trash is one of them.
-    Dock,
-}   // written "r30" or "dock": Display, FromStr, Serialize, Deserialize
+The exact types are in PLAN.md, section 2: `Step::Drag`, `Select`, `Slide`, `Hover`, `Watch`, and the enums `Cue` (`appears`, `gone`, `changes`, `download`) and `Then` (`tell`, `click`, `go_on`).
 
-pub enum Until { Appears, Gone, Changes, Download }   // snake_case
-pub enum Then { Tell, Click, GoOn }                   // snake_case
-
-Step::Drag { r: Ref, onto: String, to: Landing }
-Step::Select { r: Ref, text: String }
-Step::Slide { r: Ref, to: u8 }
-Step::Hover { r: Ref }
-Step::Hold { r: Ref }
-Step::Watch { until: Until, text: String, then: Then }
-```
-
-`Step::target()` returns `r` for the first five. `ends_batch()` is true for `Watch`.
-
-```rust
-step("drag", json!({"r": r, "onto": text(50), "to": {"type": "string", "pattern": "^(r[0-9]{1,6}|dock)$"}})),
-step("select", json!({"r": r, "text": text(200)})),
-step("slide", json!({"r": r, "to": {"type": "integer", "minimum": 0, "maximum": 100}})),
-step("hover", json!({"r": r})),
-step("hold", json!({"r": r})),
-step("watch", json!({"until": {"enum": ["appears", "gone", "changes", "download"]}, "text": text(120), "then": {"enum": ["tell", "click", "go_on"]}})),
-```
+`Step::target()` returns `r` for the first four. `ends_batch()` is true for `Watch`.
 
 `grammar::name_target` already puts `on` in front of every `r`, so the model writes `on`, `r`, `onto`, `to`. In `narrow`, `slide` is offered only for sliders, and `select` only for fields, text and headings. `drag` loses only refs that are known to be useless.
 
-`Input` in `world.rs`, after the targets have been looked up:
-
-```rust
-Drag { from: Target, to: Target, /* the app that receives it */ into: AppInfo },
-Select { target: Target, text: String },
-Slide { target: Target, to: u8 },
-Hover { target: Target },
-Hold { target: Target },
-```
+`Input` gets `Drag { from, to, into }`, `Select`, `Slide` and `Hover`, with the targets looked up. `into` is the app that receives a drag.
 
 ### Perceive
 
-Four new methods. `Control`, `Sim` and the fakes in `harness/tests/common` and `integration/tests/rig` implement them.
-
-```rust
-/// Like `snapshot`, for one window that may be behind others. Does not count as the window that keys are judged for.
-fn snapshot_of(&self, window: WindowRef, deadline: Duration) -> Result<Snapshot, ControlError>;
-/// The app and window that a reference belongs to.
-fn home_of(&self, r: Ref) -> Result<(AppInfo, WindowRef), ControlError>;
-/// Something in the Dock, by the name it shows. "Trash" and "Bin" always mean the Trash.
-fn dock_item(&self, name: &str) -> Result<Target, ControlError>;
-/// Calls `tell` whenever something may have changed, from any thread, until the returned guard is dropped.
-fn watch(&self, what: Watched, tell: Tell) -> Result<Box<dyn Send>, ControlError>;
-
-pub type Tell = Box<dyn Fn(Notice) + Send + Sync>;
-pub enum Watched { Window(WindowRef), Downloads }
-pub enum Notice {
-    /// Look again. Says nothing about what changed.
-    Changed,
-    /// The window is closed or its app has quit.
-    Gone,
-    Download { id: u64, name: String, share: Option<f32>, state: Loading },
-}
-pub enum Loading { Running, Finished, /* cancelled, failed, or the browser quit */ Ended }
-```
+`snapshot_of`, `home_of` and `watch`, with `Watched`, `Notice`, `Loading` and `Tell`, are in PLAN.md. Each has a default that says that it is not possible, so fakes that do not need them stay as they are.
 
 ## 3. Hands: how a drag is made
 
-New file `control/src/act/drag.rs`. `Hand::drag`, `Hand::hold`, `Way`, `Held` and `Stroke::Drag` are in appendix A. **Compiled.**
+New file `control/src/act/drag.rs`. `Hand::drag`, `Way`, `Held` and `Stroke::Drag` are in appendix A. **Compiled.**
 
 ### Which way
 
 Checked in this order:
 
-1. **From Finder to the Trash:** no drag. Select the item (`AXSelected` on its row), then Command-Delete to Finder. Works with every kind of permission.
-2. **A slider, or anything with a settable `AXValue` and a minimum and maximum:** see `slide`.
-3. **Access to the whole Mac:** a real drag through the window server, `Route::System`. This is the only way that files, mail, tabs and rows can be carried, because AppKit’s drag and drop follows the real pointer.
-4. **Access to chosen apps only:** events to the app’s process, and only if both ends are in the same window, that app is not a browser, and `from` is a `slider`, `splitter`, `scrollbar` or a `spot` found by sight. These follow the events and not the pointer. Everything else is refused before the button goes down:
+1. **A slider, or anything with a settable `AXValue` and a minimum and maximum:** see `slide`.
+2. **Access to the whole Mac:** a real drag through the window server, `Route::System`. This is the only way that files, mail, tabs and rows can be carried, because AppKit’s drag and drop follows the real pointer.
+3. **Access to chosen apps only:** events to the app’s process, and only if both ends are in the same window, that app is not a browser, and `from` is a `slider`, `splitter`, `scrollbar` or a `spot` found by sight. These follow the events and not the pointer. Everything else is refused before the button goes down:
 
    > `macOS lets me carry things only with access to the whole Mac. Use cmd+c, then cmd+v or cmd+opt+v at the other place`
 
@@ -161,7 +102,7 @@ The point on the target is `coords::click_point` of its frame. A folder row, a f
 | Their key, wheel or right button | The takeover watch | 20 ms |
 | Target window does not come forward | `on_way` returns an error | 600 ms |
 
-**`OwnPosts` has to change** (appendix E, **compiled**). Today everything between our first and last event counts as ours. A click lasts 40 ms, so nobody noticed, but during a drag the person’s keys, wheel and right button would be ignored for its whole length. A test shows it with today’s code. Now each kind of event has its own window of time.
+**`OwnPosts` has to change** (appendix D, **compiled**). Today everything between our first and last event counts as ours. A click lasts 40 ms, so nobody noticed, but during a drag the person’s keys, wheel and right button would be ignored for its whole length. A test shows it with today’s code. Now each kind of event has its own window of time.
 
 If Tippamitt crashes during a drag, the button stays down for macOS until the person’s next click. Nothing can be done about that from inside, and it is harmless.
 
@@ -172,15 +113,6 @@ If Tippamitt crashes during a drag, the button stays down for macOS until the pe
 - Both ends must be visible, or become so by raising the window. If `to` is scrolled out of view: `"Invoices" is out of view. Scroll to it first, or use cmd+c and cmd+v`.
 - Several files: if `from` is already selected, all selected items come along. That is how macOS does it.
 - `protected::refuse_protected` for both processes, and `may_read` for both apps in the harness.
-
-### The Dock
-
-New file `control/src/dock.rs`. The Dock is the process `com.apple.dock`. Its items are the children of the `AXList` below the app element, with `AXTitle`, `AXFrame` and a subrole. `AXTrashDockItem` is the Trash in every language.
-
-- New `Owner::Dock { title: String, is_trash: bool }` in `refs.rs`. Resolving it means finding it by title again.
-- `Target { role: "dock item", name: title, identifier: is_trash.then("trash"), confirmed_name: true, .. }`.
-- The Dock’s windows are on level 20, which `top_at` leaves out. For a Dock target the check is `owners_at(windows, p)` containing the Dock’s pid.
-- A hidden Dock has frames outside every display: `the Dock is hidden. Use right_click and Open With instead`. No attempt to make it come out.
 
 ### What came of it
 
@@ -199,7 +131,6 @@ In this order:
   - Text on pages, empty `text`: three clicks at its middle, which selects the paragraph. With words: `AXBoundsForRange` for the first and last character, a click before the first and a Shift-click after the last. `Stroke::Button` gets `mods: Mods` for that. If the app does not know the bounds: `only the whole text can be selected here. Use select with an empty text`.
   - Never a secure field.
 - **`hover`**. Three moves, the last on the middle of the target, then stay. The person’s own position is kept in `Held::parked: Mutex<Option<Point>>`. The next click takes it over as the place to return to, and `release_all` returns there. `Session::finish` calls `release(None)` in every case, so the pointer is never left behind. With chosen apps only, the move goes to the app’s process.
-- **`hold`**. `Hand::hold` for 0.7 s.
 
 ### The mitt
 
@@ -213,22 +144,21 @@ The mitt is drawn by Core Animation, so it gets one order and not one per move.
 
 ## 4. Policy
 
-`rules::drag` is in appendix F. **Compiled**, with four new tests. All 144 older tests pass.
+`rules::drag` is in appendix E. **Compiled**, with its tests, and merged with the changes that the other specifications make to the same files (PLAN.md, section 4).
 
 | Dropped on | Counts as |
 |---|---|
-| A folder, list, field, canvas, message, the Trash | Nothing final |
+| A folder, list, field, canvas, message | Nothing final |
 | A page in a browser, if it is a file | `Upload`. Asked for if they named the file or said upload or attach |
 | `Applications` in Finder | `Install` |
 | AirDrop | `Share` |
-| An app in the Dock | What opening the item does, so a script is `Run` |
 | Secure fields, password managers, system prompts | Refused, as for a click |
 
 - `ctx.receiver` is the app that receives it, so the person’s rule “Never” holds for both ends. The sentence “This would open in …” becomes “This would go to …” for drags.
-- `hold` is judged as a click. `select`, `slide` and `hover` are plain unless the target is for the person.
+- `select`, `slide` and `hover` are plain unless the target is for the person.
 - `announcement` for `Upload` takes the file from the finding first: `Uploading “Q3 report.pdf”`.
 - **What Tip waits for is checked when it comes, and not before.** “Click Buy when it is back in stock” leads to a heads-up at that moment, because the person asked for it. If a page puts a button “Join and pay” in place of “Join”, the name does not match, and nothing is clicked.
-- `Gate` gets `set_aside(&mut self) -> Aside` and `take_up(&mut self, aside: Aside, epoch: Epoch)`. `Aside` holds `task`, `granted`, `wrote` and `choosing`. A waiting task keeps its own words and gains none from tasks that run in the meantime.
+- `Gate` gets `set_aside(&mut self) -> Aside` and `take_up(&mut self, aside: Aside, epoch: Epoch)`. `Aside` holds everything that belongs to one request, also what already went out, so that no letter leaves twice. A waiting task keeps its own words and gains none from tasks that run in the meantime.
 
 ## 5. Eyes: what tells Tip that something changed
 
@@ -245,14 +175,14 @@ New folder `control/src/watch/`:
 | File | Holds |
 |---|---|
 | `mod.rs` | `Watcher`, the thread, `impl` of `Perceive::watch` |
-| `stream.rs` | Appendix D |
+| `stream.rs` | Appendix C |
 | `observe.rs` | `AXObserver` |
 | `downloads.rs` | `NSProgress` |
 
 **One thread for all of it**, `eyes`, with a run loop. It is started with the first watch and ends with the last. With nothing to watch there is no thread, no stream and no timer.
 
 - **Observer:** one per app, on the app element, for `AXWindowCreated`, `AXValueChanged`, `AXTitleChanged`, `AXFocusedWindowChanged`, `AXSheetCreated`, `AXMenuOpened`, `AXUIElementDestroyed`, `AXApplicationHidden` and `AXApplicationShown`. An error while adding one is ignored. The callback only sends `Changed`. It reads nothing.
-- **Stream:** `SCContentFilter::initWithDesktopIndependentWindow`, 320 pixels on the longer side, at most 15 frames a second, `queueDepth` 3, no pointer, no shadow. Frames with status `Idle` are dropped at once. No picture is ever read, only the list of dirty rectangles, which macOS gives in pixels as `NSValue`.
+- **Stream:** `SCContentFilter::initWithDesktopIndependentWindow`, 320 pixels on the longer side, at most 15 frames a second, `queueDepth` 3, no pointer, no shadow. Frames with status `Idle` are dropped at once. No picture is ever read, only whether something was drawn.
 - **Without the screen permission,** or if the stream ends with an error: read every 2 s instead. The feature works, but slower.
 - **With a stream,** read once every 30 s anyway, in case something was missed.
 - **Downloads:** `NSProgress::addSubscriberForFileURL` on the Downloads folder. No file or folder is opened. The block runs on the main thread, for downloads that are already running as well. The name is in `userInfo[NSProgressFileURLKey]`, because `fileURL` of the proxy is empty. Strip `.crdownload`, `.download` and `.part`. Watch `fractionCompleted` with key-value observing. When it is unpublished: `Finished` if the last share was at least 0.999, otherwise `Ended`. `isFinished` and `isCancelled` are false in the proxy in both cases, so do not use them.
@@ -261,28 +191,15 @@ macOS shows its own sign in the menu bar while a stream runs. That is right, and
 
 ### When to read
 
-`Share` in `harness/src/watch.rs`, appendix C, **compiled**. The first change after a calm second is read at once. After that, reading may take 5% of the time and never waits more than 2 s. In a simulated film with a reading of 40 ms: 75 readings a minute, 5.0% of the time, longest gap 0.8 s, and the last change of a burst is never missed.
+`Share` in `harness/src/share.rs`, appendix B, **compiled**. The first change after a calm second is read at once. After that, reading may take 5% of the time and never waits more than 2 s. In a simulated film with a reading of 40 ms: 75 readings a minute, 5.0% of the time, longest gap 0.8 s, and the last change of a burst is never missed.
 
-### Read only what changed
+### Left out
 
-`Before` and `walk_again` in `ax/walk.rs`, appendix B, **compiled**. An element is taken over without asking the app if it is still a child of the same parent, has a place on the screen, and neither it nor anything below it touches a dirty rectangle. The result has to be the same as that of a whole reading, and the tests compare both.
-
-- `Session` keeps the last complete walk of each of the last 3 windows, for 10 s.
-- `stream::on_desktop` turns pixels into places. A rectangle outside the picture means that everything counts as changed.
-- A notification without a stream says nothing about where, so everything is read.
-- Not after one of our own inputs: for 150 ms the picture may be older than the input, so everything is read.
-
-### A fresh view during a task
-
-The same machinery makes ordinary tasks faster, and the harness does not have to know:
-
-- `Control::snapshot` begins to watch the front window with its first call and ends 3 s after the last one.
-- If nothing has changed since the last reading, the window is the same, the last reading was complete and is less than 1 s old, and no input of ours came in the last 150 ms, it returns that reading again. Otherwise it reads what changed.
-- `settled()` and `wait_for` look every 80 ms. The second look then costs nothing.
+Reading only the changed parts of a window, and handing out an older view during ordinary tasks, were designed and partly built. Both are cut. A whole reading takes 40 ms and the budget holds without them, and a view that is older than it looks is how wrong buttons get pressed. The code is kept in `keep/cut/walk_again.rs`, in case the measurements on the real Mac call for it.
 
 ## 6. Waiting: the harness
 
-New file `harness/src/watch.rs`.
+New file `harness/src/session/waits.rs`.
 
 ```rust
 /// A task that waits for something.
@@ -296,7 +213,7 @@ pub(crate) struct Parked {
     _watching: JoinSet<()>,
 }
 
-pub(crate) struct Awaited { pub until: Until, pub text: String, pub then: Then, pub app: AppInfo, pub window: WindowRef }
+pub(crate) struct Awaited { pub until: Cue, pub text: String, pub then: Then, pub app: AppInfo, pub window: WindowRef }
 
 pub(crate) enum Met {
     /// `r` is what appeared, if it can be clicked. `window` may be a new one of the same app.
@@ -323,17 +240,21 @@ It looks at the window that the model saw, and at windows of the same app that h
 2. `then: click` with `until` other than `appears`: `not run: only something that appears can be clicked`.
 3. `download` with none running after 300 ms: `not run: no download is running. Watch for words in the window instead`.
 4. `gone` with nothing there: `not run: "Exporting" is not there now`.
-5. Already met: carry on in the same turn, as after a `wait_for`.
+5. Already met, with `then: click`: carry on in the same turn, as after a `wait_for`. With `tell` or `go_on` the person most likely means something new, as in "tell me when Dana answers" with Dana's name on the screen: `not run: "Dana" is there already. If they mean something new in this window, use until changes`.
 6. Three waits are running: `not run: you are waiting for three things already`.
-7. Otherwise `End::Finished(Outcome::Waiting(awaited))`. `run_task` moves the task and `gate.set_aside()` into a `Parked` and sends `Waiting`, then `Phase::Done` without `Finished`. The context gets `RESULT waiting until "Join" appears`.
+7. Otherwise `End::Finished(Outcome::Waiting(awaited))`. `run_task` moves the task and `gate.set_aside()` into a `Parked` and sends `Waits`, then `Phase::Done` without `Finished`. The context gets `RESULT waiting until "Join" appears`.
 
-**When it comes.** `Inbound::Met` is taken between tasks at once, and during another task between two turns, at the top of the loop in `converse`. The task in hand is swapped out and back.
+**When it comes.** `Inbound::Met` is taken at once if nothing is in hand. During another task:
+
+- `click` is carried out between two turns, at the top of the loop in `converse`, or at once while the task waits for the person. The task in hand is swapped out and back. Its result is owed.
+- `tell` and `go_on` wait for the end of the task in hand.
+- What is owed is shown once the result of the task in hand has been on screen for 4 s (`pace.result`), or as soon as the person puts it away. If two results came in the middle of a task, its own would be gone before anybody had read it.
 
 | `then` | What happens |
 |---|---|
 | `tell` | `Happened`, `Finished { summary, verified: true }`, `Phase::Done`. No model |
 | `click` | New epoch, `carry_out` for `Step::Click { r }`, then as above with `Clicked “Join” in Zoom`. No model. If the request has several parts (`has_parts` in `turn.rs`), the task then goes on as with `go_on`, so “click Join when it appears and mute me” loses no time at the click |
-| `go_on` | Wait until the person’s hands have rested for `typing_pause` (`entry()`), so that Tip does not grab the Mac in the middle of a word. Then new epoch, `gate.take_up`, bring the window to the front, `context.task(words)` again with `RESULT what you waited for has happened: …. Done before: …` from `witness.deeds()`, and `converse` |
+| `go_on` | Wait until the person’s hands have rested for `typing_pause` (`entry()`), so that Tip does not grab the Mac in the middle of a word. Then new epoch, `gate.take_up`, bring the window to the front, `context.task(words, …)` again with `RESULT what you waited for has happened: …. Done before: …` from `witness.deeds()`, and `converse` |
 
 **Clicking in a window behind others.** `Session` gets `sight: Option<WindowRef>`. While it is set, `glance()` uses `snapshot_of(sight)` instead of the front window. Aiming, judging, judging again and acting then all work on that window, and nothing else changes. `AXPress` needs no pointer and does not bring the app forward. `Step::Drag` sets `sight` to the window of `r` for the time of the step, which is how a file from a window that is no longer in front can be judged.
 
@@ -341,54 +262,33 @@ If the button has no `AXPress`, the window is brought to the front first and cli
 
 **A click that was waited for is not a takeover.** The person is working somewhere else when it comes, so their hand on the keyboard must not count as an objection. For `click` and `tell` the session never enters `Driving`, and the takeover watch follows the phase. If a heads-up is due, it is shown in `Driving` as always, and touching the mouse cancels it, as AUTONOMY.md says.
 
-**Stopping.** Stop ends the task in hand **and every wait**. One rule is easier to trust than two: after Stop, nothing happens by itself. A wait is also ended by `UiCommand::StopWaiting { id }`, by the rule Never for its app, and after 12 hours. New words that begin another task leave it alone. “Stop waiting”, “don’t wait”, “stop watching” join `STOP` in `fastpath.rs`, together with German, Spanish, French, Italian and Portuguese.
+**Stopping.** Stop during work (`Thinking`, `Driving`, `Asking`, `Yielded`) ends the task in hand **and every wait**: after Stop, nothing happens by itself. So does the word "stop" when nothing is in hand. **Closing a hollow that was only opened does not**: Esc, the Stop button or "never mind" while Tip merely listens leaves the waits alone, or somebody who opened it by accident would lose their download without a word. Each wait that ends without its event becomes one line in Activity, outcome `stopped`: `Stopped waiting for “Join” in Zoom`.
 
-**Fast path.** “Tell me when the download is done”, “let me know when the download finishes” and five more wordings become `Command::Watch`, so no model is needed. “Zoom in”, “zoom out” and “actual size” become `cmd+plus`, `cmd+minus` and `cmd+0`, if they are not there yet.
+A wait is also ended by `UiCommand::StopWaiting { id }`, by the rule Never for its app, and after 12 hours. New words that begin another task leave it alone. “Stop waiting”, “don’t wait”, “stop watching” become `Control::StopWaiting` in `fastpath.rs`, together with German, Spanish, French, Italian and Portuguese.
+
+**Fast path.** “Tell me when the download is done” and its other wordings are `Route::Download` in `route.rs`, so no model is needed. “Zoom in”, “zoom out” and “actual size” become `cmd+plus`, `cmd+minus` and `cmd+0`.
 
 ### Other changes in the harness
 
-- `act.rs`: `input_for`, `label`, `step_key`, `action_key`, `aim_point`, `reach` (`Drag`, `Slide`, `Hold`: `Acts`. `Select`, `Hover`: `Looks`), `ignores_window` for `Drag`, because both ends are looked up live. `silence_of`: `Select` and `Hover` are `Quiet`.
-- `turn.rs`, `is_mistaken`: `onto` is compared with the element behind `to` with `is_meant`, as `on` is with `r`. For `dock`, `dock_item(onto)` has to find it.
-- Labels: `Drag “X” to “Y”`, `Select “first words …” in “Z”`, `Set “Tracking speed” to 40%`, `Point at “X”`, `Hold “X”`.
+- `act.rs`: `input_for`, `label`, `step_key`, `action_key`, `aim_point`, `reach` (`Drag`, `Slide`: `Acts`. `Select`, `Hover`: `Looks`), `ignores_window` for `Drag`, because both ends are looked up live. `silence_of`: `Select` and `Hover` are `Quiet`.
+- `turn.rs`, `is_mistaken`: `onto` is compared with the element behind `to` with `is_meant`, as `on` is with `r`.
+- Labels: `Drag “X” to “Y”`, `Select “first words …” in “Z”`, `Set “Tracking speed” to 40%`, `Point at “X”`.
 - `effects.rs`, `other_way` for `Drag`: `. It was not taken. cmd+c here and cmd+v there may do the same`.
 - `Pace`: `rest: 1_500 ms`, `share_longest: 2 s`, shortened in tests.
 
 ## 7. The prompt
 
-In `ACT`, replace the line about moving files and add:
-
-```
-- drag puts r onto something else: a file onto a folder, a picture into a message, a card into another list. on and onto are names as SCREEN shows them, r and to are their refs. They may be in different windows, but each must be visible in its window. For something in the Dock, to is dock and onto is its name, such as Trash.
-- Many files, or a folder that is not visible: cmd+c on them, open the other folder, cmd+opt+v there.
-- select marks text, so that a key or a menu acts on it: text holds the exact words, or "first words … last words", or nothing for all of it.
-- slide sets a slider in percent. hover shows what comes up under the pointer. hold presses for a moment, only where right_click does not help. To zoom, press cmd+plus or cmd+minus.
-```
-
-Replace the line about `wait_for`:
-
-```
-- Use wait_for only when a later step needs something that appears within seconds.
-- Use watch, as the last step, when the person wants something done or said once something happens: "when", "as soon as", "tell me when". until is appears, gone, changes or download. text holds the words on screen to look for, as short as they stay unmistakable. then is click to click those very words, tell to tell the person, go_on if more is to be done after it. Do not wait by looking again and again.
-```
-
-One example:
-
-```
-TASK "click join as soon as the host lets me in"
-{"say":"","steps":[{"op":"watch","until":"appears","text":"Join","then":"click"}]}
-```
-
-About 330 tokens more, once per session, read while the person is still talking.
+The text is in PLAN.md, section 5, together with that of the other features. The sentences about moving files that are there today stay, because they were tuned on the exam.
 
 ## 8. App
 
 | File | Change |
 |---|---|
-| `contract/src/ui.rs` | `UiEvent::Waiting { items: Vec<Waiting> }`, the whole list each time. `Waiting { id: String, words: String }`. `UiEvent::Happened { request: String }`: what was waited for has come, and a piece of work of its own begins. `UiEvent::Aim` gets `to`. `UiCommand::StopWaiting { id: String }` |
-| `agent/mod.rs` | On `Waiting` with a new item: say its words, and `put_away_later` after 4 s. After `Happened`, the result stays until the person has touched the Mac again, and then for the usual time, because they may be away. `Paced::on_start` to `Show::Carry` |
+| `contract/src/ui.rs` | `UiEvent::Waits { items: Vec<Wait> }`, the whole list each time. `UiEvent::Happened { request }`: what was waited for has come, and a piece of work of its own begins. `UiEvent::Aim` gets `to`. `UiCommand::StopWaiting { id }` |
+| `agent/mod.rs` | On `Waits` with a new item: say its words, and `put_away_later` after 4 s. After `Happened`, the result stays until the person has touched the Mac again, and then for the usual time, because they may be away. `Happened` calls `brain.wake()` if a task goes on after it, because the weights may have been freed. `Paced::on_start` to `Show::Carry` |
 | `agent/pace.rs` | `on_start`, and no wait for the mitt right after `Happened`: speed matters more there |
-| `progress.rs` | `Waiting` is a fact of its own like `Microphone`, and survives `Resting` |
-| `history.rs` | A new item in `Waiting` drops the open turn without writing it. `Happened` begins one with the original request. So each request is in the history once, with its real end |
+| `progress.rs` | `Waits` is a fact of its own like `Microphone`, and survives `Resting` |
+| `history.rs` | A new item in `Waits` drops the open turn without writing it. `Happened` begins one with the original request. So each request is in the history once, with its real end |
 | `menus.rs` | The lines from section 1 |
 | `pointer.rs`, `shell.rs` | `Show::Carry`, both points for clicking through |
 | `control/src/pointer.rs` | `pub fn carry(&mut self, to: Point, after: Duration, time: Duration)` |
@@ -398,21 +298,11 @@ Quitting ends all waits. If there are any, the history gets one line for each: `
 
 ## 9. Interface
 
-`bridge.ts`:
+The events and the command are in PLAN.md, section 3.
 
-```ts
-| { type: "aim"; label: string; at: Point; frame: Rect | null; to: Point | null }
-/** Everything Tip waits for, each time it changes. Independent of the phase. */
-| { type: "waiting"; items: { id: string; words: string }[] }
-/** What Tip waited for has come. `request` is what the person had asked for. */
-| { type: "happened"; request: string }
-// command
-| { type: "stop_waiting"; id: string }
-```
-
-- `state.ts`: `waiting: { id: string; words: string }[]`, which survives `START` as `microphone` does, and `armed: string | null`, the words of the newest item. `resting` and `listening` clear `armed`. `viewOf`: `case "done": return state.finished ? "done" : state.armed ? "waiting" : null`.
+- `state.ts`: `waits: Wait[]`, which survives `START` as `microphone` does, and `armed: string | null`, the words of the newest item. `resting` and `listening` clear `armed`. The order of the views is in PLAN.md, section 3.
 - `views.ts`: view `waiting`, 440 wide: a headline with the words, and a row with `Stop waiting`. Pose `ready`. No amber, because nobody is asked anything. VoiceOver says the words.
-- `listening` lists `waiting` below the field as `quiet` text, each with a plain button `Stop waiting`, whose accessible name includes the words.
+- `listening` lists `waits` below the field as `quiet` text, each with a plain button `Stop waiting`, whose accessible name includes the words.
 - `bridge-mock.ts` and the gallery: one state each, light and dark, and larger text.
 
 `words` come from the harness: `I’ll click “Join” when it appears in Zoom`, `I’ll tell you when the download is done`, `I’ll go on when “Exporting” is gone in Final Cut Pro`.
@@ -420,6 +310,8 @@ Quitting ends all waits. If there are any, the history gets one line for each: `
 ## 10. Left out, and why
 
 - **Pinch.** Command-Plus and Command-Minus work in browsers, Maps, Photos, Preview and design tools, in every mode. Pinch events can be made only with undocumented fields.
+- **Press and hold.** Nearly nothing on a Mac needs it, and right-click covers the rest.
+- **Drags onto the Dock.** Deleting has a key, and opening with an app has a menu.
 - **Drags with Option or Command.** Copying has keys.
 - **Selecting across several paragraphs of a page.** Select all, or one paragraph, covers most requests.
 - **Watching several windows or the whole screen.** The filter for one window never shows private apps.
@@ -436,11 +328,10 @@ Prototype on this Mac, macOS 27.3, with other work running (load 4 to 29). The w
 - A stop in the middle: the slider went back to 30, where it was. The call returned 0.3 to 10.3 ms after the stop, in 7 runs.
 - In a recorder, a stop at each of 37 places along the way lets go exactly once, at home. The same for a stop from another thread, a window that does not come forward, and a hand on the mouse.
 - `AXValue` on a slider in 2.9 ms and `AXSelectedTextRange` in 3.4 ms, read back correctly. `AXBoundsForRange` works in AppKit.
-- `hold` for 0.3 s is enough for AppKit’s press gesture.
 - What AppKit reports and what it does not (section 5).
 - Downloads between two processes: start and each step within about 15 ms (the listener looked every 10 ms), the end within 1 ms, a download that ran before the listener came, cancelled at 40%, publisher killed at 50%.
 - Costs at rest: observers and downloads together 1 ms of processor time in 10 s. The takeover watch of today, for comparison: 7 ms in 10 s, only while a task runs.
-- Reading 302 elements took 37.5 ms (median). For the fixture “mail”, 31 elements: 1 question if nothing changed, 13 for one changed element, 34 for all. The results are the same.
+- Reading 302 elements took 37.5 ms (median).
 - Contract, schema, policy rules, and the stream’s code, which was compiled and never started.
 
 **Not shown**, because it needs the owner’s permission, his pointer or a picture of his screen:
@@ -450,7 +341,7 @@ Prototype on this Mac, macOS 27.3, with other work running (load 4 to 29). The w
 3. That raising a window works while something is carried.
 4. How far the pointer strays from posted places, so whether 12 pt is right.
 5. Hovering. Events in our own queue did not trigger tracking areas, because the window server does that.
-6. **The cost and delay of the stream**, and that its dirty rectangles fit the small picture.
+6. **The cost and delay of the stream.**
 7. Real browsers. That Chrome and Safari publish their downloads is known from their source code. The test used a small program of its own, and another folder than `~/Downloads`, so it is also open whether macOS asks for access to that one.
 8. The time from “Join appears” to the click. The Mac locked itself before that run.
 
@@ -463,10 +354,9 @@ In this order, because each decides about the next. Every step has a way out.
 1. Drag a file between two folders of a test folder. If Finder ignores it: longer grip (300 ms), then moves of 4 pt.
 2. The same, with Stop, with the mouse, and with a key in the middle. The file has to be where it was.
 3. From Finder into a Mail draft that is behind it. If raising in mid-air fails, put both windows side by side first.
-4. To Trash and to an app in the Dock.
-5. Stream on a still window and on a film, one minute each. Limits: 1% of one core at rest, 6% with a film. If it costs more: 5 frames a second. If that is still too much: no stream, and a reading each second while a wait runs.
-6. A page that shows “Join” after 20 s, five times.
-7. A download in Safari and one in Chrome. If macOS asks about the Downloads folder, begin with this only when somebody first waits for a download.
+4. Stream on a still window and on a film, one minute each. Limits: 1% of one core at rest, 6% with a film. If it costs more: 5 frames a second. If that is still too much: no stream, and a reading each second while a wait runs.
+5. A page that shows “Join” after 20 s, five times.
+6. A download in Safari and one in Chrome. If macOS asks about the Downloads folder, begin with this only when somebody first waits for a download.
 
 ## 12. Time budget
 
@@ -476,12 +366,12 @@ In this order, because each decides about the next. Every step has a way out.
 | Button down | Dropped, same window | 0.5 to 0.9 s. Measured in our window: 0.72 to 0.91 s, from the first move on |
 | Stop | Button up | 20 ms. The limit in FINISH.md is 50 |
 | Something appears | Notice | 67 ms at 15 frames a second, 5 ms for new windows and values |
-| Notice | Read | 40 ms for the whole window, less for a part |
+| Notice | Read | 40 ms |
 | Read | Pressed | 60 ms: a new look, judging, `AXPress` |
 | **Something appears** | **Pressed** | **170 ms** in a calm window, up to 1 s in one that never rests |
 | Download ends | The person is told | 50 ms |
 | At rest | | nothing runs |
-| While waiting | | 1% of a core, 5% while the window keeps changing. No model, so its memory can be freed |
+| While waiting | | 1% of a core, 5% while the window keeps changing. No model, so macOS may have its memory back if it runs short |
 
 ## 13. Edge cases
 
@@ -509,7 +399,7 @@ In this order, because each decides about the next. Every step has a way out.
 
 Unit tests in the appendices, and:
 
-- `control`: ways are chosen by scope, role and app. A press on a file with chosen apps only is refused before any stroke. Dock items by name, with a fixture. `slide` from knob and track. `select` with emoji, `…`, twice the same words, and none.
+- `control`: ways are chosen by scope, role and app. A press on a file with chosen apps only is refused before any stroke. `slide` from knob and track. `select` with emoji, `…`, twice the same words, and none.
 - `control/tests/main_thread.rs`: `carry` ends where the drag ends.
 - `harness`, with the fake: a wait lets go of the session. Another task runs meanwhile and does not change the words of the waiting one. Stop ends all waits. A key press during `click` is no takeover. `go_on` waits for resting hands. `gone` needs two readings. `is_mistaken` for `onto`.
 - `policy`: `take_up` gives back the old words and no new ones.
@@ -520,11 +410,11 @@ Unit tests in the appendices, and:
 
 The simulated Mac needs:
 
-- `App::take(&mut self, window, from: &str, sh) -> Option<Carried>` and `App::land(&mut self, window, onto: &str, what: Carried, sh) -> bool`, both with a default that refuses. `Carried::Files(Vec<String>)` or `Carried::Item(String)`. Finder: rows out, folders and the sidebar in. Mail: the letter takes files. The Dock is a list of names in `Mac`.
+- `App::take(&mut self, window, from: &str, sh) -> Option<Carried>` and `App::land(&mut self, window, onto: &str, what: Carried, sh) -> bool`, both with a default that refuses. `Carried::Files(Vec<String>)` or `Carried::Item(String)`. Finder: rows out, folders and the sidebar in. Mail: the letter takes files.
 - A selection of part of a field instead of `all_selected`: `selected: Option<Range<usize>>`.
 - `Sim::watch`: calls `tell` after each `with` and each input. `Mac::downloads: Vec<Download>`.
-- `When::Waiting`: once something is being waited for. The run goes on after `Waiting`, until `Finished`.
-- `Do::Drag(At, At)`, `Do::DragToDock(At, &str)`, `Do::Select(At, &str)`, `Do::Slide(At, u8)`, `Do::Watch(Until, &str, Then)`.
+- `When::Waiting`: once something is being waited for. The run goes on after `Waits`, until `Finished`.
+- `Do::Drag(At, At)`, `Do::Select(At, &str)`, `Do::Slide(At, u8)`, `Do::Watch(Cue, &str, Then)`.
 
 | Task | Kind | Wording | Right if |
 |---|---|---|---|
@@ -544,14 +434,7 @@ The engineer who builds this should not write the held-out wordings.
 
 ## 15. Order of work
 
-1. `contract`, with every new match arm returning “not possible”, so that the workspace builds again for the other areas.
-2. Appendix E alone. It mends a gap that exists today.
-3. Appendix A, `act/drag.rs`, `slide`, `select`, `hold`, `hover`, policy, labels, prompt, exam for hands.
-4. `watch/` with observers and downloads, `harness/src/watch.rs`, app and interface. “Tell me when the download is done” works.
-5. The stream and `walk_again`, then the fresh view during tasks.
-6. The mitt that carries.
-
-Shared with other areas: the schema and its count of operations, `Perceive`, `system.txt`, `fastpath` phrases, `Aim`, `bridge.ts`. `show-me.md` also changes `Step::Show`, `pointer.rs` and `Entry`. The two do not contradict each other. A step of a lesson that is a drag is done when the button is let go inside the target.
+See PLAN.md. Inside this area: the mend of the takeover watch (appendix D) first, because the gap exists today. Then the hands. Then waits with observers and downloads, then the stream, after the owner's first run has shown what it costs. The mitt that carries comes last.
 
 ---
 ## Appendix A: `hand/mod.rs`
@@ -794,37 +677,6 @@ In `impl Hand`:
             std::thread::sleep(left.min(FRAME));
         }
     }
-
-    /// Press, and keep pressing.
-    pub fn hold(
-        &self,
-        at: Point,
-        time: Duration,
-        route: Route,
-        still_there: &dyn Fn() -> Result<(), ControlError>,
-    ) -> Result<(), ControlError> {
-        let pointer = self.held.sink.pointer().filter(|_| route == Route::System);
-        let stroke = |down| Stroke::Button {
-            button: Button::Left,
-            at,
-            count: 1,
-            down,
-        };
-        let result = self.post(&Stroke::Move { at }, route).and_then(|()| {
-            std::thread::sleep(BUTTON_HOLD);
-            still_there()?;
-            let admit = || self.begin_effect().map(drop);
-            let (id, pressed) =
-                self.held
-                    .press(admit, &stroke(true), vec![stroke(false)], route)?;
-            let held = pressed.and_then(|()| self.rest(time));
-            held.and(self.held.release(id))
-        });
-        if let Some(at) = pointer {
-            self.held.sink.post(&Stroke::Restore { at }, route)?;
-        }
-        result
-    }
 ```
 
 Tests, with `Recorder` from the same file:
@@ -1001,156 +853,7 @@ Tests, with `Recorder` from the same file:
     }
 ```
 
-## Appendix B: `ax/walk.rs`
-
-Compiled. For live elements, `key` is `Element::key`.
-
-```rust
-/// What an earlier walk found, for reading a window again of which only some parts look different.
-pub(crate) struct Before<'a, H> {
-    walk: &'a Walk<H>,
-    by_key: HashMap<u64, Vec<usize>>,
-    /// For each node, whether it and everything below it can be taken over as it is.
-    is_same: Vec<bool>,
-}
-
-impl<'a, H> Before<'a, H> {
-    /// `changed` are the parts of the screen that were drawn again since.
-    pub fn new(walk: &'a Walk<H>, changed: &[Rect], key: impl Fn(&H) -> u64) -> Self {
-        /// Focus rings and shadows are drawn around a control.
-        const AROUND: f64 = 6.0;
-        let hit = |f: Rect| {
-            let near = Rect {
-                x: f.x - AROUND,
-                y: f.y - AROUND,
-                w: f.w + 2.0 * AROUND,
-                h: f.h + 2.0 * AROUND,
-            };
-            changed
-                .iter()
-                .any(|c| coords::intersect(near, *c).is_some())
-        };
-        let nodes = &walk.tree.nodes;
-        // Without a place it cannot be told, so it is read.
-        let mut is_same: Vec<bool> = nodes
-            .iter()
-            .map(|n| {
-                n.facts
-                    .frame
-                    .is_some_and(|f| coords::area(f) > 0.0 && !hit(f))
-            })
-            .collect();
-        // Parents come before their children, so this reaches every ancestor.
-        for i in (0..nodes.len()).rev() {
-            if let Some(p) = nodes[i].parent.filter(|_| !is_same[i]) {
-                is_same[p] = false;
-            }
-        }
-        let mut by_key: HashMap<u64, Vec<usize>> = HashMap::new();
-        for (i, h) in walk.handles.iter().enumerate() {
-            by_key.entry(key(h)).or_default().push(i);
-        }
-        Self {
-            walk,
-            by_key,
-            is_same,
-        }
-    }
-
-    fn find(&self, h: &H, key: u64) -> Option<usize>
-    where
-        H: PartialEq,
-    {
-        let all = self.by_key.get(&key)?;
-        all.iter()
-            .copied()
-            .find(|i| self.is_same[*i] && self.walk.handles[*i] == *h)
-    }
-}
-
-/// `walk`, but parts that still look the same are taken from an earlier one without asking the app.
-pub(crate) fn walk_again<S: Source>(
-    source: &S,
-    root: S::Handle,
-    before: &Before<'_, S::Handle>,
-    key: impl Fn(&S::Handle) -> u64,
-    limits: Limits,
-) -> Result<Walk<S::Handle>, Fault>
-where
-    S::Handle: PartialEq,
-{
-    enum Next<H> {
-        Known(usize),
-        Read(H, bool),
-    }
-    let mut out = Walk {
-        tree: Tree::default(),
-        handles: vec![],
-        partial: false,
-    };
-    let mut queue: VecDeque<(Option<usize>, Next<S::Handle>)> =
-        VecDeque::from([(None, Next::Read(root, false))]);
-    while let Some((parent, next)) = queue.pop_front() {
-        if out.handles.len() >= limits.nodes || Instant::now() >= limits.deadline {
-            out.partial = true;
-            break;
-        }
-        let (handle, in_control) = match next {
-            Next::Known(i) => {
-                let old = &before.walk.tree.nodes[i];
-                let index = out.tree.push(parent, old.facts.clone(), old.value.clone());
-                out.handles.push(before.walk.handles[i].clone());
-                queue.extend(old.children.iter().map(|c| (Some(index), Next::Known(*c))));
-                continue;
-            }
-            Next::Read(h, c) => (h, c),
-        };
-        let facts = match source.facts(&handle) {
-            Ok(facts) => facts,
-            Err(fault) if out.handles.is_empty() => return Err(fault),
-            Err(Fault::Denied | Fault::NoAnswer) => {
-                out.partial = true;
-                break;
-            }
-            Err(_) => continue,
-        };
-        let (name, kind) = facts.kind();
-        if kind == Kind::Skip {
-            continue;
-        }
-        let value = (role::has_value(name) && !facts.is_secure())
-            .then(|| source.value(&handle, &facts))
-            .flatten();
-        let descend = has_readable_children(name, &facts, &out.tree, parent)
-            && (in_control || is_in_view(&facts, limits.clip));
-        let index = out.tree.push(parent, facts, value);
-        out.handles.push(handle.clone());
-        if !descend {
-            continue;
-        }
-        match source.children(&handle, &out.tree.nodes[index].facts, limits.children) {
-            Ok(children) => {
-                out.partial |= children.len() >= limits.children;
-                let in_control = in_control || kind == Kind::Control;
-                queue.extend(children.into_iter().map(|h| {
-                    let next = before
-                        .find(&h, key(&h))
-                        .map_or_else(|| Next::Read(h, in_control), Next::Known);
-                    (Some(index), next)
-                }));
-            }
-            Err(Fault::Denied | Fault::NoAnswer) => {
-                out.partial = true;
-                break;
-            }
-            Err(_) => {}
-        }
-    }
-    Ok(out)
-}
-```
-
-## Appendix C: `Share`, in `harness/src/watch.rs`
+## Appendix B: `harness/src/share.rs`
 
 Compiled.
 
@@ -1237,28 +940,27 @@ mod tests {
 }
 ```
 
-## Appendix D: `watch/stream.rs`
+## Appendix C: `watch/stream.rs`
 
-Compiled and never started. Needs `objc2-core-media = "0.3.2"`. `output` has to be kept as long as the stream, because the stream does not promise to do so.
+Compiled in this shorter form, and never started. Needs `objc2-core-media = "0.3.2"`. `output` has to be kept as long as the stream, because the stream does not promise to do so.
 
 ```rust
-//! Tells when a window is drawn again, and where. Keeps no picture.
+//! Tells when a window is drawn again. Keeps no picture.
 use block2::RcBlock;
-use contract::Rect;
 use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::{
     AnyThread, DefinedClass, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
 };
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_media::{CMSampleBuffer, CMTime};
-use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol, NSValue};
+use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::*;
 
 /// What came with one frame.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drawn {
-    /// In pixels of the stream. Empty if macOS did not say where.
-    New(Vec<Rect>),
+    /// Something in the window looks different.
+    New,
     /// Nothing changed.
     Same,
     /// The window or the display is gone, for now or for good.
@@ -1315,52 +1017,16 @@ pub fn read(buffer: &CMSampleBuffer) -> Drawn {
     let Some(facts) = all.iter().next() else {
         return Drawn::Nothing;
     };
-    // SAFETY: immutable constants, and `NSString` is toll-free bridged to `CFString`.
-    let (status, dirty) = unsafe {
-        (
-            &*(SCStreamFrameInfoStatus as *const _ as *const CFString),
-            &*(SCStreamFrameInfoDirtyRects as *const _ as *const CFString),
-        )
-    };
+    // SAFETY: an immutable constant, and `NSString` is toll-free bridged to `CFString`.
+    let status = unsafe { &*(SCStreamFrameInfoStatus as *const _ as *const CFString) };
     let status = facts
         .get(status)
         .and_then(|v| v.downcast::<CFNumber>().ok()?.as_i64());
     match status.map(|s| SCFrameStatus(s as isize)) {
-        Some(SCFrameStatus::Complete | SCFrameStatus::Started) => {}
-        Some(SCFrameStatus::Idle) => return Drawn::Same,
-        _ => return Drawn::Nothing,
+        Some(SCFrameStatus::Complete | SCFrameStatus::Started) => Drawn::New,
+        Some(SCFrameStatus::Idle) => Drawn::Same,
+        _ => Drawn::Nothing,
     }
-    let list = facts.get(dirty).and_then(|v| v.downcast::<CFArray>().ok());
-    Drawn::New(list.map(|l| rects(&l)).unwrap_or_default())
-}
-
-/// The header documents an array of `CGRect` in `NSValue`, in pixels.
-pub fn rects(list: &CFArray) -> Vec<Rect> {
-    // SAFETY: the array holds objects, and each is checked for its type.
-    let list = unsafe { &*(list as *const CFArray).cast::<CFArray<CFType>>() };
-    let one = |v: CFRetained<CFType>| {
-        let object: &objc2::runtime::AnyObject = (*v).as_ref();
-        object
-            .downcast_ref::<NSValue>()?
-            .get_rect()
-            .map(crate::coords::from_cg)
-    };
-    list.iter().filter_map(one).collect()
-}
-
-/// A part of the picture as a place on the desktop. `None` if it is not inside the window, and then everything counts as
-/// changed.
-pub fn on_desktop(r: Rect, picture: (f64, f64), window: Rect) -> Option<Rect> {
-    let (sx, sy) = (window.w / picture.0, window.h / picture.1);
-    let inside =
-        r.x >= -1.0 && r.y >= -1.0 && r.x + r.w <= picture.0 + 1.0 && r.y + r.h <= picture.1 + 1.0;
-    // A small picture loses up to a pixel at each edge.
-    inside.then(|| Rect {
-        x: window.x + (r.x - 1.0) * sx,
-        y: window.y + (r.y - 1.0) * sy,
-        w: (r.w + 2.0) * sx,
-        h: (r.h + 2.0) * sy,
-    })
 }
 
 /// Call only with the screen permission. Stop it with `stopCaptureWithCompletionHandler`.
@@ -1400,61 +1066,9 @@ pub fn start(
         Ok(stream)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-
-    #[test]
-    fn dirty_rectangles_lead_back_to_the_desktop() {
-        let r = CGRect::new(CGPoint::new(100.0, 50.0), CGSize::new(20.0, 10.0));
-        let list = NSArray::from_retained_slice(&[NSValue::new(r)]);
-        // SAFETY: the two array types are toll-free bridged.
-        let read = rects(unsafe { &*(&*list as *const _ as *const CFArray) });
-        assert_eq!(
-            read,
-            [Rect {
-                x: 100.0,
-                y: 50.0,
-                w: 20.0,
-                h: 10.0
-            }]
-        );
-        let window = Rect {
-            x: -800.0,
-            y: 40.0,
-            w: 1280.0,
-            h: 800.0,
-        };
-        let place = on_desktop(read[0], (320.0, 200.0), window).unwrap();
-        assert_eq!(
-            place,
-            Rect {
-                x: -404.0,
-                y: 236.0,
-                w: 88.0,
-                h: 48.0
-            }
-        );
-        assert_eq!(
-            on_desktop(
-                Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    w: 640.0,
-                    h: 400.0
-                },
-                (320.0, 200.0),
-                window
-            ),
-            None
-        );
-    }
-}
 ```
 
-## Appendix E: telling our events from the person’s
+## Appendix D: telling our events from the person’s
 
 Compiled. `quartz.rs`. Both calls of `record` in `post` pass `Kind::of(stroke)`.
 
@@ -1629,7 +1243,7 @@ impl OwnPosts {
          // Reads idle times only. If someone uses this Mac during the test, that is reported
 ```
 
-## Appendix F: `policy/src/rules.rs`
+## Appendix E: `policy/src/rules.rs`
 
 Compiled.
 
@@ -1653,14 +1267,6 @@ fn drag(scene: &Scene<'_>, from: &Target, to: &Target, into: &str) -> Finding {
     if place == "applications" && apps::is_finder(into) {
         return Finding::new(Kind::Install, what, scene.task);
     }
-    if to.role == DOCK_ITEM {
-        let is_bin = to.identifier.as_deref() == Some("trash");
-        return if is_bin {
-            Finding::plain(what)
-        } else {
-            keys::open_item(scene, from.r, what)
-        };
-    }
     if document.is_some() && apps::is_browser(into) {
         // A page may send it off the moment it lands.
         let mut f = Finding::new(Kind::Upload, what, scene.task);
@@ -1669,16 +1275,12 @@ fn drag(scene: &Scene<'_>, from: &Target, to: &Target, into: &str) -> Finding {
     }
     Finding::plain(what)
 }
-
-/// The role that `control` gives to what is in the Dock. The Trash is identified as `trash`, in every language.
-pub(crate) const DOCK_ITEM: &str = "dock item";
 ```
 
 In `assess`:
 
 ```rust
         Input::Drag { from, to, into } => drag(scene, from, to, &into.bundle_id),
-        Input::Hold { target } => click(scene, target, Button::Left, 1),
         Input::Select { target, .. } | Input::Slide { target, .. } | Input::Hover { target } => {
             scene
                 .hands_off(target.into())
@@ -1725,15 +1327,9 @@ fn place(role: &str, name: &str) -> Target {
 #[test]
 fn most_drags_just_happen() {
     let finder = app("com.apple.finder", "Finder");
-    let dock = app("com.apple.dock", "Dock");
-    let bin = Target {
-        identifier: Some("trash".into()),
-        ..place("dock item", "Papierkorb")
-    };
     for (to, into) in [
         (place("row", "Invoices"), &finder),
-        (bin, &dock),
-        (place("dock item", "Preview"), &dock),
+        (place("row", "Trash"), &finder),
         (place("field", "Message"), &app("com.apple.mail", "Mail")),
     ] {
         let name = to.name.clone();

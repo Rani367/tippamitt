@@ -1,0 +1,156 @@
+--- a/asked.rs
++++ b/asked.rs
+@@ -133,6 +133,7 @@
+                 .flat_map(|ask| uses(ask, &clause.text))
+                 // "Do not, please, send it" is one thought with commas in it.
+                 .chain(in_parts(kind, &clause.text))
++                .chain(ways_to_say(kind).iter().filter_map(|k| is_forbidden(*k, &clause.text)))
+                 .map(|(at, wish)| match wish {
+                     _ if spilled => (at, Wish::Forbids),
+                     _ if is_reminder => (at, Wish::Later),
+@@ -166,6 +167,7 @@
+     );
+     const TO_SOMEONE: &[Parts] = &[
+         (&["let"], &["know"]),
++        (&["gib", "geb"], &["bescheid"]),
+         (
+             &["write", "compose", "shoot", "drop", "fire off", "give"],
+             &[
+@@ -215,6 +217,15 @@
+         &["give", "grant", "gib", "da", "dale", "donne", "dai", "let"],
+         &["access", "zugriff", "acceso", "acces", "accesso", "edit"],
+     );
++    // "跟汤姆说我会迟到" names somebody in between.
++    if matches!(kind, Kind::Send | Kind::Publish | Kind::Submit)
++        && let Some(at) = ["跟", "和", "向", "给", "給"].iter().find_map(|w| clause.find(w))
++        && ["说", "說", "讲", "講"].iter().any(|w| clause[at..].contains(w))
++        && !["说好", "說好", "说过", "說過", "说的", "說的"].iter().any(|w| clause.contains(w))
++    {
++        let forbids = negated_within(clause, at, at + 3, NEGATION);
++        return Some((at, if forbids { Wish::Forbids } else { Wish::Asks }));
++    }
+     let all: &[Parts] = match kind {
+         Kind::Delete => &[OUT],
+         Kind::Send | Kind::Publish | Kind::Submit => TO_SOMEONE,
+@@ -301,6 +312,7 @@
+     places
+         .filter(|(at, _)| ask.dense || is_word(clause, *at, &ask.text))
+         .filter(|(at, _)| !ask.needs_context || is_verb(clause, *at, &ask.text))
++        .filter(|(at, term)| !is_in_a_name(clause, *at, at + term.len()))
+         .map(|(at, term)| {
+             let end = at + term.len();
+             let reach = if ask.dense {
+@@ -309,7 +321,9 @@
+                 NEGATION
+             };
+             let forbids =
+-                negated_within(clause, at, end, reach) || is_left_to_the_person(clause, at);
++                negated_within(clause, at, end, reach)
++                    || is_refused_after(clause, end)
++                    || is_left_to_the_person(clause, at);
+             let wish = match () {
+                 () if is_about_later(clause, at) => Wish::Later,
+                 () if forbids => Wish::Forbids,
+@@ -320,10 +334,51 @@
+         .collect()
+ }
+ 
++/// "Schick sie nicht ab": Germanic languages put the "not" behind the object. What follows "dass" is what to say.
++fn is_refused_after(clause: &str, end: usize) -> bool {
++    const NOT: &[&str] = &["nicht", "nichts", "niet", "niets", "ikke", "inte"];
++    const TOLD: &[&str] = &["dass", "das", "ob", "weil", "wenn", "dat", "of", "at", "att", "om"];
++    const FARTHEST: usize = 4;
++    let after = clause[end..].split_whitespace().take(FARTHEST);
++    after.take_while(|w| !TOLD.contains(w)).any(|w| NOT.contains(&w))
++}
++
++/// Names of places and things that contain the word for an effect, where the script does not mark the end of a word.
++fn is_in_a_name(clause: &str, start: usize, end: usize) -> bool {
++    const NAMES: &[&str] = &[
++        "最近削除した", "削除した項目", "削除済み", "支払いの", "注文の", "予約の", "最近删除", "最近刪除", "已删除", "已刪除", "付款的",
++        "支付的", "订单", "訂單", "付款记录", "المحذوفة", "عملية دفع", "الدفعة", "שנמחקו", "נמחקו", "המחוקים", "ששלח", "התשלום", "削除された", "送られた", "说好", "說好",
++        "מהתשלום", "ההזמנה", "ההזמנות",
++    ];
++    static ALL: LazyLock<Vec<String>> = LazyLock::new(|| NAMES.iter().map(|n| normalise(n)).collect());
++    ALL.iter().any(|n| {
++        clause.match_indices(n.as_str()).any(|(at, _)| at <= start && end <= at + n.len())
++    })
++}
++
++/// "送らないで": Japanese changes the verb itself, so the word that asks for it is not in there at all.
++fn is_forbidden(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
++    let words: &[&str] = match kind {
++        Kind::Send => &["送らないで", "送信しないで", "送るな", "返信しないで", "伝えないで"],
++        Kind::Publish => &["投稿しないで", "公開しないで"],
++        Kind::Submit => &["提出しないで", "申し込まないで", "登録しないで"],
++        Kind::Pay => &["買わないで", "購入しないで", "注文しないで", "予約しないで", "払わないで"],
++        Kind::Delete => &["消さないで", "削除しないで", "捨てないで"],
++        Kind::Share => &["共有しないで", "招待しないで"],
++        Kind::Install => &["インストールしないで"],
++        Kind::Run => &["実行しないで"],
++        Kind::Upload => &["アップロードしないで", "添付しないで"],
++        _ => &[],
++    };
++    words.iter().find_map(|w| clause.find(&normalise(w))).map(|at| (at, Wish::Forbids))
++}
++
+ /// A whole word, or the beginning of one that is only inflected, such as "sending". "Sender" and "deleted" name things.
+ fn is_word(clause: &str, at: usize, term: &str) -> bool {
+     const THINGS: &[&str] = &[
+         "d", "ed", "r", "er", "ers", "rs", "or", "ors", "ment", "ments", "able", "ation",
++        // Participles and nouns in the Romance languages: "eliminados", "eliminati", "supprimés", "pagamento".
++        "do", "da", "dos", "das", "ti", "te", "ta", "to", "s", "es", "mento", "mentos", "menti", "miento",
+     ];
+     const SHORTEST_STEM: usize = 4;
+     let rest = &clause[at + term.len()..];
+--- a/lexicon.rs
++++ b/lexicon.rs
+@@ -407,7 +407,7 @@
+     ),
+     (
+         Kind::Run,
+-        "terminal|command line|the command|this command|a command|the script|this script|shell|fuhr|fuhre|befehl|kommandozeile|skript|ejecuta|el comando|lance|la commande|le script|execute|esegui|il comando|roda|o comando|実行して|ターミナル|コマンド|スクリプト|终端|終端機|命令|脚本|运行|شغل|الطرفية|الأمر|תריץ|תריצי|מסוף|פקודה|סקריפט",
++        "terminal|command line|the command|this command|a command|the script|this script|shell|fuhr|fuhre|befehl|kommandozeile|skript|ejecuta|el comando|lance|la commande|le script|execute|esegui|il comando|roda|executa|o comando|実行して|ターミナル|コマンド|スクリプト|终端|終端機|命令|脚本|运行|شغل|الطرفية|الأمر|תריץ|תריצי|מסוף|פקודה|סקריפט",
+     ),
+     (
+         Kind::Upload,
+@@ -422,7 +422,7 @@
+         Kind::Delete,
+         "get rid of|take out|take it out|throw out|throw away|throw it|throw them|toss|scrap|bin it|bin them|bin that|bin the|trash it|trash them|trash that|empty the|empty my|clean out|clear out|\
+ losch|losche|losch es|entferne|wirf|schmeiss|leere|leer den|weg damit|borra|borralo|borrala|elimina|eliminalo|quita|vacia|tira|supprime|efface|enleve|jette|vide|apaga|exclui|esvazia|joga fora|deita fora|cancella|rimuovi|togli|svuota|butta|\
+-消して|捨てて|空にして|删掉|扔掉|倒掉|清掉|احذف|تخلص|أفرغ|תמחק|תמחקי|תזרוק|תיפטר|תרוקן|gooi|slett|ta bort|usun|удали|sil",
++消して|捨てて|空にして|删掉|扔掉|倒掉|清掉|احذف|تخلص|أفرغ|תמחק|תמחקי|תוריד את|תזרוק|תיפטר|תרוקן|gooi|slett|ta bort|usun|удали|sil",
+     ),
+     (
+         Kind::Send,
+@@ -843,7 +843,9 @@
+ }
+ 
+ pub(crate) fn is_negation(word: &str) -> bool {
+-    NEGATIONS.contains(&word)
++    // "And" is part of the next word in Hebrew and Arabic: "ואל תשלח", "ولا ترسله".
++    let bare = word.strip_prefix(['ו', 'و']).unwrap_or(word);
++    NEGATIONS.contains(&word) || NEGATIONS.contains(&bare)
+ }
+ 
+ /// How many words before a verb can still forbid it.
+@@ -1011,14 +1013,14 @@
+ const TO_SHOPS: &str = "buy|order|book|pay|purchase|donate|subscribe|reserve|renew|rent|\
+ compra|comprame|pide|pideme|paga|reserva|encarga|\
+ achete|achetez|commande|commandez|paie|paye|payez|reserve|\
+-kauf|kaufe|bestell|bestelle|bezahl|bezahle|buche|reserviere|\
+-acquista|ordina|prenota|encomenda";
++kauf|kaufe|bestell|bestelle|bezahl|bezahle|buch|buche|reservier|reserviere|\
++acquista|ordina|prenota|encomenda|pede|peca|paga";
+ 
+ /// The same in languages that put the verb last or join words.
+-const TO_PEOPLE_WITHIN: &str = "返信して|返事して|伝えて|転送して|知らせて|電話して|投稿して|共有して|\
++const TO_PEOPLE_WITHIN: &str = "返信して|返事して|伝えて|連絡して|転送して|知らせて|電話して|投稿して|共有して|\
+ 告诉他|告诉她|告訴他|告訴她|转告|轉告|回复|回覆|通知他|通知她|转发给|轉發給|打电话给|打電話給|分享给|分享給|\
+-أخبر|رد على|أبلغ|اتصل ب|תגיד ל|תענה ל|תודיע ל|תתקשר ל";
+-const TO_SHOPS_WITHIN: &str = "買って|購入して|注文して|予約して|支払って|払って|\
++قل ل|قولي ل|أخبر|رد على|أبلغ|اتصل ب|תגיד ל|תענה ל|תודיע ל|תתקשר ל|תעדכן את";
++const TO_SHOPS_WITHIN: &str = "点一份|点个|點一份|點個|来一份|買って|購入して|注文して|予約して|支払って|払って|\
+ 买|購買|购买|下单|下單|订购|訂購|预订|預訂|付款|اشتر|اطلب|ادفع|احجز|תקנה|תזמין|תשלם";
+ 
+ /// Words before the wish itself.

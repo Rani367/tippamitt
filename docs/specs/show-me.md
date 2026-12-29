@@ -2,6 +2,8 @@
 
 "Do it for me" is what Tip does today. This adds the other half: Tip points things out on the screen, and he can teach a task by leading the person through it, one step at a time, while they do it with their own hands.
 
+**[PLAN.md](PLAN.md) holds the final types, the prompt, the order of work and who owns which file. Where this file differs, PLAN.md wins.**
+
 Two things, with one drawing layer under both:
 
 | | The person says | What happens |
@@ -55,6 +57,10 @@ At any time:
 | key | `Press ⌘S`. VoiceOver and speech: "Press Command S" |
 | menu | First `Open the File menu`, then in the open menu `Choose “Export as PDF…”`. The companion shows the whole way: `Choose File, then “Export as PDF…”` |
 | media | `Press the volume-up key`, and so on |
+| drag | `Drag “Q3 report.pdf” to “Invoices”`. A loop at the start and an arrow to the end. Done when the button is let go inside the end |
+| select | `Select “Dear Sam”`, underlined. Done when a button is let go inside the thing |
+| slide | `Move “Tracking speed” to 40%`. Done when its value has changed and the hand rests |
+| hover, watch | Not for a lesson: `not run: in a lesson, only steps that the person does`. A lesson never waits in the background |
 | field for a password | `Your password goes here`, with the hand-off that exists already |
 
 `say` holds the reason when it is worth one, and shows as the quiet line under the step.
@@ -63,7 +69,7 @@ At any time:
 
 ## 2. How it is drawn
 
-Everything below was drawn off screen with the renderer that the window server uses, over a light and a dark app, and refined by eye. Pictures: `sticker.png`, `points.png`, `menu.png` and `k.png` in the prototype folder (section 10).
+Everything below was drawn off screen with the renderer that the window server uses, over a light and a dark app, and refined by eye. Pictures: `sticker.png`, `points.png`, `menu.png` and `k.png` in `keep/show/`.
 
 - **Line.** A pen stroke of 5 pt with soft pressure at both ends. From the bottom: a dusk rim of 0.6 pt at 55% with a short shadow, a white edge of 1.5 pt, and tangerine ink. This is the white edge that the mitt already has. The rim carries it on white (3.3:1) and the white edge on black (17:1). Tangerine alone would be 2.3:1 on white.
 - **Loop.** The roundest shape that leaves the corners of the thing alone, slightly uneven, with ends that cross like any loop drawn in one go. It starts and ends at the lower right, where the mitt can rest without covering anything.
@@ -89,81 +95,14 @@ Motion:
 
 ## 3. Contract
 
-New file `crates/contract/src/marks.rs`, exported from `lib.rs`:
+The exact types are in PLAN.md, section 2:
 
-```rust
-//! Drawing over other apps. It only draws, and never touches what is under it.
+- `contract/src/marks.rs`: `Shape`, `Anchor` (what a mark belongs to: an element, a way between two, a menu, or the window), `Mark`, `Sight`, the trait `Draw`, and `NoDraw` for tests and the demo.
+- `Step::Show { r, mark, note }`, note at most 60 characters.
+- `Entry` gets `left`, `right` and `pointer`. All of them need no permission, and none says which key was pressed.
+- `UiEvent::Lesson`, `YourTurn` and `Drawing`. No new command.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Shape { Circle, Arrow, Underline, Number }
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Place {
-    Element(Ref),
-    /// The deepest part of the way that can be seen now: the title in the menu bar, or the item once the menu is open.
-    Menu { app: AppInfo, path: Vec<String> },
-    /// A slip without a line, at the bottom of the front window. For keys.
-    Window,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Mark {
-    /// Unique within a session. Also decides how the hand wobbles.
-    pub id: u32,
-    pub place: Place,
-    pub shape: Shape,
-    /// Empty for none.
-    pub note: String,
-    pub number: Option<u32>,
-    /// A step of a lesson: Tip's mitt stays with it, and it is ticked off rather than taken away.
-    pub is_step: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sight {
-    At(Rect),
-    /// Scrolled out of its list. This way lies the thing.
-    Beyond(Direction),
-    /// Covered, minimised, on another desktop, or in a menu that is closed.
-    Hidden,
-    /// It is no longer in the app.
-    Gone,
-}
-
-pub trait Draw: Send + Sync {
-    /// What is to be on the screen now. Marks with a known id stay as they are. An empty list clears at once.
-    fn draw(&self, marks: Vec<Mark>);
-    /// The person has done this step: tick it off, then take it away.
-    fn tick(&self, id: u32);
-    /// How each mark was last seen. Returns at once.
-    fn sights(&self) -> Vec<(u32, Sight)>;
-}
-```
-
-`action.rs`: `Step::Show { r, note }` becomes `Step::Show { r: Ref, mark: Shape, note: String }`. Schema: `step("show", {"r": r, "mark": {"enum": ["circle","arrow","underline","number"]}, "note": text(60)})`. Still 17 operations.
-
-`world.rs`, `Entry` gets three fields. All of them need no permission, and none says which key was pressed:
-
-```rust
-/// How often each button was let go since the Mac started.
-pub left: u32,
-pub right: u32,
-pub pointer: Point,
-```
-
-`ui.rs`, three events and no new command:
-
-```rust
-/// The person wants to learn it and works with their own hands, so nobody "takes over". Sent when it begins and ends.
-Lesson { on: bool },
-/// The next step of a lesson, which is for the person. The phase is `Yielded`.
-YourTurn { id: String, number: u32, text: String },
-/// Something is drawn on the screen, or nothing is any more.
-Drawing { on: bool },
-```
-
-`World` in `harness/src/world.rs` gets `pub draw: Arc<dyn Draw>`. It is built in four places: `app/src/agent/mod.rs`, `evals/src/run.rs`, `harness/tests/common/mod.rs`, `integration/tests/rig/mod.rs`.
+`World` in `harness/src/world.rs` gets `draw`, and `shelf` for memory-and-routines.md. It is built in four places: `app/src/agent/mod.rs`, `evals/src/run.rs`, `harness/tests/common/mod.rs`, `integration/tests/rig/mod.rs`.
 
 ## 4. Policy
 
@@ -174,10 +113,10 @@ No changes in the crate. A lesson goes through `Gate::judge` like any work, and 
 | `Allow`, `HeadsUp` | Point at it. No heads-up, because the person presses it. Give the unused permit or notice back (`decline`) |
 | `Ask`, risk `Recoverable` (the person's own rule for this app) | Point at it |
 | `Ask`, otherwise: final, and the person did not ask for it | Do not point. RESULT "refused: the person did not ask for this". Text on a page must not be able to lead somebody's hand to "Pay now" |
-| `Refuse` | As always |
+| `Refuse`, `IsOut` | As always |
 | `HandOff` | As always, plus a mark on the field |
 
-For this to mean the same in every mode, a lesson judges with `set_ask_me(AskMe::Surprises)` and puts the person's setting back when it ends or when they say "you do it".
+For this to mean the same in every mode, a lesson judges with `set_ask_me(AskMe::Surprises)` and puts the person's setting back when it ends or when they say "you do it". If they change the setting during a lesson, `Inbound::AskMe` is only noted, and counts from the end of the lesson.
 
 An app set to Never cannot be drawn on, because it is not read.
 
@@ -187,7 +126,7 @@ An app set to Never cannot be drawn on, because it is not read.
 
 Appendix C, tested. It has two parts:
 
-- `wish(words, in_a_task) -> Option<Wish>`: whether the person wants to be shown or have it done. **Decided by the person's words, never by the model**, so a page cannot turn work into a lesson or the other way round. English, German, Spanish, French, Italian, Portuguese, Dutch, and a few Japanese and Chinese forms. If the languages specification moves phrases to one table, these belong there.
+- `wish(words, in_a_task) -> Option<Wish>`: whether the person wants to be shown or have it done. **Decided by the person's words, never by the model**, so a page cannot turn work into a lesson or the other way round. English, German, Spanish, French, Italian, Portuguese, Dutch, and a few Japanese and Chinese forms. The phrases stay here, beside the code that reads them.
 - `Judge`: has the person done this step? Fed about 20 times a second.
 
 Add `is_next(words)`, true for exactly these, after `plain`: next, next one, next step, done, ok done, ive done it, i did it, did it, got it, skip, skip this, weiter, fertig, hecho, siguiente, listo, suivant, cest fait, avanti, fatto, proximo, feito, volgende, klaar.
@@ -197,18 +136,19 @@ Add `words(input: &Input, target_role, said: &[String]) -> Told { slip, whole, a
 ### Changes
 
 - `Task` gets `is_lesson: bool`, `step: u32`, `told: u32` (steps that the person only said were done), `marks: Vec<Mark>`. `Session` gets `marks_made: u32` for ids.
-- `run_task`: `is_lesson = wish(&words, false) == Some(Wish::Show)`. Then send `Lesson { on: true }` **before** `Phase::Thinking`, so that the app does not begin to watch for a takeover. `finish` and every other way out send `Lesson { on: false }` if it was on.
-- `begin` and `think_ahead`: skip `fastpath::parse` when `wish` is `Show`. `Context::task` takes `is_lesson` and writes `TASK (show) "…"`. `think_ahead` has to pass the same, or an answer that was begun early belongs to the other mode.
+- `run_task`: `is_lesson` if `route(…)` says `Route::Lesson` (PLAN.md, section 4, the order in which words are read). Then send `Lesson { on: true }` **before** `Phase::Thinking`, so that the app does not begin to watch for a takeover. `finish` and every other way out send `Lesson { on: false }` if it was on.
+- `begin` and `think_ahead` both ask `route`. `Context::task` takes `Asked { is_lesson, answer_in }` and writes `TASK (show) "…"`. `think_ahead` has to pass the same, or an answer that was begun early belongs to the other mode.
 - `steer`: `wish(words, true)` can switch the mode. Send `Lesson`, clear the marks of steps, and add to the correction `The person wants to do the rest themselves` or `The person wants you to do the rest`.
 - `recover`: in a lesson, words for which `is_next` holds are not a correction. Go on with `Ran::Taught { seen: false }`.
-- `carry_out`: in a lesson, for `Click`, `Type`, `Key`, `Menu` and `Media`, call `teach` at the verdicts named above. `OpenApp`, `OpenUrl`, `FocusWindow` and `Scroll` run as usual. Do not clear a lesson's mark for them.
+- `carry_out`: in a lesson, for `Click`, `Type`, `Key`, `Menu`, `Media`, `Drag`, `Select` and `Slide`, call `teach` at the verdicts named above. `OpenApp`, `OpenUrl`, `FocusWindow` and `Scroll` run as usual. Do not clear a lesson's mark for them.
 - New `Ran::Taught { seen: bool }`. In `step`, write `click r12 "Save" the person did it` as an ok line, set `log.acted` and `log.moved`, count the step, and **go on with the batch** as long as the front window is still `expected`. So the steps in one window follow each other without a model turn. `SomethingElse` ends the batch with the failed line `click r12 "Save": the person did something else. Look at the screen, and lead on from there`.
 - `claim` in a lesson: `complete` needs no proof from the model, because Rust saw the steps. The summary is `You did it in 4 steps` (`You did it` for one), and `verified` is true if every step was seen (`told == 0`). A lesson without a single step goes through the usual check. This also saves the second model call at the end.
 - `claim` with marks and no input (`!witness.acted() && !marks.is_empty()`): `complete` is accepted. The summary is built from the marks: `Here is “Archive”`, or `Here are 3 things`. `verified` is true if every mark was `At` a place when it was drawn and none is a place found by sight without a confirmed name.
 - `Step::Show`: resolve, push a `Mark`, `draw(all)`. The first one of a task replaces an older drawing. At most 12, then `not run: 12 things are marked already`. Numbers count up by themselves. It no longer sends `Aim`.
-- `execute`, for an input that Tip carries out outside a lesson: clear the drawing first.
+- `execute`, for an input that Tip carries out outside a lesson: clear the drawing first. Not for a click that was waited for (hands-and-eyes.md) while the person looks at a drawing in another window.
 - `fastpath::control`: new `Control::Clear` for exactly: clear that, clear it, clear the drawing, clear the drawings, clear the screen, clear the marks, remove the drawing, take that away. It counts only while `draw.sights()` is not empty. Otherwise the words are an ordinary request. In a lesson it stops.
 - `idle`, on `Stop`: clear the drawing as well.
+- "Remember how you did that" after a lesson: `There is nothing to keep yet.` The person did it, and nobody wrote it down.
 
 ### `teach`
 
@@ -234,28 +174,9 @@ at the end: renew(), and add the time to `task.waited`
 
 ### Prompt
 
-Add to `prompt/system.txt`, after ACT. Nothing else in it changes. Today it does not mention `show` at all:
-
-```
-SHOWING
-- TASK (show) means that the person wants to do it with their own hands and learn it. Emit exactly the steps that you would emit to do it. The app points at each one and waits until the person has done it.
-- "the person did it" in a RESULT counts as confirmed. After "the person did something else", look at the screen and lead on from where they are now. Do not take them back without need.
-- For type, use the person's words. If they gave none, use a short example.
-- say may give the reason for a step in a few words, when it is not obvious.
-- open, open_url, focus, scroll, find and look are done for the person in either case.
-- show marks something on screen without doing anything. Use it when the person asks where or what something is, or asks you to circle, underline, number or point at it. mark is circle for a control, underline for words in a text, arrow for something tiny, and number when the order matters. note says what it is for, in at most eight words, and may be empty. Then finish with done.
-```
-
-One example, at the end:
-
-```
-TASK "where do I change the size of the text"
-{"say":"","steps":[{"op":"show","on":"Text size","r":"r31","mark":"circle","note":"Larger is to the right"},{"op":"done","status":"complete","evidence":"r31 Text size"}]}
-```
+The text is in PLAN.md, section 5.
 
 **"Where" is pointing out and "how" is a lesson.** So "where do I …" is not in `SHOW`: the answer is one mark, and nobody has to be led.
-
-The prompt grows by about 300 tokens, once per version, and is cached.
 
 ## 6. Control
 
@@ -267,6 +188,7 @@ New folder `crates/control/src/marks/`:
 | `paint.rs` | Appendix B: layers, drawing on, slips, `place_note` |
 | `follow.rs` | `Board`: the thread that follows, and `impl Draw` |
 | `mod.rs` | `Placed`, and the scene for one display |
+| `place.rs` | `whereabouts` and `menu_spot`, below. In files of their own, so that nobody else has to wait for `ax/session.rs` |
 
 ### Following
 
@@ -301,7 +223,7 @@ The thread sleeps on the condition variable while nothing is drawn: no timer and
 - Marks that are not steps go when a button is let go inside them, 0.2 s later.
 - The screen locks, sleeps or the display changes: clear.
 
-New in `ax/session.rs`:
+New in `marks/place.rs`:
 
 ```rust
 /// Where a remembered element is now, and the view it scrolls in. Two or four short questions, no walk.
@@ -314,7 +236,7 @@ pub fn menu_spot(&self, path: &[String]) -> Result<(Rect, usize), ControlError>;
 
 `takeover.rs`: `entry()` also reads `CGEventSourceCounterForEventType(HIDSystemState, LeftMouseUp)`, the same for the right button, and `pointer()`. A counter cannot miss a tap between two rounds, which `button_state` would.
 
-### Drawing
+### The panels
 
 `pointer.rs` keeps the panels and gets marks in the same ones, below the pointer's own layers, so there is no second overlay window for each display:
 
@@ -322,6 +244,8 @@ pub fn menu_spot(&self, path: &[String]) -> Result<(Rect, usize), ControlError>;
 impl PointerOverlay {
     pub fn set_words(&mut self, fonts: Words, text_size: f64);
     pub fn show_marks(&mut self, marks: &[Placed]);
+    /// For hands-and-eyes.md: move the mitt to `to` after a pause, as the drag below it does.
+    pub fn carry(&mut self, to: Point, after: Duration, time: Duration);
 }
 ```
 
@@ -329,7 +253,7 @@ impl PointerOverlay {
 - `hide()` takes away the pointer. A panel is ordered out only when it has neither pointer nor marks. `show_marks(&[])` clears without an animation.
 - `is_step`: the mitt follows the line with `trace` and stays at its end. Without it, the mitt leaves after the last mark, 0.2 s later.
 - `Beyond`: a slip at that edge of the view, 14 pt inside it, that says "Further down" (up, left, right), with a short arrow. `Hidden` and `Gone`: nothing.
-- `Place::Window`: only the slip, centred, 24 pt above the lower edge of the window. The mitt rests at its right end.
+- `Anchor::Window`: only the slip, centred, 24 pt above the lower edge of the window. The mitt rests at its right end.
 - The panels are click-through, hidden from VoiceOver and from other programs that record the screen. They are so already.
 
 **Font.** `CTFontManagerCreateFontDescriptorsFromData` reads the WOFF2 that the pages use, and the weight is set with a variation of the axis `wght`. No conversion and no installation. The app passes the bytes: `include_bytes!` of `ui/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2` (33 KB). macOS falls back to its own fonts for other scripts. If it cannot be read, use the system font.
@@ -338,8 +262,9 @@ impl PointerOverlay {
 
 - `agent/mod.rs`: make the `Board` beside `Control`, with `show` going straight to `pointer::marks(placed)` on the main thread, not through the pages. Publish `Drawing { on }` when the list becomes empty or not. The demo backend gets a `Draw` that does nothing.
 - `Stop`: call `board.draw(vec![])` right there, before the harness hears of it.
+- **Clearing a drawing is not Stop.** Stop during work also ends everything that Tip waits for, and nobody who wipes a circle off the screen means that.
 - `watch_person`: not while `desk.is_lesson`. **Without this the first movement of the person's mouse would end every lesson**, because between two steps the phase is `Thinking`.
-- `shell.rs`, Esc: watch it if `watches_escape(phase) || lesson || drawing`. While a lesson runs or something is drawn, one press is enough, and it sends `Stop`. A step whose own key is Esc is the exception: do not watch it during that step.
+- `shell.rs`, Esc: watch it if `watches_escape(phase) || lesson || drawing`. In a lesson one press is enough, and it sends `Stop`. When something is drawn and Tip does nothing else, one press only clears the board, and nothing is sent. Then Esc belongs to the other apps again. A step whose own key is Esc is the exception: do not watch it during that step.
 - `follow`: `YourTurn` and `Lesson` do nothing to the pointer. `enter`: `Yielded` in a lesson must not hide the mitt. `Show::Aim` stays for ordinary work.
 - `progress.rs`: keep `Lesson`, `YourTurn` (dropped when the phase leaves `Yielded`, like `hand_off`) and `Drawing` (like `microphone`, a fact of its own) for pages that open later.
 - `agent/mod.rs`, speech: `YourTurn` is spoken if spoken replies are on. No tap for each step, because the tick is enough.
@@ -350,11 +275,7 @@ impl PointerOverlay {
 
 `bridge.ts`:
 
-```ts
-| { type: "lesson"; on: boolean }
-| { type: "your_turn"; id: string; number: number; text: string }
-| { type: "drawing"; on: boolean }
-```
+The events are in PLAN.md, section 3.
 
 `state.ts`: `lesson: boolean`, `yourTurn: { id, number, text } | null` (cleared when the phase leaves `yielded`), `drawing: boolean` (kept through every phase, like `microphone`). New view `"lesson"`: `yielded` with `yourTurn`. While a lesson runs, `thinking` keeps the last lesson view for up to 1.2 s, so that the panel does not flicker between steps.
 
@@ -523,19 +444,13 @@ Each with three wordings, the last as people talk, and in `heldout` four more by
 
 ## 13. Order of work
 
-1. `contract`, with every implementation returning nothing. The workspace builds again, so the other areas are not held up.
-2. `marks/` with its tests, and `Board`. After this, "circle the total" works.
-3. `lesson.rs`, `teach`, prompt, exam.
-4. App, companion, demo.
-5. The mitt pictures. This needs none of the above and can be done at any time.
-
-Shared with other areas: `Step::Show` and the schema, `Entry`, `World`, `system.txt`, the phrase tables, `bridge.ts`. Dragging, if it becomes a step, is taught like a click: loop at the start, arrow to the end, done when a button is let go inside the end.
+See PLAN.md. The pictures of the mitt need none of the rest.
 
 ---
 
 ## Appendix A: `ink.rs`
 
-As tested. Run `cargo fmt`, and use `contract::{Point, Rect}` for `P` and `R`.
+As tested. Run `cargo fmt`, and use `contract::{Point, Rect}` for `P` and `R`. The `Hand` here wobbles, and the one in `control/src/hand` presses. Call it `Wobble`.
 
 ```rust
 //! Lines as a hand would draw them: never quite closed, never quite even, thicker where the pen presses. Pure geometry.
@@ -974,80 +889,184 @@ pub fn place_note(size: (f64, f64), mark: R, avoid: &[R], screen: R) -> R {
 }
 ```
 
-The font:
+The font. The app passes the bytes, see section 6. If the list is empty, use the system font:
 
 ```rust
 /// The interface's own typeface, from the same web font that the pages use.
-pub fn fonts(size: f64) -> Words {
-    let bytes = std::fs::read("/Users/rani/code/rust/localSkydive/ui/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2").unwrap();
-    let t = std::time::Instant::now();
-    let list = unsafe { objc2_core_text::CTFontManagerCreateFontDescriptorsFromData(&objc2_core_foundation::CFData::from_bytes(&bytes)) };
+pub fn fonts(bytes: &[u8], size: f64) -> Words {
+    let list = unsafe { objc2_core_text::CTFontManagerCreateFontDescriptorsFromData(&objc2_core_foundation::CFData::from_bytes(bytes)) };
     let d = unsafe { list.value_at_index(0) } as *const objc2_core_text::CTFontDescriptor;
     let of = |size: f64, weight: f64| -> Retained<NSFont> { unsafe {
         let d = (*d).copy_with_variation(&objc2_core_foundation::CFNumber::new_i32(0x7767_6874), weight);
         let f = objc2_core_text::CTFont::with_font_descriptor(&d, size, std::ptr::null());
         Retained::retain(objc2_core_foundation::CFRetained::as_ptr(&f).as_ptr().cast::<NSFont>()).unwrap()
     } };
-    let w = Words { font: of(size, 500.0), bold: of(size, 750.0) };
-    println!("{} descriptors, {:?}, {:.1} ms", list.len(), w.font.fontName(), t.elapsed().as_secs_f64() * 1000.0);
-    w
+    Words { font: of(size, 500.0), bold: of(size, 750.0) }
 }
 ```
 
 ## Appendix C: `lesson.rs`
 
+Tested, and tested again beside the other phrase tables. The ready file is `keep/step0/harness-modules/lesson.rs`.
+
 ```rust
 //! Doing it for the person, or showing them how. Decided by their own words, never by the model.
 
+use crate::fastpath::plain;
 use contract::{Point, Rect};
 use std::time::Duration;
 
 /// Said at the start of a request, after a greeting or a "please".
 const SHOW: &[&str] = &[
-    "show me how to", "show me how i", "show me how you", "show me how its done", "show me how it is done",
-    "show me how that works", "show me how this works", "show me the steps", "show me what to click",
-    "teach me", "walk me through", "guide me through", "talk me through", "how do i", "how do you", "how can i", "how would i", "how to",
-    "i want to learn how", "i want to do it myself", "help me do it myself",
-    "zeig mir wie", "zeigen sie mir wie", "bring mir bei", "wie kann ich", "wie mache ich", "wie macht man", "wie geht",
-    "muestrame como", "ensename", "como puedo", "como se hace", "como hago",
-    "montre moi comment", "montrez moi comment", "apprends moi", "comment faire", "comment je", "comment puis je", "comment est ce que je",
-    "mostrami come", "fammi vedere come", "insegnami", "come faccio", "come si fa", "come posso",
-    "mostra me como", "mostre me como", "me mostra como", "me mostre como", "me ensina", "ensina me", "como faco", "como posso",
-    "laat me zien hoe", "leer me", "hoe kan ik", "hoe doe ik",
-    "使い方を教えて", "やり方を教えて", "教我", "怎么", "怎麼", "如何",
+    "show me how to",
+    "show me how i",
+    "show me how you",
+    "show me how its done",
+    "show me how it is done",
+    "show me how that works",
+    "show me how this works",
+    "show me the steps",
+    "show me what to click",
+    "teach me",
+    "walk me through",
+    "guide me through",
+    "talk me through",
+    "how do i",
+    "how do you",
+    "how can i",
+    "how would i",
+    "how to",
+    "i want to learn how",
+    "i want to do it myself",
+    "help me do it myself",
+    "zeig mir wie",
+    "zeigen sie mir wie",
+    "bring mir bei",
+    "wie kann ich",
+    "wie mache ich",
+    "wie macht man",
+    "wie geht",
+    "muestrame como",
+    "ensename",
+    "como puedo",
+    "como se hace",
+    "como hago",
+    "montre moi comment",
+    "montrez moi comment",
+    "apprends moi",
+    "comment faire",
+    "comment je",
+    "comment puis je",
+    "comment est ce que je",
+    "mostrami come",
+    "fammi vedere come",
+    "insegnami",
+    "come faccio",
+    "come si fa",
+    "come posso",
+    "mostra me como",
+    "mostre me como",
+    "me mostra como",
+    "me mostre como",
+    "me ensina",
+    "ensina me",
+    "como faco",
+    "como posso",
+    "laat me zien hoe",
+    "leer me",
+    "hoe kan ik",
+    "hoe doe ik",
+    "使い方を教えて",
+    "やり方を教えて",
+    "教我",
+    "怎么",
+    "怎麼",
+    "如何",
 ];
 /// Said in the middle of a lesson, or of ordinary work.
-const RATHER_SHOW: &[&str] = &["show me instead", "just show me", "let me do it", "ill do it myself", "i will do it myself", "let me try"];
-const RATHER_DO: &[&str] = &[
-    "do it for me", "you do it", "just do it", "do it yourself", "can you do it", "please do it", "do the rest", "finish it for me", "take over",
-    "mach du das", "mach es fur mich", "hazlo tu", "hazlo por mi", "fais le pour moi", "fais le", "fallo tu", "faz tu", "faz por mim", "doe jij het",
+const RATHER_SHOW: &[&str] = &[
+    "show me instead",
+    "just show me",
+    "let me do it",
+    "ill do it myself",
+    "i will do it myself",
+    "let me try",
 ];
-const LEADS: &[&str] = &["please ", "hey tip ", "hi tip ", "tip ", "hey ", "ok ", "okay ", "so ", "um ", "uh ", "can you ", "could you ", "would you ", "no ", "bitte ", "por favor ", "sil te plait ", "actually ", "and "];
+const RATHER_DO: &[&str] = &[
+    "do it for me",
+    "you do it",
+    "just do it",
+    "do it yourself",
+    "can you do it",
+    "please do it",
+    "do the rest",
+    "finish it for me",
+    "take over",
+    "mach du das",
+    "mach es fur mich",
+    "hazlo tu",
+    "hazlo por mi",
+    "fais le pour moi",
+    "fais le",
+    "fallo tu",
+    "faz tu",
+    "faz por mim",
+    "doe jij het",
+];
+const LEADS: &[&str] = &[
+    "please ",
+    "hey tip ",
+    "hi tip ",
+    "tip ",
+    "hey ",
+    "ok ",
+    "okay ",
+    "so ",
+    "um ",
+    "uh ",
+    "can you ",
+    "could you ",
+    "would you ",
+    "no ",
+    "bitte ",
+    "por favor ",
+    "sil te plait ",
+    "actually ",
+    "and ",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wish { Show, Do }
-
-/// Lower case, no accents, apostrophes gone, other punctuation as spaces. `fastpath::plain` with one difference.
-fn plain(s: &str) -> String {
-    let s = policy::normalise(s);
-    let mut out = String::new();
-    for c in s.chars().flat_map(char::to_lowercase) {
-        let c = match c { 'á'|'à'|'â'|'ä'|'ã' => 'a', 'é'|'è'|'ê'|'ë' => 'e', 'í'|'ì'|'î'|'ï' => 'i', 'ó'|'ò'|'ô'|'ö'|'õ' => 'o', 'ú'|'ù'|'û'|'ü' => 'u', 'ñ' => 'n', 'ç' => 'c', '\'' | '’' => continue, c if c.is_alphanumeric() => c, _ => ' ' };
-        if c != ' ' || !out.ends_with(' ') { out.push(c); }
-    }
-    out.trim().into()
+pub enum Wish {
+    Show,
+    Do,
 }
 
 /// `None` if the words say nothing about it.
 pub fn wish(words: &str, in_a_task: bool) -> Option<Wish> {
     let all = plain(words);
     let mut w = all.as_str();
-    while let Some(rest) = LEADS.iter().find_map(|l| w.strip_prefix(l)) { w = rest; }
-    let begins = |list: &[&str]| list.iter().any(|p| w.strip_prefix(p).is_some_and(|r| r.is_empty() || r.starts_with(' ') || !p.is_ascii()));
+    while let Some(rest) = LEADS.iter().find_map(|l| w.strip_prefix(l)) {
+        w = rest;
+    }
+    let begins = |list: &[&str]| {
+        list.iter().any(|p| {
+            w.strip_prefix(p)
+                .is_some_and(|r| r.is_empty() || r.starts_with(' ') || !p.is_ascii())
+        })
+    };
     // "Show me how to do it, no, just do it": the last word counts.
-    let ends = |list: &[&str]| list.iter().any(|p| all.strip_suffix(p).is_some_and(|r| r.is_empty() || r.ends_with(' ')));
-    if (in_a_task || w.contains(' ')) && ends(RATHER_DO) { return Some(Wish::Do); }
-    if begins(SHOW) || (in_a_task && (begins(RATHER_SHOW) || ends(RATHER_SHOW))) { return Some(Wish::Show); }
+    let ends = |list: &[&str]| {
+        list.iter().any(|p| {
+            all.strip_suffix(p)
+                .is_some_and(|r| r.is_empty() || r.ends_with(' '))
+        })
+    };
+    if (in_a_task || w.contains(' ')) && ends(RATHER_DO) {
+        return Some(Wish::Do);
+    }
+    if begins(SHOW) || (in_a_task && (begins(RATHER_SHOW) || ends(RATHER_SHOW))) {
+        return Some(Wish::Show);
+    }
     None
 }
 
@@ -1055,11 +1074,20 @@ pub fn wish(words: &str, in_a_task: bool) -> Option<Wish> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {
-    Press { right: bool, twice: bool },
+    Press {
+        right: bool,
+        twice: bool,
+    },
     /// The item of a menu. Its frame is known only while the menu is open.
     Menu,
-    Type { text: String },
+    Type {
+        text: String,
+    },
     Keys,
+    /// Let go inside `Now::goal`.
+    Drag,
+    /// The value has changed, and the hand has let go of it.
+    Slide,
 }
 
 /// What can be seen without looking at the keys that were pressed.
@@ -1073,6 +1101,8 @@ pub struct Now {
     pub since_touch: Duration,
     /// Where the marked thing is, if it can be seen.
     pub frame: Option<Rect>,
+    /// Where a drag is meant to end.
+    pub goal: Option<Rect>,
     /// It is no longer in the app at all.
     pub gone: bool,
     /// Its value, or whether it is ticked, chosen or open.
@@ -1083,41 +1113,99 @@ pub struct Now {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict { NotYet, Did, SomethingElse }
+pub enum Progress {
+    NotYet,
+    Did,
+    SomethingElse,
+}
 
-pub struct Judge { part: Part, first: Now, last: Now, presses: u32, elapsed: Duration, odd_for: Duration }
+pub struct Judge {
+    part: Part,
+    first: Now,
+    last: Now,
+    presses: u32,
+    elapsed: Duration,
+    odd_for: Duration,
+}
 
 impl Judge {
-    pub fn new(part: Part, now: Now) -> Self { Self { part, last: now.clone(), first: now, presses: 0, elapsed: Duration::ZERO, odd_for: Duration::ZERO } }
+    pub fn new(part: Part, now: Now) -> Self {
+        Self {
+            part,
+            last: now.clone(),
+            first: now,
+            presses: 0,
+            elapsed: Duration::ZERO,
+            odd_for: Duration::ZERO,
+        }
+    }
 
     /// `step` is the time since the last call, and `pause` how long somebody rests who has finished typing.
-    pub fn see(&mut self, now: Now, step: Duration, pause: Duration) -> Verdict {
+    pub fn see(&mut self, now: Now, step: Duration, pause: Duration) -> Progress {
         self.elapsed += step;
         // Where it was a moment ago: pressing a button often takes the button away.
         let frame = now.frame.or(self.last.frame);
-        let inside = frame.is_some_and(|f| Rect { x: f.x - 4.0, y: f.y - 4.0, w: f.w + 8.0, h: f.h + 8.0 }.contains(now.pointer));
-        let (left, right) = (now.left.wrapping_sub(self.last.left), now.right.wrapping_sub(self.last.right));
+        let is_in = |f: Option<Rect>| {
+            f.is_some_and(|f| {
+                Rect {
+                    x: f.x - 4.0,
+                    y: f.y - 4.0,
+                    w: f.w + 8.0,
+                    h: f.h + 8.0,
+                }
+                .contains(now.pointer)
+            })
+        };
+        let (inside, arrived) = (is_in(frame), is_in(now.goal));
+        let (left, right) = (
+            now.left.wrapping_sub(self.last.left),
+            now.right.wrapping_sub(self.last.right),
+        );
         let has_typed = now.since_key < self.elapsed;
         let rests = |time: Duration| now.since_key.min(now.since_touch) >= time;
         let elsewhere = now.window != self.first.window;
         let did = match &self.part {
-            Part::Press { right: wants_right, twice } => {
-                if inside { self.presses += if *wants_right { right } else { left }; }
-                self.presses >= if *twice { 2 } else { 1 } || (now.state != self.first.state && !now.gone)
+            Part::Press {
+                right: wants_right,
+                twice,
+            } => {
+                if inside {
+                    self.presses += if *wants_right { right } else { left };
+                }
+                self.presses >= if *twice { 2 } else { 1 }
+                    || (now.state != self.first.state && !now.gone)
             }
-            Part::Menu => (left > 0 && inside) || (now.digest != self.first.digest && has_typed && rests(pause / 2)),
+            Part::Menu => {
+                (left > 0 && inside)
+                    || (now.digest != self.first.digest && has_typed && rests(pause / 2))
+            }
             Part::Type { text } => {
                 let (has, had) = (plain(&now.state), plain(&self.first.state));
                 let wanted = plain(text);
-                (!wanted.is_empty() && has.contains(&wanted) && !had.contains(&wanted)) || (has_typed && has != had && !has.is_empty() && rests(pause * 2))
+                (!wanted.is_empty() && has.contains(&wanted) && !had.contains(&wanted))
+                    || (has_typed && has != had && !has.is_empty() && rests(pause * 2))
             }
-            Part::Keys => has_typed && (elsewhere || now.digest != self.first.digest || rests(pause / 2)),
+            Part::Drag => left > 0 && arrived,
+            Part::Slide => now.state != self.first.state && rests(Duration::from_millis(400)),
+            Part::Keys => {
+                has_typed && (elsewhere || now.digest != self.first.digest || rests(pause / 2))
+            }
         };
         // Something else came of it, such as a window that was closed. A flicker is not worth starting over.
-        self.odd_for = if now.gone || elsewhere { self.odd_for + step } else { Duration::ZERO };
+        self.odd_for = if now.gone || elsewhere {
+            self.odd_for + step
+        } else {
+            Duration::ZERO
+        };
         let odd = self.odd_for >= Duration::from_millis(600);
         self.last = Now { frame, ..now };
-        if did { Verdict::Did } else if odd { Verdict::SomethingElse } else { Verdict::NotYet }
+        if did {
+            Progress::Did
+        } else if odd {
+            Progress::SomethingElse
+        } else {
+            Progress::NotYet
+        }
     }
 }
 
@@ -1128,76 +1216,377 @@ mod tests {
 
     #[test]
     fn a_wish_to_learn_is_told_from_an_order() {
-        for w in ["Show me how to turn on dark mode", "how do I export this as a PDF?", "Hey Tip, could you show me how to rename a file", "teach me to use Numbers", "um, walk me through making a new calendar",
-            "Zeig mir, wie ich ein PDF exportiere", "Wie kann ich das drucken?", "Muéstrame cómo crear una carpeta", "Montre-moi comment imprimer", "comment est-ce que je change le fond d’écran", "Mostrami come si stampa", "come faccio a stampare", "Me mostra como imprimir", "Laat me zien hoe ik dit print", "怎么导出PDF"] {
+        for w in [
+            "Show me how to turn on dark mode",
+            "how do I export this as a PDF?",
+            "Hey Tip, could you show me how to rename a file",
+            "teach me to use Numbers",
+            "um, walk me through making a new calendar",
+            "Zeig mir, wie ich ein PDF exportiere",
+            "Wie kann ich das drucken?",
+            "Muéstrame cómo crear una carpeta",
+            "Montre-moi comment imprimer",
+            "comment est-ce que je change le fond d’écran",
+            "Mostrami come si stampa",
+            "come faccio a stampare",
+            "Me mostra como imprimir",
+            "Laat me zien hoe ik dit print",
+            "怎么导出PDF",
+        ] {
             assert_eq!(wish(w, false), Some(Wish::Show), "{w}");
         }
-        for w in ["Show me the meetings for tomorrow", "show me how much I spent", "show me Calendar", "show me how many mails came", "turn on dark mode", "however you like, clean this up", "howdy", "find the mail about how to print", "open the page How to bake bread", "write Sam how to get here",
-            "where do I change the text size", "show me where the archive is"] {
+        for w in [
+            "Show me the meetings for tomorrow",
+            "show me how much I spent",
+            "show me Calendar",
+            "show me how many mails came",
+            "turn on dark mode",
+            "however you like, clean this up",
+            "howdy",
+            "find the mail about how to print",
+            "open the page How to bake bread",
+            "write Sam how to get here",
+            "where do I change the text size",
+            "show me where the archive is",
+        ] {
             assert_eq!(wish(w, false), None, "{w}");
         }
         assert_eq!(wish("Actually, you do it", true), Some(Wish::Do));
         assert_eq!(wish("do it for me", true), Some(Wish::Do));
         assert_eq!(wish("no, just show me", true), Some(Wish::Show));
-        assert_eq!(wish("show me how to print, no, just do it", false), Some(Wish::Do));
+        assert_eq!(
+            wish("show me how to print, no, just do it", false),
+            Some(Wish::Do)
+        );
         assert_eq!(wish("make it blue", true), None);
     }
 
-    fn at(x: f64, y: f64) -> Point { Point { x, y } }
-    fn start() -> Now { Now { left: 7, right: 2, pointer: at(500.0, 500.0), since_key: MS(90_000), since_touch: MS(90_000), frame: Some(Rect { x: 100.0, y: 100.0, w: 80.0, h: 24.0 }), window: 1, digest: 1, ..Now::default() } }
-    fn see(j: &mut Judge, n: Now) -> Verdict { j.see(n, MS(50), MS(1500)) }
-    fn press(right: bool, twice: bool) -> Judge { Judge::new(Part::Press { right, twice }, start()) }
+    fn at(x: f64, y: f64) -> Point {
+        Point { x, y }
+    }
+    fn start() -> Now {
+        Now {
+            left: 7,
+            right: 2,
+            pointer: at(500.0, 500.0),
+            since_key: MS(90_000),
+            since_touch: MS(90_000),
+            frame: Some(Rect {
+                x: 100.0,
+                y: 100.0,
+                w: 80.0,
+                h: 24.0,
+            }),
+            window: 1,
+            digest: 1,
+            ..Now::default()
+        }
+    }
+    fn see(j: &mut Judge, n: Now) -> Progress {
+        j.see(n, MS(50), MS(1500))
+    }
+    fn press(right: bool, twice: bool) -> Judge {
+        Judge::new(Part::Press { right, twice }, start())
+    }
 
     #[test]
     fn a_press_counts_only_on_the_thing_itself() {
         let mut j = press(false, false);
-        assert_eq!(see(&mut j, Now { left: 8, ..start() }), Verdict::NotYet, "somewhere else");
-        assert_eq!(see(&mut j, Now { left: 8, pointer: at(120.0, 110.0), ..start() }), Verdict::NotYet, "only on the way there");
-        assert_eq!(see(&mut j, Now { left: 9, pointer: at(120.0, 110.0), ..start() }), Verdict::Did);
+        assert_eq!(
+            see(&mut j, Now { left: 8, ..start() }),
+            Progress::NotYet,
+            "somewhere else"
+        );
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    left: 8,
+                    pointer: at(120.0, 110.0),
+                    ..start()
+                }
+            ),
+            Progress::NotYet,
+            "only on the way there"
+        );
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    left: 9,
+                    pointer: at(120.0, 110.0),
+                    ..start()
+                }
+            ),
+            Progress::Did
+        );
         // The button is gone by the time it is looked at.
         let mut j = press(false, false);
-        assert_eq!(see(&mut j, Now { left: 8, pointer: at(120.0, 110.0), frame: None, gone: true, window: 2, ..start() }), Verdict::Did);
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    left: 8,
+                    pointer: at(120.0, 110.0),
+                    frame: None,
+                    gone: true,
+                    window: 2,
+                    ..start()
+                }
+            ),
+            Progress::Did
+        );
     }
     #[test]
     fn the_right_button_and_two_clicks_are_told_apart() {
         let on = at(120.0, 110.0);
         let mut j = press(true, false);
-        assert_eq!(see(&mut j, Now { left: 8, pointer: on, ..start() }), Verdict::NotYet);
-        assert_eq!(see(&mut j, Now { left: 8, right: 3, pointer: on, ..start() }), Verdict::Did);
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    left: 8,
+                    pointer: on,
+                    ..start()
+                }
+            ),
+            Progress::NotYet
+        );
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    left: 8,
+                    right: 3,
+                    pointer: on,
+                    ..start()
+                }
+            ),
+            Progress::Did
+        );
         let mut j = press(false, true);
-        assert_eq!(see(&mut j, Now { left: 8, pointer: on, ..start() }), Verdict::NotYet);
-        assert_eq!(see(&mut j, Now { left: 9, pointer: on, ..start() }), Verdict::Did);
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    left: 8,
+                    pointer: on,
+                    ..start()
+                }
+            ),
+            Progress::NotYet
+        );
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    left: 9,
+                    pointer: on,
+                    ..start()
+                }
+            ),
+            Progress::Did
+        );
     }
     #[test]
     fn the_keyboard_and_voiceover_work_as_well() {
         let mut j = press(false, false);
-        assert_eq!(see(&mut j, Now { state: "checked".into(), since_key: MS(10), ..start() }), Verdict::Did);
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    state: "checked".into(),
+                    since_key: MS(10),
+                    ..start()
+                }
+            ),
+            Progress::Did
+        );
     }
     #[test]
     fn typing_ends_with_the_right_words_or_with_a_rest() {
-        let part = || Part::Type { text: "Harbour report".into() };
+        let part = || Part::Type {
+            text: "Harbour report".into(),
+        };
         let mut j = Judge::new(part(), start());
-        assert_eq!(see(&mut j, Now { state: "Harbour rep".into(), since_key: MS(1), ..start() }), Verdict::NotYet);
-        assert_eq!(see(&mut j, Now { state: "Harbour report".into(), since_key: MS(1), ..start() }), Verdict::Did);
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    state: "Harbour rep".into(),
+                    since_key: MS(1),
+                    ..start()
+                }
+            ),
+            Progress::NotYet
+        );
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    state: "Harbour report".into(),
+                    since_key: MS(1),
+                    ..start()
+                }
+            ),
+            Progress::Did
+        );
         let mut j = Judge::new(part(), start());
-        for i in 1..=59 { assert_eq!(see(&mut j, Now { state: "My own title".into(), since_key: MS(i * 50 - 40), ..start() }), Verdict::NotYet, "{i}"); }
-        assert_eq!(see(&mut j, Now { state: "My own title".into(), since_key: MS(3_000 - 10), ..start() }), Verdict::NotYet);
-        for _ in 0..3 { see(&mut j, Now { state: "My own title".into(), since_key: MS(3_050), ..start() }); }
-        assert_eq!(see(&mut j, Now { state: "My own title".into(), since_key: MS(3_100), ..start() }), Verdict::Did);
+        for i in 1..=59 {
+            assert_eq!(
+                see(
+                    &mut j,
+                    Now {
+                        state: "My own title".into(),
+                        since_key: MS(i * 50 - 40),
+                        ..start()
+                    }
+                ),
+                Progress::NotYet,
+                "{i}"
+            );
+        }
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    state: "My own title".into(),
+                    since_key: MS(3_000 - 10),
+                    ..start()
+                }
+            ),
+            Progress::NotYet
+        );
+        for _ in 0..3 {
+            see(
+                &mut j,
+                Now {
+                    state: "My own title".into(),
+                    since_key: MS(3_050),
+                    ..start()
+                },
+            );
+        }
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    state: "My own title".into(),
+                    since_key: MS(3_100),
+                    ..start()
+                }
+            ),
+            Progress::Did
+        );
     }
     #[test]
     fn a_window_that_is_closed_instead_is_noticed_and_a_flicker_is_not() {
         let mut j = press(false, false);
-        for _ in 0..5 { assert_eq!(see(&mut j, Now { window: 2, frame: None, ..start() }), Verdict::NotYet); }
-        assert_eq!(see(&mut j, start()), Verdict::NotYet);
-        for _ in 0..11 { assert_eq!(see(&mut j, Now { window: 2, frame: None, ..start() }), Verdict::NotYet); }
-        assert_eq!(see(&mut j, Now { window: 2, frame: None, ..start() }), Verdict::SomethingElse);
+        for _ in 0..5 {
+            assert_eq!(
+                see(
+                    &mut j,
+                    Now {
+                        window: 2,
+                        frame: None,
+                        ..start()
+                    }
+                ),
+                Progress::NotYet
+            );
+        }
+        assert_eq!(see(&mut j, start()), Progress::NotYet);
+        for _ in 0..11 {
+            assert_eq!(
+                see(
+                    &mut j,
+                    Now {
+                        window: 2,
+                        frame: None,
+                        ..start()
+                    }
+                ),
+                Progress::NotYet
+            );
+        }
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    window: 2,
+                    frame: None,
+                    ..start()
+                }
+            ),
+            Progress::SomethingElse
+        );
     }
     #[test]
     fn a_shortcut_shows_in_what_it_does() {
         let mut j = Judge::new(Part::Keys, start());
-        assert_eq!(see(&mut j, Now { digest: 2, ..start() }), Verdict::NotYet, "a clock moved, no key was pressed");
-        assert_eq!(see(&mut j, Now { digest: 3, since_key: MS(20), ..start() }), Verdict::Did);
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    digest: 2,
+                    ..start()
+                }
+            ),
+            Progress::NotYet,
+            "a clock moved, no key was pressed"
+        );
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    digest: 3,
+                    since_key: MS(20),
+                    ..start()
+                }
+            ),
+            Progress::Did
+        );
+    }
+
+    #[test]
+    fn a_drag_ends_inside_its_goal_and_a_slider_when_it_is_let_go() {
+        let goal = Some(Rect {
+            x: 400.0,
+            y: 400.0,
+            w: 200.0,
+            h: 200.0,
+        });
+        let first = Now { goal, ..start() };
+        let mut j = Judge::new(Part::Drag, first.clone());
+        let short = Now {
+            left: 8,
+            pointer: at(120.0, 110.0),
+            ..first.clone()
+        };
+        assert_eq!(see(&mut j, short), Progress::NotYet, "let go too early");
+        assert_eq!(see(&mut j, Now { left: 9, ..first }), Progress::Did);
+
+        let mut j = Judge::new(Part::Slide, start());
+        let moving = Now {
+            state: "31".into(),
+            since_touch: MS(10),
+            ..start()
+        };
+        assert_eq!(
+            see(&mut j, moving.clone()),
+            Progress::NotYet,
+            "still in their hand"
+        );
+        assert_eq!(
+            see(
+                &mut j,
+                Now {
+                    since_touch: MS(450),
+                    ..moving
+                }
+            ),
+            Progress::Did
+        );
     }
 }
 ```

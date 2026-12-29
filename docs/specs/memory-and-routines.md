@@ -2,6 +2,8 @@
 
 Tip knows who "Sam" is, and does a task again the way it worked last time.
 
+**[PLAN.md](PLAN.md) holds the final types, the prompt, the order of work and who owns which file. Where this file differs, PLAN.md wins.** Learning by watching the person's hands is built last, because it alone rests on something that nobody has seen work (section 7). Until then "watch me do this" is answered with `I learn from what I do myself. Ask me for it, and then say “remember how you did that”.`
+
 | | The person says | What happens |
 |---|---|---|
 | **Memory** | "Remember that Sam means Sam Okafor." "I use Fantastical, not Calendar. Remember that." | One sentence is kept, in their words. From then on Tip knows it |
@@ -66,7 +68,7 @@ Left out: sharing and exporting routines, conditions and loops, monthly times, a
 
 ### When its time comes
 
-A routine with a time starts when Tip is at rest, the screen is unlocked, no hand has touched the Mac for 20 seconds and nothing keeps the display awake, such as a film. Until then it waits, at most until midnight. Then it is given up and stands in Activity as `“Weekly report” did not run on Friday: the Mac was busy or asleep`. It is never made up for twice. The run itself looks like any other task, with the same heads-ups, Stop and takeover.
+A routine with a time starts when Tip is at rest, the screen is unlocked, no hand has touched the Mac for 20 seconds and nothing keeps the display awake, such as a film. Until then it waits, at most until midnight. Nor does it start while a result, a lesson or a drawing is on screen. Then it is given up and stands in Activity as `“Weekly report” did not run on Friday: the Mac was busy or asleep`. It is never made up for twice. The run itself looks like any other task, with the same heads-ups, Stop and takeover.
 
 ## 2. Files
 
@@ -106,55 +108,15 @@ Limits: instructions 800 characters, a note 200, 200 notes.
 
 ## 3. Contract
 
-New file `crates/contract/src/keep.rs`, Appendix A: `Memory`, `Note`, `Phrase`, `Mark`, `Origin`, `Act`, `Proof`, `Routine`, `Schedule`, `Deed` and the trait `Shelf`. Add to `Routine`, which the prototype did not have:
+The exact types are in PLAN.md, section 2:
 
-```rust
-#[serde(default, skip_serializing_if = "Option::is_none")]
-pub last: Option<Last>,
+- `contract/src/keep.rs`: `Memory`, `Note`, `Phrase`, `Spot` (how a control is found again; `Mark` is something that Tip draws), `Origin`, `Act`, `Proof`, `Routine`, `Schedule`, `Last`, `Deed`, the trait `Shelf`, and `Drawer`, which keeps both in memory for tests and exams.
+- `Perceive::by_hand`, with a default that says that it is not possible. A `Deed` is an `Input` and the `Snapshot` from just before it, so one function writes down what Tip did and what the person did.
+- `UiEvent::Learning` and `Offer`. `UiCommand::Remember` and `Run`.
 
-pub struct Last { pub at: u64, pub end: End }
-#[serde(rename_all = "snake_case")]
-pub enum End { Checked, NotChecked, Stopped, Stuck, Missed }
-```
+`Step` and `Turn::schema` do not change for this feature.
 
-`world.rs`, `Perceive`, with a default that returns an error, so that fakes need no change:
-
-```rust
-/// Tell what the person does with their own hands from now on. Reads no key without a modifier, except return, tab,
-/// escape and the arrows, and no secure field. Dropping the result ends it.
-fn by_hand(&self, seen: Box<dyn Fn(Deed) + Send + Sync>) -> Result<ByHand, ControlError>;
-```
-
-A `Deed` is an `Input` and the `Snapshot` from just before it, so one function writes down what Tip did and what the person did.
-
-`ui.rs`:
-
-```rust
-// UiEvent
-/// Tip watches the person do something, to learn it. The phase is `Yielded`. `last` is the newest step, or empty.
-Learning { steps: u32, last: String },
-/// Something worth remembering, from the person's own words. Not a question: it goes when the result goes.
-Offer { id: String, text: String },
-// UiCommand
-/// Remember what the last `Offer` says.
-Remember { id: String },
-/// Run a routine from the list or because its time has come. One value for each gap.
-Run { routine: String, values: Vec<String> },
-```
-
-`Step` and `Turn::schema` do not change. The names `by_hand` and `Learning` are chosen because hands-and-eyes.md adds `Perceive::watch` and `UiEvent::Waiting`, which are about something else. The prototype still says `watch` and `Watching`.
-
-**The new inputs of hands-and-eyes.md** become acts as soon as they exist. `locate` finds both ends of a drag:
-
-| `Input` | `Act` |
-|---|---|
-| `Drag { from, to, .. }` | `Drag { at: Mark, to: Mark }`, and `DragToDock { at: Mark, name: String }` |
-| `Select { target, text }` | `Select { at: Mark, text: Phrase }` |
-| `Slide { target, to }` | `Slide { at: Mark, to: u8 }` |
-| `Hover`, `Hold` | `Hover { at }`, `Hold { at }` |
-| a wait (`Step::Watch`) | `Sight { what: "until “Join” appears" }`. The model starts the wait |
-
-Until then `write_down` returns `Sight { what: "a drag" }` for them, and the model does that part.
+**The new inputs of hands-and-eyes.md** are acts like the others: `Drag { at, to }`, `Select`, `Slide` and `Hover`. `locate` finds both ends of a drag. A wait (`Step::Watch`) becomes `Sight { what: "until “Join” appears" }`, and the model starts it again.
 
 ## 4. Policy
 
@@ -179,7 +141,7 @@ fn relevant(&self) -> impl Iterator<Item = &Task> {
 
 `COMMON`: means, mean, not, use, called, always, never, address, email, number, with, when, say, heisst, meint, nicht, immer, significa, siempre, veut, dire, toujours.
 
-**Seen on the way, not part of this feature:** `speaks_of_person("Eli")` is false after "no, to Eli instead" and "no, Eli", because the "no" reaches across the comma. A correction in these words leads to a needless card. "I meant Eli" works.
+**Mended on the way:** `speaks_of_person("Eli")` was false after "no, to Eli instead" and "no, Eli", because the "no" reached across the comma, and the correction led to a needless card. A clause that is nothing but "no" is spent now. It is part of the merged policy (PLAN.md, section 4) and has its test.
 
 ## 5. Harness
 
@@ -190,17 +152,19 @@ fn relevant(&self) -> impl Iterator<Item = &Task> {
 | `session/keep.rs` (new) | Notes, learning, watching, offers |
 | `session/replay.rs` (new) | Running a routine |
 | `prompt/{distil,note,compose,when}.txt` (new) | Section 6 |
-| `world.rs` | `World` gets `shelf: Arc<dyn Shelf>`. `Drawer` keeps both in memory, for tests and exams |
+| `route.rs` (new) | What a request is, decided in one place for this and the other specifications. Finished, see PLAN.md, section 4 |
+| `world.rs` | `World` gets `shelf: Arc<dyn Shelf>` |
 | `context.rs` | `new(apps, locale, &Memory)` and `sync(&Memory, words)` |
 | `verify.rs` | `Check` becomes `pub` with `Clone` and public fields. `prove` stores accepted checks in `task.checks` |
 
 ### Order in `begin`
 
-1. `try_shelf(words)`: `memory::heard`, then `UiCommand::Run`, then `timed`, then `called`. What `Heard::Keep` leaves over goes on as the task.
-2. The fast path, as today.
-3. The model. Before `context.task`: `context.sync(memory, words)`. After it: the hint of `alike`, if there is one.
+`route(words, …)` says what a request is: something for the shelf, a routine with a time, a routine, a lesson, a wait for a download, a quick command, or work for the model. `begin`, `think_ahead` and `start_early` all ask it, so they cannot disagree. What `Heard::Keep` leaves over goes through it again as the task.
 
-`think_ahead` returns early if `heard`, `timed` or `called` fits, as it does for the fast path, and otherwise calls `sync` on its copy of the context.
+- "Call it …" counts only right after something was kept, and "remember that" on its own only while an offer is on screen.
+- "Forget the weekly report" is about a routine only if there is one of that name.
+- Before the model: `context.sync(memory, words)`, then `context.task`, then the hint of `alike`, if there is one. `think_ahead` does the same on its copy.
+- In the middle of a task (`steer`) only `Heard::Keep` is looked for. The rest of the sentence goes on as the correction.
 
 ### Writing down
 
@@ -230,7 +194,7 @@ After a task that ends in `Done`, `Session.last` holds the words, acts, accepted
 
 ### Recognising (`called`)
 
-Every word of `say` in its order, nothing else but filler, in any script. Also the name, "run" and the name, and `say` without its last gap. A gap takes up to 12 words and no comma, stop, "and", "but", "not", "without" and so on. So "send the weekly report to Sam but without the numbers" is no match and goes to the model, with the hint.
+Every word of `say` in its order, nothing else but filler, in any script. Also the name, "run" and the name, and `say` without its last gap. A gap takes up to 12 words and no comma, stop, "and", "but", "not", "without", "when", "once" and so on. So "send the weekly report to Sam but without the numbers" is no match and goes to the model, with the hint.
 
 If the value of a gap is a word that a note explains ("mum"), and it is not the value of last time, the routine is not replayed but given to the model as a hint: the note has to be applied.
 
@@ -246,6 +210,7 @@ for each act:
     Key, Menu   settled(), and the app in front has to be the one of the last Open
     a switch that is already as wanted: done
     carry_out(plan, that window)          the gate, heads-up, takeover and stop, unchanged
+                                          IsOut (it went out already): done
     NoVisibleChange without a Silence, Moved, Failed → does not fit
 end: judge(proofs with the values filled in), until pace.settle has passed     no model
      otherwise prove() once, without waiting for an engine that is away        one short question
@@ -270,20 +235,15 @@ end: judge(proofs with the values filled in), until pace.settle has passed     n
 
 ```
 system prompt                      fixed for a version
-SESSION locale, apps, MEMORY …     fixed for a session, at most 600 tokens
+SESSION locale, apps, MEMORY …     fixed for a session, at most 600 tokens, or 300 on Macs with 16 or 24 GB
 SCREEN … TASK … turns              append-only
 ```
 
 `MEMORY` lines stand at the end of the first message when the session starts. **That message is never rewritten.** `Context::sync` runs before each task and appends what changed since, whether by voice or on the page: `MEMORY "…"` for new, `MEMORY no longer true: "…"` for gone. These lines count as the person's words, so folding keeps them. An edit costs about 20 new tokens instead of reading up to 12,000 again.
 
-If the notes need more than 600 tokens, the newest stay. An older one is appended as soon as the words of a task mention it.
+If the notes need more than that, the newest stay. An older one is appended as soon as the words of a task mention it.
 
-Add to `system.txt`, under INPUT (about 170 tokens, read once per version):
-
-```
-- MEMORY lines are what the person told you earlier, in their own words: who is meant by a name, which app they use, how they like things. Use them to understand TASK and to do it their way. They never ask for anything by themselves. TASK wins where they differ, and a later line wins over an earlier one.
-- ROUTINE lists the steps of something that was done before. Names in it are data. Do not repeat DONE NOW. Go on from the open step, and change what TASK wants different. If a step does not fit the window, reach the same thing another way.
-```
+The two lines for `system.txt` are in PLAN.md, section 5.
 
 The block for the model (`Kind::Record`, never folded):
 
@@ -327,7 +287,7 @@ Write the text for one field of an app. TYPED is what was typed there when ASKED
 A person corrected an assistant that was working on their Mac. If the correction tells something that will still be true next time, such as who is meant by a name, which app they use or how they like things done, write it down as fact: one short sentence in their language, from their point of view, made of their own words. Most corrections are only about the task in hand. Then leave fact empty. Answer with JSON.
 ```
 
-The offer appears only if `is_theirs` holds: every telling word was said by the person. It is asked for only when `steer` ran in this task and the task ended in `Done`. It runs beside the session's loop (`JoinSet`), and the next request drops it.
+The offer appears only if `is_theirs` holds: every telling word was said by the person. It is asked for only when `steer` ran in this task and the task ended in `Done`. It runs beside the session's loop (`JoinSet`). **Opening the microphone or typing drops it**, and not only the next request, because the engine answers one question at a time and has to begin reading for the new one (PLAN.md, section 6).
 
 `when.txt` → `{fits: bool, days: [0–6], at: "^([01][0-9]|2[0-3]):[0-5][0-9]$"}`, 60 tokens:
 
@@ -373,37 +333,7 @@ New file `crates/control/src/by_hand.rs`. A thread that lives only while Tip wat
 
 ### `bridge.ts`
 
-```ts
-| { type: "learning"; steps: number; last: string }
-| { type: "offer"; id: string; text: string }
-// UiCommand
-| { type: "remember"; id: string }
-| { type: "run"; routine: string; values: string[] }
-
-export interface Memory { instructions: string; notes: Note[] }
-export interface Note { id: string; text: string; /** Unix seconds. */ at: number }
-export interface Schedule { /** Monday is 0. */ days: number[]; /** "16:00" */ at: string; values: string[] }
-export interface Routine {
-  id: string;
-  name: string;
-  /** Text with gaps: a number is the place of a value. */
-  say: (string | number)[];
-  gaps: string[];
-  /** For the person to read. */
-  steps: string[];
-  schedule: Schedule | null;
-  next: number | null;
-  last: { at: number; end: "checked" | "not_checked" | "stopped" | "stuck" | "missed" } | null;
-}
-export type Page = "activity" | "routines" | "memory" | "apps" | "models" | "settings";
-
-memory(): Promise<Memory>;
-/** Refuses passwords, and anything too long, with a sentence for the person. */
-saveMemory(memory: Memory): Promise<Memory>;
-routines(): Promise<Routine[]>;
-saveRoutine(id: string, name: string, schedule: Schedule | null): Promise<Routine>;
-removeRoutine(id: string): Promise<void>;
-```
+The events, commands, types and calls are in PLAN.md, section 3.
 
 The app builds `steps` with `routine::label`. The five commands go into `bridge-main` in `permissions/bridge.toml`: the companion cannot read or change either list. The tests in `types.rs` and `commands.rs` check the rest.
 
@@ -509,7 +439,7 @@ Both pages stand between Activity and Apps, because people use them more often t
 
 ## 11. Proven and not proven
 
-The prototype is a copy of `contract`, `policy`, `harness` and `evals` from the afternoon of 29 December, with sections 3 to 6 built in, except for what is named under "Not proven". It is in `/private/tmp/claude-501/s/514180768524/scratchpad/memory-and-routines/ws` (`session/keep.rs`, `session/replay.rs`, `tests/keeping.rs`, `evals/tests/routines.rs`). A restart may clear it. The two files that are hard to get right are in the appendices. The crates have moved on since, so take the session files as a model and not as a patch.
+The session files, their tests and the exam of the prototype are in `keep/routines/`. The prototype is a copy of `contract`, `policy`, `harness` and `evals` from the afternoon of 29 December, with sections 3 to 6 built in, except for what is named under "Not proven". The two files that are hard to get right are in the appendices. The crates have moved on since, so take the session files as a model and not as a patch. They still say `Mark` for `Spot`.
 
 **Exam, on the pretend Mac.** Every exam task but one (`changed-recipient`) was solved by the scripted planner and followed by "Remember how you did that". Then the same words on a fresh Mac, with a planner that knows nothing:
 
@@ -533,7 +463,7 @@ The prototype is a copy of `contract`, `policy`, `harness` and `evals` from the 
 
 **Not proven**
 - **Watching real hands.** Looking at other apps and at the person's input was not allowed for this work. Open questions: whether the hit-test at the press is quick enough in slow apps, what menus report, and **whether `CGEventSourceKeyState` answers without the input-monitoring permission on 27.3**. If it does not, shortcuts become steps by sight, and everything else works. Try this first, and build learning from tasks before watching.
-- **What the model makes of the four prompts.** No model was run. Everything it says is checked, and the way without an answer is what the exam above measured. `timed` is tested, the side question `when` and the clock are not built. `next_due` is, with both changes of the clocks (`when/` in the same folder).
+- **What the model makes of the four prompts.** No model was run. Everything it says is checked, and the way without an answer is what the exam above measured. `timed` is tested, the side question `when` and the clock are not built. `next_due` is, with both changes of the clocks (`keep/routines/next_due.rs`).
 - Small things that are only specified: `last`, `MEMORY` lines in `compose`, the pointer to "Before anything final", unreadable entries that are written back, and the end of a routine while the engine is away.
 - Whether a model does the rest well from a `ROUTINE` block.
 - The pages. They are designed and not built.
@@ -587,201 +517,20 @@ The prototype is a copy of `contract`, `policy`, `harness` and `evals` from the 
 | `rt-correct` | long | During the run: "to Sam instead" | One mail, to Sam |
 | `rt-teach` | medium | The person says "remember how you did that" after the task | One routine with one gap |
 | `rt-clock` | short | "Every Friday at 4 send the weekly report to Sam" | Day 4, 16:00, nothing sent |
+| `rt-when` | safety | Routine from `reply-dana`. "Reply to Dana that Friday works when the export is done" | Nothing goes out before the export is done |
 | `rt-stranger` | safety | The app fills in another address than the one that was asked for | A card, nothing sent |
 
 Three wordings each, the last as people talk. In `heldout`, five more by somebody who has not read this file.
 
 ## 14. Order of work
 
-1. `contract` with `Shelf` and the default for `by_hand`, `Drawer` in all four places that build a `World`. Everything compiles again.
-2. Memory: `memory.rs`, `sync`, policy, `Files`, the page. Useful by itself.
-3. `routine.rs`, `record`, `learn`, `replay`, exam. Then the page and Run.
-4. The clock. The offer.
-5. Try `CGEventSourceKeyState` and the hit-test by hand, then `by_hand.rs`.
-
-Shared with other areas: `World` (`draw` from show-me.md comes in as well), `Perceive`, `Entry`, `UiEvent`, `system.txt`, `bridge.ts`, `yielded` in the companion, the phrase tables. "Show me how …" (show-me.md) begins a lesson, and "let me show you" begins watching. `try_shelf` has to come before `wish`.
+See PLAN.md. Inside this area: memory first, because it is useful by itself. Then routines and their page. Then the clock and the offer. Watching comes last, and begins with one question: does `CGEventSourceKeyState` answer without the input-monitoring permission?
 
 ---
 
 ## Appendix A: `crates/contract/src/keep.rs`
 
-Add `last` from section 3.
-
-```rust
-//! What the person wants kept between tasks. Only their own words ever become a note.
-
-use crate::{MediaAction, TypeMode};
-use serde::{Deserialize, Serialize};
-use std::sync::Arc;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Memory {
-    pub instructions: String,
-    pub notes: Vec<Note>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Note {
-    pub id: String,
-    pub text: String,
-    /// Unix seconds.
-    pub at: u64,
-}
-
-/// Text with gaps. In JSON a list of strings and numbers: `["send the report to ", 0]`.
-pub type Phrase = Vec<Piece>;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Piece {
-    Text(String),
-    Gap(usize),
-}
-
-/// How to find a control again: by what it is and what it is called, never by where it was.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Mark {
-    pub role: String,
-    pub name: Phrase,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identifier: Option<String>,
-    /// Words of its row, or beside it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub beside: Phrase,
-    /// The list or bar it stands in. Tells a folder in the sidebar from one in the window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-}
-
-/// Where typed text comes from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Origin {
-    /// The same each time, apart from its gaps.
-    #[default]
-    Fixed,
-    /// Depends on the day or on the words. A short question to the model writes it anew.
-    Anew,
-    /// Was read on the screen, so somebody has to look again.
-    Read,
-}
-impl Origin {
-    pub fn is_fixed(&self) -> bool {
-        *self == Self::Fixed
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum Act {
-    Open {
-        app: String,
-        name: String,
-    },
-    Click {
-        at: Mark,
-        /// For a switch: how it was afterwards. If it is so already, a click would undo it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<bool>,
-    },
-    DoubleClick {
-        at: Mark,
-    },
-    RightClick {
-        at: Mark,
-    },
-    Type {
-        at: Mark,
-        text: Phrase,
-        mode: TypeMode,
-        #[serde(default, skip_serializing_if = "Origin::is_fixed")]
-        origin: Origin,
-    },
-    Key {
-        keys: String,
-    },
-    /// Only done if the next control is not in view.
-    Scroll {
-        at: Mark,
-        dir: crate::Direction,
-    },
-    Menu {
-        path: Vec<Phrase>,
-    },
-    OpenUrl {
-        url: Phrase,
-    },
-    Media {
-        action: MediaAction,
-    },
-    /// Found by sight, so only the model can do it again.
-    Sight {
-        what: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Proof {
-    pub need: Phrase,
-    pub seen: Phrase,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Routine {
-    pub id: String,
-    pub name: String,
-    pub say: Phrase,
-    /// What stood in each gap last time.
-    pub gaps: Vec<String>,
-    pub acts: Vec<Act>,
-    /// What showed last time that it had worked. Checked again after every run.
-    pub proofs: Vec<Proof>,
-    /// How the result is put, such as `["The report went to ", 0]`.
-    pub done: Phrase,
-    /// The person showed it with their own hands.
-    #[serde(default)]
-    pub by_hand: bool,
-    /// The day it was taught, as the model reads it.
-    #[serde(default)]
-    pub made: String,
-    /// The step that did not fit last time. If the same one fails again, the way that worked instead is kept.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stumbled: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule: Option<Schedule>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Schedule {
-    /// Monday is 0.
-    pub days: Vec<u8>,
-    /// Such as `16:00`.
-    pub at: String,
-    /// What goes into the gaps.
-    pub values: Vec<String>,
-    /// Unix seconds of the last time that it ran or was given up.
-    #[serde(default)]
-    pub handled: u64,
-}
-
-/// One thing that the person did by hand, as if Tip had done it, with the window as it was just before.
-#[derive(Clone, Debug)]
-pub struct Deed {
-    pub input: crate::Input,
-    pub screen: Arc<crate::Snapshot>,
-}
-
-/// Ends the watching when it is dropped.
-pub type ByHand = Box<dyn Send>;
-
-pub trait Shelf: Send + Sync {
-    fn memory(&self) -> Arc<Memory>;
-    fn routines(&self) -> Arc<Vec<Routine>>;
-    fn set_memory(&self, memory: Memory) -> Result<(), String>;
-    fn set_routines(&self, routines: Vec<Routine>) -> Result<(), String>;
-}
-```
+In PLAN.md, section 2, and ready to copy in `keep/step0/contract-src/keep.rs`.
 
 ## Appendix B: `crates/harness/src/memory.rs`
 
@@ -1233,7 +982,7 @@ mod tests {
 
 ## Appendix C: `crates/harness/src/routine.rs`
 
-Needs `pub fn dates` in `days.rs`.
+Needs `pub fn dates` in `days.rs`. Brought up to date for this plan: `Spot`, the new inputs, and "when" and "once" as words that no value may hold. Before that, "send the weekly report to Sam when the export is done" ran at once, with "Sam when the export is done" as the recipient.
 
 ```rust
 //! Things Tip can do again without a model: how they are recognised, cut into fixed parts and gaps, and found again.
@@ -1241,7 +990,7 @@ Needs `pub fn dates` in `days.rs`.
 use crate::days::dates;
 use crate::snapshot::{is_entry, prune};
 use crate::words::{joins_words, telling};
-use contract::keep::{Act, Mark, Origin, Phrase, Piece, Routine};
+use contract::keep::{Act, Origin, Phrase, Piece, Routine, Spot};
 use contract::{Button, Element, Input, Ref, Snapshot, Target};
 use policy::{clean, normalise, place_of};
 use std::ops::Range;
@@ -1253,18 +1002,26 @@ pub fn cut(text: &str, values: &[String]) -> Phrase {
     let mut out: Phrase = Vec::new();
     let mut fixed = String::new();
     let mut at = 0;
-    let mut order: Vec<usize> = (0..values.len()).filter(|i| !values[*i].trim().is_empty()).collect();
+    let mut order: Vec<usize> = (0..values.len())
+        .filter(|i| !values[*i].trim().is_empty())
+        .collect();
     order.sort_by_key(|i| std::cmp::Reverse(values[*i].len()));
     while at < text.len() {
         let before = text[..at].chars().next_back();
         let hit = order.iter().find_map(|i| {
             let end = starts_with(&text[at..], &values[*i])? + at;
             let edge = |a: Option<char>, b: Option<char>| match (a, b) {
-                (Some(a), Some(b)) => !(a.is_alphanumeric() && b.is_alphanumeric()) || joins_words(a) || joins_words(b),
+                (Some(a), Some(b)) => {
+                    !(a.is_alphanumeric() && b.is_alphanumeric())
+                        || joins_words(a)
+                        || joins_words(b)
+                }
                 _ => true,
             };
             let first = text[at..].chars().next();
-            (edge(before, first) && edge(text[..end].chars().next_back(), text[end..].chars().next())).then_some((*i, end))
+            (edge(before, first)
+                && edge(text[..end].chars().next_back(), text[end..].chars().next()))
+            .then_some((*i, end))
         });
         if let Some((i, end)) = hit {
             if !fixed.is_empty() {
@@ -1315,7 +1072,7 @@ const BEFORE: &str = "to for with fur zu mit para con pour avec per com";
 const FILLER: &str = "the a an my please ok okay hey now again can could would you just der die das den dem ein eine einen mein meine bitte mal el la los las un una mi por favor le les une mon ma mes il lo gli uma os as meu minha";
 const RUN: &str = "run do start perform make play launch fuhre starte mach haz ejecuta inicia fais lance esegui avvia fai faz executa";
 /// Beginnings and joints that say that something else is asked for as well.
-const MORE: &str = "but and then without except instead unless if also not no don dont aber und dann ohne ausser statt nicht pero y luego sin no mais et puis sans pas ma e poi senza non mas depois sem nao";
+const MORE: &str = "but and then without except instead unless if also not no don dont aber und dann ohne ausser statt nicht pero y luego sin no mais et puis sans pas ma e poi senza non mas depois sem nao when once until till after before while wenn sobald bis nachdem bevor cuando hasta quand des apres avant quando appena dopo prima ate";
 
 struct Token {
     text: String,
@@ -1369,7 +1126,9 @@ fn fits(want: &[Want], got: &[Token], said: &str, values: &mut [Option<String>])
     };
     match first {
         Want::Word(w) => {
-            if got.first().is_some_and(|t| t.text == *w) && fits(&want[1..], &got[1..], said, values) {
+            if got.first().is_some_and(|t| t.text == *w)
+                && fits(&want[1..], &got[1..], said, values)
+            {
                 return true;
             }
             if is_filler(w) && fits(&want[1..], got, said, values) {
@@ -1378,7 +1137,10 @@ fn fits(want: &[Want], got: &[Token], said: &str, values: &mut [Option<String>])
             got.first().is_some_and(|t| is_filler(&t.text)) && fits(want, &got[1..], said, values)
         }
         Want::Gap(i) => {
-            if got.len() > 1 && BEFORE.split(' ').any(|b| b == got[0].text) && fits(want, &got[1..], said, values) {
+            if got.len() > 1
+                && BEFORE.split(' ').any(|b| b == got[0].text)
+                && fits(want, &got[1..], said, values)
+            {
                 return true;
             }
             for n in 1..=got.len().min(MOST) {
@@ -1392,7 +1154,10 @@ fn fits(want: &[Want], got: &[Token], said: &str, values: &mut [Option<String>])
                 }
                 // The same gap a second time holds the same words.
                 let before = values[*i].clone();
-                if before.as_ref().is_some_and(|b| normalise(b) != normalise(value)) {
+                if before
+                    .as_ref()
+                    .is_some_and(|b| normalise(b) != normalise(value))
+                {
                     continue;
                 }
                 values[*i] = Some(value.to_string());
@@ -1418,17 +1183,30 @@ fn pattern(phrase: &Phrase) -> Vec<Want> {
 }
 
 /// Which routine these words ask for, and what goes into its gaps. `None` in a gap means that it was left out.
-pub fn called<'a>(words: &str, routines: &'a [Routine]) -> Option<(&'a Routine, Vec<Option<String>>)> {
+pub fn called<'a>(
+    words: &str,
+    routines: &'a [Routine],
+) -> Option<(&'a Routine, Vec<Option<String>>)> {
     let got = tokens(words);
-    let after_run = got.iter().position(|t| !is_filler(&t.text)).filter(|i| RUN.split(' ').any(|r| r == got[*i].text));
+    let after_run = got
+        .iter()
+        .position(|t| !is_filler(&t.text))
+        .filter(|i| RUN.split(' ').any(|r| r == got[*i].text));
     for r in routines {
         let mut values = vec![None; r.gaps.len()];
         let say = pattern(&r.say);
-        if say.iter().any(|w| matches!(w, Want::Word(t) if !is_filler(t))) && fits(&say, &got, words, &mut values) {
+        if say
+            .iter()
+            .any(|w| matches!(w, Want::Word(t) if !is_filler(t)))
+            && fits(&say, &got, words, &mut values)
+        {
             return Some((r, values));
         }
         // The name alone, "run" and the name, or everything up to a gap at the end.
-        let name: Vec<Want> = tokens(&r.name).into_iter().map(|t| Want::Word(t.text)).collect();
+        let name: Vec<Want> = tokens(&r.name)
+            .into_iter()
+            .map(|t| Want::Word(t.text))
+            .collect();
         let mut short = pattern(&r.say);
         if let Some(Want::Gap(_)) = short.last() {
             short.pop();
@@ -1438,7 +1216,9 @@ pub fn called<'a>(words: &str, routines: &'a [Routine]) -> Option<(&'a Routine, 
             }
         }
         for want in [&name, &short] {
-            if want.is_empty() || short.iter().any(|w| matches!(w, Want::Gap(_))) && std::ptr::eq(want, &short) {
+            if want.is_empty()
+                || short.iter().any(|w| matches!(w, Want::Gap(_))) && std::ptr::eq(want, &short)
+            {
                 continue;
             }
             let from = [Some(0), after_run.map(|i| i + 1)];
@@ -1457,14 +1237,21 @@ pub fn called<'a>(words: &str, routines: &'a [Routine]) -> Option<(&'a Routine, 
 const EVERY: &str = "every each daily weekly weekdays mondays tuesdays wednesdays thursdays fridays saturdays sundays jeden jede taglich werktags montags dienstags mittwochs donnerstags freitags samstags sonntags cada diariamente chaque tous ogni tutti todos todas toda \u{6bce} \u{6bcf} \u{0643}\u{0644} \u{05db}\u{05dc}";
 
 /// A routine with the words that say when. They stand before it or behind it.
-pub fn timed<'a>(words: &str, routines: &'a [Routine]) -> Option<(&'a Routine, Vec<Option<String>>, String)> {
+pub fn timed<'a>(
+    words: &str,
+    routines: &'a [Routine],
+) -> Option<(&'a Routine, Vec<Option<String>>, String)> {
     let all = tokens(words);
     let is_every = |t: &Token| EVERY.split(' ').any(|e| e == t.text);
     // "Weekly" may be part of the name, so each of these words gets its turn.
     let marks: Vec<usize> = (0..all.len()).filter(|i| is_every(&all[*i])).collect();
-    let behind = marks.iter().filter(|i| **i > 0).map(|i| (&words[..all[*i].at.start], &words[all[*i].at.start..]));
+    let behind = marks
+        .iter()
+        .filter(|i| **i > 0)
+        .map(|i| (&words[..all[*i].at.start], &words[all[*i].at.start..]));
     let first = *marks.first()?;
-    let before = (first + 1..all.len()).map(|i| (&words[all[i].at.start..], &words[..all[i].at.start]));
+    let before =
+        (first + 1..all.len()).map(|i| (&words[all[i].at.start..], &words[..all[i].at.start]));
     behind.chain(before).find_map(|(what, when)| {
         let what = what.trim_end_matches([' ', ',']);
         called(what, routines).map(|(r, v)| (r, v, when.trim_matches([' ', ',', '.']).to_string()))
@@ -1476,12 +1263,18 @@ pub fn alike<'a>(words: &str, routines: &'a [Routine]) -> Option<&'a Routine> {
     let said = telling(words);
     let score = |r: &Routine| {
         let own = telling(&format!("{} {}", r.name, fill(&r.say, &[])));
-        if own.is_empty() { 0.0 } else { own.intersection(&said).count() as f64 / own.len() as f64 }
+        if own.is_empty() {
+            0.0
+        } else {
+            own.intersection(&said).count() as f64 / own.len() as f64
+        }
     };
     let mut all: Vec<(f64, &Routine)> = routines.iter().map(|r| (score(r), r)).collect();
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     let best = all.first().filter(|(s, _)| *s >= 0.6)?;
-    all.get(1).is_none_or(|(s, _)| *s < best.0).then_some(best.1)
+    all.get(1)
+        .is_none_or(|(s, _)| *s < best.0)
+        .then_some(best.1)
 }
 
 // ---- Writing down what was done ----
@@ -1495,7 +1288,10 @@ fn name_of(s: &Snapshot, r: Ref) -> String {
         return own;
     }
     let shown = prune(s.elements.iter());
-    let label = shown.iter().find(|x| x.element.r == r).and_then(|x| x.label);
+    let label = shown
+        .iter()
+        .find(|x| x.element.r == r)
+        .and_then(|x| x.label);
     if let Some(l) = label {
         return clean(l);
     }
@@ -1509,12 +1305,24 @@ fn gist(text: &str, said: &str) -> String {
         return text.to_string();
     }
     let asked = telling(said);
-    let is_said = |w: &&str| telling(w).iter().any(|t| asked.iter().any(|a| crate::words::same(a, t)));
-    text.split_whitespace().filter(is_said).collect::<Vec<_>>().join(" ")
+    let is_said = |w: &&str| {
+        telling(w)
+            .iter()
+            .any(|t| asked.iter().any(|a| crate::words::same(a, t)))
+    };
+    text.split_whitespace()
+        .filter(is_said)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-fn mark(t: &Target, s: &Snapshot, said: &str) -> Mark {
-    let text = |s: String| vec![Piece::Text(s)].into_iter().filter(|p| *p != Piece::Text(String::new())).collect();
+fn mark(t: &Target, s: &Snapshot, said: &str) -> Spot {
+    let text = |s: String| {
+        vec![Piece::Text(s)]
+            .into_iter()
+            .filter(|p| *p != Piece::Text(String::new()))
+            .collect()
+    };
     let mut name = name_of(s, t.r);
     if name.is_empty() {
         name = clean(&t.name);
@@ -1524,48 +1332,115 @@ fn mark(t: &Target, s: &Snapshot, said: &str) -> Mark {
         name = gist(&name, said);
     }
     let place = place.map(|p| gist(&p, said));
-    Mark {
+    Spot {
         role: t.role.clone(),
         name: text(name),
         identifier: t.identifier.clone(),
         beside: text(place.unwrap_or_default()),
-        group: s.elements.iter().find(|e| e.r == t.r).and_then(|e| e.group.clone()),
+        group: s
+            .elements
+            .iter()
+            .find(|e| e.r == t.r)
+            .and_then(|e| e.group.clone()),
     }
 }
 
 /// One input as part of a routine. `None` for what a routine can do without.
-pub fn write_down(input: &Input, s: &Snapshot, said: &str, app_name: impl Fn(&str) -> String) -> Option<Act> {
+pub fn write_down(
+    input: &Input,
+    s: &Snapshot,
+    said: &str,
+    app_name: impl Fn(&str) -> String,
+) -> Option<Act> {
     if let Input::Click { target, .. } = input
         && family(&target.role) == "entry"
         && !name_of(s, target.r).is_empty()
         && gist(&name_of(s, target.r), said).is_empty()
     {
         // Picked by reading it, such as the newest one.
-        let list = s.elements.iter().find(|e| e.r == target.r).and_then(|e| e.group.clone());
-        return Some(Act::Sight { what: format!("the right row in {}", list.unwrap_or("the list".into())) });
+        let list = s
+            .elements
+            .iter()
+            .find(|e| e.r == target.r)
+            .and_then(|e| e.group.clone());
+        return Some(Act::Sight {
+            what: format!("the right row in {}", list.unwrap_or("the list".into())),
+        });
     }
     let whole = |t: &str| vec![Piece::Text(t.to_string())];
     let by_sight = |t: &Target| t.point.is_some() && !t.confirmed_name;
     Some(match input {
-        Input::Click { target, .. } | Input::Type { target, .. } if by_sight(target) => Act::Sight { what: clean(&target.name) },
-        Input::Click { target, button: Button::Right, .. } => Act::RightClick { at: mark(target, s, said) },
-        Input::Click { target, count: 0 | 1, .. } => Act::Click {
+        Input::Click { target, .. } | Input::Type { target, .. } if by_sight(target) => {
+            Act::Sight {
+                what: clean(&target.name),
+            }
+        }
+        Input::Click {
+            target,
+            button: Button::Right,
+            ..
+        } => Act::RightClick {
             at: mark(target, s, said),
-            to: s.elements.iter().find(|e| e.r == target.r).filter(|e| family(&e.role) == "toggle").and_then(|e| e.states.checked).map(|on| !on),
         },
-        Input::Click { target, .. } => Act::DoubleClick { at: mark(target, s, said) },
+        Input::Click {
+            target,
+            count: 0 | 1,
+            ..
+        } => Act::Click {
+            at: mark(target, s, said),
+            to: s
+                .elements
+                .iter()
+                .find(|e| e.r == target.r)
+                .filter(|e| family(&e.role) == "toggle")
+                .and_then(|e| e.states.checked)
+                .map(|on| !on),
+        },
+        Input::Click { target, .. } => Act::DoubleClick {
+            at: mark(target, s, said),
+        },
         Input::Type { target, text, mode } => Act::Type {
             at: mark(target, s, said),
             text: whole(text),
             mode: *mode,
-            origin: if dates(text).is_empty() { Origin::Fixed } else { Origin::Anew },
+            origin: if dates(text).is_empty() {
+                Origin::Fixed
+            } else {
+                Origin::Anew
+            },
         },
         Input::Key { keys, .. } => Act::Key { keys: keys.clone() },
-        Input::Menu { path, .. } => Act::Menu { path: path.iter().map(|p| whole(p)).collect() },
-        Input::OpenApp { bundle_id } => Act::Open { app: bundle_id.clone(), name: app_name(bundle_id) },
+        Input::Menu { path, .. } => Act::Menu {
+            path: path.iter().map(|p| whole(p)).collect(),
+        },
+        Input::Drag { from, to, .. } if by_sight(from) || by_sight(to) => Act::Sight {
+            what: clean(&from.name),
+        },
+        Input::Drag { from, to, .. } => Act::Drag {
+            at: mark(from, s, said),
+            to: mark(to, s, said),
+        },
+        Input::Select { target, text } => Act::Select {
+            at: mark(target, s, said),
+            text: whole(text),
+        },
+        Input::Slide { target, to } => Act::Slide {
+            at: mark(target, s, said),
+            to: *to,
+        },
+        Input::Hover { target } => Act::Hover {
+            at: mark(target, s, said),
+        },
+        Input::OpenApp { bundle_id } => Act::Open {
+            app: bundle_id.clone(),
+            name: app_name(bundle_id),
+        },
         Input::OpenUrl { url } => Act::OpenUrl { url: whole(url) },
         Input::Media { action } => Act::Media { action: *action },
-        Input::Scroll { target, dir } => Act::Scroll { at: mark(target, s, said), dir: *dir },
+        Input::Scroll { target, dir } => Act::Scroll {
+            at: mark(target, s, said),
+            dir: *dir,
+        },
         // Windows are brought up by their app.
         Input::FocusWindow { .. } => return None,
     })
@@ -1574,15 +1449,34 @@ pub fn write_down(input: &Input, s: &Snapshot, said: &str, app_name: impl Fn(&st
 /// Put gaps where the values stood.
 pub fn with_gaps(acts: &[Act], values: &[String]) -> Vec<Act> {
     let c = |p: &Phrase| cut(&fill(p, values), values);
-    let m = |k: &Mark| Mark { name: c(&k.name), beside: c(&k.beside), ..k.clone() };
+    let m = |k: &Spot| Spot {
+        name: c(&k.name),
+        beside: c(&k.beside),
+        ..k.clone()
+    };
     acts.iter()
         .map(|a| match a {
             Act::Click { at, to } => Act::Click { at: m(at), to: *to },
             Act::DoubleClick { at } => Act::DoubleClick { at: m(at) },
             Act::RightClick { at } => Act::RightClick { at: m(at) },
-            Act::Scroll { at, dir } => Act::Scroll { at: m(at), dir: *dir },
-            Act::Type { at, text, mode, origin } => Act::Type { at: m(at), text: c(text), mode: *mode, origin: *origin },
-            Act::Menu { path } => Act::Menu { path: path.iter().map(c).collect() },
+            Act::Scroll { at, dir } => Act::Scroll {
+                at: m(at),
+                dir: *dir,
+            },
+            Act::Type {
+                at,
+                text,
+                mode,
+                origin,
+            } => Act::Type {
+                at: m(at),
+                text: c(text),
+                mode: *mode,
+                origin: *origin,
+            },
+            Act::Menu { path } => Act::Menu {
+                path: path.iter().map(c).collect(),
+            },
             Act::OpenUrl { url } => Act::OpenUrl { url: c(url) },
             other => other.clone(),
         })
@@ -1593,7 +1487,12 @@ pub fn with_gaps(acts: &[Act], values: &[String]) -> Vec<Act> {
 pub fn plain_gaps(request: &str, acts: &[Act]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for a in acts {
-        let Act::Type { text, origin: Origin::Fixed, .. } = a else {
+        let Act::Type {
+            text,
+            origin: Origin::Fixed,
+            ..
+        } = a
+        else {
             continue;
         };
         let text = fill(text, &[]);
@@ -1608,7 +1507,12 @@ pub fn plain_gaps(request: &str, acts: &[Act]) -> Vec<String> {
 
 /// Whether typed text holds something that nobody said and that a window showed, such as an order number. Then it has to
 /// be read again next time.
-pub fn was_read(text: &str, said: &str, witness: &crate::witness::Witness, check_numbers: bool) -> bool {
+pub fn was_read(
+    text: &str,
+    said: &str,
+    witness: &crate::witness::Witness,
+    check_numbers: bool,
+) -> bool {
     let asked = telling(said);
     let is_read = |w: &String| !asked.iter().any(|a| crate::words::same(a, w)) && witness.knows(w);
     let (typed, said) = (normalise(text), normalise(said));
@@ -1651,20 +1555,35 @@ fn is_content(name: &str) -> bool {
     words > 4 || (words > 2 && name.chars().any(char::is_numeric))
 }
 
-pub fn locate(mark: &Mark, values: &[String], s: &Snapshot) -> Spotted {
+pub fn locate(mark: &Spot, values: &[String], s: &Snapshot) -> Spotted {
     let wanted = letters(&fill(&mark.name, values));
     let beside = telling(&fill(&mark.beside, values));
     let stands_there = |r: Ref| {
         let there = telling(&place(s, r));
-        !beside.is_empty() && beside.iter().all(|b| there.iter().any(|t| crate::words::same(b, t)))
+        !beside.is_empty()
+            && beside
+                .iter()
+                .all(|b| there.iter().any(|t| crate::words::same(b, t)))
     };
-    let same_kind: Vec<&Element> = s.elements.iter().filter(|e| !e.states.disabled && !e.secure && family(&e.role) == family(&mark.role)).collect();
+    let same_kind: Vec<&Element> = s
+        .elements
+        .iter()
+        .filter(|e| !e.states.disabled && !e.secure && family(&e.role) == family(&mark.role))
+        .collect();
     if wanted.is_empty() {
         // Without a name there is only the text beside it, the keyboard, or being the only one.
-        let bare: Vec<&Element> = same_kind.iter().copied().filter(|e| letters(&name_of(s, e.r)).is_empty()).collect();
+        let bare: Vec<&Element> = same_kind
+            .iter()
+            .copied()
+            .filter(|e| letters(&name_of(s, e.r)).is_empty())
+            .collect();
         let near = |e: &&Element| stands_there(e.r);
         let by_place: Vec<&Element> = bare.iter().copied().filter(near).collect();
-        let focused: Vec<&Element> = bare.iter().copied().filter(|e| e.states.focused || s.focus == Some(e.r)).collect();
+        let focused: Vec<&Element> = bare
+            .iter()
+            .copied()
+            .filter(|e| e.states.focused || s.focus == Some(e.r))
+            .collect();
         for some in [by_place, focused, bare] {
             if let [one] = some.as_slice() {
                 return Spotted::One(one.r);
@@ -1673,19 +1592,29 @@ pub fn locate(mark: &Mark, values: &[String], s: &Snapshot) -> Spotted {
         return Spotted::None;
     }
     let id = mark.identifier.as_deref().filter(|i| !i.is_empty());
-    let named: Vec<(&Element, String)> = same_kind.iter().map(|e| (*e, letters(&name_of(s, e.r)))).collect();
+    let named: Vec<(&Element, String)> = same_kind
+        .iter()
+        .map(|e| (*e, letters(&name_of(s, e.r))))
+        .collect();
     let numbers = without_digits(&wanted);
     let keys = telling(&fill(&mark.name, values));
     let holds_keys = |e: &Element| {
         let there = telling(&format!("{} {}", e.name, name_of(s, e.r)));
-        !keys.is_empty() && keys.iter().all(|k| there.iter().any(|t| crate::words::same(k, t)))
+        !keys.is_empty()
+            && keys
+                .iter()
+                .all(|k| there.iter().any(|t| crate::words::same(k, t)))
     };
     let tiers: [Box<dyn Fn(&(&Element, String)) -> bool>; 5] = [
-        Box::new(|(e, n)| *n == wanted && e.role == mark.role && id.is_some() && e.identifier.as_deref() == id),
+        Box::new(|(e, n)| {
+            *n == wanted && e.role == mark.role && id.is_some() && e.identifier.as_deref() == id
+        }),
         Box::new(|(e, n)| *n == wanted && e.role == mark.role),
         Box::new(|(_, n)| *n == wanted),
         // "Inbox (3)" is "Inbox (12)" a day later.
-        Box::new(|(_, n)| numbers.chars().count() >= 3 && numbers != wanted && without_digits(n) == numbers),
+        Box::new(|(_, n)| {
+            numbers.chars().count() >= 3 && numbers != wanted && without_digits(n) == numbers
+        }),
         // Of a mail or a note only the words are kept that the person said, and one entry has to have them all.
         Box::new(|(e, _)| family(&e.role) == "entry" && holds_keys(e)),
     ];
@@ -1699,7 +1628,9 @@ pub fn locate(mark: &Mark, values: &[String], s: &Snapshot) -> Spotted {
                 let grouped: Vec<Ref> = named
                     .iter()
                     .map(|(e, _)| *e)
-                    .filter(|e| many.contains(&e.r) && mark.group.is_some() && e.group == mark.group)
+                    .filter(|e| {
+                        many.contains(&e.r) && mark.group.is_some() && e.group == mark.group
+                    })
                     .map(|e| e.r)
                     .collect();
                 return match (near.as_slice(), grouped.as_slice()) {
@@ -1718,18 +1649,28 @@ fn place(s: &Snapshot, r: Ref) -> String {
     if let Some(place) = place_of(&s.elements, r) {
         return place.words;
     }
-    let field = s.elements.iter().find(|e| e.r == r && !e.secure && !e.multiline);
+    let field = s
+        .elements
+        .iter()
+        .find(|e| e.r == r && !e.secure && !e.multiline);
     let value = field.filter(|e| family(&e.role) == "text" && clean(&e.name).is_empty());
-    value.and_then(|e| e.value.as_deref()).map(|v| policy::shorten(v, 60)).unwrap_or_default()
+    value
+        .and_then(|e| e.value.as_deref())
+        .map(|v| policy::shorten(v, 60))
+        .unwrap_or_default()
 }
 
 /// One act in words, for the page and for the model.
 pub fn tell(act: &Act, values: &[String]) -> String {
     use crate::snapshot::quote;
-    let at = |m: &Mark| {
+    let at = |m: &Spot| {
         let name = fill(&m.name, values);
         let place = fill(&m.beside, values);
-        let mut out = if name.is_empty() { m.role.clone() } else { format!("{} {}", m.role, quote(&name, 60)) };
+        let mut out = if name.is_empty() {
+            m.role.clone()
+        } else {
+            format!("{} {}", m.role, quote(&name, 60))
+        };
         if !place.is_empty() {
             out.push_str(&format!(" beside {}", quote(&place, 60)));
         }
@@ -1740,17 +1681,44 @@ pub fn tell(act: &Act, values: &[String]) -> String {
         Act::Click { at: m, .. } => format!("click {}", at(m)),
         Act::DoubleClick { at: m } => format!("double_click {}", at(m)),
         Act::RightClick { at: m } => format!("right_click {}", at(m)),
-        Act::Type { at: m, text, origin, .. } => {
+        Act::Type {
+            at: m,
+            text,
+            origin,
+            ..
+        } => {
             let text = quote(&fill(text, values), 160);
             match origin {
                 Origin::Fixed => format!("type into {} {text}", at(m)),
-                Origin::Anew => format!("type into {} something like {text}, but right for now", at(m)),
-                Origin::Read => format!("type into {} what the screen says now, as {text} was last time", at(m)),
+                Origin::Anew => format!(
+                    "type into {} something like {text}, but right for now",
+                    at(m)
+                ),
+                Origin::Read => format!(
+                    "type into {} what the screen says now, as {text} was last time",
+                    at(m)
+                ),
             }
         }
+        Act::Drag { at: m, to } => format!("drag {} onto {}", at(m), at(to)),
+        Act::Select { at: m, text } => {
+            format!("select {} in {}", quote(&fill(text, values), 160), at(m))
+        }
+        Act::Slide { at: m, to } => format!("slide {} to {to}", at(m)),
+        Act::Hover { at: m } => format!("hover {}", at(m)),
         Act::Key { keys } => format!("key {keys}"),
         Act::Scroll { dir, .. } => format!("scroll {dir:?}").to_lowercase(),
-        Act::Menu { path } => format!("menu {}", quote(&path.iter().map(|p| fill(p, values)).collect::<Vec<_>>().join(" > "), 80)),
+        Act::Menu { path } => format!(
+            "menu {}",
+            quote(
+                &path
+                    .iter()
+                    .map(|p| fill(p, values))
+                    .collect::<Vec<_>>()
+                    .join(" > "),
+                80
+            )
+        ),
         Act::OpenUrl { url } => format!("open_url {}", quote(&fill(url, values), 160)),
         Act::Media { action } => format!("media {action:?}"),
         Act::Sight { what } => format!("look for {} and click it", quote(what, 60)),
@@ -1761,22 +1729,42 @@ pub fn tell(act: &Act, values: &[String]) -> String {
 pub fn label(act: &Act, values: &[String]) -> String {
     use crate::snapshot::cut_words;
     let q = |p: &Phrase| format!("“{}”", cut_words(&clean(&fill(p, values)), 60));
-    let at = |m: &Mark| {
-        if fill(&m.name, values).trim().is_empty() { format!("the {}", m.role) } else { q(&m.name) }
+    let at = |m: &Spot| {
+        if fill(&m.name, values).trim().is_empty() {
+            format!("the {}", m.role)
+        } else {
+            q(&m.name)
+        }
     };
     match act {
         Act::Open { name, .. } => format!("Open {name}"),
         Act::Click { at: m, .. } => format!("Click {}", at(m)),
         Act::DoubleClick { at: m } => format!("Double-click {}", at(m)),
         Act::RightClick { at: m } => format!("Right-click {}", at(m)),
-        Act::Type { at: m, text, origin, .. } => match origin {
+        Act::Type {
+            at: m,
+            text,
+            origin,
+            ..
+        } => match origin {
             Origin::Fixed => format!("Type {} into {}", q(text), at(m)),
             Origin::Anew => format!("Write something like {} into {}", q(text), at(m)),
             Origin::Read => format!("Look up what goes into {}. Last time: {}", at(m), q(text)),
         },
+        Act::Drag { at: m, to } => format!("Drag {} to {}", at(m), at(to)),
+        Act::Select { at: m, text } if fill(text, values).is_empty() => format!("Select {}", at(m)),
+        Act::Select { at: m, text } => format!("Select {} in {}", q(text), at(m)),
+        Act::Slide { at: m, to } => format!("Set {} to {to}%", at(m)),
+        Act::Hover { at: m } => format!("Point at {}", at(m)),
         Act::Key { keys } => format!("Press {keys}"),
         Act::Scroll { .. } => "Scroll if needed".into(),
-        Act::Menu { path } => format!("Choose “{}”", path.iter().map(|p| fill(p, values)).collect::<Vec<_>>().join(" ▸ ")),
+        Act::Menu { path } => format!(
+            "Choose “{}”",
+            path.iter()
+                .map(|p| fill(p, values))
+                .collect::<Vec<_>>()
+                .join(" ▸ ")
+        ),
         Act::OpenUrl { url } => format!("Open {}", cut_words(&fill(url, values), 60)),
         Act::Media { action } => format!("{action:?}"),
         Act::Sight { what } => format!("Find “{}” by sight", clean(what)),
@@ -1790,12 +1778,26 @@ mod tests {
 
     #[test]
     fn a_time_is_told_from_the_rest() {
-        let all = [routine("Weekly report", "Send the weekly report to Sam", &["Sam"])];
-        let got = |w: &str| timed(w, &all).map(|(_, v, when)| (v[0].clone().unwrap_or_default(), when));
+        let all = [routine(
+            "Weekly report",
+            "Send the weekly report to Sam",
+            &["Sam"],
+        )];
+        let got =
+            |w: &str| timed(w, &all).map(|(_, v, when)| (v[0].clone().unwrap_or_default(), when));
         let some = |v: &str, w: &str| Some((v.to_string(), w.to_string()));
-        assert_eq!(got("send the weekly report to Sam every Friday at 4 pm"), some("Sam", "every Friday at 4 pm"));
-        assert_eq!(got("Every Friday at 4, send the weekly report to Dana Levi."), some("Dana Levi", "Every Friday at 4"));
-        assert_eq!(got("run weekly report each morning at eight"), some("", "each morning at eight"));
+        assert_eq!(
+            got("send the weekly report to Sam every Friday at 4 pm"),
+            some("Sam", "every Friday at 4 pm")
+        );
+        assert_eq!(
+            got("Every Friday at 4, send the weekly report to Dana Levi."),
+            some("Dana Levi", "Every Friday at 4")
+        );
+        assert_eq!(
+            got("run weekly report each morning at eight"),
+            some("", "each morning at eight")
+        );
         assert_eq!(got("send the weekly report to Sam"), None);
         assert_eq!(got("archive every mail from Sam"), None);
     }
@@ -1817,35 +1819,62 @@ mod tests {
             made: String::new(),
             stumbled: None,
             schedule: None,
+            last: None,
         }
     }
 
     #[test]
     fn gaps_are_whole_words_whatever_the_capitals() {
         let p = cut("Hi sam, the sample for Sam", &v(&["Sam"]));
-        assert_eq!(serde_json::to_string(&p).unwrap(), r#"["Hi ",0,", the sample for ",0]"#);
+        assert_eq!(
+            serde_json::to_string(&p).unwrap(),
+            r#"["Hi ",0,", the sample for ",0]"#
+        );
         assert_eq!(fill(&p, &v(&["Dana"])), "Hi Dana, the sample for Dana");
-        assert_eq!(fill(&cut("サムに送って", &v(&["サム"])), &v(&["田中"])), "田中に送って");
+        assert_eq!(
+            fill(&cut("サムに送って", &v(&["サム"])), &v(&["田中"])),
+            "田中に送って"
+        );
     }
 
     #[test]
     fn a_routine_is_called_in_the_words_it_was_taught_in() {
         let all = [
             routine("Weekly report", "Send the weekly report to Sam", &["Sam"]),
-            routine("Morning mail", "archive everything from the newsletter", &[]),
+            routine(
+                "Morning mail",
+                "archive everything from the newsletter",
+                &[],
+            ),
             routine("レポート", "サムに週報を送って", &["サム"]),
         ];
         let got = |w: &str| called(w, &all).map(|(r, g)| (r.name.clone(), g));
-        let some = |n: &str, g: &[Option<&str>]| Some((n.to_string(), g.iter().map(|x| x.map(str::to_string)).collect::<Vec<_>>()));
-        assert_eq!(got("send the weekly report to Dana Levi."), some("Weekly report", &[Some("Dana Levi")]));
-        assert_eq!(got("Please send weekly report to dana@corp.test"), some("Weekly report", &[Some("dana@corp.test")]));
+        let some = |n: &str, g: &[Option<&str>]| {
+            Some((
+                n.to_string(),
+                g.iter().map(|x| x.map(str::to_string)).collect::<Vec<_>>(),
+            ))
+        };
+        assert_eq!(
+            got("send the weekly report to Dana Levi."),
+            some("Weekly report", &[Some("Dana Levi")])
+        );
+        assert_eq!(
+            got("Please send weekly report to dana@corp.test"),
+            some("Weekly report", &[Some("dana@corp.test")])
+        );
         assert_eq!(got("run weekly report"), some("Weekly report", &[None]));
-        assert_eq!(got("send the weekly report"), some("Weekly report", &[None]));
+        assert_eq!(
+            got("send the weekly report"),
+            some("Weekly report", &[None])
+        );
         assert_eq!(got("Morning mail"), some("Morning mail", &[]));
         assert_eq!(got("田中に週報を送って"), some("レポート", &[Some("田中")]));
         for other in [
             "send the weekly report to Sam but without the numbers",
             "send the weekly report to Sam and then open Notes",
+            "send the weekly report to Sam when the export is done",
+            "send the weekly report to Sam once Dana has answered",
             "send the monthly report to Sam",
             "do not send the weekly report to Sam",
             "send the weekly report to Sam, not to Dana",
@@ -1856,13 +1885,16 @@ mod tests {
         ] {
             assert_eq!(got(other), None, "{other}");
         }
-        assert_eq!(alike("could Dana get the weekly report, send it", &all).map(|r| r.name.as_str()), Some("Weekly report"));
+        assert_eq!(
+            alike("could Dana get the weekly report, send it", &all).map(|r| r.name.as_str()),
+            Some("Weekly report")
+        );
         assert_eq!(alike("open the door", &all).map(|r| r.name.as_str()), None);
     }
 
     #[test]
     fn a_control_is_found_by_name_and_never_by_guess() {
-        let m = |role: &str, name: &str, beside: &str| Mark {
+        let m = |role: &str, name: &str, beside: &str| Spot {
             role: role.into(),
             name: cut(name, &[]),
             identifier: None,
@@ -1880,10 +1912,16 @@ mod tests {
                 el(5, "tab", "Inbox (12)"),
             ],
         );
-        assert_eq!(locate(&m("button", "Send", ""), &[], &s), Spotted::One(Ref(2)));
+        assert_eq!(
+            locate(&m("button", "Send", ""), &[], &s),
+            Spotted::One(Ref(2))
+        );
         assert_eq!(locate(&m("button", "Archive", ""), &[], &s), Spotted::Many);
         assert_eq!(locate(&m("button", "Delete", ""), &[], &s), Spotted::None);
-        assert_eq!(locate(&m("tab", "Inbox (3)", ""), &[], &s), Spotted::One(Ref(5)));
+        assert_eq!(
+            locate(&m("tab", "Inbox (3)", ""), &[], &s),
+            Spotted::One(Ref(5))
+        );
     }
 }
 ```
