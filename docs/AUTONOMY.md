@@ -1,4 +1,4 @@
-# Autonomy
+# Autonomy and simplicity
 
 **Decided by the owner. This replaces every earlier rule about asking, in the code, the tests and the other documents.**
 
@@ -40,3 +40,16 @@ You say it, Tip does it. Tippamitt controls the whole Mac by default, and it doe
 ## Setting
 
 "Ask me": **Never**, **Only about surprises** (default), **Before anything final**.
+
+## For everyone
+
+**Decided by the owner.** Tippamitt is for people who are not technical. Whatever can be decided for them is decided for them, well, and without telling them about it.
+
+- **No machinery on screen.** Nowhere in the app: names of models, engines or recognisers, "35B", quantisation, tokens, memory use, file names, web addresses of downloads, licences, or a choice between technical modes. Licences and credits stand in one place, behind "About Tippamitt".
+- **No Models page and no model step.** Tip picks the best one for the Mac, fetches it, checks it, updates it, repairs it and removes what is no longer needed. In the tour he says one thing about it, for example "I need about 20 GB of room and ten minutes to settle in. We can go on meanwhile." One button starts it. After that it shows only as a small, friendly state: settling in, ready, or one plain sentence and one button when something needs the person ("Your disk is full. Make 12 GB of room and I'll carry on").
+- **Tip is useful before he has settled in.** Quick commands, such as opening apps, windows, volume and dictation, work from the first minute.
+- **Settings are few and in plain words:** the shortcut, listening, his voice, sounds and music, how he asks, text size, language, open at login, memory, forget everything, remove Tippamitt. Nothing that a person has to look up. No "Steady or Fast": the app decides.
+- **A better microphone text, a voice, a language pack:** fetched quietly when they help, never offered as a choice of parts.
+- **Errors are in human words**, say what to do, and offer a button that does it. No codes and no names of programs.
+- **Everybody's voice.** Speech is judged on many real speakers: accents, ages, second-language speakers, quiet and fast speech, and noise. Nothing is tuned to one person, and no person is asked to train it.
+- A hidden view for support (hold Option while opening "About") may show the technical details.
