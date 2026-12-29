@@ -1,6 +1,7 @@
 //! What every simulated app has to answer.
 
 use super::{
+    AppId,
     shared::{Facts, Shared},
     ui::Ui,
 };
@@ -68,6 +69,15 @@ pub fn press(path: &'static str, key: &'static str) -> Command {
     }
 }
 
+/// What is on its way while something is dragged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Carried {
+    /// Full paths.
+    Files(Vec<String>),
+    /// Something that only its own app knows, under the name it has there.
+    Item(AppId, String),
+}
+
 pub trait App {
     /// Front to back.
     fn windows(&self) -> Vec<Win>;
@@ -78,6 +88,18 @@ pub trait App {
     /// `false` if the app has no use for it, so that the system may.
     fn shortcut(&mut self, window: &str, focus: &str, keys: &str, sh: &mut Shared) -> bool;
     fn commands(&self) -> Vec<Command>;
+    /// What comes along if this is dragged. `None` if it stays where it is.
+    fn take(&self, _window: &str, _key: &str) -> Option<Carried> {
+        None
+    }
+    /// Something is let go on this. `false` if it does not want it, and then nothing has changed.
+    fn land(&mut self, _window: &str, _key: &str, _what: &Carried, _sh: &mut Shared) -> bool {
+        false
+    }
+    /// Set a slider, in percent of its way. `false` if this is none.
+    fn slide(&mut self, _window: &str, _key: &str, _to: u8) -> bool {
+        false
+    }
     fn raise(&mut self, _window: &str) {}
     /// Bring back a window if none is open, as macOS does when an app is opened again.
     fn reopen(&mut self) {}

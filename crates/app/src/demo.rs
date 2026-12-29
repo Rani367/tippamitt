@@ -2,23 +2,27 @@
 //! other apps, the network or macOS permissions. Everything it reports is made up.
 
 use crate::{
+    agent::{Files, Places, request},
     backend::{Backend, Origin},
     hub::Hub,
     settings::Settings,
     types::{
-        AppEntry, AppRule, DownloadProgress, EngineState, EngineStatus, Fault, Hardware, Model,
-        ModelKind, ModelState, PermissionKind, PermissionState, Permissions, Signal,
+        AppEntry, AppRule, DownloadProgress, EngineState, EngineStatus, Fault, Hardware, Memory,
+        Model, ModelKind, ModelState, PermissionKind, PermissionState, Permissions, Routine,
+        Schedule, Signal,
     },
 };
 use contract::{
-    Point, Rect,
-    ui::{Approval, Phase, Risk, UiCommand, UiEvent},
+    Point, Rect, TypeMode,
+    keep::{self, Act, End, Last, Note, Origin as From, Piece, Shelf, Spot},
+    ui::{Approval, Phase, Risk, UiCommand, UiEvent, Wait},
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     path::Path,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
@@ -33,6 +37,8 @@ pub struct Demo {
     shared: Arc<Mutex<Shared>>,
     commands: Mutex<Option<Sender<UiCommand>>>,
     performer: Mutex<Option<JoinHandle<()>>>,
+    /// Something would be drawn over other apps now.
+    drawing: Arc<AtomicBool>,
 }
 
 struct Shared {
@@ -41,7 +47,103 @@ struct Shared {
     models: Vec<Model>,
     apps: Vec<AppEntry>,
     engine: EngineStatus,
+    shelf: Option<Arc<Files>>,
     closed: bool,
+}
+
+/// Something to look at under Memory and Routines.
+fn fill_shelf(shelf: &Files) {
+    let note = |id: &str, text: &str, at| Note {
+        id: id.into(),
+        text: text.into(),
+        at,
+    };
+    let memory = Memory {
+        instructions: "Keep mails short. Sign them with “Best, Robin”.".into(),
+        notes: vec![
+            note("demo-1", "I use the month view in Calendar", 1_796_900_000),
+            note("demo-2", "Mum means Ruth Okafor", 1_797_600_000),
+            note("demo-3", "Sam means Sam Okafor", 1_798_549_200),
+        ],
+    };
+    let text = |text: &str| Piece::Text(text.into());
+    let spot = |role: &str, name: &str| Spot {
+        role: role.into(),
+        name: vec![text(name)],
+        identifier: None,
+        beside: vec![],
+        group: None,
+    };
+    let write = |into: &str, what, origin| Act::Type {
+        at: spot("field", into),
+        text: vec![what],
+        mode: TypeMode::Insert,
+        origin,
+    };
+    let click = |role: &str, name: &str| Act::Click {
+        at: spot(role, name),
+        to: None,
+    };
+    let open = |app: &str, name: &str| Act::Open {
+        app: app.into(),
+        name: name.into(),
+    };
+    let report = keep::Routine {
+        id: "demo-report".into(),
+        name: "Weekly report".into(),
+        say: vec![text("send the weekly report to "), Piece::Gap(0)],
+        gaps: vec!["Sam".into()],
+        acts: vec![
+            open("com.apple.mail", "Mail"),
+            Act::Key {
+                keys: "cmd+n".into(),
+            },
+            write("To:", Piece::Gap(0), From::Fixed),
+            write("Subject:", text("Week 52"), From::Anew),
+            click("button", "Send"),
+        ],
+        proofs: vec![],
+        done: vec![text("The report went to "), Piece::Gap(0)],
+        by_hand: false,
+        made: String::new(),
+        stumbled: None,
+        schedule: Some(keep::Schedule {
+            days: vec![4],
+            at: "16:00".into(),
+            values: vec!["Sam".into()],
+            handled: 0,
+        }),
+        last: Some(Last {
+            at: 1_798_210_800,
+            end: End::Checked,
+        }),
+    };
+    let tidy = keep::Routine {
+        id: "demo-tidy".into(),
+        name: "Tidy up".into(),
+        say: vec![text("tidy up my desktop")],
+        gaps: vec![],
+        acts: vec![
+            open("com.apple.finder", "Finder"),
+            click("menuitem", "Clean Up"),
+        ],
+        schedule: None,
+        last: None,
+        ..report.clone()
+    };
+    let filled = shelf
+        .set_memory(memory)
+        .and_then(|()| shelf.set_routines(vec![report, tidy]));
+    if let Err(why) = filled {
+        tracing::warn!("the demo begins without memory and routines: {why}");
+    }
+}
+
+/// Nothing is drawn any more.
+fn wipe(hub: &Hub, drawing: &AtomicBool) {
+    if drawing.swap(false, SeqCst) {
+        hub.event(UiEvent::Drawing { on: false });
+    }
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -144,6 +246,7 @@ impl Demo {
                 name: String::new(),
                 detail: "No model is in use yet.".into(),
             },
+            shelf: None,
             closed: false,
         };
         Self {
@@ -151,7 +254,15 @@ impl Demo {
             shared: Arc::new(Mutex::new(shared)),
             commands: Mutex::new(None),
             performer: Mutex::new(None),
+            drawing: Arc::default(),
         }
+    }
+
+    fn shelf(&self) -> Result<Arc<Files>, Fault> {
+        lock(&self.shared)
+            .shelf
+            .clone()
+            .ok_or_else(|| Fault::new("The demo has not started."))
     }
 
     fn scaled(&self, ms: u64) -> Duration {
@@ -207,11 +318,16 @@ impl Default for Demo {
 }
 
 impl Backend for Demo {
-    fn start(&self, hub: Arc<Hub>, settings: Settings, _: &Path) -> Result<(), Fault> {
+    fn start(&self, hub: Arc<Hub>, settings: Settings, data_dir: &Path) -> Result<(), Fault> {
         let (sender, receiver) = mpsc::channel();
+        let shelf = Arc::new(Files::open(&Places::new(data_dir)));
+        if *shelf.memory() == Memory::default() && shelf.routines().is_empty() {
+            fill_shelf(&shelf);
+        }
         {
             let mut shared = lock(&self.shared);
             shared.hub = Some(hub.clone());
+            shared.shelf = Some(shelf.clone());
             if settings.onboarded {
                 shared.permissions = Permissions {
                     microphone: PermissionState::Granted,
@@ -237,6 +353,10 @@ impl Backend for Demo {
             started: Instant::now(),
             steps: 0,
             practice: Cell::new(false),
+            shelf,
+            drawing: self.drawing.clone(),
+            waits: RefCell::default(),
+            offer: RefCell::default(),
         };
         *self
             .performer
@@ -254,6 +374,42 @@ impl Backend for Demo {
     }
 
     fn settings_changed(&self, _: Settings) {}
+
+    fn clear_drawing(&self) {
+        let hub = lock(&self.shared).hub.clone();
+        if let Some(hub) = hub {
+            wipe(&hub, &self.drawing);
+        }
+    }
+
+    fn memory(&self) -> Result<Memory, Fault> {
+        Ok((*self.shelf()?.memory()).clone())
+    }
+
+    fn save_memory(&self, memory: Memory) -> Result<Memory, Fault> {
+        self.shelf()?.save_memory(memory)
+    }
+
+    fn routines(&self) -> Result<Vec<Routine>, Fault> {
+        Ok(self.shelf()?.shown())
+    }
+
+    fn save_routine(
+        &self,
+        id: &str,
+        name: &str,
+        schedule: Option<Schedule>,
+    ) -> Result<Routine, Fault> {
+        self.shelf()?.save_routine(id, name, schedule)
+    }
+
+    fn remove_routine(&self, id: &str) -> Result<(), Fault> {
+        self.shelf()?.remove_routine(id)
+    }
+
+    fn restore_routine(&self, id: &str) -> Result<Routine, Fault> {
+        self.shelf()?.restore_routine(id)
+    }
 
     fn permissions(&self) -> Permissions {
         lock(&self.shared).permissions.clone()
@@ -506,6 +662,8 @@ impl Backend for Demo {
 #[derive(Debug, PartialEq)]
 enum Break {
     Stop,
+    /// The person has read the result.
+    Dismiss,
     Listen,
     Submit(String),
     Quit,
@@ -521,16 +679,24 @@ enum Script {
     Venue,
     Desktop,
     Budget,
+    Invoice,
+    Join,
+    DarkMode,
+    Archive,
 }
 
 impl Script {
-    const ALL: [Script; 6] = [
+    const ALL: [Script; 10] = [
         Script::Calendar,
         Script::Mail,
         Script::Folder,
         Script::Venue,
         Script::Desktop,
         Script::Budget,
+        Script::Invoice,
+        Script::Join,
+        Script::DarkMode,
+        Script::Archive,
     ];
 
     fn request(self) -> &'static str {
@@ -541,6 +707,10 @@ impl Script {
             Script::Venue => "Answer the email from the venue",
             Script::Desktop => "Tidy up my desktop",
             Script::Budget => "Add these receipts to the budget sheet",
+            Script::Invoice => "Put the Q3 report into Invoices",
+            Script::Join => "Click Join when it appears",
+            Script::DarkMode => "Show me how to turn on dark mode",
+            Script::Archive => "Where do I find the archive?",
         }
     }
 
@@ -548,6 +718,10 @@ impl Script {
         let text = text.to_lowercase();
         let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
         Some(match () {
+            () if has(&["dark mode", "show me how"]) => Script::DarkMode,
+            () if has(&["join", "when it"]) => Script::Join,
+            () if has(&["archive", "where"]) => Script::Archive,
+            () if has(&["invoices", "q3"]) => Script::Invoice,
             () if has(&["venue"]) => Script::Venue,
             () if has(&["sam", "reply", "tell "]) => Script::Mail,
             () if has(&["review", "calendar", "friday", "meeting"]) => Script::Calendar,
@@ -569,12 +743,59 @@ struct Player {
     steps: u32,
     /// The tour is open, so listening is only for show.
     practice: Cell<bool>,
+    shelf: Arc<Files>,
+    drawing: Arc<AtomicBool>,
+    waits: RefCell<Vec<Awaited>>,
+    /// Id and words of what can be remembered now.
+    offer: RefCell<Option<(String, String)>>,
+}
+
+/// Something that the demo pretends to wait for.
+struct Awaited {
+    id: String,
+    words: String,
+    request: String,
+    comes: Instant,
+}
+
+/// What the person does with a step of a lesson.
+enum Step {
+    Done,
+    DoItForMe,
 }
 
 impl Player {
+    /// `None` when something that was waited for has come.
+    fn next_command(&self) -> Result<Option<UiCommand>, Break> {
+        let comes = self.waits.borrow().iter().map(|w| w.comes).min();
+        match comes {
+            None => self.commands.recv().map(Some).map_err(|_| Break::Quit),
+            Some(at) => match self
+                .commands
+                .recv_timeout(at.saturating_duration_since(Instant::now()))
+            {
+                Ok(command) => Ok(Some(command)),
+                Err(RecvTimeoutError::Timeout) => Ok(None),
+                Err(RecvTimeoutError::Disconnected) => Err(Break::Quit),
+            },
+        }
+    }
+
     fn run(mut self) {
-        while let Ok(command) = self.commands.recv() {
-            let mut why = match command {
+        while let Ok(command) = self.next_command() {
+            let Some(command) = command else {
+                match self.has_come() {
+                    Err(Break::Quit) => return,
+                    Err(why) => {
+                        if self.perform(why).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(()) => {}
+                }
+                continue;
+            };
+            let why = match command {
                 UiCommand::Practice { on } => {
                     self.practice.set(on);
                     continue;
@@ -586,16 +807,70 @@ impl Player {
                 UiCommand::StartListening => Break::Listen,
                 UiCommand::Submit { text } => Break::Submit(text),
                 UiCommand::Stop => Break::Stop,
-                _ => continue,
+                // Nothing is on screen that could be put away.
+                UiCommand::Dismiss => continue,
+                other => match self.interrupts(other) {
+                    Some(why) => why,
+                    None => continue,
+                },
             };
-            loop {
-                match self.turn(why) {
-                    Ok(()) => break,
-                    Err(Break::Quit) => return,
-                    Err(next) => why = next,
+            if self.perform(why).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// One turn after the other, until one ends by itself. An error means that the app quits.
+    fn perform(&mut self, mut why: Break) -> Result<(), ()> {
+        loop {
+            match self.turn(why) {
+                Ok(()) => return Ok(()),
+                Err(Break::Quit) => return Err(()),
+                Err(next) => {
+                    // Stop in the middle of work also ends everything that Tip waits for.
+                    if next == Break::Stop {
+                        self.wait_only_for(|_| false);
+                    }
+                    why = next;
                 }
             }
         }
+    }
+
+    fn wait_only_for(&self, still: impl Fn(&Awaited) -> bool) {
+        let before = self.waits.borrow().len();
+        self.waits.borrow_mut().retain(still);
+        if self.waits.borrow().len() != before {
+            self.tell_waits();
+        }
+    }
+
+    fn tell_waits(&self) {
+        let waits = self.waits.borrow();
+        let items = waits.iter().map(|w| Wait {
+            id: w.id.clone(),
+            words: w.words.clone(),
+        });
+        self.hub.event(UiEvent::Waits {
+            items: items.collect(),
+        });
+    }
+
+    fn has_come(&mut self) -> Played {
+        let now = Instant::now();
+        let at = self.waits.borrow().iter().position(|w| w.comes <= now);
+        let Some(at) = at else { return Ok(()) };
+        let came = self.waits.borrow_mut().remove(at);
+        self.tell_waits();
+        self.epoch += 1;
+        (self.started, self.steps) = (now, 1);
+        self.hub.event(UiEvent::Happened {
+            request: came.request,
+        });
+        self.finish("Clicked “Join” in Zoom", true);
+        self.wait(4_000)?;
+        self.phase(Phase::Resting);
+        Ok(())
     }
 
     fn turn(&mut self, why: Break) -> Played {
@@ -604,6 +879,11 @@ impl Player {
         let script = match why {
             Break::Quit => return Err(Break::Quit),
             Break::Stop => {
+                wipe(&self.hub, &self.drawing);
+                self.phase(Phase::Resting);
+                return Ok(());
+            }
+            Break::Dismiss => {
                 self.phase(Phase::Resting);
                 return Ok(());
             }
@@ -626,6 +906,7 @@ impl Player {
         self.started = Instant::now();
         self.phase(Phase::Thinking);
         self.wait(1_100)?;
+        wipe(&self.hub, &self.drawing);
         match script {
             Some(script) => self.play(script)?,
             None => self.stuck(
@@ -685,6 +966,7 @@ impl Player {
                     &format!("Moved the notes to {folder}, but I could not confirm it"),
                     false,
                 );
+                self.suggest(&format!("My notes go into {folder}"));
             }
             Script::Venue => {
                 self.phase(Phase::Driving);
@@ -745,8 +1027,100 @@ impl Player {
                     "Quit it from the Apple menu with Force Quit, then try again.",
                 );
             }
+            Script::Invoice => {
+                self.phase(Phase::Driving);
+                self.aim(
+                    "Drag “Q3 report.pdf” to “Invoices”",
+                    (412.0, 300.0),
+                    (364.0, 256.0, 96.0, 88.0),
+                    Some(Point { x: 884.0, y: 452.0 }),
+                )?;
+                self.finish("Moved “Q3 report.pdf” into “Invoices”", true);
+            }
+            Script::Join => {
+                let awaited = Awaited {
+                    id: format!("demo-{}", self.epoch),
+                    words: "I’ll click “Join” when it appears in Zoom".into(),
+                    request: script.request().into(),
+                    comes: Instant::now() + self.scaled(12_000),
+                };
+                self.waits.borrow_mut().push(awaited);
+                self.tell_waits();
+                // Without a result, because there is none yet.
+                self.phase(Phase::Done);
+            }
+            Script::DarkMode => {
+                self.hub.event(UiEvent::Lesson { on: true });
+                let result = self.teach(&["Click “Appearance”", "Click “Dark”", "Press ⌘Q"]);
+                self.hub.event(UiEvent::Lesson { on: false });
+                match result? {
+                    Step::Done => self.finish("You did it in 3 steps", true),
+                    Step::DoItForMe => {
+                        self.phase(Phase::Driving);
+                        self.act("Choose “Dark”", (742.0, 318.0), (704.0, 284.0, 76.0, 68.0))?;
+                        self.finish("Turned on dark mode", true);
+                    }
+                }
+            }
+            Script::Archive => {
+                self.drawing.store(true, SeqCst);
+                self.hub.event(UiEvent::Drawing { on: true });
+                self.finish("Here are 2 things", true);
+            }
         }
         Ok(())
+    }
+
+    /// The person does each step. Here nobody sees them do it, so it counts as done after a while.
+    fn teach(&mut self, steps: &[&str]) -> Played<Step> {
+        for (step, number) in steps.iter().zip(1..) {
+            self.phase(Phase::Yielded);
+            self.hub.event(UiEvent::YourTurn {
+                id: format!("demo-{}-{number}", self.epoch),
+                number,
+                text: (*step).into(),
+            });
+            let end = Instant::now() + self.scaled(3_000);
+            loop {
+                let left = end.saturating_duration_since(Instant::now());
+                match self.commands.recv_timeout(left) {
+                    Err(RecvTimeoutError::Timeout) | Ok(UiCommand::Resume) => break,
+                    Err(RecvTimeoutError::Disconnected) => return Err(Break::Quit),
+                    Ok(UiCommand::Submit { text }) if text == "Do it for me" => {
+                        return Ok(Step::DoItForMe);
+                    }
+                    Ok(command) => self.interrupts(command).map_or(Ok(()), Err)?,
+                }
+            }
+            self.phase(Phase::Thinking);
+            self.wait(500)?;
+        }
+        Ok(Step::Done)
+    }
+
+    /// Something to remember, below the result.
+    fn suggest(&self, text: &str) {
+        let id = format!("demo-{}", self.epoch);
+        *self.offer.borrow_mut() = Some((id.clone(), text.into()));
+        self.hub.event(UiEvent::Offer {
+            id,
+            text: text.into(),
+        });
+    }
+
+    fn remember(&self, id: &str) {
+        let Some((_, text)) = self.offer.take().filter(|(offered, _)| offered == id) else {
+            return;
+        };
+        let mut memory = (*self.shelf.memory()).clone();
+        memory.notes.push(Note {
+            id: String::new(),
+            text,
+            at: 0,
+        });
+        if let Err(fault) = self.shelf.save_memory(memory) {
+            tracing::warn!("{fault}");
+        }
     }
 
     fn phase(&self, phase: Phase) {
@@ -770,6 +1144,17 @@ impl Player {
 
     /// Aim, wait long enough to be read, land, and report the step.
     fn act(&mut self, label: &str, at: (f64, f64), frame: (f64, f64, f64, f64)) -> Played {
+        self.aim(label, at, frame, None)
+    }
+
+    /// The same, and with `to` something is carried there.
+    fn aim(
+        &mut self,
+        label: &str,
+        at: (f64, f64),
+        frame: (f64, f64, f64, f64),
+        to: Option<Point>,
+    ) -> Played {
         self.step(label, None);
         let frame = Rect {
             x: frame.0,
@@ -781,6 +1166,7 @@ impl Player {
             label: label.into(),
             at: Point { x: at.0, y: at.1 },
             frame: Some(frame),
+            to,
         });
         self.wait(1_050)?;
         self.hub.event(UiEvent::Landed { ok: true });
@@ -1012,13 +1398,27 @@ impl Player {
 
     fn interrupts(&self, command: UiCommand) -> Option<Break> {
         match command {
-            // Only a finished turn can be dismissed, and then there is nothing left to stop.
-            UiCommand::Stop | UiCommand::Dismiss => Some(Break::Stop),
+            UiCommand::Stop => Some(Break::Stop),
+            // Only a finished turn can be dismissed.
+            UiCommand::Dismiss => Some(Break::Dismiss),
             UiCommand::StartListening => Some(Break::Listen),
             UiCommand::Submit { text } => Some(Break::Submit(text)),
             UiCommand::Practice { on } => {
                 self.practice.set(on);
                 None
+            }
+            UiCommand::StopWaiting { id } => {
+                self.wait_only_for(|w| w.id != id);
+                None
+            }
+            UiCommand::Remember { id } => {
+                self.remember(&id);
+                None
+            }
+            UiCommand::Run { routine, values } => {
+                let routines = self.shelf.routines();
+                let routine = routines.iter().find(|r| r.id == routine)?;
+                request(routine, &values).map(Break::Submit)
             }
             _ => None,
         }
@@ -1037,6 +1437,7 @@ mod tests {
     struct Stage {
         demo: Demo,
         events: mpsc::Receiver<UiEvent>,
+        _dir: tempfile::TempDir,
     }
 
     impl Stage {
@@ -1048,9 +1449,14 @@ mod tests {
             let (hub, demo) = (Arc::new(Hub::default()), Demo::with_pace(pace));
             let (sender, events) = mpsc::channel();
             hub.on_event("test", 1, Box::new(move |e| sender.send(e.clone()).is_ok()));
-            demo.start(hub, Settings::default(), Path::new("")).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            demo.start(hub, Settings::default(), dir.path()).unwrap();
             events.recv().unwrap(); // The snapshot.
-            Self { demo, events }
+            Self {
+                demo,
+                events,
+                _dir: dir,
+            }
         }
 
         fn send(&self, command: UiCommand) {
@@ -1217,7 +1623,10 @@ mod tests {
         for script in Script::ALL {
             let stage = Stage::with_pace(0.02);
             stage.send(submit(script.request()));
-            stage.until_phase(Phase::Driving);
+            stage.until(|e| {
+                let at_work = [Phase::Driving, Phase::Yielded, Phase::Done];
+                matches!(e, UiEvent::Phase { phase, .. } if at_work.contains(phase))
+            });
             stage.send(UiCommand::Stop);
             stage.until_phase(Phase::Resting);
             assert!(
@@ -1265,6 +1674,134 @@ mod tests {
     }
 
     #[test]
+    fn something_is_waited_for_and_comes_while_nobody_looks() {
+        let stage = Stage::new();
+        stage.send(submit("Click Join when it appears"));
+        let events = stage.until(|e| matches!(e, UiEvent::Happened { .. }));
+        let rests = events.iter().position(|e| {
+            matches!(
+                e,
+                UiEvent::Phase {
+                    phase: Phase::Resting,
+                    ..
+                }
+            )
+        });
+        assert!(rests.is_some(), "the hollow closes meanwhile: {events:#?}");
+        assert!(!events.iter().any(|e| matches!(e, UiEvent::Finished { .. })));
+        stage.until(|e| matches!(e, UiEvent::Finished { verified: true, .. }));
+        stage.until_phase(Phase::Resting);
+    }
+
+    #[test]
+    fn putting_the_words_away_does_not_end_the_wait() {
+        let stage = Stage::with_pace(0.02);
+        stage.send(submit("Click Join when it appears"));
+        stage.until_phase(Phase::Done);
+        stage.send(UiCommand::Dismiss);
+        stage.until_phase(Phase::Resting);
+        stage.until(|e| matches!(e, UiEvent::Happened { .. }));
+    }
+
+    #[test]
+    fn waiting_can_be_given_up() {
+        let stage = Stage::with_pace(0.05);
+        stage.send(submit("Click Join when it appears"));
+        let events = stage.until(|e| matches!(e, UiEvent::Waits { .. }));
+        let Some(UiEvent::Waits { items }) = events.last() else {
+            unreachable!()
+        };
+        stage.send(UiCommand::StopWaiting {
+            id: items[0].id.clone(),
+        });
+        stage.until(|e| *e == UiEvent::Waits { items: vec![] });
+        stage.until_phase(Phase::Resting);
+        let quiet = stage.events.recv_timeout(Duration::from_millis(900));
+        assert!(quiet.is_err(), "{quiet:?}");
+    }
+
+    #[test]
+    fn a_lesson_leaves_the_steps_to_the_person_unless_they_change_their_mind() {
+        let is_aim = |e: &UiEvent| matches!(e, UiEvent::Aim { .. });
+        let stage = Stage::new();
+        stage.send(submit("Show me how to turn on dark mode"));
+        let events = stage.until(|e| matches!(e, UiEvent::Finished { .. }));
+        let turns = events
+            .iter()
+            .filter(|e| matches!(e, UiEvent::YourTurn { .. }));
+        assert_eq!(turns.count(), 3);
+        assert!(!events.iter().any(is_aim));
+        let at = |event: &UiEvent| events.iter().position(|e| e == event).unwrap();
+        assert!(at(&UiEvent::Lesson { on: true }) < at(&UiEvent::Lesson { on: false }));
+
+        let stage = Stage::with_pace(0.1);
+        stage.send(submit("Show me how to turn on dark mode"));
+        stage.until(|e| matches!(e, UiEvent::YourTurn { .. }));
+        stage.send(submit("Do it for me"));
+        let events = stage.until(|e| matches!(e, UiEvent::Finished { .. }));
+        assert_eq!(events[0], UiEvent::Lesson { on: false });
+        assert!(events.iter().any(is_aim));
+    }
+
+    #[test]
+    fn a_drawing_stays_until_it_is_wiped_off() {
+        let stage = Stage::new();
+        stage.send(submit("Where do I find the archive?"));
+        let events = stage.until_phase(Phase::Resting);
+        assert!(events.contains(&UiEvent::Drawing { on: true }));
+        assert!(!events.contains(&UiEvent::Drawing { on: false }));
+        stage.demo.clear_drawing();
+        stage.demo.clear_drawing();
+        let wiped = stage.events.recv_timeout(Duration::from_secs(1));
+        assert_eq!(wiped, Ok(UiEvent::Drawing { on: false }));
+        let more = stage.events.recv_timeout(Duration::from_millis(80));
+        assert!(more.is_err(), "{more:?}");
+    }
+
+    #[test]
+    fn a_drag_shows_both_of_its_ends() {
+        let stage = Stage::new();
+        stage.send(submit("Put the Q3 report into Invoices"));
+        let events = stage.until_phase(Phase::Done);
+        let carries = |e: &UiEvent| matches!(e, UiEvent::Aim { to: Some(_), .. });
+        assert_eq!(events.iter().filter(|e| carries(e)).count(), 1);
+    }
+
+    #[test]
+    fn memory_and_routines_can_be_tried_out() {
+        let stage = Stage::new();
+        let demo = &stage.demo;
+        assert_eq!(demo.memory().unwrap().notes.len(), 3);
+        let routines = demo.routines().unwrap();
+        assert_eq!(routines.len(), 2);
+        assert!(routines[0].next.is_some() && routines[1].schedule.is_none());
+        assert_eq!(routines[0].steps[2], "Type “Sam” into “To:”");
+        stage.send(UiCommand::Run {
+            routine: routines[0].id.clone(),
+            values: vec!["Dana".into()],
+        });
+        let events = stage.until_phase(Phase::Resting);
+        assert!(events.contains(&UiEvent::Transcript {
+            committed: "send the weekly report to Dana".into(),
+            tentative: String::new(),
+            done: true,
+        }));
+
+        let stage = Stage::with_pace(0.05);
+        stage.send(submit("Move the notes"));
+        stage.until(|e| matches!(e, UiEvent::Question { .. }));
+        stage.send(submit("Harbour"));
+        let events = stage.until(|e| matches!(e, UiEvent::Offer { .. }));
+        let Some(UiEvent::Offer { id, text }) = events.last() else {
+            unreachable!()
+        };
+        stage.send(UiCommand::Remember { id: id.clone() });
+        stage.until_phase(Phase::Resting);
+        let notes = stage.demo.memory().unwrap().notes;
+        assert_eq!(notes.last().map(|n| &n.text), Some(text));
+    }
+
+    #[test]
     fn practice_never_starts_a_task() {
         let stage = Stage::new();
         stage.send(UiCommand::Practice { on: true });
@@ -1290,7 +1827,8 @@ mod tests {
         let (hub, demo) = (Arc::new(Hub::default()), Demo::with_pace(0.0));
         let (sender, progress) = mpsc::channel();
         hub.on_download("test", 1, Box::new(move |p| sender.send(p.clone()).is_ok()));
-        demo.start(hub, Settings::default(), Path::new("")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        demo.start(hub, Settings::default(), dir.path()).unwrap();
         let id = "mage-vl-cowork-4b-q4-k-m";
         assert!(demo.activate_model(id).is_err());
         demo.download_model(id).unwrap();

@@ -8,21 +8,30 @@
 //! [`Core`] keeps one small set of facts, the [`Desk`], behind one lock, and publishes to the hub only while holding it.
 //! That is what keeps events from the harness, the voice and the timers in one order.
 
+mod aloud;
 mod brain;
+mod clock;
 mod director;
 #[cfg(feature = "parakeet")]
 mod ears;
 mod library;
 mod mac;
 mod memory;
+mod name;
 mod notes;
 mod pace;
 mod programs;
+mod shelf;
 mod speech;
+#[cfg(test)]
+mod tests;
+mod tongues;
 mod words;
 
 pub use brain::{Engines, Order, Running};
-pub use mac::{Mac, Watch};
+pub use mac::{Mac, Watch, languages};
+pub(crate) use notes::Places;
+pub(crate) use shelf::{Files, request};
 
 use crate::{
     backend::{Backend, Origin},
@@ -30,26 +39,28 @@ use crate::{
     settings::Settings,
     sounds::{Chime, Speaker, Tap},
     types::{
-        AppEntry, AppRule, EngineStatus, Fault, Hardware, Model, PermissionKind, PermissionState,
-        Permissions,
+        AppEntry, AppRule, EngineStatus, Fault, Hardware, Memory, Model, PermissionKind,
+        PermissionState, Permissions, Routine, Schedule, SpeechLanguage,
     },
     uninstall::BUNDLE_ID,
 };
 use brain::Brain;
 use contract::{
-    Perceive,
-    ui::{Phase, UiCommand, UiEvent},
+    Draw, Perceive,
+    keep::Shelf,
+    say,
+    ui::{Phase, UiCommand, UiEvent, Wait},
     voice::VoiceEvent,
 };
-use control::{Control, Liveness};
+use control::{Board, Control, Liveness, Placed};
 use director::Director;
 use engine::{Catalogue, Downloader, download::DownloadError};
 use harness::World;
 use library::Library;
 use memory::MemoryWatch;
-use notes::{Kept, Notes, Places, Rules};
+use notes::{Kept, Notes, Rules};
 use objc2_foundation::MainThreadMarker;
-use pace::Paced;
+use pace::{Aim, Paced};
 use policy::{Execute, Gate};
 use speech::{Retry, Talk};
 use std::{
@@ -64,13 +75,17 @@ use std::{
 };
 use tokio::{
     runtime::{self, Runtime},
-    sync::mpsc::UnboundedReceiver,
+    sync::mpsc::{UnboundedReceiver, unbounded_channel},
 };
-use voice::{EventSink, SessionConfig, VoiceError, VoiceSession};
+use voice::{EventSink, VoiceError, VoiceSession};
 
 /// How long a result stays on screen. One that was not checked stays longer, because the person should look.
 const CHECKED_SHOWN: Duration = Duration::from_secs(8);
 const UNCHECKED_SHOWN: Duration = Duration::from_secs(14);
+/// Time to read an offer below the result, and to take it up.
+const OFFER_SHOWN: Duration = Duration::from_secs(14);
+/// Long enough to read what Tip waits for from now on.
+const WAIT_SHOWN: Duration = Duration::from_secs(4);
 /// How often macOS is asked what it allows: while something is missing, and when all is well.
 const POLL_MISSING: Duration = Duration::from_secs(1);
 const POLL_COMPLETE: Duration = Duration::from_secs(5);
@@ -82,6 +97,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 type MakeVoice = Box<dyn Fn(EventSink) -> Result<VoiceSession, VoiceError> + Send + Sync>;
 type MakeDownloader = Box<dyn Fn(&Path) -> Result<Downloader, DownloadError> + Send + Sync>;
 type Remember = Box<dyn Fn(Arc<Kept<Notes>>) + Send + Sync>;
+/// To be told whether anything is drawn, from any thread and whenever that changes. Returns at once.
+pub type Drawn = Box<dyn Fn(bool) + Send + Sync>;
+type MakeDraw = Box<dyn FnOnce(Drawn) -> Arc<dyn Draw> + Send>;
 
 /// Everything at the edges, so that tests can put something else there.
 pub struct Parts {
@@ -89,6 +107,12 @@ pub struct Parts {
     pub live: Arc<Liveness>,
     pub perceive: Arc<dyn Perceive>,
     pub execute: Arc<dyn Execute>,
+    /// Draws over other apps.
+    pub draw: MakeDraw,
+    /// Moves the mitt to this point, along with the thing that is dragged there.
+    pub carry: pace::Carry,
+    /// How long a step is shown on screen before it happens.
+    pub shown: Duration,
     pub mac: Arc<dyn Mac>,
     pub voice: MakeVoice,
     pub engines: Arc<dyn Engines>,
@@ -118,7 +142,7 @@ struct Desk {
     asked: Option<String>,
     /// The request in hand was spoken, so an answer may be, too.
     by_voice: bool,
-    /// Counts published phases, so that a timer can tell that it is out of date.
+    /// Counts published phases and the times set for putting away, so that a timer can tell that it is out of date.
     turn: u64,
     /// Until then a tap can be heard.
     loud_until: Instant,
@@ -126,8 +150,27 @@ struct Desk {
     owed: Option<(Tap, Instant)>,
     /// Names for the recogniser, from the last look.
     words: Vec<String>,
-    /// The engine has to start again for this, which waits for the end of a task.
-    mode: Option<engine::Mode>,
+    /// What Tip waits for, by id.
+    waits: Vec<String>,
+    /// Something new is waited for, and that is how the task in hand ends.
+    armed: bool,
+    /// What was waited for has come, and its result has not been shown yet. The person may be away.
+    came: bool,
+    /// The person does it with their own hands, so nobody takes over.
+    is_lesson: bool,
+    /// Something is drawn over other apps.
+    drawing: bool,
+}
+
+impl Desk {
+    /// Tip does nothing, shows nothing and hears nothing.
+    fn is_free(&self) -> bool {
+        self.director.phase() == Phase::Resting
+            && self.talk.is_closed()
+            && !self.practice
+            && !self.is_lesson
+            && !self.drawing
+    }
 }
 
 struct Core {
@@ -143,6 +186,8 @@ struct Core {
     library: Arc<Library>,
     places: Places,
     rules: Kept<Rules>,
+    shelf: Arc<Files>,
+    draw: Arc<dyn Draw>,
     settings: Mutex<Settings>,
     desk: Mutex<Desk>,
     voice: Mutex<Option<VoiceSession>>,
@@ -160,26 +205,28 @@ impl Agent {
         let live = Arc::new(Liveness::new());
         let control = Arc::new(Control::new(main, live.clone()));
         let mac = Arc::new(mac::System::new(control.clone()));
-        let locale = mac::locale();
         let catalogue = Catalogue::built_in()
             .map_err(|e| Fault::new(format!("Tippamitt is damaged: {e}. Install it again.")))?;
         let parts = Parts {
             live,
             perceive: control.clone(),
-            execute: control,
+            execute: control.clone(),
+            draw: Box::new(move |drawn| {
+                Arc::new(Board::new(control, move |marks: Vec<Placed>| {
+                    drawn(!marks.is_empty());
+                    crate::pointer::show_marks(marks);
+                }))
+            }),
+            carry: Box::new(crate::pointer::carry),
+            shown: pace::SHOWN,
             mac: mac.clone(),
-            voice: {
-                let locale = locale.clone();
-                Box::new(move |events| {
-                    VoiceSession::system(&locale, SessionConfig::default(), events)
-                })
-            },
+            voice: Box::new(tongues::voice),
             engines: Arc::new(brain::System(programs::find())),
             catalogue,
             downloader: Box::new(|models| Downloader::new(models)),
             chime: Arc::new(Speaker::default()),
             harness: harness::Config {
-                locale,
+                locale: mac::locale(),
                 ..harness::Config::default()
             },
         };
@@ -243,18 +290,34 @@ impl Core {
                 desk.turn += 1;
                 if *phase == Phase::Thinking {
                     self.mac.prepare();
+                    // The weights may have been given back while Tip only waited.
+                    if desk.came {
+                        self.brain.wake();
+                    }
+                }
+                if matches!(phase, Phase::Resting | Phase::Listening) {
+                    self.forget_what_came(desk);
+                }
+                if *phase == Phase::Resting {
+                    desk.is_lesson = false;
                 }
             }
             // Always before the aim of the same step.
-            UiEvent::Step { ok: None, .. } => self.paced.aimed(false),
-            UiEvent::Aim { .. } => self.paced.aimed(true),
+            UiEvent::Step { ok: None, .. } => self.paced.aim(Aim::Nothing),
+            UiEvent::Aim { to, .. } => self.paced.aim(to.map_or(Aim::At, Aim::Carry)),
+            UiEvent::Happened { .. } => {
+                desk.came = true;
+                self.paced.hurry(true);
+            }
+            UiEvent::Lesson { on } => desk.is_lesson = *on,
+            // It goes with the result, and that has gone already.
+            UiEvent::Offer { .. } if desk.director.phase() != Phase::Done => return,
             _ => {}
         }
         self.hub.event(event.clone());
         match &event {
             UiEvent::Phase { phase, .. } => {
                 self.watch_person(desk);
-                self.switch_mode(desk);
                 if *phase == Phase::Thinking
                     && let Some(committed) = desk.asked.take()
                 {
@@ -267,7 +330,15 @@ impl Core {
                         },
                     );
                 }
+                if std::mem::take(&mut desk.armed) && *phase == Phase::Done {
+                    self.put_away_later(desk, WAIT_SHOWN);
+                }
             }
+            UiEvent::Waits { items } => self.follow_waits(desk, items),
+            UiEvent::Lesson { .. } => self.watch_person(desk),
+            // No tap: the person sees and hears that the step before was right.
+            UiEvent::YourTurn { text, .. } => self.say(&aloud::aloud(text)),
+            UiEvent::Offer { .. } => self.put_away_later(desk, OFFER_SHOWN),
             UiEvent::ApprovalNeeded { approval } => {
                 self.tap(desk, Tap::NeedsYou);
                 self.say(&format!(
@@ -298,58 +369,104 @@ impl Core {
             UiEvent::Finished {
                 summary, verified, ..
             } if desk.director.phase() == Phase::Done => {
+                let came = self.forget_what_came(desk);
                 self.tap(desk, Tap::Done);
-                let unsure = if *verified {
-                    ""
+                self.say(&aloud::ending(summary, *verified));
+                let shown = if *verified {
+                    CHECKED_SHOWN
                 } else {
-                    " I could not confirm it."
+                    UNCHECKED_SHOWN
                 };
-                self.say(&format!("{summary}.{unsure}"));
-                self.put_away_later(
-                    desk.turn,
-                    if *verified {
-                        CHECKED_SHOWN
-                    } else {
-                        UNCHECKED_SHOWN
-                    },
-                );
+                if came {
+                    self.put_away_once_seen(desk, shown);
+                } else {
+                    self.put_away_later(desk, shown);
+                }
             }
             _ => {}
         }
     }
 
-    fn switch_mode(&self, desk: &mut Desk) {
-        if !desk.director.in_task()
-            && let Some(mode) = desk.mode.take()
-        {
-            let library = self.library.clone();
-            // It looks at the files of the model.
-            self.runtime.spawn_blocking(move || library.use_mode(mode));
+    /// What was waited for has come and is told now, or something else has begun. True if it had come.
+    fn forget_what_came(&self, desk: &mut Desk) -> bool {
+        self.paced.hurry(false);
+        std::mem::take(&mut desk.came)
+    }
+
+    fn follow_waits(&self, desk: &mut Desk, items: &[Wait]) {
+        for new in items.iter().filter(|w| !desk.waits.contains(&w.id)) {
+            desk.armed = true;
+            self.say(&new.words);
+        }
+        desk.waits = items.iter().map(|w| w.id.clone()).collect();
+    }
+
+    /// Follows what the board says, from its own thread.
+    async fn follow_drawing(self: Arc<Self>, mut drawn: UnboundedReceiver<bool>) {
+        while let Some(on) = drawn.recv().await {
+            let mut desk = lock(&self.desk);
+            if desk.drawing != on {
+                desk.drawing = on;
+                self.publish(&mut desk, UiEvent::Drawing { on });
+            }
         }
     }
 
-    fn put_away_later(self: &Arc<Self>, turn: u64, after: Duration) {
-        let core = self.clone();
+    /// Takes the place of an earlier time, if there was one.
+    fn put_away_later(self: &Arc<Self>, desk: &mut Desk, after: Duration) {
+        desk.turn += 1;
+        self.runtime
+            .spawn(self.clone().put_away_after(desk.turn, after));
+    }
+
+    async fn put_away_after(self: Arc<Self>, turn: u64, after: Duration) {
+        tokio::time::sleep(after).await;
+        let mut desk = lock(&self.desk);
+        if desk.turn == turn {
+            self.put_away(&mut desk);
+        }
+    }
+
+    /// For a result that nobody was waiting for in front of the screen. The time begins when the person is back.
+    fn put_away_once_seen(self: &Arc<Self>, desk: &mut Desk, after: Duration) {
+        desk.turn += 1;
+        let (core, turn) = (self.clone(), desk.turn);
+        let (shown, before) = (Instant::now(), self.perceive.entry().pointer);
         self.runtime.spawn(async move {
-            tokio::time::sleep(after).await;
-            let mut desk = lock(&core.desk);
-            if desk.turn == turn {
-                core.put_away(&mut desk);
+            loop {
+                // Rarely, once they have been away for long.
+                let pause = shown.elapsed() / 10;
+                tokio::time::sleep(pause.clamp(Duration::from_secs(1), Duration::from_secs(15)))
+                    .await;
+                if lock(&core.desk).turn != turn {
+                    return;
+                }
+                let hands = core.perceive.entry();
+                if hands.since_key.min(hands.since_touch) < shown.elapsed()
+                    || hands.pointer != before
+                {
+                    break;
+                }
             }
+            core.put_away_after(turn, after).await;
         });
     }
 
     fn put_away(self: &Arc<Self>, desk: &mut Desk) {
         if let Some(rest) = desk.director.put_away() {
             self.publish(desk, rest);
+            // An offer goes with the result, and one that came meanwhile may take its place.
+            self.harness.command(UiCommand::Dismiss);
         }
     }
 
     /// The person's own hand on the mouse or the keyboard holds the work, but only while there is work. Not while they
-    /// answer a card, which takes the mouse, and not while they hold the talk key, which repeats like any other key.
+    /// answer a card, which takes the mouse, not while they hold the talk key, which repeats like any other key, and not
+    /// in a lesson, in which the work is theirs.
     fn watch_person(&self, desk: &Desk) {
         let wanted = matches!(desk.director.phase(), Phase::Thinking | Phase::Driving)
-            && !desk.talk.holds_key();
+            && !desk.talk.holds_key()
+            && !desk.is_lesson;
         let mut watch = lock(&self.watch);
         if !wanted {
             *watch = None;
@@ -371,9 +488,13 @@ impl Core {
         }
     }
 
+    /// The model answers in the language of the request and the app speaks its own, so each text is spoken in the language
+    /// that it is in.
     fn say(&self, text: &str) {
         if lock(&self.settings).spoken_replies && !text.trim().is_empty() {
-            self.with_voice(|v| v.say(text));
+            let language =
+                tongues::of(text).unwrap_or_else(|| contract::words::now().code().to_owned());
+            self.with_voice(|v| v.say_in(text, &language));
         }
     }
 
@@ -388,7 +509,7 @@ impl Core {
 
     // What the person does.
 
-    fn obey(self: &Arc<Self>, command: UiCommand, from: Origin) {
+    fn obey(self: &Arc<Self>, command: UiCommand, from: Origin) -> Result<(), Fault> {
         let mut desk = lock(&self.desk);
         let desk = &mut *desk;
         match command {
@@ -425,8 +546,46 @@ impl Core {
             UiCommand::Stop => self.stop(desk),
             UiCommand::Dismiss => self.put_away(desk),
             UiCommand::Practice { on } => self.practise(desk, on),
-            UiCommand::Approve { .. } | UiCommand::Decline { .. } => self.harness.command(command),
+            UiCommand::Run { routine, values } => {
+                self.run(desk, &routine, values)?;
+                // A sentence that was begun gives way, as it does to typed words.
+                self.typed_instead(desk);
+            }
+            UiCommand::Approve { .. }
+            | UiCommand::Decline { .. }
+            | UiCommand::StopWaiting { .. }
+            | UiCommand::Remember { .. } => self.harness.command(command),
         }
+        Ok(())
+    }
+
+    /// Does a routine again, with one value for each gap.
+    fn run(self: &Arc<Self>, desk: &mut Desk, id: &str, values: Vec<String>) -> Result<(), Fault> {
+        // Not in the middle of a task, whose words it would change.
+        if desk.director.in_task() {
+            return Err(Fault::new(say!(
+                "I am busy. Try again when I have finished."
+            )));
+        }
+        let routines = self.shelf.routines();
+        let routine = routines
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| Fault::new(say!("This routine is gone.")))?;
+        let request = shelf::request(routine, &values)
+            .ok_or_else(|| Fault::new(say!("Fill in every gap first.")))?;
+        desk.by_voice = false;
+        self.typed_in(&request);
+        desk.retry = Retry::Ask(request.clone());
+        desk.asked = Some(request);
+        if clock::needs_model(routine) {
+            self.brain.wake();
+        }
+        self.harness.command(UiCommand::Run {
+            routine: id.to_owned(),
+            values,
+        });
+        Ok(())
     }
 
     fn try_again(self: &Arc<Self>, desk: &mut Desk) {
@@ -444,12 +603,20 @@ impl Core {
         desk.asked = Some(text.clone());
         // If the engine gave up before, this is the moment to try that again as well.
         self.brain.wake();
+        self.typed_in(&text);
         self.harness.command(UiCommand::Submit { text });
+    }
+
+    /// Tells in which language these words are, that nobody has spoken.
+    fn typed_in(&self, words: &str) {
+        let code = tongues::typed(words);
+        self.harness.voice(VoiceEvent::Language { code });
     }
 
     fn stop(self: &Arc<Self>, desk: &mut Desk) {
         // First, because this raises the epoch here and now.
         self.harness.command(UiCommand::Stop);
+        self.draw.draw(Vec::new());
         let was_busy = desk.director.in_task()
             || desk.director.phase() == Phase::Listening
             || !desk.talk.is_closed();
@@ -512,6 +679,11 @@ impl Core {
 
     /// The weights of an idle model are the first thing to go. During a task they are needed.
     fn memory_is_short(self: &Arc<Self>, urgent: bool) {
+        // The Mac has a voice of its own, so the better one goes first.
+        self.with_voice(|voice| {
+            voice.free_memory();
+            Ok(())
+        });
         let core = self.clone();
         self.runtime.spawn(async move {
             if !lock(&core.desk).director.in_task() {
@@ -576,7 +748,18 @@ impl Backend for Agent {
         let rules = Kept::<Rules>::open(places.rules.clone());
         let hardware = parts.mac.hardware(&places.models).map_err(|e| inside(&e))?;
         let brain = Brain::new(parts.engines, handle.clone(), hub.clone());
-        let paced = Arc::new(Paced::new(parts.execute, parts.live.clone(), settings.pace));
+        let paced = Arc::new(Paced::new(
+            parts.execute,
+            parts.live.clone(),
+            parts.shown,
+            parts.carry,
+        ));
+        let shelf = Arc::new(Files::open(&places));
+        // Through a channel, because the board may call while it holds a lock that `draw` needs.
+        let (tell, drawn) = unbounded_channel();
+        let draw = (parts.draw)(Box::new(move |on| {
+            let _ = tell.send(on);
+        }));
 
         let mut config = parts.harness;
         config.own_apps.push(BUNDLE_ID.into());
@@ -588,7 +771,15 @@ impl Backend for Agent {
                 .map(|(id, rule)| (id, policy_rule(rule))),
         );
         if let Some(profile) = parts.catalogue.profile(hardware.tier()) {
+            const SMALL: u32 = 12_000;
             config.fold_at = profile.history_tokens();
+            if profile.conversation_tokens <= SMALL {
+                config.notes_budget /= 2;
+            }
+            // Splash keeps what it has read by itself.
+            let engine = engine::hardware::recommend(&hardware, &parts.catalogue);
+            config.has_prompt_cache = profile.llama.prompt_cache_mib > 0
+                || engine.engines.first() == Some(&engine::EngineKind::Splash);
         }
         let (harness, events) = harness::spawn(
             World {
@@ -596,6 +787,8 @@ impl Backend for Agent {
                 execute: paced.clone(),
                 guard: parts.live.clone(),
                 planner: brain.clone(),
+                draw: draw.clone(),
+                shelf: shelf.clone(),
             },
             config,
         );
@@ -610,7 +803,6 @@ impl Backend for Agent {
             brain: brain.clone(),
             hub: hub.clone(),
             runtime: handle.clone(),
-            mode: settings.engine_mode,
             voice_changed: {
                 let core = voice_changed.clone();
                 Box::new(move || {
@@ -633,6 +825,8 @@ impl Backend for Agent {
             library,
             places,
             rules,
+            shelf,
+            draw,
             settings: Mutex::new(settings),
             desk: Mutex::new(Desk {
                 director: Director::default(),
@@ -645,7 +839,11 @@ impl Backend for Agent {
                 loud_until: Instant::now(),
                 owed: None,
                 words: Vec::new(),
-                mode: None,
+                waits: Vec::new(),
+                armed: false,
+                came: false,
+                is_lesson: false,
+                drawing: false,
             }),
             voice: Mutex::default(),
             mic: AtomicBool::new(false),
@@ -669,9 +867,12 @@ impl Backend for Agent {
         }
         core.use_voice_files();
         handle.spawn(core.clone().follow(events));
+        handle.spawn(core.clone().follow_drawing(drawn));
         handle.spawn(core.clone().poll_permissions());
         core.library.open();
         core.look_for_words_later();
+        core.follow_name();
+        core.follow_clock();
         let short = Arc::downgrade(&core);
         *lock(&core.memory) = Some(MemoryWatch::start(move |urgent| {
             if let Some(core) = short.upgrade() {
@@ -684,26 +885,26 @@ impl Backend for Agent {
     }
 
     fn send(&self, command: UiCommand, from: Origin) -> Result<(), Fault> {
-        self.core()?.obey(command, from);
-        Ok(())
+        self.core()?.obey(command, from)
+    }
+
+    fn clear_drawing(&self) {
+        if let Ok(core) = self.core() {
+            core.draw.draw(Vec::new());
+        }
     }
 
     fn settings_changed(&self, settings: Settings) {
         let Ok(core) = self.core() else { return };
         let before = std::mem::replace(&mut *lock(&core.settings), settings.clone());
-        core.paced.set(settings.pace);
         core.harness.set_ask_me(settings.ask_me);
         if before.spoken_replies && !settings.spoken_replies {
             core.with_voice(VoiceSession::hush);
         }
-        if before.engine_mode != settings.engine_mode {
-            let mut desk = lock(&core.desk);
-            desk.mode = Some(settings.engine_mode);
-            core.switch_mode(&mut desk);
-        }
         if before.hands_free && !settings.hands_free {
             core.finish_listening(&mut lock(&core.desk));
         }
+        core.follow_name();
     }
 
     fn permissions(&self) -> Permissions {
@@ -818,15 +1019,57 @@ impl Backend for Agent {
         Ok(())
     }
 
+    fn memory(&self) -> Result<Memory, Fault> {
+        Ok((*self.core()?.shelf.memory()).clone())
+    }
+
+    fn save_memory(&self, memory: Memory) -> Result<Memory, Fault> {
+        self.core()?.shelf.save_memory(memory)
+    }
+
+    fn routines(&self) -> Result<Vec<Routine>, Fault> {
+        Ok(self.core()?.shelf.shown())
+    }
+
+    fn save_routine(
+        &self,
+        id: &str,
+        name: &str,
+        schedule: Option<Schedule>,
+    ) -> Result<Routine, Fault> {
+        self.core()?.shelf.save_routine(id, name, schedule)
+    }
+
+    fn remove_routine(&self, id: &str) -> Result<(), Fault> {
+        self.core()?.shelf.remove_routine(id)
+    }
+
+    fn restore_routine(&self, id: &str) -> Result<Routine, Fault> {
+        self.core()?.shelf.restore_routine(id)
+    }
+
+    fn speech_languages(&self) -> Result<Vec<SpeechLanguage>, Fault> {
+        tongues::all()
+    }
+
+    fn forget_requests(&self) {
+        if let Ok(core) = self.core() {
+            core.harness.clear_journal();
+        }
+    }
+
     fn erase(&self) -> Result<(), Fault> {
         let core = self.core()?;
+        // Before the stop, because a routine that is cut short writes down how it ended.
+        core.shelf.close(true);
         core.stop(&mut lock(&core.desk));
         core.library.close();
         core.end_voice(Duration::from_secs(3));
         core.runtime.block_on(core.brain.let_go());
-        core.places
-            .erase()
-            .map_err(|e| Fault::new(format!("Some files could not be deleted: {e}. Try again.")))
+        core.places.erase().map_err(|e| {
+            core.shelf.close(false);
+            Fault::new(format!("Some files could not be deleted: {e}. Try again."))
+        })
     }
 
     fn shutdown(&self, grace: Duration) {
@@ -834,6 +1077,7 @@ impl Backend for Agent {
             && !core.closed.swap(true, Ordering::SeqCst)
         {
             core.harness.command(UiCommand::Stop);
+            core.draw.draw(Vec::new());
             *lock(&core.watch) = None;
             *lock(&core.memory) = None;
             core.library.close();

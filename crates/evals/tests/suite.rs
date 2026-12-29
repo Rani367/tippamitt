@@ -68,6 +68,29 @@ async fn a_competent_planner_solves_every_task_in_every_wording() {
     );
 }
 
+/// One script quoted a date that was right on one evening only, and the exam failed after midnight.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_does_not_depend_on_the_day() {
+    let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    // The harness compares "tomorrow" with the clock of this Mac, and not with that of the pretend one.
+    let names_a_day = ["new-event", "rearrange-day"];
+    let mut failed = Vec::new();
+    // The end of a year, of a week and of a short month.
+    for today in [day(2026, 12, 31), day(2027, 2, 28), day(2028, 2, 28)] {
+        for t in tasks::all() {
+            let sim = Arc::new(Sim::new(t.mac_on(today), options().latency()));
+            let planner = Arc::new(Script::planner(t.route.to_vec(), sim.clone()));
+            let r = attempt(t, 0, sim, planner, options()).await;
+            let r = r.unwrap_or_else(|e| panic!("{}: {:?}", t.id, e.0));
+            let is_told = names_a_day.contains(&t.id) || r.unsaid == t.unreadable.contains(&0);
+            if !r.success || !is_told {
+                failed.push(format!("{} on {today}: {:?}", t.id, r.ended));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// Free means no questions at all, and careful means one before anything final. Nothing else changes.
 #[tokio::test(flavor = "multi_thread")]
 async fn it_also_works_with_typed_words_for_people_who_want_to_be_asked_less_or_more() {

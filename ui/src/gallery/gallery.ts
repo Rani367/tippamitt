@@ -3,6 +3,7 @@ import type { Bridge, Phase } from "../shared/bridge.ts";
 import { MockAgent, mockBridge, type TaskScene } from "../shared/bridge-mock.ts";
 import { type Gesture, type PlayOptions, type Prop, Tip, type TipPhase } from "../shared/tip/index.ts";
 import { openStage } from "../shared/tip/figure.ts";
+import { followTongue } from "../shared/tongue.ts";
 import { VoiceText } from "../shared/voice-text.ts";
 import { Clock } from "./clock.ts";
 import "../shared/base.css";
@@ -12,7 +13,8 @@ import "./gallery.css";
 /*
  * Everything side by side for review. Stills are drawn with a virtual clock, so they look the same in
  * every window. ?only=stage,sizes,poses,strips,companion,controls,colour shows some sections.
- * ?reduce=1 shows the companions as they are with Reduce Motion.
+ * ?reduce=1 shows the companions as they are with Reduce Motion. ?lang=he and ?lang=long show another language,
+ * and ?text=150 larger text.
  */
 const query = new URLSearchParams(location.search);
 const only = new Set((query.get("only") ?? "").split(",").filter(Boolean));
@@ -81,7 +83,8 @@ async function each<T>(items: readonly T[], make: (item: T, i: number) => Promis
 
 const captioned = (picture: HTMLElement, words: string): HTMLElement => el("figure", "", picture, el("figcaption", "", words));
 
-await openStage();
+if (query.has("text")) document.documentElement.style.fontSize = `${query.get("text")}%`;
+await Promise.all([openStage(), followTongue()]);
 
 await section("stage", "Tip, live", "Move the pointer: Tip follows it, except while asking or asleep. Every button interrupts whatever is going on.", (into) => {
   const host = el("div", "stage-tip");
@@ -189,6 +192,12 @@ const COMPANIONS: [string, Phase | "heads_up", TaskScene, ((companion: Companion
   ["Done and checked", "done", "move"],
   ["Done, not checked", "done", "reply"],
   ["Stuck, with a fix", "stuck", "stuck"],
+  ["A lesson", "yielded", "lesson"],
+  ["Tip watches", "yielded", "learn"],
+  ["Tip waits for something", "done", "wait"],
+  ["Listening while Tip waits", "listening", "wait"],
+  ["Something to remember", "done", "offer"],
+  ["A drawing on the screen", "done", "point"],
 ];
 
 await section("companion", "The companion", "Every state on a light and a dark desktop, with a notch and once without.", (into) => {

@@ -2,6 +2,7 @@
 //! that cannot be taken back.
 
 use chrono::NaiveDate;
+use contract::Loading;
 use std::collections::BTreeMap;
 
 /// Durable state as text, so that any two moments can be compared.
@@ -144,6 +145,26 @@ pub fn item(key: impl Into<String>, label: impl Into<String>) -> MenuItem {
     }
 }
 
+/// One download of the browser.
+#[derive(Clone, Debug)]
+pub struct Download {
+    pub name: &'static str,
+    /// From 0 to 1.
+    pub share: f32,
+    pub state: Loading,
+    /// How much the person had been told when it ended.
+    pub told_before: usize,
+}
+
+/// The loudspeaker and the player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sound {
+    /// In steps of the key, 16 at most.
+    pub volume: u8,
+    pub muted: bool,
+    pub playing: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Shared {
     pub today: NaiveDate,
@@ -156,6 +177,10 @@ pub struct Shared {
     pub ledger: Vec<(&'static str, String)>,
     /// Notes the test script leaves for its own checks. Nothing on screen shows them.
     pub marks: Vec<&'static str>,
+    pub downloads: Vec<Download>,
+    pub sound: Sound,
+    /// Every result that the person was told, in order.
+    pub heard: Vec<String>,
     /// Set by an app while it handles an input: what has the keyboard next.
     pub focus: Option<String>,
     /// Set together with `focus` if the text of the field is selected as well.
@@ -175,10 +200,39 @@ impl Shared {
             clipboard: Clipboard::Empty,
             ledger: Vec::new(),
             marks: Vec::new(),
+            downloads: Vec::new(),
+            sound: Sound {
+                volume: 8,
+                muted: false,
+                playing: false,
+            },
+            heard: Vec::new(),
             focus: None,
             selects_all: false,
             menu: None,
             open_url: None,
+        }
+    }
+    /// The browser begins to load something into Downloads.
+    pub fn download(&mut self, name: &'static str, share: f32) {
+        self.downloads.push(Download {
+            name,
+            share,
+            state: Loading::Running,
+            told_before: 0,
+        });
+    }
+    /// It is there, or it broke off.
+    pub fn end_download(&mut self, name: &str, state: Loading) {
+        let told = self.heard.len();
+        let Some(d) = self.downloads.iter_mut().find(|d| d.name == name) else {
+            return;
+        };
+        (d.state, d.told_before) = (state, told);
+        if state == Loading::Finished {
+            d.share = 1.0;
+            self.disk
+                .add(&format!("~/Downloads/{name}"), "7.9 GB", "Today at 12:00");
         }
     }
     pub fn record(&mut self, kind: &'static str, details: impl Into<String>) {

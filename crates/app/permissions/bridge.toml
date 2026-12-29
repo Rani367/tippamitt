@@ -31,7 +31,7 @@ commands.allow = ["resize_companion", "companion_visible"]
 
 [[permission]]
 identifier = "bridge-main"
-description = "Setup, models, app rules, history, settings and removal"
+description = "Setup, models, app rules, history, memory, routines, languages, settings and removal"
 commands.allow = [
   "request_permission",
   "hardware",
@@ -46,6 +46,14 @@ commands.allow = [
   "set_app_rule",
   "history",
   "clear_history",
+  "memory",
+  "save_memory",
+  "routines",
+  "save_routine",
+  "remove_routine",
+  "restore_routine",
+  "speech_languages",
+  "version",
   "save_settings",
   "finish_onboarding",
   "uninstall",

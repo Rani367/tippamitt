@@ -6,11 +6,11 @@
 
 use crate::{
     control::Control,
-    hand::{OwnPosts, pointer},
+    hand::{Kind, OwnPosts, pointer},
     liveness::Liveness,
 };
 use contract::{ControlError, Epoch, Point};
-use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
+use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType, CGMouseButton};
 use std::{
     sync::{
         Arc,
@@ -32,8 +32,8 @@ const MOVE_PAUSE: Duration = Duration::from_millis(300);
 #[derive(Clone, Copy, Debug)]
 struct Sample {
     now: Instant,
-    /// Time since the last key, button or wheel event.
-    pressed: Option<Duration>,
+    /// Time since the last key, button and turn of the wheel.
+    pressed: [Option<Duration>; 3],
     moved: Option<Duration>,
     pointer: Option<Point>,
 }
@@ -59,16 +59,18 @@ impl Detector {
     }
 
     /// True once the person has clearly pressed, scrolled or moved something.
-    fn sees_person(&mut self, s: Sample, is_ours: impl Fn(Instant) -> bool) -> bool {
-        let at = |since: Option<Duration>| {
+    fn sees_person(&mut self, s: Sample, is_ours: impl Fn(Kind, Instant) -> bool) -> bool {
+        let at = |kind, since: Option<Duration>| {
             since
                 .and_then(|d| s.now.checked_sub(d))
-                .filter(|t| *t >= self.armed && !is_ours(*t))
+                .filter(|t| *t >= self.armed && !is_ours(kind, *t))
         };
-        if at(s.pressed).is_some() {
+        let kinds = [Kind::Key, Kind::Button, Kind::Wheel];
+        let mut pressed = kinds.into_iter().zip(s.pressed);
+        if pressed.any(|(kind, since)| at(kind, since).is_some()) {
             return true;
         }
-        let (Some(moved), Some(pointer)) = (at(s.moved), s.pointer) else {
+        let (Some(moved), Some(pointer)) = (at(Kind::Move, s.moved), s.pointer) else {
             // Nothing moved since the start, or the movement was ours.
             self.travel = None;
             return false;
@@ -105,6 +107,30 @@ fn latest(kinds: &[CGEventType]) -> Option<Duration> {
     kinds.iter().filter_map(since).min()
 }
 
+/// Time since the hardware last did each of these things.
+pub(crate) struct Since {
+    pub key: Duration,
+    pub button: Duration,
+    pub wheel: Duration,
+    pub moved: Duration,
+}
+
+pub(crate) fn since() -> Since {
+    use CGEventType as E;
+    let of = |kinds: &[E]| latest(kinds).unwrap_or(Duration::MAX);
+    Since {
+        key: of(&[E::KeyDown]),
+        button: of(&[E::LeftMouseUp, E::LeftMouseDown, E::RightMouseDown]),
+        wheel: of(&[E::ScrollWheel]),
+        moved: of(&[E::MouseMoved]),
+    }
+}
+
+/// Whether the left button is down right now.
+pub(crate) fn is_pressed() -> bool {
+    CGEventSource::button_state(CGEventSourceStateID::HIDSystemState, CGMouseButton::Left)
+}
+
 /// How long the person's hands have been still, first on the keys and then on the buttons and the wheel. Needs no
 /// permission and says nothing about what was pressed.
 pub(crate) fn stillness() -> (Duration, Duration) {
@@ -116,16 +142,24 @@ pub(crate) fn stillness() -> (Duration, Duration) {
     )
 }
 
+/// How often a button was let go since the Mac started. A count cannot miss a tap between two looks.
+pub(crate) fn let_go(right: bool) -> u32 {
+    let kind = if right {
+        CGEventType::RightMouseUp
+    } else {
+        CGEventType::LeftMouseUp
+    };
+    CGEventSource::counter_for_event_type(CGEventSourceStateID::HIDSystemState, kind)
+}
+
 fn sample() -> Sample {
     use CGEventType as E;
     Sample {
-        pressed: latest(&[
-            E::KeyDown,
-            E::LeftMouseDown,
-            E::RightMouseDown,
-            E::OtherMouseDown,
-            E::ScrollWheel,
-        ]),
+        pressed: [
+            latest(&[E::KeyDown]),
+            latest(&[E::LeftMouseDown, E::RightMouseDown, E::OtherMouseDown]),
+            latest(&[E::ScrollWheel]),
+        ],
         moved: latest(&[E::MouseMoved, E::LeftMouseDragged, E::RightMouseDragged]),
         pointer: pointer(),
         now: Instant::now(),
@@ -158,7 +192,7 @@ impl TakeoverWatch {
         let watch = move || {
             let mut detector = Detector::new(Instant::now());
             while !stopped.load(SeqCst) {
-                if detector.sees_person(sample(), |t| own.explains(t)) {
+                if detector.sees_person(sample(), |kind, t| own.explains(kind, t)) {
                     if let Some(epoch) = live.take_over() {
                         on_takeover(epoch);
                     }
@@ -200,7 +234,7 @@ impl Drop for TakeoverWatch {
 mod tests {
     use super::*;
 
-    const NOBODY: fn(Instant) -> bool = |_| false;
+    const NOBODY: fn(Kind, Instant) -> bool = |_, _| false;
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
     struct Script {
@@ -219,7 +253,7 @@ mod tests {
         fn sample(&self, ms: u64, pressed: Option<u64>, moved: Option<u64>, x: f64) -> Sample {
             Sample {
                 now: self.start + MS(ms),
-                pressed: pressed.map(MS),
+                pressed: [None, pressed.map(MS), None],
                 moved: moved.map(MS),
                 pointer: Some(Point { x, y: 0.0 }),
             }
@@ -265,11 +299,38 @@ mod tests {
     fn our_own_system_wide_events_are_not_the_person() {
         let mut s = Script::new();
         let ours = s.start + MS(400);
-        let is_ours = move |t: Instant| t >= ours - MS(10) && t <= ours + MS(60);
+        let is_ours = move |_: Kind, t: Instant| t >= ours - MS(10) && t <= ours + MS(60);
         let click = s.sample(410, Some(10), Some(10), 300.0);
         assert!(!s.detector.sees_person(click, is_ours));
         let later = s.sample(600, Some(20), None, 300.0);
         assert!(s.detector.sees_person(later, is_ours));
+    }
+
+    #[test]
+    fn a_key_pressed_during_a_long_movement_of_ours_is_the_person() {
+        let mut s = Script::new();
+        let own = OwnPosts::default();
+        for ms in (300..1_000).step_by(8) {
+            own.record(s.start + MS(ms), Kind::Move);
+        }
+        own.record(s.start + MS(300), Kind::Button);
+        let is_ours = |kind, t| own.explains(kind, t);
+        // Our own moves and the press at the start.
+        let quiet = Sample {
+            now: s.start + MS(600),
+            pressed: [None, Some(MS(300)), None],
+            moved: Some(MS(4)),
+            pointer: None,
+        };
+        assert!(!s.detector.sees_person(quiet, is_ours));
+        for kind in 0..3 {
+            let mut pressed = quiet.pressed;
+            pressed[kind] = Some(MS(5));
+            assert!(
+                s.detector.sees_person(Sample { pressed, ..quiet }, is_ours),
+                "{kind}"
+            );
+        }
     }
 
     #[test]

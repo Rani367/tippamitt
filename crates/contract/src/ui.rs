@@ -81,6 +81,27 @@ pub struct Approval {
     pub from_screen: Option<String>,
 }
 
+/// One thing that Tip waits for, in words for the person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wait {
+    pub id: String,
+    pub words: String,
+}
+
+/// Why Tip does not listen for its name although it was asked to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NameOff {
+    /// Another app uses a microphone.
+    InUse,
+    Locked,
+    /// Low Power Mode.
+    Power,
+    /// There is no other microphone than a Bluetooth one.
+    Bluetooth,
+    NoAccess,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
@@ -101,6 +122,8 @@ pub enum UiEvent {
         label: String,
         at: Point,
         frame: Option<Rect>,
+        /// Where the mitt carries it, for a drag.
+        to: Option<Point>,
     },
     Landed {
         ok: bool,
@@ -167,6 +190,44 @@ pub enum UiEvent {
         tentative: String,
         done: bool,
     },
+    /// Everything Tip waits for, each time it changes. A fact of its own, whatever the phase is.
+    Waits {
+        items: Vec<Wait>,
+    },
+    /// What Tip waited for has come, and a piece of work of its own begins. `request` is what the person had asked for.
+    Happened {
+        request: String,
+    },
+    /// Something is drawn on the screen, or nothing is any more. A fact of its own.
+    Drawing {
+        on: bool,
+    },
+    /// The person wants to learn it and works with their own hands, so nobody "takes over". Sent when it begins and ends.
+    Lesson {
+        on: bool,
+    },
+    /// The next step of a lesson, which is for the person. The phase is `Yielded`.
+    YourTurn {
+        id: String,
+        number: u32,
+        text: String,
+    },
+    /// Tip watches the person do something, to learn it. The phase is `Yielded`. `last` is the newest step, or empty.
+    Learning {
+        steps: u32,
+        last: String,
+    },
+    /// Something worth remembering, from the person's own words. Not a question: it goes when the result goes.
+    Offer {
+        id: String,
+        text: String,
+    },
+    /// The microphone is open for Tip's name and nothing else. `off` says why not, when it was asked to be. A fact of its
+    /// own.
+    NameWatch {
+        on: bool,
+        off: Option<NameOff>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,5 +259,18 @@ pub enum UiCommand {
     /// While on, listening only shows the words as `UiEvent::Practice`, and nothing said becomes a request.
     Practice {
         on: bool,
+    },
+    /// Give up one of the things in the last `Waits`.
+    StopWaiting {
+        id: String,
+    },
+    /// Remember what the last `Offer` says.
+    Remember {
+        id: String,
+    },
+    /// Run a routine from the list or because its time has come. One value for each gap.
+    Run {
+        routine: String,
+        values: Vec<String>,
     },
 }

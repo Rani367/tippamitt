@@ -189,7 +189,7 @@ async fn a_task_survives_an_engine_that_goes_away_and_comes_back() {
     let mut rig = busy().await;
     rig.kill_engine();
     rig.until("the notice", |e| {
-        matches!(e, UiEvent::Say { text } if text.contains("starting again")).then_some(())
+        matches!(e, UiEvent::Say { text } if text.contains("wake up")).then_some(())
     })
     .await;
     assert_eq!(rig.landed(300).await, 0);

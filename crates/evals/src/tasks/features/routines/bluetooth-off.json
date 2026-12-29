@@ -1,0 +1,50 @@
+{
+ "id": "k4",
+ "name": "Bluetooth off",
+ "say": [
+  "turn off Bluetooth"
+ ],
+ "gaps": [],
+ "acts": [
+  {
+   "op": "open",
+   "app": "com.apple.systempreferences",
+   "name": "System Settings"
+  },
+  {
+   "op": "click",
+   "at": {
+    "role": "row",
+    "name": [
+     "Bluetooth"
+    ],
+    "group": "outline \"Sidebar\""
+   }
+  },
+  {
+   "op": "click",
+   "at": {
+    "role": "switch",
+    "name": [
+     "Bluetooth"
+    ]
+   },
+   "to": false
+  }
+ ],
+ "proofs": [
+  {
+   "need": [
+    "Bluetooth is off"
+   ],
+   "seen": [
+    "Bluetooth unchecked"
+   ]
+  }
+ ],
+ "done": [
+  "Bluetooth is off"
+ ],
+ "by_hand": false,
+ "made": "Tuesday 2026-12-22 10:05, tomorrow is Wednesday 2026-12-23"
+}

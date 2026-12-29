@@ -102,6 +102,8 @@ pub struct Choice {
 struct State {
     choice: Option<Choice>,
     running: Option<Arc<dyn Running>>,
+    /// The choice that the running engine was started for.
+    runs_for: u64,
     status: EngineStatus,
     /// A start is under way.
     starting: bool,
@@ -143,6 +145,7 @@ impl Brain {
             state: Mutex::new(State {
                 choice: None,
                 running: None,
+                runs_for: 0,
                 status: stopped(None),
                 starting: false,
                 closed: false,
@@ -170,9 +173,11 @@ impl Brain {
     /// first request.
     pub fn choose(&self, choice: Option<Choice>, now: bool) {
         self.set_choice(choice);
+        let number = *self.choices.borrow();
         if let Some(me) = self.me.upgrade() {
             self.runtime.spawn(async move {
-                me.put_down().await;
+                // A request can be quicker than this, and has started the new one already.
+                me.put_down(Some(number)).await;
                 if now {
                     me.wake();
                 }
@@ -180,20 +185,11 @@ impl Brain {
         }
     }
 
-    /// The same model again, started in another way. Loads it again only if it was loaded.
-    pub fn restart_with(&self, choice: Option<Choice>) {
-        let now = {
-            let state = lock(&self.state);
-            state.starting || state.running.is_some()
-        };
-        self.choose(choice, now);
-    }
-
     /// Use no model any more. Resolves once a running engine has closed its files. One that is only starting is ended by
     /// its guard.
     pub async fn let_go(&self) {
         self.set_choice(None);
-        self.put_down().await;
+        self.put_down(None).await;
     }
 
     fn set_choice(&self, choice: Option<Choice>) {
@@ -260,6 +256,7 @@ impl Brain {
                         self.runtime
                             .spawn(self.clone().follow(engine.clone(), choice.name));
                         state.running = Some(engine);
+                        state.runs_for = number;
                     }
                     Err(e) => {
                         tracing::error!("the model did not start: {e}");
@@ -328,17 +325,21 @@ impl Brain {
         };
         match engine.release_memory().await {
             Ok(true) => tracing::info!("gave the model's memory back"),
-            Ok(false) if urgent => self.put_down().await,
+            Ok(false) if urgent => self.put_down(None).await,
             Ok(false) => {}
             Err(e) => tracing::warn!("the memory was not released: {e}"),
         }
     }
 
-    /// Stops the engine and waits until its memory is free. The choice stays.
-    async fn put_down(&self) {
+    /// Stops the engine and waits until its memory is free. The choice stays, and so does an engine for
+    /// the choice `newest` or a later one.
+    async fn put_down(&self, newest: Option<u64>) {
         let _turn = self.one_at_a_time.lock().await;
         let running = {
             let mut state = lock(&self.state);
+            if newest.is_some_and(|n| state.runs_for >= n) && state.running.is_some() {
+                return;
+            }
             let running = state.running.take();
             if let (Some(_), Some(choice), false) = (&running, &state.choice, state.starting) {
                 state.status = stopped(Some(&choice.name));
@@ -355,7 +356,7 @@ impl Brain {
     pub async fn close(&self) {
         lock(&self.state).closed = true;
         self.choices.send_modify(|n| *n += 1);
-        self.put_down().await;
+        self.put_down(None).await;
     }
 
     fn tell(&self) {
@@ -406,7 +407,7 @@ fn explain(error: &EngineError) -> String {
         EngineError::Start(StartError::Stuck) => STUCK.into(),
         EngineError::Start(StartError::Stopped) => "It was stopped while it started.".into(),
         EngineError::AllFailed(_) => {
-            "It ended while it was starting. Close other large apps and try again, or choose a smaller model.".into()
+            "It ended while it was starting. Close other large apps and try again.".into()
         }
         EngineError::Start(e) => format!("{e}."),
     }

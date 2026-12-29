@@ -30,6 +30,16 @@ pub enum VoiceEvent {
         kind: VoiceFailure,
         message: String,
     },
+    /// The microphone is open only to hear Tip's name, or no longer. Sent before `Mic`.
+    NameWatch {
+        on: bool,
+    },
+    /// The name was heard, and the person goes on speaking.
+    Called,
+    /// The language of the words that follow, such as `he-IL`. Before the first `Partial` in it, and before typed words.
+    Language {
+        code: String,
+    },
     /// Speech output started or ended.
     Talking {
         on: bool,

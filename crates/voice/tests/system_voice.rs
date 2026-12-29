@@ -27,15 +27,15 @@ fn main() {
 }
 
 fn renders_audible_speech() {
-    let mut voice = AppleSynthesizer::new("en-US", 1.0);
-    voice.warm_up();
+    let mut voice = AppleSynthesizer::new(1.0);
+    voice.warm_up("en-US");
     let (first, _) = render(&mut voice, "Opening the report.");
     let (second, seconds) = render(&mut voice, "Opening the report.");
     println!("first audio after {first:?}, then {second:?}, for {seconds:.2} s of speech");
 
     // Queued texts must all be rendered, although the system drops audio when asked for two at once.
     let queued: Vec<_> = ["First.", "Second one.", "And a third sentence."]
-        .map(|text| voice.render(text).unwrap())
+        .map(|text| voice.render(text, "en-US").unwrap())
         .into();
     for audio in queued {
         collect(&audio, Instant::now());
@@ -43,7 +43,7 @@ fn renders_audible_speech() {
 
     // Stopping must not break what comes next.
     let abandoned = voice
-        .render("This sentence is never needed by anybody.")
+        .render("This sentence is never needed by anybody.", "en-US")
         .unwrap();
     drop(abandoned);
     voice.stop();
@@ -52,7 +52,7 @@ fn renders_audible_speech() {
 
 fn render(voice: &mut AppleSynthesizer, text: &str) -> (Duration, f64) {
     let started = Instant::now();
-    collect(&voice.render(text).unwrap(), started)
+    collect(&voice.render(text, "en-US").unwrap(), started)
 }
 
 /// Returns the time to the first audio and the length of the speech.

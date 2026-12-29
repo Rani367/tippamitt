@@ -1,10 +1,12 @@
 //! Running and installed applications.
 
+use crate::text;
 use crate::windows::{self, Listed};
 use contract::{AppInfo, ControlError};
-use objc2::rc::autoreleasepool;
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
-use objc2_foundation::{NSBundle, NSFileManager, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSFileManager, NSLocale, NSString, NSURL};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -88,12 +90,7 @@ fn first_other_app(windows: &[Listed], own_pid: i32) -> Option<i32> {
 /// Every app in the usual folders, plus one folder level below for suites. `pid` is 0 for apps
 /// that are not running.
 pub(crate) fn installed() -> Vec<AppInfo> {
-    let running: HashMap<String, i32> = autoreleasepool(|_| {
-        let apps = NSWorkspace::sharedWorkspace().runningApplications();
-        apps.iter()
-            .filter_map(|a| Some((a.bundleIdentifier()?.to_string(), a.processIdentifier())))
-            .collect()
-    });
+    let running = running();
     let mut found: Vec<AppInfo> = bundles()
         .iter()
         .filter_map(|p| autoreleasepool(|_| read_bundle(p, &running)))
@@ -103,6 +100,122 @@ pub(crate) fn installed() -> Vec<AppInfo> {
     found.retain(|a| seen.insert(a.bundle_id.clone()));
     found.sort_by_cached_key(|a| a.name.to_lowercase());
     found
+}
+
+fn running() -> HashMap<String, i32> {
+    autoreleasepool(|_| {
+        let apps = NSWorkspace::sharedWorkspace().runningApplications();
+        apps.iter()
+            .filter_map(|a| Some((a.bundleIdentifier()?.to_string(), a.processIdentifier())))
+            .collect()
+    })
+}
+
+/// The same apps once more, under the names that they have in the person's other languages. Reads a small file or two for
+/// each app, so call it once and off the main thread.
+pub(crate) fn other_names() -> Vec<AppInfo> {
+    let mut languages: Vec<String> = NSLocale::preferredLanguages()
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+    // Commands in English work on every Mac, and so should the names that go with them.
+    if !languages.iter().any(|l| primary(l) == "en") {
+        languages.push("en".into());
+    }
+    names_in(&languages)
+}
+
+fn names_in(languages: &[String]) -> Vec<AppInfo> {
+    let running = running();
+    let mut seen = std::collections::HashSet::new();
+    let mut found = vec![];
+    for path in bundles() {
+        let Some(app) = autoreleasepool(|_| read_bundle(&path, &running)) else {
+            continue;
+        };
+        // Only the copy that opens, as in `installed`.
+        if !seen.insert(app.bundle_id.clone()) {
+            continue;
+        }
+        let mut names = vec![app.name.clone()];
+        for name in autoreleasepool(|_| translated(&path, languages)) {
+            if !names.contains(&name) {
+                names.push(name.clone());
+                found.push(AppInfo {
+                    name,
+                    ..app.clone()
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The language without its region: `he` for `he-IL`.
+fn primary(language: &str) -> &str {
+    language.split(['-', '_']).next().unwrap_or_default()
+}
+
+/// What the app calls itself in each of these languages, if it says so.
+fn translated(app: &Path, languages: &[String]) -> Vec<String> {
+    let resources = app.join("Contents/Resources");
+    // Apple's own apps keep all languages in one file, and most others have a folder for each.
+    let table = dictionary(&resources.join("InfoPlist.loctable"));
+    let known: Vec<String> = match &table {
+        Some(all) => all.allKeys().iter().map(|k| k.to_string()).collect(),
+        None => entries(&resources)
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "lproj"))
+            .filter_map(|p| Some(p.file_stem()?.to_str()?.to_owned()))
+            .collect(),
+    };
+    let name = |language: &String| {
+        let best = nearest(&known, language)?;
+        let strings = match &table {
+            Some(all) => strings(all.objectForKey(&NSString::from_str(&best))?)?,
+            None => dictionary(&resources.join(format!("{best}.lproj/InfoPlist.strings")))?,
+        };
+        ["CFBundleDisplayName", "CFBundleName"]
+            .iter()
+            .find_map(|key| {
+                let name = strings.objectForKey(&NSString::from_str(key))?;
+                let name = tidy(&name.downcast::<NSString>().ok()?.to_string());
+                (!name.is_empty()).then_some(name)
+            })
+    };
+    languages.iter().filter_map(name).collect()
+}
+
+/// The one of `known` that macOS would choose for this language. It chooses another language if it has to, and we do not.
+fn nearest(known: &[String], language: &str) -> Option<String> {
+    let known: Vec<_> = known.iter().map(|k| NSString::from_str(k)).collect();
+    let best = NSBundle::preferredLocalizationsFromArray_forPreferences(
+        &NSArray::from_retained_slice(&known),
+        Some(&NSArray::from_retained_slice(&[NSString::from_str(
+            language,
+        )])),
+    );
+    let best = best.firstObject()?.to_string();
+    (primary(&best) == primary(language)).then_some(best)
+}
+
+type Strings = NSDictionary<NSString, AnyObject>;
+
+fn dictionary(path: &Path) -> Option<Retained<Strings>> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+    // SAFETY: every key of a property list is a string, and nothing is assumed about the values.
+    unsafe { NSDictionary::dictionaryWithContentsOfURL_error(&url) }.ok()
+}
+
+fn strings(value: Retained<AnyObject>) -> Option<Retained<Strings>> {
+    let any = value.downcast::<NSDictionary>().ok()?;
+    // SAFETY: as above. It is a part of a property list.
+    Some(unsafe { Retained::cast_unchecked(any) })
+}
+
+/// Without the marks that only tell where a long name may be broken.
+fn tidy(name: &str) -> String {
+    text::line(&name.replace('\u{AD}', ""), text::MAX_NAME)
 }
 
 fn bundles() -> Vec<PathBuf> {
@@ -176,6 +289,45 @@ mod tests {
             Some(8)
         );
         assert_eq!(first_other_app(&[window(9, 0)], 9), None);
+    }
+
+    #[test]
+    fn apples_apps_are_known_by_their_names_in_other_languages() {
+        let languages =
+            ["he-IL", "de-AT", "ja-JP", "zh-Hans-CN", "pt-BR", "en-IL"].map(String::from);
+        let all = names_in(&languages);
+        let has = |id: &str, name: &str| all.iter().any(|a| a.bundle_id == id && a.name == name);
+        for (id, name) in [
+            ("com.apple.Notes", "פתקים"),
+            ("com.apple.Notes", "Notizen"),
+            ("com.apple.Notes", "メモ"),
+            ("com.apple.Notes", "备忘录"),
+            ("com.apple.Notes", "Notas"),
+            ("com.apple.iCal", "לוח שנה"),
+            ("com.apple.systempreferences", "Systemeinstellungen"),
+        ] {
+            assert!(has(id, name), "{id}: {name}");
+        }
+        assert!(all.iter().all(|a| !a.name.contains(['\u{AD}', '\u{A0}'])));
+        let shown = installed();
+        let again = |a: &AppInfo| {
+            shown
+                .iter()
+                .any(|s| s.bundle_id == a.bundle_id && s.name == a.name)
+        };
+        assert!(!all.iter().any(again), "only names that are new");
+    }
+
+    #[test]
+    fn a_language_that_an_app_does_not_have_gives_no_name() {
+        let known = ["en", "de", "zh_CN", "es_419"].map(String::from);
+        assert_eq!(nearest(&known, "de-CH").as_deref(), Some("de"));
+        assert_eq!(nearest(&known, "zh-Hans-SG").as_deref(), Some("zh_CN"));
+        assert_eq!(nearest(&known, "es-MX").as_deref(), Some("es_419"));
+        assert_eq!(nearest(&known, "he-IL"), None);
+        assert_eq!(nearest(&[], "he-IL"), None);
+        assert_eq!(tidy("System\u{AD}einstellungen"), "Systemeinstellungen");
+        assert_eq!(tidy("לוח\u{A0}שנה"), "לוח שנה");
     }
 
     #[test]

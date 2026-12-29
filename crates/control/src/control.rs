@@ -8,19 +8,21 @@ use crate::{
         worker::{Outcome, Workers},
     },
     capture, coords,
-    hand::{Authority, Chord, Hand, Held, KeyMap, OwnPosts, Quartz},
+    hand::{Authority, Chord, Hand, Held, KeyMap, OwnPosts, Quartz, pointer},
     liveness::Liveness,
     lock, ocr, permissions,
     pixels::{Patch, Pixels},
     process::ProcessId,
     protected,
     refs::{Owner, Proof, Refs, Spot},
-    takeover, text, windows,
+    takeover, text,
+    watch::Watcher,
+    windows,
     windows::{WindowId, WindowTable},
 };
 use contract::{
     AppInfo, ControlError, Effect, Element, Entry, Epoch, Frame, Guard, Input, Perceive, Point,
-    Rect, Ref, Snapshot, Source, States, Target, WindowInfo, WindowRef,
+    Rect, Ref, Snapshot, Source, States, Target, Tell, Watched, WindowInfo, WindowRef,
 };
 use objc2::MainThreadMarker;
 use policy::{Execute, Permit};
@@ -44,17 +46,18 @@ const GRACE: Duration = Duration::from_millis(2500);
 
 /// The real Mac. One per process.
 pub struct Control {
-    own_pid: i32,
+    pub(crate) own_pid: i32,
     live: Arc<Liveness>,
     held: Arc<Held>,
     pub(crate) own_posts: Arc<OwnPosts>,
     workers: Workers,
     refs: Arc<Refs>,
-    windows: Arc<WindowTable>,
+    pub(crate) windows: Arc<WindowTable>,
     keys: Mutex<Arc<KeyMap>>,
     last_id: AtomicU64,
     /// Process in the last snapshot. Shortcuts and menus were judged against that one.
     judged: Mutex<Option<i32>>,
+    watcher: Watcher,
 }
 
 impl Control {
@@ -77,6 +80,7 @@ impl Control {
             keys: Mutex::new(Arc::new(keys)),
             last_id: AtomicU64::new(0),
             judged: Mutex::new(None),
+            watcher: Watcher::default(),
         }
     }
 
@@ -104,7 +108,7 @@ impl Control {
     }
 
     /// Refuses a locked screen and system prompts, then apps that macOS does not let us control.
-    fn reachable(&self, app: AppInfo) -> Result<AppInfo, ControlError> {
+    pub(crate) fn reachable(&self, app: AppInfo) -> Result<AppInfo, ControlError> {
         protected::refuse_locked_screen()?;
         protected::refuse_protected(app.pid)?;
         if permissions::can_control(&app.bundle_id) {
@@ -114,7 +118,7 @@ impl Control {
         }
     }
 
-    fn call<T: Send + 'static>(
+    pub(crate) fn call<T: Send + 'static>(
         &self,
         app: &AppInfo,
         patience: Duration,
@@ -129,8 +133,19 @@ impl Control {
         )
     }
 
+    /// The same without waiting. Whoever wants to know the result has to send it from the job.
+    pub(crate) fn post(
+        &self,
+        app: &AppInfo,
+        job: impl FnOnce(&mut Session) + Send + 'static,
+    ) -> Result<(), ControlError> {
+        let (refs, windows, info) = (self.refs.clone(), self.windows.clone(), app.clone());
+        let open = move |process| Session::open(info, process, refs, windows);
+        self.workers.post(app, open, job)
+    }
+
     /// Read something on the app's own thread.
-    fn on_app<T: Send + 'static>(
+    pub(crate) fn on_app<T: Send + 'static>(
         &self,
         app: &AppInfo,
         time: Duration,
@@ -147,7 +162,7 @@ impl Control {
         self.last_id.fetch_add(1, SeqCst) + 1
     }
 
-    fn owner(&self, r: Ref) -> Result<Owner, ControlError> {
+    pub(crate) fn owner(&self, r: Ref) -> Result<Owner, ControlError> {
         match self.refs.owner(r) {
             Some(Owner::App(_, process)) if !process.is_alive() => {
                 Err(ControlError::StaleRef { r })
@@ -172,7 +187,7 @@ impl Control {
     }
 
     /// Add text read by sight when Accessibility has little to say, as with canvases and games.
-    fn add_text_by_sight(&self, app: &AppInfo, look: &mut Look, deadline: Instant) {
+    pub(crate) fn add_text_by_sight(&self, app: &AppInfo, look: &mut Look, deadline: Instant) {
         const WORTHWHILE: Duration = Duration::from_millis(150);
         let left = deadline.saturating_duration_since(Instant::now());
         if !is_sparse(&look.elements, look.coverage)
@@ -227,8 +242,27 @@ impl Control {
         }
     }
 
+    pub(crate) fn numbered(&self, app: AppInfo, look: Look) -> Snapshot {
+        let Look {
+            window,
+            focus,
+            elements,
+            partial,
+            coverage,
+        } = look;
+        Snapshot {
+            id: self.next_id(),
+            app,
+            window,
+            focus,
+            elements,
+            partial,
+            coverage,
+        }
+    }
+
     /// Look again and insist that the same thing is still at the same place.
-    fn check_spot(&self, r: Ref, spot: &Spot) -> Result<(), ControlError> {
+    pub(crate) fn check_spot(&self, r: Ref, spot: &Spot) -> Result<(), ControlError> {
         let stale = || ControlError::StaleRef { r };
         let (_, shot) = self.shoot(spot.window, CAPTURE_TIME)?;
         if !coords::same_place(shot.region, spot.window_frame) {
@@ -251,7 +285,7 @@ impl Control {
 
     /// Run an action on the app's thread. If it outlives our patience, say what is known: nothing
     /// happened yet, or it cannot be told.
-    fn act(
+    pub(crate) fn act(
         &self,
         app: &AppInfo,
         hand: Hand,
@@ -269,7 +303,7 @@ impl Control {
     }
 
     /// Act on a referenced target, through its app or by sight.
-    fn act_on(
+    pub(crate) fn act_on(
         &self,
         target: Target,
         hand: Hand,
@@ -298,15 +332,14 @@ impl Control {
         }
     }
 
-    fn env(&self) -> Env {
+    pub(crate) fn env(&self) -> Env {
         Env {
-            own_pid: self.own_pid,
             keys: lock(&self.keys).clone(),
         }
     }
 }
 
-fn spot_target(r: Ref, spot: &Spot) -> Target {
+pub(crate) fn spot_target(r: Ref, spot: &Spot) -> Target {
     Target {
         r,
         role: spot.role.into(),
@@ -427,22 +460,7 @@ impl Perceive for Control {
             }
         };
         self.add_text_by_sight(&app, &mut look, deadline);
-        let Look {
-            window,
-            focus,
-            elements,
-            partial,
-            coverage,
-        } = look;
-        Ok(Snapshot {
-            id: self.next_id(),
-            app,
-            window,
-            focus,
-            elements,
-            partial,
-            coverage,
-        })
+        Ok(self.numbered(app, look))
     }
 
     fn find(&self, query: &str) -> Result<Vec<Element>, ControlError> {
@@ -529,7 +547,26 @@ impl Perceive for Control {
             protected: protected::secure_input_active() || protected::screen_is_locked(),
             since_key,
             since_touch,
+            left: takeover::let_go(false),
+            right: takeover::let_go(true),
+            pointer: pointer().unwrap_or_default(),
         }
+    }
+
+    fn other_names(&self) -> Vec<AppInfo> {
+        apps::other_names()
+    }
+
+    fn snapshot_of(&self, window: WindowRef, time: Duration) -> Result<Snapshot, ControlError> {
+        ax::behind::snapshot_of(self, window, time)
+    }
+
+    fn home_of(&self, r: Ref) -> Result<(AppInfo, WindowRef), ControlError> {
+        ax::behind::home_of(self, r)
+    }
+
+    fn watch(&self, what: Watched, tell: Tell) -> Result<Box<dyn Send>, ControlError> {
+        self.watcher.watch(self, what, tell)
     }
 }
 
@@ -582,7 +619,7 @@ impl Execute for Control {
                 target,
                 hand,
                 move |s, hand, _, target| act::click(s, hand, target, button, count),
-                move |s, hand, env, spot| act::click_spot(s, hand, env, spot, button, count),
+                move |s, hand, _, spot| act::click_spot(s, hand, spot, button, count),
             ),
             Input::Type { target, text, mode } => {
                 if target.secure {
@@ -602,6 +639,10 @@ impl Execute for Control {
                 move |s, hand, _, target| act::scroll(s, hand, target, dir),
                 move |s, hand, _, spot| act::scroll_spot(s, hand, spot, dir),
             ),
+            Input::Drag { from, to, into } => act::drag(self, hand, from, to, into),
+            Input::Select { target, text } => act::select(self, hand, target, &text),
+            Input::Slide { target, to } => act::slide(self, hand, target, to),
+            Input::Hover { target } => act::hover(self, hand, target),
             Input::Key { app, keys } => {
                 let chord = Chord::parse(&keys)?;
                 let app = self.judged_app(&app)?;

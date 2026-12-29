@@ -1,121 +1,155 @@
 import { type ReactNode, useState } from "react";
-import { type AskMe, bridge, type PermissionKind, type Permissions, type Settings, type TextSize } from "../shared/index.ts";
-import { Button, type Option, Segmented, Switch } from "../shared/controls/index.tsx";
+import { type AskMe, bridge, type PermissionKind, type Permissions, type Settings, type SpeechLanguage, type TextSize, type Tongue } from "../shared/index.ts";
+import { Button, Dialog, type Option, Segmented, Select, Switch } from "../shared/controls/index.tsx";
 import { ShortcutField } from "../shared/controls/shortcut.tsx";
-import { paneOf } from "../onboarding/permission.ts";
-import { type SettingsHandle, useLoaded, usePermissions } from "./data.ts";
+import { forced } from "../shared/tongue.ts";
+import { locale, OFFERED, t, TONGUES } from "../shared/words.ts";
+import { allowed, KINDS, paneOf } from "../onboarding/permission.ts";
+import { About } from "./about.tsx";
+import { sentence, type SettingsHandle, useLoaded, usePermissions } from "./data.ts";
+import { list } from "./format.ts";
 import { Failed, Heading, Mark, Waiting } from "./parts.tsx";
 
-const PACE: Record<Settings["pace"], string> = {
-  deliberate: "Slow enough to follow along.",
-  balanced: "Quick, and you still see each step.",
-  fast: "Flat out.",
-};
+const asks = (): Option<AskMe>[] => [{ value: "never", label: t("Never") }, { value: "surprises", label: t("Only about surprises") }, { value: "always", label: t("Before anything final") }];
 
-const MODE: Record<Settings["engine_mode"], string> = {
-  steady: "Best at hitting the right button.",
-  fast: "Quicker answers, and a few more wrong buttons.",
-};
+function askWords(ask: AskMe): string {
+  switch (ask) {
+    case "never": return t("Tip gets on with it. Something final you didn’t mention comes with a two-second heads-up.");
+    case "surprises": return t("Tip does what you ask. Before sending, buying or deleting for good you get a two-second heads-up. Tip only asks about something final that wasn’t your idea.");
+    case "always": return t("Tip asks before sending, buying, deleting for good or installing.");
+  }
+}
 
-const ASK: Record<AskMe, string> = {
-  never: "Tip gets on with it. Something final you didn’t mention comes with a two-second heads-up.",
-  surprises: "Tip does what you ask. Before sending, buying or deleting for good you get a two-second heads-up. Tip only asks about something final that wasn’t your idea.",
-  always: "Tip asks before sending, buying, deleting for good or installing.",
-};
-const ASKS: readonly Option<AskMe>[] = [{ value: "never", label: "Never" }, { value: "surprises", label: "Only about surprises" }, { value: "always", label: "Before anything final" }];
+const sizes = (): Option<TextSize>[] => [{ value: "normal", label: t("Normal") }, { value: "large", label: t("Large") }, { value: "larger", label: t("Larger") }];
 
-const SIZES: readonly Option<TextSize>[] = [{ value: "normal", label: "Normal" }, { value: "large", label: "Large" }, { value: "larger", label: "Larger" }];
+/** In a browser with ?lang=he the unfinished languages can be looked at, too. */
+const offered = (): readonly Tongue[] => (forced() ? (Object.keys(TONGUES) as Tongue[]) : OFFERED);
 
 const Group = ({ title, children }: { title: string; children: ReactNode }) => <section className="group"><h2>{title}</h2>{children}</section>;
+const Act = ({ title, hint, children }: { title: string; hint: string; children: ReactNode }) => <div className="act"><p><b>{title}</b><span className="field-hint">{hint}</span></p>{children}</div>;
 
 export function SettingsPage({ handle, onRestart }: { handle: SettingsHandle; onRestart: () => void }) {
   const { settings: s, slow, failed, reload, save } = handle;
   const permissions = usePermissions();
-  const { value: mac } = useLoaded(() => bridge.hardware());
+  const { value: languages } = useLoaded(() => bridge.speechLanguages());
   const [error, setError] = useState<string | null>(null);
+  const [forgetting, setForgetting] = useState(false);
+  const [forgotten, setForgotten] = useState(false);
+  const [about, setAbout] = useState<"closed" | "open" | "details">("closed");
 
-  if (failed && !s) return <><Heading title="Settings" /><Failed what="Your settings" retry={reload} /></>;
-  if (!s) return <><Heading title="Settings" /><Waiting slow={slow} what="your settings" /></>;
+  if (failed && !s) return <><Heading title={t("Settings")} /><Failed title={t("Your settings could not be loaded")} retry={reload} /></>;
+  if (!s) return <><Heading title={t("Settings")} /><Waiting slow={slow} /></>;
 
   const change = (patch: Partial<Settings>) => async (): Promise<void> => {
     setError(null);
     const wrong = await save(patch);
-    if (wrong !== null) setError(wrong || "That could not be saved. Try again.");
+    if (wrong !== null) setError(wrong || t("That could not be saved. Try again."));
   };
   const flip = (key: "hands_free" | "spoken_replies" | "sounds" | "open_at_login" | "keep_history") => (on: boolean): void => void change({ [key]: on })();
   const tour = async (): Promise<void> => {
     const wrong = await save({ onboarded: false, onboarding_step: 0 });
     if (wrong === null) onRestart();
-    else setError(wrong || "The tour did not start. Try again.");
+    else setError(wrong || t("The tour did not start. Try again."));
   };
-  const uninstall = async (): Promise<void> => {
+  const attempt = async (action: () => Promise<void>): Promise<boolean> => {
     setError(null);
     try {
-      await bridge.uninstall();
+      await action();
+      return true;
     } catch (cause) {
-      setError(typeof cause === "string" && cause ? cause : "Something was left behind. Try again.");
+      setError(sentence(cause) || t("Something was left behind. Try again."));
+      return false;
     }
   };
+  const forget = async (): Promise<void> => {
+    setForgetting(false);
+    setForgotten(await attempt(async () => {
+      await bridge.saveMemory({ instructions: "", notes: [] });
+      for (const routine of await bridge.routines()) await bridge.removeRoutine(routine.id);
+      await bridge.clearHistory();
+    }));
+  };
+  const missing = permissions ? KINDS.filter((kind) => !allowed(permissions[kind])) : [];
 
   return (
     <>
-      <Heading title="Settings" />
+      <Heading title={t("Settings")} />
       {error && <p className="problem" role="alert">{error}</p>}
-      <Group title="Talking to Tip">
-        <ShortcutField label="Shortcut" hint="Wakes Tip in any app." value={s.shortcut} onChange={(shortcut) => save({ shortcut })} />
-        <Switch label="Hands-free" hint="Wake Tip once and keep talking. After half a minute of silence the microphone closes." checked={s.hands_free} onChange={flip("hands_free")} />
-        <Switch label="Spoken replies" hint="Tip answers out loud, too." checked={s.spoken_replies} onChange={flip("spoken_replies")} />
-        <Switch label="Sounds" hint="Short taps when Tip listens, needs you, finishes or stops." checked={s.sounds} onChange={flip("sounds")} />
+      {permissions && missing.length > 0 && <Group title={t("macOS is holding Tip back")}><Missing kinds={missing} permissions={permissions} onError={setError} /></Group>}
+      <Group title={t("Talking to Tip")}>
+        <ShortcutField label={t("Shortcut")} hint={t("Wakes Tip in any app.")} value={s.shortcut} onChange={(shortcut) => save({ shortcut })} />
+        <Switch label={t("Keep listening")} hint={t("Wake Tip once and keep talking. After half a minute of silence the microphone closes.")} checked={s.hands_free} onChange={flip("hands_free")} />
+        <Switch label={t("Tip’s voice")} hint={t("Tip answers out loud, too.")} checked={s.spoken_replies} onChange={flip("spoken_replies")} />
+        <Switch label={t("Sounds")} hint={t("Short taps when Tip listens, needs you, finishes or stops.")} checked={s.sounds} onChange={flip("sounds")} />
       </Group>
-      <Group title="While Tip works">
-        <div className="pace">
-          <Segmented label="Ask me" value={s.ask_me} options={ASKS} onChange={(ask_me) => void change({ ask_me })()} />
-          <p className="field-hint" role="status">{ASK[s.ask_me]}</p>
-        </div>
-        <div className="pace">
-          <Segmented label="Pace" value={s.pace} options={[{ value: "deliberate", label: "Deliberate" }, { value: "balanced", label: "Balanced" }, { value: "fast", label: "Fast" }]} onChange={(pace) => void change({ pace })()} />
-          <p className="field-hint" role="status">{PACE[s.pace]}</p>
-        </div>
-        {mac?.engine_modes && (
-          <div className="pace">
-            <Segmented label="Answers" value={s.engine_mode} options={[{ value: "steady", label: "Steady" }, { value: "fast", label: "Fast" }]} onChange={(engine_mode) => void change({ engine_mode })()} />
-            <p className="field-hint" role="status">{MODE[s.engine_mode]} Switching reloads the model.</p>
-          </div>
+      <Group title={t("Languages")}>
+        <Heard languages={languages} />
+        {offered().length > 1 && (
+          <Select label={t("Tippamitt in")} value={s.language ?? "mac"} options={[{ value: "mac", label: t("Same as macOS") }, ...offered().map((code) => ({ value: code, label: TONGUES[code] }))]}
+            onChange={(code) => void change({ language: code === "mac" ? null : code })()} />
         )}
       </Group>
-      <Group title="On this Mac">
+      <Group title={t("While Tip works")}>
         <div className="pace">
-          <Segmented label="Text size" value={s.text_size} options={SIZES} onChange={(text_size) => void change({ text_size })()} />
-          <p className="field-hint">Here and at the notch. Command + and Command − work, too.</p>
+          <Segmented label={t("Ask me")} value={s.ask_me} options={asks()} onChange={(ask_me) => void change({ ask_me })()} />
+          <p className="field-hint" role="status">{askWords(s.ask_me)}</p>
         </div>
-        <Switch label="Open at login" hint="Tip is ready when you are." checked={s.open_at_login} onChange={flip("open_at_login")} />
-        <Switch label="Keep activity" hint="What you asked for and what got done. It stays on this Mac." checked={s.keep_history} onChange={flip("keep_history")} />
       </Group>
-      {permissions && <Group title="What macOS allows"><Allowed permissions={permissions} onError={setError} /></Group>}
-      <Group title="Tippamitt">
-        <div className="act"><p><b>The tour</b><span className="field-hint">Meet Tip again.</span></p><Button onClick={() => void tour()}>Repeat the tour</Button></div>
-        <div className="act"><p><b>Uninstall</b><span className="field-hint">Removes the app, its models, settings and activity.</span></p><Button onClick={() => void uninstall()}>Uninstall Tippamitt</Button></div>
+      <Group title={t("On this Mac")}>
+        <div className="pace">
+          <Segmented label={t("Text size")} value={s.text_size} options={sizes()} onChange={(text_size) => void change({ text_size })()} />
+          <p className="field-hint">{t("Here and at the notch. Command + and Command − work, too.")}</p>
+        </div>
+        <Switch label={t("Open at login")} hint={t("Tip is ready when you are.")} checked={s.open_at_login} onChange={flip("open_at_login")} />
       </Group>
+      <Group title={t("What Tip remembers")}>
+        <Switch label={t("Keep activity")} hint={t("What you asked for and what got done. It stays on this Mac.")} checked={s.keep_history} onChange={flip("keep_history")} />
+        <Act title={t("Forget everything")} hint={forgotten ? "" : t("Your notes, your routines and the list of what Tip did.")}>
+          {forgotten ? <p role="status">{t("Forgotten.")}</p> : <Button onClick={() => setForgetting(true)}>{t("Forget everything")}</Button>}
+        </Act>
+      </Group>
+      <Group title={t("Tippamitt")}>
+        <Act title={t("The tour")} hint={t("Meet Tip again.")}><Button onClick={() => void tour()}>{t("Repeat the tour")}</Button></Act>
+        <Act title={t("About")} hint={t("Who made the parts that Tip is built with.")}><Button onClick={(e) => setAbout(e.altKey ? "details" : "open")}>{t("About Tippamitt")}</Button></Act>
+        <Act title={t("Remove")} hint={t("Removes the app and everything it keeps on this Mac.")}><Button onClick={() => void attempt(() => bridge.uninstall())}>{t("Remove Tippamitt")}</Button></Act>
+      </Group>
+      <Dialog open={forgetting} title={t("Forget everything?")} onClose={() => setForgetting(false)} actions={<>
+        <Button data-safe onClick={() => setForgetting(false)}>{t("Keep it")}</Button>
+        <Button kind="primary" onClick={() => void forget()}>{t("Forget everything")}</Button>
+      </>}>
+        <p>{t("Your notes, your routines and the list of what Tip did go for good. This cannot be undone.")}</p>
+      </Dialog>
+      <About open={about !== "closed"} details={about === "details"} onClose={() => setAbout("closed")} />
     </>
   );
 }
 
-const WHAT: Record<PermissionKind, string> = { microphone: "Hear you", screen: "See the screen", control: "Use your Mac" };
-
-function Allowed({ permissions, onError }: { permissions: Permissions; onError: (words: string) => void }) {
+/** Nobody picks a language to speak in. This only says which ones Tip understands. */
+function Heard({ languages }: { languages: readonly SpeechLanguage[] | null }) {
+  const names = new Intl.DisplayNames(locale(), { type: "language" });
+  const named = (state: SpeechLanguage["state"]): string[] => [...new Set(languages?.filter((l) => l.state === state).map((l) => names.of(l.code.split(/[-_]/)[0]!) ?? l.name))];
+  const ready = named("ready");
+  const coming = named("adding");
   return (
-    <ul className="allowed">
-      {(["microphone", "screen", "control"] as const).map((kind) => {
-        const state = permissions[kind];
-        const on = state === "granted" || state === "some_apps";
-        return (
-          <li key={kind}>
-            <Mark kind={on ? "ok" : "no"} />
-            <p><b>{WHAT[kind]}</b><span className="field-hint">{paneOf(kind, permissions)}: {state === "some_apps" ? "on for the apps you chose" : on ? "on" : "off"}</span></p>
-            <Button onClick={() => void bridge.openPermissionSettings(kind).catch(() => onError("System Settings did not open. Open it yourself and go to Privacy & Security."))}>{on ? "Change" : "Turn on"}<span className="sr-only"> {paneOf(kind, permissions)}</span></Button>
-          </li>
-        );
-      })}
+    <p className="field-hint" role="status">
+      {ready.length > 0 && (ready.length === 1 ? t("Tip understands {languages}.", { languages: list(ready) }) : t("Tip understands {languages}. Speak whichever you like.", { languages: list(ready) }))}
+      {coming.length > 0 && ` ${t("{languages} will be ready in a moment.", { languages: list(coming) })}`}
+    </p>
+  );
+}
+
+function Missing({ kinds, permissions, onError }: { kinds: readonly PermissionKind[]; permissions: Permissions; onError: (words: string) => void }) {
+  const what: Record<PermissionKind, string> = { microphone: t("Tip can’t hear you"), screen: t("Tip can’t see the screen"), control: t("Tip can’t use your Mac") };
+  const open = (kind: PermissionKind): void => void bridge.openPermissionSettings(kind).catch(() => onError(t("System Settings did not open. Open it yourself and go to Privacy & Security.")));
+  return (
+    <ul className="missing">
+      {kinds.map((kind) => (
+        <li key={kind}>
+          <Mark kind="no" />
+          <p><b>{what[kind]}</b><span className="field-hint">{t("Turn on Tippamitt under “{pane}”.", { pane: t(paneOf(kind, permissions)) })}</span></p>
+          <Button onClick={() => open(kind)}>{t("Open System Settings")}<span className="sr-only"> {t(paneOf(kind, permissions))}</span></Button>
+        </li>
+      ))}
     </ul>
   );
 }

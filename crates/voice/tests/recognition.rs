@@ -42,6 +42,7 @@ fn transcribe(utterance: &mut dyn Utterance, audio: &[f32], pace: Duration) -> H
                 };
             }
             Some(Update::Failed(e)) => panic!("{e}"),
+            Some(Update::Language(code)) => assert!(code.starts_with("en"), "{code}"),
             None => std::thread::sleep(Duration::from_millis(2)),
         }
         assert!(
@@ -53,7 +54,7 @@ fn transcribe(utterance: &mut dyn Utterance, audio: &[f32], pace: Duration) -> H
 
 /// `None` where the language is not installed, since a test must not download it.
 fn recognizer() -> Option<AppleRecognizer> {
-    let mut recognizer = AppleRecognizer::new("en-US");
+    let mut recognizer = AppleRecognizer::new(vec!["en-US".into()]);
     match recognizer.prepare() {
         Ok(()) => Some(recognizer),
         Err(
@@ -193,6 +194,46 @@ fn a_long_request_with_pauses_stays_in_one_piece() {
     }
 }
 
+/// Two kinds of English, because no other language can be expected on every Mac.
+#[test]
+fn two_recognisers_hear_the_same_and_the_surer_one_is_told() {
+    let mut both = AppleRecognizer::new(vec!["en-US".into(), "en-GB".into()]);
+    let mut without = AppleRecognizer::new(vec!["en-US".into(), "tlh".into()]);
+    if recognizer().is_none() || both.prepare().is_err() {
+        return;
+    }
+    without.prepare().unwrap();
+    let audio = spoken(
+        "Open the calendar and find the meeting with Marcus.",
+        "two",
+        RATE,
+    );
+    for recognizer in [&mut both, &mut without] {
+        let mut utterance = recognizer.begin(&[]).unwrap();
+        utterance.feed(&audio);
+        utterance.finish();
+        let started = Instant::now();
+        let mut language = None;
+        let text = loop {
+            match utterance.poll() {
+                Some(Update::Language(code)) => language = Some(code),
+                Some(Update::Heard(_)) => assert!(language.is_some(), "it comes first"),
+                Some(Update::Done(text)) => break text,
+                Some(Update::Failed(e)) => panic!("{e}"),
+                None => std::thread::sleep(Duration::from_millis(2)),
+            }
+            assert!(started.elapsed() < Duration::from_secs(15), "no final text");
+        };
+        eprintln!("{language:?} after {:?}: {text}", started.elapsed());
+        assert!(language.is_some_and(|l| l.starts_with("en-")));
+        let text = text.to_lowercase();
+        assert!(
+            text.contains("calendar") && text.contains("marcus"),
+            "{text}"
+        );
+    }
+}
+
 /// Plays a recording into the session at the speed of a real microphone, 48 kHz stereo.
 struct Recording {
     mono: Vec<f32>,
@@ -291,6 +332,12 @@ fn a_hands_free_session_hears_one_request_despite_a_pause() {
             VoiceEvent::Mic { open } => assert!(open),
             VoiceEvent::Paused { text } => pauses.push(text),
             VoiceEvent::Resumed => {}
+            VoiceEvent::Language { code } => {
+                assert!(
+                    code == "en-US" && partials == 0,
+                    "it comes before the words"
+                );
+            }
             other => panic!("{other:?}"),
         }
     };

@@ -2,7 +2,10 @@
 //! phase, then what belongs to it. Also turns a failure outside any task into a phase of its own, because the harness
 //! goes back to rest at once and the message would be gone before anyone could read it.
 
-use contract::ui::{Phase, UiEvent};
+use contract::{
+    say,
+    ui::{Phase, UiEvent},
+};
 
 /// Why a request could not be answered, when this side knows better than the harness.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,16 +16,22 @@ pub enum NoAnswer {
 }
 
 impl NoAnswer {
-    fn words(&self) -> (&'static str, String) {
+    /// Nothing about models or engines, which nobody has to know of.
+    fn words(&self) -> (String, String) {
         match self {
             Self::NoModel => (
-                "I have no model yet",
-                "Without one I can only do simple things, such as opening an app. Download one under Models, then try again.".into(),
+                say!("I have not settled in yet"),
+                say!(
+                    "So far I can only do simple things, such as opening an app. Open Tippamitt and let me settle in, then try again."
+                ),
             ),
-            Self::Engine(why) => (
-                "My model does not start",
-                format!("{why} Look under Models, then try again."),
-            ),
+            Self::Engine(why) => {
+                tracing::warn!("no answer, because the engine does not start: {why}");
+                (
+                    say!("I could not wake up"),
+                    say!("Try again. If that does not help, quit Tippamitt and open it again."),
+                )
+            }
         }
     }
 }
@@ -67,10 +76,7 @@ impl Director {
                 permission,
             } => {
                 let known = if self.in_task() { no_answer() } else { None };
-                let (title, fix) = known.map_or((title, fix), |why| {
-                    let (title, fix) = why.words();
-                    (title.into(), fix)
-                });
+                let (title, fix) = known.map_or((title, fix), |why| why.words());
                 self.waiting.push(UiEvent::Problem {
                     title,
                     fix,
@@ -195,12 +201,12 @@ mod tests {
         let out = d.take(phase(Phase::Resting, 1), || None);
         assert_eq!(out[1], problem("I could not list your apps"));
         d.take(phase(Phase::Thinking, 2), || None);
-        d.take(problem("The model stopped working"), || {
+        d.take(problem("I lost my train of thought"), || {
             Some(NoAnswer::NoModel)
         });
         let out = d.take(phase(Phase::Stuck, 2), || None);
         assert!(
-            matches!(&out[1], UiEvent::Problem { title, .. } if title == "I have no model yet")
+            matches!(&out[1], UiEvent::Problem { title, .. } if title == "I have not settled in yet")
         );
     }
 

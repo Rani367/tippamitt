@@ -42,6 +42,13 @@ pub fn open(app: &AppHandle, page: Option<Page>) {
     });
 }
 
+/// Says which language to begin in, so that nothing flashes in English until the page has read the settings.
+pub fn address(file: &str, page: Option<Page>) -> String {
+    let language = contract::words::now().code();
+    let page = page.map(|p| format!("#{}", p.name())).unwrap_or_default();
+    format!("{file}?lang={language}{page}")
+}
+
 fn build(app: &AppHandle, page: Option<Page>) -> tauri::Result<()> {
     let main = MainThreadMarker::new().expect("on the main thread");
     if let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication() {
@@ -49,10 +56,7 @@ fn build(app: &AppHandle, page: Option<Page>) -> tauri::Result<()> {
     }
     app.set_activation_policy(ActivationPolicy::Regular)?;
 
-    let path = page.map_or_else(
-        || "index.html".to_owned(),
-        |p| format!("index.html#{}", p.name()),
-    );
+    let path = address("index.html", page);
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(path.into()))
         .title("Tippamitt")
         .inner_size(1080.0, 720.0)
@@ -115,4 +119,18 @@ fn is_dark(main: MainThreadMarker) -> bool {
     let look = NSApplication::sharedApplication(main).effectiveAppearance();
     look.bestMatchFromAppearancesWithNames(&NSArray::from_slice(&[light, dark]))
         .is_some_and(|name| &*name == dark)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_opened_in_the_language_of_the_person() {
+        assert_eq!(address("companion.html", None), "companion.html?lang=en");
+        assert_eq!(
+            address("index.html", Some(Page::Memory)),
+            "index.html?lang=en#memory"
+        );
+    }
 }

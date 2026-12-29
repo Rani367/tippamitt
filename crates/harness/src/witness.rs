@@ -242,6 +242,8 @@ pub struct Witness {
     last: Option<Look>,
     landed: Vec<Landed>,
     titles: HashSet<String>,
+    /// The telling words in them.
+    title_words: HashSet<String>,
     /// The title of the window as it is now.
     place: String,
     apps: HashSet<String>,
@@ -378,6 +380,7 @@ impl Witness {
         let facts = facts(s);
         let title = title_of(s);
         self.titles.insert(letters(&s.window.title));
+        self.title_words.extend(telling(&s.window.title));
         self.apps.insert(letters(&s.app.name));
         self.apps.extend(telling(&s.app.name));
         for (_, f, _) in &facts {
@@ -632,6 +635,60 @@ impl Witness {
             let is_picked = l.changes.iter().any(|c| c.is_look && c.fact.is_picked);
             self.only_looked() && l.reach == Reach::Looks && is_picked && !l.has_effect
         })
+    }
+
+    /// All that is known of the thing that this quotes is that it was selected.
+    pub fn was_only_picked(&self, seen: &str) -> bool {
+        let seen = letters(without_ref(seen));
+        let all = self.landed.iter().flat_map(|l| &l.changes);
+        let mut all = all.filter(|c| c.proves(&seen)).peekable();
+        all.peek().is_some() && all.all(|c| c.is_look && c.fact.is_picked)
+    }
+
+    /// The button in front that would keep what was typed into this window, if nothing of the kind was pressed since. A
+    /// window that keeps everything by itself has no such button.
+    pub fn is_unsaved(&self, s: &Snapshot) -> Option<String> {
+        const SAVES: &[&str] = &[
+            "save",
+            "save changes",
+            "done",
+            "apply",
+            "speichern",
+            "sichern",
+            "fertig",
+            "guardar",
+            "listo",
+            "enregistrer",
+            "terminer",
+            "salva",
+            "fine",
+            "salvar",
+            "保存",
+            "完了",
+            "存储",
+            "حفظ",
+            "שמור",
+            "שמירה",
+        ];
+        const KEEPS: &[&str] = &["return", "enter", "cmd s"];
+        let is_here = |l: &Landed| l.window == Some(s.window.window);
+        let typed =
+            |l: &Landed| is_here(l) && l.reach == Reach::Acts && !l.said.is_empty() && !l.sent;
+        let last = self.landed.iter().rposition(typed)?;
+        let keeps = |l: &Landed| {
+            let key = normalise(l.key());
+            l.reach == Reach::Acts
+                && (SAVES.contains(&key.as_str()) || KEEPS.iter().any(|k| key.ends_with(k)))
+        };
+        if self.landed[last + 1..].iter().any(keeps) {
+            return None;
+        }
+        let mut buttons = s
+            .elements
+            .iter()
+            .filter(|e| e.role == "button" && !e.states.disabled);
+        let button = buttons.find(|e| SAVES.contains(&normalise(&e.name).as_str()))?;
+        Some(clean(&button.name))
     }
 
     /// Words were typed into a search field, and nothing that it found was opened after that.
@@ -937,6 +994,11 @@ impl Witness {
     /// Whether any window showed this word during the task.
     pub fn knows(&self, word: &str) -> bool {
         self.vocabulary.contains(word)
+    }
+
+    /// Whether the title of some window has this word, which then mostly says where something is.
+    pub fn is_in_a_title(&self, word: &str) -> bool {
+        self.title_words.contains(word)
     }
 
     pub fn is_app(&self, word: &str) -> bool {

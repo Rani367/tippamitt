@@ -120,6 +120,15 @@ impl Element {
         Self(unsafe { AXUIElement::new_application(pid) })
     }
 
+    /// For an element that macOS hands to a callback.
+    pub fn of(element: &AXUIElement) -> Self {
+        Self(element.retain())
+    }
+
+    pub fn as_ax(&self) -> &AXUIElement {
+        &self.0
+    }
+
     /// Sets the default for every request this process makes.
     pub fn set_global_timeout() {
         // SAFETY: local tokens and a local setting. No message is sent to any app.
@@ -263,6 +272,36 @@ impl Element {
     }
 
     fn substring(&self, location: usize, length: usize) -> Option<String> {
+        string(&*self.about_range("AXStringForRange", location, length)?)
+    }
+
+    /// Where these characters are on the screen.
+    pub fn bounds_of(&self, location: usize, length: usize) -> Option<Rect> {
+        let bounds = self.about_range("AXBoundsForRange", location, length)?;
+        unpack::<CGRect>(&bounds, AXValueType::CGRect).map(crate::coords::from_cg)
+    }
+
+    /// The numbers of a list, such as the places where a slider can stand.
+    pub fn numbers(&self, attribute: &str) -> Vec<f64> {
+        let Ok(list) = self.copy(attribute) else {
+            return vec![];
+        };
+        let Some(list) = list.downcast_ref::<CFArray>() else {
+            return vec![];
+        };
+        // SAFETY: accessibility arrays hold CoreFoundation objects, and each is type-checked below.
+        let list = unsafe { &*(list as *const CFArray).cast::<CFArray<CFType>>() };
+        list.iter()
+            .filter_map(|v| v.downcast_ref::<CFNumber>()?.as_f64())
+            .collect()
+    }
+
+    fn about_range(
+        &self,
+        question: &'static str,
+        location: usize,
+        length: usize,
+    ) -> Option<CFRetained<CFType>> {
         let range = Span {
             location: location as isize,
             length: length as isize,
@@ -273,13 +312,13 @@ impl Element {
         let result = unsafe {
             let range = AXValue::new(AXValueType::CFRange, NonNull::from(&range).cast())?;
             let code = self.0.copy_parameterized_attribute_value(
-                &CFString::from_static_str("AXStringForRange"),
+                &CFString::from_static_str(question),
                 &range,
                 NonNull::from(&mut value),
             );
             owned(code, value)
         };
-        string(&*result.ok()?)
+        result.ok()
     }
 
     /// Ask Chromium and Electron apps to build their accessibility tree. It changes what they
@@ -313,6 +352,10 @@ impl Element {
 
     pub fn set_flag(&self, _: &Authority, attribute: &str, value: bool) -> Result<(), Fault> {
         self.write(attribute, CFBoolean::new(value))
+    }
+
+    pub fn set_number(&self, _: &Authority, attribute: &str, value: f64) -> Result<(), Fault> {
+        self.write(attribute, &CFNumber::new_f64(value))
     }
 
     pub fn set_text(&self, _: &Authority, attribute: &str, value: &str) -> Result<(), Fault> {

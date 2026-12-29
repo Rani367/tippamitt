@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DownloadProgress, HistoryItem, Model } from "../shared/bridge.ts";
-import { advice, byDay, dayOf, downloadWords, facts, list, size, timeLeft } from "./format.ts";
+import { advice, byDay, dayName, dayOf, downloadWords, facts, lastRun, list, rhythm, size, timeLeft, week } from "./format.ts";
 
 const model: Model = { kind: "agent", id: "m", name: "M", source: "s/x", license: "MIT", download_bytes: 19.6e9, memory_gb: 21, recommended: true, fits: true, note: "", state: "downloading", active: false };
 const progress = (patch: Partial<DownloadProgress>): DownloadProgress => ({ id: "m", state: "downloading", done_bytes: 7.4e9, total_bytes: 19.6e9, bytes_per_second: 86e6, error: null, ...patch });
@@ -51,4 +51,22 @@ describe("activity", () => {
     expect(advice(item({}))).toBeNull();
   });
   it("joins names", () => expect([[], ["a"], ["a", "b"], ["a", "b", "c"]].map(list)).toEqual(["", "a", "a and b", "a, b and c"]));
+});
+
+describe("routines", () => {
+  const now = new Date(2026, 11, 29, 21, 0);
+  const at = (day: number): number => new Date(2026, 11, day, 16).getTime() / 1000;
+  it("says when, in the order of the week", () => {
+    expect(rhythm({ days: [4], at: "16:00" })).toMatch(/^Fridays at (4:00\sPM|16:00)$/);
+    expect(rhythm({ days: [0, 4], at: "09:30" })).toMatch(/^Mondays and Fridays at 0?9:30/);
+    expect(rhythm({ days: [0, 1, 2, 3, 4, 5, 6], at: "09:30" })).toMatch(/^Every day at/);
+    expect([...week()].sort()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect([dayName(0, "long"), dayName(6, "long")]).toEqual(["Monday", "Sunday"]);
+  });
+  it("says how the last run ended, and calls only a checked one checked", () => {
+    expect(lastRun({ at: at(25), end: "checked" }, now)).toBe("Last run on Friday, checked");
+    expect(lastRun({ at: at(29), end: "not_checked" }, now)).toBe("Last run today, not checked");
+    expect(lastRun({ at: at(28), end: "missed" }, now)).toBe("Did not run yesterday: the Mac was busy or asleep");
+    for (const end of ["not_checked", "stopped", "stuck", "missed"] as const) expect(lastRun({ at: at(28), end }, now)).not.toMatch(/, checked/);
+  });
 });

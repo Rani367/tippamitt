@@ -28,6 +28,9 @@ h1, h2, .head {
   text-wrap: balance;
 }
 
+/* Neither of our fonts has these letters. Those of the system are taller and are not spaced. */
+:is(:lang(he), :lang(ar), :lang(ja)):is(h1, h2, .head) { line-height: 1.3; letter-spacing: 0; }
+
 button, input, select, textarea { font: inherit; color: inherit; }
 
 /* Focus is always visible, always the same, and never only a colour change. */

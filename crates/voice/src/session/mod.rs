@@ -6,15 +6,20 @@ mod front;
 mod tests;
 #[cfg(feature = "parakeet")]
 mod upgrade;
+mod waiting;
 
 pub use engine::{FINAL_LIMIT, Mode, Parts, SessionConfig};
 
+use crate::name::{AppleNameCheck, NameCheck};
+#[cfg(feature = "phonon")]
+use crate::speaker::Phonon;
+use crate::speaker::Polyglot;
 use crate::{
-    AppleRecognizer, AppleSynthesizer, EnergyVad, LevelMeter, Microphone, PlayerSpeaker, Speakers,
-    TextTurn, VoiceError,
+    AppleRecognizer, AppleSynthesizer, EnergyVad, LevelMeter, Microphone, PlayerSpeaker,
+    Recognizer, Speakers, TextTurn, VoiceError,
 };
 #[cfg(feature = "parakeet")]
-use crate::{SpeechModels, Stage};
+use crate::{SpeechModels, Stage, TurnModel, VoiceActivity};
 use contract::voice::VoiceEvent;
 use engine::Engine;
 use std::sync::Arc;
@@ -29,14 +34,25 @@ pub type EventSink = Box<dyn Fn(VoiceEvent) + Send>;
 
 const TICK: Duration = Duration::from_millis(10);
 
+/// One stage, ready to take the place of the one in use.
+pub(crate) enum Part {
+    Recognizer(Box<dyn Recognizer>),
+    #[cfg(feature = "parakeet")]
+    Activity(Box<dyn VoiceActivity>),
+    #[cfg(feature = "parakeet")]
+    Turn(Box<dyn TurnModel>),
+}
+
 enum Command {
     WarmUp,
     Start(Mode),
     Finish,
     Stop,
-    Say(String),
+    Say(String, Option<String>),
     Hush,
     Vocabulary(Vec<String>),
+    Languages(Vec<String>),
+    WaitForName(Option<Box<dyn NameCheck>>),
     #[cfg(feature = "parakeet")]
     Models(Option<SpeechModels>),
     #[cfg(feature = "parakeet")]
@@ -59,7 +75,16 @@ pub struct VoiceSession {
     meter: Arc<LevelMeter>,
     #[cfg(feature = "parakeet")]
     downloaded: Arc<Mutex<Vec<Stage>>>,
+    #[cfg(feature = "phonon")]
+    phonon: Option<Phonon>,
     worker: Option<JoinHandle<()>>,
+}
+
+/// What a session that uses the Mac's own stages knows beside them.
+struct System<'a> {
+    locale: &'a str,
+    #[cfg(feature = "phonon")]
+    phonon: Option<Phonon>,
 }
 
 impl VoiceSession {
@@ -70,18 +95,21 @@ impl VoiceSession {
         config: SessionConfig,
         events: EventSink,
     ) -> Result<Self, VoiceError> {
-        let voice = AppleSynthesizer::new(locale, 1.0);
+        let voice = Polyglot::new(Box::new(AppleSynthesizer::new(1.0)));
+        let system = System {
+            locale,
+            #[cfg(feature = "phonon")]
+            phonon: voice.better(),
+        };
+        let speaker = PlayerSpeaker::new(Box::new(voice), Box::new(Speakers::default()));
         let parts = Parts {
             input: Box::new(Microphone::default()),
-            recognizer: Box::new(AppleRecognizer::new(locale)),
-            speaker: Box::new(PlayerSpeaker::new(
-                Box::new(voice),
-                Box::new(Speakers::default()),
-            )),
+            recognizer: Box::new(AppleRecognizer::new(vec![locale.into()])),
+            speaker: Box::new(speaker.speaking(locale)),
             activity: Box::new(EnergyVad::new()),
             turn: Box::new(TextTurn),
         };
-        let session = Self::with_locale(parts, Some(locale), config, events)?;
+        let session = Self::assemble(parts, Some(system), config, events)?;
         session.send(Command::WarmUp)?;
         Ok(session)
     }
@@ -92,13 +120,13 @@ impl VoiceSession {
         config: SessionConfig,
         events: EventSink,
     ) -> Result<Self, VoiceError> {
-        Self::with_locale(parts, None, config, events)
+        Self::assemble(parts, None, config, events)
     }
 
-    /// With a `locale`, downloaded models may replace stages later on.
-    fn with_locale(
+    /// With a `system`, downloaded models may replace stages later on.
+    fn assemble(
         parts: Parts,
-        locale: Option<&str>,
+        system: Option<System<'_>>,
         config: SessionConfig,
         events: EventSink,
     ) -> Result<Self, VoiceError> {
@@ -109,12 +137,16 @@ impl VoiceSession {
         let worker = Worker {
             engine: Engine::new(parts, config, events, meter.clone()),
             #[cfg(feature = "parakeet")]
-            upgrade: locale.map(|l| {
-                upgrade::Upgrade::new(l.into(), commands.clone(), Arc::clone(&downloaded))
+            upgrade: system.as_ref().map(|s| {
+                upgrade::Upgrade::new(
+                    vec![s.locale.into()],
+                    commands.clone(),
+                    Arc::clone(&downloaded),
+                )
             }),
         };
         #[cfg(not(feature = "parakeet"))]
-        let _ = locale;
+        let _ = system.as_ref().map(|s| s.locale);
         let worker = std::thread::Builder::new()
             .name("voice".into())
             .spawn(move || worker.run(&inbox))
@@ -124,6 +156,8 @@ impl VoiceSession {
             meter,
             #[cfg(feature = "parakeet")]
             downloaded,
+            #[cfg(feature = "phonon")]
+            phonon: system.and_then(|s| s.phonon),
             worker: Some(worker),
         })
     }
@@ -164,9 +198,47 @@ impl VoiceSession {
         self.send(Command::Stop)
     }
 
-    /// Speaks after anything already queued. Ignored while the person is in the middle of a turn.
+    /// Speaks after anything already queued, in the person's first language. Ignored while they are in the middle of a turn.
     pub fn say(&self, text: impl Into<String>) -> Result<(), VoiceError> {
-        self.send(Command::Say(text.into()))
+        self.send(Command::Say(text.into(), None))
+    }
+
+    /// The same for a text in another language, such as `he-IL`.
+    pub fn say_in(&self, text: impl Into<String>, language: &str) -> Result<(), VoiceError> {
+        self.send(Command::Say(text.into(), Some(language.into())))
+    }
+
+    /// Listens for the name whenever nothing else is going on, until told otherwise. Uses a microphone that costs nobody
+    /// anything, and keeps two seconds of sound in memory. [`stop`](Self::stop) does not end it.
+    ///
+    /// `NameWatch { on: true }` comes before the `Mic { open: true }` of such a microphone. When the name was heard,
+    /// `NameWatch { on: false }` and `Called` follow while the microphone stays open, and the rest is as in hands-free
+    /// mode. If nobody goes on within five seconds, `Ended { reason: Idle }` follows without a failure.
+    pub fn wait_for_name(&self, on: bool) -> Result<(), VoiceError> {
+        let check = on.then(|| Box::new(AppleNameCheck) as Box<dyn NameCheck>);
+        self.send(Command::WaitForName(check))
+    }
+
+    /// Chooses the languages that are listened for. May be used from another thread, for as long as it takes to find out.
+    pub fn languages(&self) -> Languages {
+        Languages(self.commands.clone())
+    }
+
+    /// The folder with the files of the better English voice, once they are all there. `None` goes back to the voice of the
+    /// Mac. Nothing is loaded before the first text. Does nothing for a session made by [`spawn`](Self::spawn).
+    #[cfg(feature = "phonon")]
+    pub fn use_phonon(&self, folder: Option<std::path::PathBuf>) {
+        if let Some(phonon) = &self.phonon {
+            phonon.use_folder(folder);
+        }
+    }
+
+    /// Memory is short: lets go of the better voice until it is needed again.
+    pub fn free_memory(&self) {
+        #[cfg(feature = "phonon")]
+        if let Some(phonon) = &self.phonon {
+            phonon.rest();
+        }
     }
 
     /// Stops talking, with a short fade.
@@ -186,6 +258,19 @@ impl VoiceSession {
 
     fn send(&self, command: Command) -> Result<(), VoiceError> {
         self.commands.send(command).map_err(|_| VoiceError::Stopped)
+    }
+}
+
+/// See [`VoiceSession::languages`].
+#[derive(Clone)]
+pub struct Languages(Sender<Command>);
+
+impl Languages {
+    /// From the next turn on. Identifiers such as `en-US`, the likeliest first, and not more than two, because every one
+    /// costs time. Fails once the session is gone.
+    pub fn listen_for(&self, languages: Vec<String>) -> Result<(), VoiceError> {
+        let sent = self.0.send(Command::Languages(languages));
+        sent.map_err(|_| VoiceError::Stopped)
     }
 }
 
@@ -210,8 +295,8 @@ impl Worker {
     /// However this returns or unwinds, dropping the engine closes the microphone.
     fn run(mut self, inbox: &Receiver<Command>) {
         loop {
-            let command = if self.engine.busy() {
-                match inbox.recv_timeout(TICK) {
+            let command = if let Some(pace) = self.engine.pace(Instant::now()) {
+                match inbox.recv_timeout(pace) {
                     Ok(command) => Some(command),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -243,10 +328,18 @@ impl Worker {
                 engine.start(mode, now);
             }
             Command::Finish => engine.finish(now),
-            Command::Stop => engine.stop(),
-            Command::Say(text) => engine.say(&text),
+            Command::Stop => engine.stop(now),
+            Command::Say(text, language) => engine.say(&text, language.as_deref()),
             Command::Hush => engine.hush(),
             Command::Vocabulary(words) => engine.set_vocabulary(words),
+            Command::WaitForName(check) => engine.wait_for_name(check),
+            Command::Languages(languages) => {
+                #[cfg(feature = "parakeet")]
+                if let Some(upgrade) = &mut self.upgrade {
+                    return upgrade.set_languages(languages, engine);
+                }
+                engine.adopt(Part::Recognizer(Box::new(AppleRecognizer::new(languages))));
+            }
             #[cfg(feature = "parakeet")]
             Command::Models(models) => {
                 if let Some(upgrade) = &mut self.upgrade {

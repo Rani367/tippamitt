@@ -1,10 +1,14 @@
-//! Tip's mitt on the desktop, above every other window and in nobody's way. Only used on the main thread.
+//! Tip's mitt on the desktop and what he draws there, above every other window and in nobody's way.
 
 use contract::{Point, Rect, ui::Phase};
-use control::{Mitt, PointerOverlay};
+use control::{Mitt, Placed, PointerOverlay, Words, carry_time};
+use dispatch2::DispatchQueue;
 use objc2_foundation::MainThreadMarker;
 use serde::Deserialize;
-use std::cell::RefCell;
+use std::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 
 /// Rendered from the same model as Tip.
 macro_rules! export {
@@ -26,6 +30,12 @@ const PAT: [&[u8]; 3] = [
     export!("mitt-pat@2x.png"),
     export!("mitt-pat@3x.png"),
 ];
+
+/// The typeface of the pages.
+const FONT: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../ui/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2"
+));
 
 /// Written beside the pictures.
 #[derive(Deserialize)]
@@ -65,8 +75,16 @@ pub fn stays(phase: Phase) -> bool {
 thread_local! {
     /// Made at the first step, so that a session without one has no extra windows.
     static OVERLAY: RefCell<Option<PointerOverlay>> = const { RefCell::new(None) };
+    static TEXT_SIZE: Cell<f64> = const { Cell::new(1.0) };
 }
 
+fn make(main: MainThreadMarker) -> PointerOverlay {
+    let mut overlay = PointerOverlay::new(main, mitt());
+    overlay.set_words(Words::new(FONT, TEXT_SIZE.get()));
+    overlay
+}
+
+/// Only on the main thread.
 pub fn show(what: Show) {
     let Some(main) = MainThreadMarker::new() else {
         return;
@@ -74,7 +92,7 @@ pub fn show(what: Show) {
     OVERLAY.with_borrow_mut(|overlay| match what {
         Show::Aim { at, frame, label } => {
             overlay
-                .get_or_insert_with(|| PointerOverlay::new(main, mitt()))
+                .get_or_insert_with(|| make(main))
                 .aim(at, frame, &label);
         }
         Show::Land { ok } => {
@@ -90,9 +108,58 @@ pub fn show(what: Show) {
     });
 }
 
+/// The queue keeps the order, so nothing that was cleared can come back.
+fn on_main(change: impl FnOnce(&mut Option<PointerOverlay>, MainThreadMarker) + Send + 'static) {
+    DispatchQueue::main().exec_async(move || {
+        if let Some(main) = MainThreadMarker::new() {
+            OVERLAY.with_borrow_mut(|overlay| change(overlay, main));
+        }
+    });
+}
+
+/// Everything that is drawn over other apps now. Called from any thread.
+pub fn show_marks(marks: Vec<Placed>) {
+    on_main(move |overlay, main| {
+        if !marks.is_empty() {
+            overlay.get_or_insert_with(|| make(main)).show_marks(&marks);
+        } else if let Some(overlay) = overlay {
+            overlay.show_marks(&[]);
+        }
+    });
+}
+
+/// From the moment in which a drag begins until it moves: the press, the grip and the first pull.
+const GRIP: Duration = Duration::from_millis(170);
+
+/// The mitt takes along what a drag that begins now takes to `to`. Called from any thread.
+pub fn carry(to: Point) {
+    on_main(move |overlay, _| {
+        let Some(overlay) = overlay else { return };
+        if let Some(from) = overlay.position() {
+            let way = (to.x - from.x).hypot(to.y - from.y);
+            overlay.carry(to, GRIP, carry_time(way));
+        }
+    });
+}
+
+/// How large the words beside a drawing are, 1 for normal. Called from any thread, also when the setting changes.
+pub fn set_text_size(size: f64) {
+    on_main(move |overlay, _| {
+        TEXT_SIZE.set(size);
+        if let Some(overlay) = overlay {
+            overlay.set_words(Words::new(FONT, size));
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_font_of_the_pages_is_there() {
+        assert_eq!(&FONT[..4], b"wOF2");
+    }
 
     #[test]
     fn the_exported_mitt_can_be_used() {

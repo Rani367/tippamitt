@@ -36,6 +36,17 @@ Merges [hands-and-eyes.md](hands-and-eyes.md), [show-me.md](show-me.md), [memory
 | Side questions from three files, and an engine with one place | One rule, section 6 |
 | New texts in English while another file wraps all texts for translation | `say!` and `t` exist from step 0, and everything new is written with them |
 
+### Changed while joining
+
+| Change | Why |
+|---|---|
+| No Models page, no `engine_mode`, no `pace`, and no button to add a language, neither in the pages nor in the bridge | AUTONOMY.md, "For everyone". Sections 2, 3 and 8 below still show them |
+| `restoreRoutine`, `version`, and `stumbled` in `Routine` are new in the bridge | An erased routine is erased at once and can still be brought back. The page tells where Tip had to find another way |
+| `Pace::reaction`: a stop within a second after work has turned into waiting ends the wait as well | Whoever pressed Stop saw Tip at work. Section 3 left such a wait alone |
+| `Config::notes_budget` and `Config::has_prompt_cache` | The rules for small Macs in section 6 |
+| A lesson proves its end | show-me.md, section 5 |
+| `evals opinion --tcp HOST:PORT` measures the second opinion | It is switched on once 95 of 100 are right, and nobody has run it with a model yet |
+
 ### Cut
 
 | Cut | Why |

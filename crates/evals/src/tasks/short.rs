@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-fn four_tabs(m: &mut Mac) {
+pub(super) fn four_tabs(m: &mut Mac) {
     for url in [SHOP, NEWS, HOURS, RAIL] {
         m.safari.open_now(url);
     }

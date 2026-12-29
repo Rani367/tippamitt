@@ -1,7 +1,8 @@
 //! The shapes the web pages see, named exactly as in `ui/src/shared/bridge.ts`.
 //! Events and commands come from [`contract::ui`]; the rest of the bridge is here.
 
-pub use contract::ui::Permission as PermissionKind;
+use contract::keep::{Last, Phrase};
+pub use contract::{keep::Memory, ui::Permission as PermissionKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,7 +32,7 @@ pub struct Hardware {
     pub free_disk_gb: u32,
     pub macos: String,
     pub supported: bool,
-    /// Its engine can work in either of two modes.
+    /// Its fast engine runs on this Mac.
     pub engine_modes: bool,
     pub expectation: String,
 }
@@ -147,6 +148,53 @@ pub struct HistoryItem {
     pub seconds: f32,
 }
 
+/// When a routine runs by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Schedule {
+    /// Monday is 0.
+    pub days: Vec<u8>,
+    /// Such as `16:00`.
+    pub at: String,
+    /// One for each gap.
+    pub values: Vec<String>,
+}
+
+/// A routine as the page shows it. [`contract::keep::Routine`] holds how it is done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Routine {
+    pub id: String,
+    pub name: String,
+    pub say: Phrase,
+    /// What stood in each gap last time.
+    pub gaps: Vec<String>,
+    /// For the person to read.
+    pub steps: Vec<String>,
+    pub schedule: Option<Schedule>,
+    /// Unix seconds of the next run by itself.
+    pub next: Option<u64>,
+    pub last: Option<Last>,
+    /// The step at which Tip had to find another way last time. The first one is 1.
+    pub stumbled: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechState {
+    Ready,
+    /// macOS does not have it yet.
+    Missing,
+    /// On its way from Apple.
+    Adding,
+}
+
+/// A language that Tip can hear.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeechLanguage {
+    pub code: String,
+    pub name: String,
+    pub state: SpeechState,
+}
+
 /// Size of the physical notch in points.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Notch {
@@ -159,8 +207,9 @@ pub struct Notch {
 pub enum Page {
     #[default]
     Activity,
+    Routines,
+    Memory,
     Apps,
-    Models,
     Settings,
 }
 
@@ -168,8 +217,9 @@ impl Page {
     pub fn name(self) -> &'static str {
         match self {
             Page::Activity => "activity",
+            Page::Routines => "routines",
+            Page::Memory => "memory",
             Page::Apps => "apps",
-            Page::Models => "models",
             Page::Settings => "settings",
         }
     }
@@ -216,8 +266,12 @@ impl Serialize for Fault {
 mod tests {
     use super::*;
     use crate::settings::TextSize;
-    use contract::ui::{Approval, AskMe, Phase, Risk, UiCommand, UiEvent};
-    use contract::{Point, Rect};
+    use contract::ui::{Approval, AskMe, NameOff, Phase, Risk, UiCommand, UiEvent, Wait};
+    use contract::{
+        Point, Rect,
+        keep::{End, Note},
+        words::Tongue,
+    };
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
 
@@ -344,6 +398,49 @@ mod tests {
             }),
             fields("HistoryItem")
         );
+        let note = Note {
+            id: "".into(),
+            text: "".into(),
+            at: 0,
+        };
+        assert_eq!(keys(&note), fields("Note"));
+        assert_eq!(keys(&Memory::default()), fields("Memory"));
+        let schedule = Schedule {
+            days: vec![],
+            at: "".into(),
+            values: vec![],
+        };
+        assert_eq!(keys(&schedule), fields("Schedule"));
+        let last = Last {
+            at: 0,
+            end: End::NotChecked,
+        };
+        assert_eq!(json!(last), json!({ "at": 0, "end": "not_checked" }));
+        let routine = Routine {
+            id: "".into(),
+            name: "".into(),
+            say: vec![],
+            gaps: vec![],
+            steps: vec![],
+            schedule: Some(schedule),
+            next: None,
+            last: Some(last),
+            stumbled: None,
+        };
+        assert_eq!(keys(&routine), fields("Routine"));
+        let language = SpeechLanguage {
+            code: "".into(),
+            name: "".into(),
+            state: SpeechState::Missing,
+        };
+        assert_eq!(keys(&language), fields("SpeechLanguage"));
+        assert_eq!(
+            keys(&Wait {
+                id: "".into(),
+                words: "".into()
+            }),
+            fields("Wait")
+        );
         assert_eq!(
             keys(&Notch {
                 width: 0.0,
@@ -429,6 +526,7 @@ mod tests {
                     w: 1.0,
                     h: 1.0,
                 }),
+                to: Some(Point { x: 3.0, y: 4.0 }),
             },
             UiEvent::Landed { ok: true },
             UiEvent::Step {
@@ -476,6 +574,24 @@ mod tests {
                 tentative: s(),
                 done: false,
             },
+            UiEvent::Waits { items: vec![] },
+            UiEvent::Happened { request: s() },
+            UiEvent::Drawing { on: true },
+            UiEvent::Lesson { on: true },
+            UiEvent::YourTurn {
+                id: s(),
+                number: 1,
+                text: s(),
+            },
+            UiEvent::Learning {
+                steps: 1,
+                last: s(),
+            },
+            UiEvent::Offer { id: s(), text: s() },
+            UiEvent::NameWatch {
+                on: false,
+                off: Some(NameOff::Locked),
+            },
         ];
         assert_eq!(
             described(
@@ -497,6 +613,12 @@ mod tests {
             UiCommand::Stop,
             UiCommand::Dismiss,
             UiCommand::Practice { on: true },
+            UiCommand::StopWaiting { id: s() },
+            UiCommand::Remember { id: s() },
+            UiCommand::Run {
+                routine: s(),
+                values: vec![],
+            },
         ];
         assert_eq!(
             described(
@@ -509,9 +631,28 @@ mod tests {
         );
     }
 
+    const PAGES: [Page; 5] = [
+        Page::Activity,
+        Page::Routines,
+        Page::Memory,
+        Page::Apps,
+        Page::Settings,
+    ];
+
     #[test]
     fn words_in_unions_match() {
         for (line, words) in [
+            ("Tongue", json!(Tongue::ALL)),
+            (
+                "NameOff",
+                json!([
+                    NameOff::InUse,
+                    NameOff::Locked,
+                    NameOff::Power,
+                    NameOff::Bluetooth,
+                    NameOff::NoAccess
+                ]),
+            ),
             (
                 "PermissionState",
                 json!([
@@ -551,10 +692,7 @@ mod tests {
                 "TextSize",
                 json!([TextSize::Normal, TextSize::Large, TextSize::Larger]),
             ),
-            (
-                "Page",
-                json!([Page::Activity, Page::Apps, Page::Models, Page::Settings]),
-            ),
+            ("Page", json!(PAGES)),
             (
                 "Phase",
                 json!([
@@ -585,7 +723,7 @@ mod tests {
             let theirs: Vec<&str> = text.split('"').skip(1).step_by(2).collect();
             assert_eq!(json!(theirs), words, "{line}");
         }
-        for page in [Page::Activity, Page::Apps, Page::Models, Page::Settings] {
+        for page in PAGES {
             assert_eq!(json!(page), json!(page.name()));
         }
         assert!(BRIDGE.contains("kind: \"agent\" | \"voice\";"));
@@ -593,6 +731,24 @@ mod tests {
             json!([ModelKind::Agent, ModelKind::Voice]),
             json!(["agent", "voice"])
         );
+        assert!(BRIDGE.contains("state: \"ready\" | \"missing\" | \"adding\""));
+        assert_eq!(
+            json!([
+                SpeechState::Ready,
+                SpeechState::Missing,
+                SpeechState::Adding
+            ]),
+            json!(["ready", "missing", "adding"])
+        );
+        let ends = [
+            End::Checked,
+            End::NotChecked,
+            End::Stopped,
+            End::Stuck,
+            End::Missed,
+        ];
+        let ends = ends.map(|e| json!(e).to_string()).join(" | ");
+        assert!(BRIDGE.contains(&format!("end: {ends} }}")));
     }
 
     #[test]

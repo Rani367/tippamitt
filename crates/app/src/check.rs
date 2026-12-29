@@ -172,7 +172,7 @@ fn look(app: &AppHandle, with_window: bool) -> Value {
         "stopped": stopped, "took_focus": stolen.load(Ordering::Relaxed),
     });
     if with_window {
-        window::open(app, Some(crate::types::Page::Models));
+        window::open(app, Some(crate::types::Page::Settings));
         pause(1_800);
         let open = ask_page(
             app,

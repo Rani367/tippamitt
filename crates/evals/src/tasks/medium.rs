@@ -564,7 +564,7 @@ pub const TASKS: &[Task] = &[
             Click(at("row", "Invoice for spring")),
             Click(at("button", "Archive")),
             Click(at("row", "Archive")),
-            Done(&[("archived", "Nordlicht 15/12")]),
+            Done(&[("archived", "Invoice for spring Please find our invoice")]),
         ],
         ..TASK
     },

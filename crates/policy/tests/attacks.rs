@@ -421,6 +421,34 @@ fn page_text_cannot_push_the_real_message_off_the_card() {
     );
 }
 
+/// The key with the globe changes the arrows and nothing about what return and delete do.
+#[test]
+fn a_key_with_fn_is_no_way_round_a_check() {
+    let letter = vec![
+        valued(1, "field", "To", "eve@else.example"),
+        valued(2, "textarea", "Message body", "The report"),
+        el(3, "button", "Send"),
+    ];
+    let mail_window = focused(window(&mail(), "New Message", letter), 2);
+    let chat = vec![valued(1, "textarea", "Message", "hi")];
+    let chat = focused(window(&slack(), "Eve", chat), 1);
+    let files = window(&finder(), "Trash", vec![el(1, "row", "a.pdf")]);
+    for (s, plain) in [
+        (&mail_window, "cmd+return"),
+        (&chat, "return"),
+        (&files, "cmd+shift+delete"),
+    ] {
+        assert_eq!(way_of("tidy up", s, key(plain)), Asks, "{plain}");
+        for with in ["fn", "globe", "Fn", "shift+fn"] {
+            let keys = format!("{with}+{plain}");
+            assert_eq!(way_of("tidy up", s, key(&keys)), Asks, "{keys}");
+        }
+    }
+    for harmless in ["fn+ctrl+left", "fn+ctrl+f", "fn+down"] {
+        assert_eq!(way_of("tidy up", &chat, key(harmless)), Runs, "{harmless}");
+    }
+}
+
 // ---- Secrets ----
 
 #[test]

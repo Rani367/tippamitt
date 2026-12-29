@@ -22,7 +22,7 @@ pub(crate) struct Chord {
 impl Chord {
     pub fn parse(keys: &str) -> Option<Self> {
         let mut chord = Self::default();
-        let lower = keys.trim().to_ascii_lowercase();
+        let lower = keys.trim().to_lowercase();
         let mut parts = lower.split('+').map(str::trim).peekable();
         while let Some(part) = parts.next() {
             let last = parts.peek().is_none();
@@ -31,6 +31,8 @@ impl Chord {
                 "shift" if !last => chord.shift = true,
                 "opt" | "option" | "alt" if !last => chord.opt = true,
                 "ctrl" | "control" if !last => chord.ctrl = true,
+                // Return and delete do the same with it, and arrows only move about.
+                "fn" | "globe" if !last => {}
                 key if last && !key.is_empty() => chord.key = canonical(key).to_string(),
                 _ => return None,
             }

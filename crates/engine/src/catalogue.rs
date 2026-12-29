@@ -259,8 +259,8 @@ pub struct LlamaProfile {
 
 impl Profile {
     /// Kept free beside the history: the system prompt with the list of apps, one more full window with the results of a
-    /// turn, and the longest reply.
-    pub const RESERVED_TOKENS: u32 = 6_500;
+    /// turn, what the person wants remembered, and the longest reply.
+    pub const RESERVED_TOKENS: u32 = 7_800;
 
     /// The history has to be shortened before it is longer than this.
     pub fn history_tokens(&self) -> usize {
@@ -309,6 +309,33 @@ pub struct VoiceModel {
     pub resident_bytes: u64,
     pub note: String,
     pub file: ModelFile,
+    /// What else it needs, in the same folder.
+    #[serde(default)]
+    pub more: Vec<ModelFile>,
+}
+
+impl VoiceModel {
+    /// Everything to download.
+    pub fn files(&self) -> Vec<&ModelFile> {
+        std::iter::once(&self.file).chain(&self.more).collect()
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.files().iter().map(|f| f.bytes).sum()
+    }
+
+    fn problem(&self) -> Option<&'static str> {
+        let files = self.files();
+        let is_apart =
+            |f: &&ModelFile| (&f.repo, &f.revision) != (&self.file.repo, &self.file.revision);
+        if files.iter().any(|f| f.role != Role::Voice) {
+            Some("it is not a voice file")
+        } else if files.iter().any(is_apart) {
+            Some("its files would not be in one folder")
+        } else {
+            files.into_iter().find_map(ModelFile::problem)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -358,10 +385,8 @@ impl Catalogue {
         for voice in &catalogue.voice {
             let problem = if !ids.insert(&voice.id) {
                 Some("its id is used twice")
-            } else if voice.file.role != Role::Voice {
-                Some("it is not a voice file")
             } else {
-                voice.file.problem()
+                voice.problem()
             };
             if let Some(problem) = problem {
                 return wrong(&voice.id, problem);
@@ -607,12 +632,30 @@ mod tests {
             ),
             ("\"tier\": 24", "\"tier\": 16"),
             ("\"role\": \"voice\"", "\"role\": \"weights\""),
+            // The first of the files that belong together.
+            (
+                "\"repo\": \"gradium/phonon-31m-en\"",
+                "\"repo\": \"gradium/other\"",
+            ),
         ] {
             assert!(
                 matches!(changed(from, to), Err(CatalogueError::Invalid { .. })),
                 "{to}"
             );
         }
+    }
+
+    #[test]
+    fn a_voice_with_several_files_keeps_them_together() {
+        let c = Catalogue::built_in().unwrap();
+        let voice = c.voice("phonon-31m-en").unwrap();
+        assert_eq!((voice.files().len(), voice.bytes()), (4, 65_051_089));
+        let root = Path::new("/models");
+        let folder = voice.file.local_path(root);
+        for file in voice.files() {
+            assert_eq!(file.local_path(root).parent(), folder.parent());
+        }
+        assert_eq!(c.voice("silero-vad-v6.2").unwrap().files().len(), 1);
     }
 
     #[test]

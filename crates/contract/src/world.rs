@@ -3,6 +3,7 @@
 use crate::{
     AppInfo, Direction, Epoch, Frame, MediaAction, Point, Rect, Ref, Snapshot, TypeMode,
     WindowInfo, WindowRef,
+    keep::{ByHand, Deed},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -29,6 +30,23 @@ pub enum Input {
     Scroll {
         target: Target,
         dir: Direction,
+    },
+    Drag {
+        from: Target,
+        to: Target,
+        /// The app that receives it.
+        into: AppInfo,
+    },
+    Select {
+        target: Target,
+        text: String,
+    },
+    Slide {
+        target: Target,
+        to: u8,
+    },
+    Hover {
+        target: Target,
     },
     Menu {
         app: AppInfo,
@@ -125,7 +143,7 @@ pub enum ControlError {
 }
 
 /// What the person's hands are doing. Says nothing about what they type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Entry {
     /// macOS protects the keyboard, as it does while a password field has it, or the screen is locked.
     pub protected: bool,
@@ -133,6 +151,48 @@ pub struct Entry {
     pub since_key: Duration,
     /// Time since the last button or turn of the wheel.
     pub since_touch: Duration,
+    /// How often each button was let go since the Mac started.
+    pub left: u32,
+    pub right: u32,
+    pub pointer: Point,
+}
+
+/// What [`Perceive::watch`] looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Watched {
+    Window(WindowRef),
+    Downloads,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    /// Look again. Says nothing about what changed.
+    Changed,
+    /// The window is closed or its app has quit.
+    Gone,
+    Download {
+        id: u64,
+        name: String,
+        share: Option<f32>,
+        state: Loading,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loading {
+    Running,
+    Finished,
+    /// Cancelled, failed, or the browser quit.
+    Ended,
+}
+
+pub type Tell = Box<dyn Fn(Notice) + Send + Sync>;
+
+/// What a method answers on a Mac, real or pretend, that does not have it.
+fn missing<T>(what: &str) -> Result<T, ControlError> {
+    Err(ControlError::Failed {
+        message: format!("{what} is not possible here"),
+    })
 }
 
 /// Read-only perception. Calls block, so run them off the UI and async threads.
@@ -151,8 +211,33 @@ pub trait Perceive: Send + Sync {
     fn adopt_point(&self, frame: &Frame, point: Point, name: &str) -> Result<Target, ControlError>;
     /// The app that would open this address now. Opens nothing.
     fn app_for_url(&self, url: &str) -> Result<AppInfo, ControlError>;
-    /// Tells when a hand-off is over. Reads no field and no key, and returns at once.
+    /// What the person's hands are doing. Reads no field and no key, needs no permission, and returns at once.
     fn entry(&self) -> Entry;
+
+    /// Apps under the names they have in the person's other languages. Empty if there are none.
+    fn other_names(&self) -> Vec<AppInfo> {
+        Vec::new()
+    }
+    /// Like `snapshot`, for one window that may be behind others. Does not count as the window that keys are judged for.
+    fn snapshot_of(&self, window: WindowRef, deadline: Duration) -> Result<Snapshot, ControlError> {
+        let _ = (window, deadline);
+        missing("reading a window behind others")
+    }
+    /// The app and window that a reference belongs to.
+    fn home_of(&self, r: Ref) -> Result<(AppInfo, WindowRef), ControlError> {
+        Err(ControlError::StaleRef { r })
+    }
+    /// Calls `tell` whenever something may have changed, from any thread, until the result is dropped.
+    fn watch(&self, what: Watched, tell: Tell) -> Result<Box<dyn Send>, ControlError> {
+        let _ = (what, tell);
+        missing("waiting for something")
+    }
+    /// Tells what the person does with their own hands from now on, until the result is dropped. Reads no key without a
+    /// modifier, except return, tab, escape and the arrows, and no secure field.
+    fn by_hand(&self, seen: Box<dyn Fn(Deed) + Send + Sync>) -> Result<ByHand, ControlError> {
+        let _ = seen;
+        missing("learning by watching")
+    }
 }
 
 /// The one epoch counter, shared by the harness, the executor and every event-posting call.

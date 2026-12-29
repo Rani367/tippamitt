@@ -185,6 +185,110 @@ pub fn asks_to_search(words: &str) -> bool {
     )
 }
 
+/// Whether somebody only wants to be told something, as in "what is my first meeting tomorrow?" Then the answer is all
+/// there is to do, and what was on screen all along can be the proof of it.
+pub fn asks_to_know(words: &str) -> bool {
+    /// Such a word begins a question. "When" also begins a condition, so it needs its verb, or a question mark.
+    const BEGINS: &str = "what what s whats which who who s whose where how is are does do did was were \
+was welche welcher welches wer wann wo wie wieviel ist sind hat que cual cuales quien donde cuanto cuanta cuantos \
+cuantas es hay quel quelle quels quelles qui ou combien est che quale quali chi dove quanto quanta quanti \
+quante qual quais quem onde ha";
+    const WHEN: &[&str] = &[
+        "when is",
+        "when s",
+        "when are",
+        "when does",
+        "when do",
+        "when did",
+        "when was",
+        "when will",
+    ];
+    /// Said before the question, or as a part of it.
+    const TELL: &[&str] = &[
+        "tell me",
+        "let me know",
+        "sag mir",
+        "dime",
+        "dis moi",
+        "dimmi",
+        "diz me",
+        "do you know",
+        "can you see",
+        "i want to know",
+        "and",
+        "so",
+        "hey",
+        "tip",
+        "ok",
+        "please",
+    ];
+    /// In scripts that join words or put the question last.
+    const WITHIN: &[&str] = &[
+        "何時",
+        "いつ",
+        "どこ",
+        "誰",
+        "いくら",
+        "いくつ",
+        "何です",
+        "何が",
+        "ですか",
+        "ますか",
+        "教えて",
+        "什么",
+        "什麼",
+        "哪",
+        "谁",
+        "誰",
+        "几点",
+        "幾點",
+        "多少",
+        "吗",
+        "嗎",
+        "告诉我",
+        "告訴我",
+    ];
+    const FIRST: &[&str] = &[
+        "מה", "מתי", "איפה", "מי", "כמה", "האם", "איזה", "איזו", "ما", "ماذا", "متى", "أين", "اين",
+        "من", "كم", "هل", "تגיד",
+    ];
+    /// "Tell me" in one word.
+    const TELL_WITHIN: &[&str] = &["תגיד לי", "תגידי לי", "קל لي", "قل لي", "أخبرني"];
+    if policy::asks_for_a_change(words)
+        || policy::asks_to_reach_others(words)
+        || asks_to_set(words)
+        || asks_to_move(words)
+        || asks_to_select(words)
+    {
+        return false;
+    }
+    let begins = |clause: &str| {
+        let normal = normalise(clause);
+        let mut rest = normal.as_str();
+        while let Some(next) = TELL
+            .iter()
+            .find_map(|t| rest.strip_prefix(t)?.strip_prefix(' '))
+        {
+            rest = next;
+        }
+        let first = rest.split(' ').next().unwrap_or_default();
+        if ["what about", "how about"]
+            .iter()
+            .any(|p| rest.starts_with(p))
+        {
+            // Something they propose.
+            return false;
+        }
+        let is_asked = matches!(first, "cuando" | "quand" | "quando") && words.contains('?');
+        is_asked
+            || BEGINS.split_whitespace().any(|b| b == first)
+            || FIRST.contains(&first)
+            || WHEN.iter().any(|w| rest.starts_with(w))
+    };
+    words.split([',', '.', ';', '،', '。']).any(begins)
+        || WITHIN.iter().chain(TELL_WITHIN).any(|w| words.contains(w))
+}
+
 /// Whether words that come in the middle of a task put something in the place of what was asked before, as in "no, the
 /// other one". "And also" adds to it.
 pub fn replaces(words: &str) -> bool {
@@ -376,12 +480,23 @@ fn spoken_numbers(said: &str) -> Vec<u32> {
     // Thousands that are complete, and the part below them.
     let (mut total, mut part, mut begun) = (0u32, 0u32, false);
     for w in said.split(' ').chain([""]) {
-        if let Some(n) =
-            at(ONES, w).filter(|_| part % 10 == 0 && (part % 100 == 0 || part % 100 >= 20))
+        let one = at(ONES, w);
+        let ten = at(TENS, w).map(|n| 20 + 10 * n);
+        // A year: "twenty twenty seven", "twenty twelve", "nineteen eighty four". With other numbers it may be a time.
+        let is_year = |n: u32| match part {
+            20 => (10..=20).contains(&n),
+            18 | 19 => n >= 60,
+            _ => false,
+        };
+        if let Some(n) = one.or(ten).filter(|n| begun && total == 0 && is_year(*n)) {
+            part = part * 100 + n;
+        } else if let Some(n) = one
+            .filter(|n| *n < 10 || part % 100 == 0)
+            .filter(|_| part % 10 == 0 && (part % 100 == 0 || part % 100 >= 20))
         {
             part += n;
-        } else if let Some(n) = at(TENS, w).filter(|_| part % 100 == 0) {
-            part += 20 + 10 * n;
+        } else if let Some(n) = ten.filter(|_| part % 100 == 0) {
+            part += n;
         } else if w == "hundred" && part < 10 {
             part = part.max(1) * 100;
         } else if w == "thousand" && part > 0 && total == 0 {
@@ -425,6 +540,42 @@ mod tests {
             "read the page",
         ] {
             assert!(!asks_to_set(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_question_is_told_from_something_to_do() {
+        for words in [
+            "what's my first meeting tomorrow?",
+            "tell me how much the invoice is",
+            "when is the dentist",
+            "hey tip, who sent the last mail",
+            "is Bluetooth on?",
+            "wie viel kostet der Kessel",
+            "dime cuánto cuesta",
+            "quel est le prix de la bouilloire ?",
+            "מה הפגישה הראשונה מחר?",
+            "תגיד לי מה הדבר הראשון שיש לי מחר ביומן",
+            "אה, מתי מתחיל לי מחר, מה הפגישה הראשונה",
+            "明日の最初の予定は何ですか",
+            "كم سعر الغلاية؟",
+        ] {
+            assert!(asks_to_know(words), "{words}");
+        }
+        for words in [
+            "open the October invoice",
+            "delete whatever is in the Trash, is that ok?",
+            "turn on Bluetooth",
+            "when the download is done, open it",
+            "tell Dana what time works",
+            "send Sam the file, what was it called",
+            "cuando termine la descarga, avísame",
+            "what about Bluetooth",
+            "move the haircut to Friday",
+            "make a note",
+            "que el jueves me va bien, dile a Dana",
+        ] {
+            assert!(!asks_to_know(words), "{words}");
         }
     }
 
@@ -545,6 +696,14 @@ mod tests {
             ["128", "37"]
         );
         assert_eq!(all("two thousand and twelve"), ["2012"]);
+        assert_eq!(all("the budget for twenty twenty-seven"), ["2027"]);
+        assert_eq!(
+            all("twenty twenty two, and twenty twelve"),
+            ["2012", "2022"]
+        );
+        assert_eq!(all("the summer of nineteen eighty four"), ["1984"]);
+        assert_eq!(all("at nineteen thirty"), ["19", "30"], "a time");
+        assert_eq!(all("a hundred and twelve"), ["112"]);
         assert_eq!(all("scan0042 and HX-48213-K"), ["48213", "scan0042"]);
         assert_eq!(all("at 3 pm for a while"), Vec::<String>::new());
         assert_eq!(all("one of them"), Vec::<String>::new());

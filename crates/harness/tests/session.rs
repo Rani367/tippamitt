@@ -682,6 +682,7 @@ async fn a_hand_off_ends_by_itself_when_the_person_has_finished_typing() {
             protected,
             since_key,
             since_touch: ms(60_000),
+            ..Entry::default()
         })
     };
     for (name, secure) in [("Password", true), ("Verification code", false)] {
@@ -1497,4 +1498,53 @@ async fn a_forbidden_window_in_front_does_not_keep_us_from_opening_another_app()
     rig.turn(|_| steps(&[op("ask", "question", "What now?")]));
     rig.say("use App for something");
     rig.phase(Phase::Asking).await;
+}
+
+/// The model hears of an app only once, under the name that it shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_opens_under_its_name_in_another_language() {
+    let mut rig = rig(|m| {
+        m.open("Notes", "All Notes", vec![el("row", "Milk")]);
+        m.open("Mail", "Inbox", vec![el("button", "Go")]);
+        m.front = 1;
+        m.others = vec![AppInfo {
+            name: "Notizen".into(),
+            ..info("Notes")
+        }];
+    });
+    rig.say("open Notizen");
+    let (_, ok) = rig.finished().await;
+    assert!(ok);
+    assert_eq!(rig.mac.mac().front, 0);
+    assert_eq!(rig.model.turn_count(), 0, "no model was needed");
+    rig.turn(|v| {
+        assert!(!v.all.contains("Notizen"), "{}", v.all);
+        steps(&[done("Milk is on the list")])
+    });
+    rig.verify(&[("the list", true, "Milk")]);
+    rig.say("what do I have to buy");
+    rig.finished().await;
+}
+
+/// Not every app calls it "Move & Resize", and on a Mac in another language none does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_is_moved_with_keys_where_the_menu_has_other_names() {
+    for (words, wanted) in [
+        ("window left", "fn+ctrl+left"),
+        ("maximize the window", "fn+ctrl+f"),
+    ] {
+        let mut rig = rig(note);
+        rig.mac.on(|input, _| {
+            let what = "\"Window\" in the menu bar".into();
+            matches!(input, Input::Menu { .. }).then(|| Err(ControlError::NotFound { what }))
+        });
+        rig.say(words);
+        rig.finished().await;
+        let inputs = rig.mac.mac().inputs.clone();
+        let [Input::Menu { .. }, Input::Key { keys, .. }] = inputs.as_slice() else {
+            panic!("{inputs:?}");
+        };
+        assert_eq!(keys, wanted);
+        assert_eq!(rig.model.turn_count(), 0);
+    }
 }

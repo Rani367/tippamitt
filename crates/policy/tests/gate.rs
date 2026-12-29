@@ -140,6 +140,19 @@ fn a_heads_up_names_the_thing_itself() {
         line("delete the piano lesson", &s, key("delete")),
         "Deleting “Piano lesson, 15:00 to 15:45”"
     );
+    // The folder that is open stays selected in the sidebar, and is not what goes.
+    let picked = |group: &str, r, name: &str| {
+        let mut e = el(r, "row", name);
+        (e.states.selected, e.group) = (true, Some(group.into()));
+        e
+    };
+    let folder = picked("outline \"Sidebar\"", 1, "Documents");
+    let file = picked("table \"List\"", 2, "lease.pdf");
+    let s = window(&finder(), "Documents", vec![folder, file]);
+    assert_eq!(
+        line("delete the lease for good", &s, key("cmd+opt+delete")),
+        "Deleting “lease.pdf”"
+    );
     let buy = el(3, "button", "Place order");
     let shop = vec![
         el(1, "text", "Teapot £49"),

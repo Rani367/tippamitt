@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AppEntry, Bridge, DownloadProgress, EngineStatus, Hardware, HistoryItem, Model, Notch, Page, Permissions, Settings, Signal, UiEvent } from "./bridge.ts";
+import type { AppEntry, Bridge, DownloadProgress, EngineStatus, Hardware, HistoryItem, Memory, Model, Notch, Page, Permissions, Routine, Settings, Signal, SpeechLanguage, UiEvent } from "./bridge.ts";
 
 /**
  * The real bridge. Every method is a Tauri command with its own name in snake_case, and its arguments
@@ -70,8 +70,18 @@ export const tauriBridge: Bridge = {
   history: () => invoke<HistoryItem[]>("history"),
   clearHistory: () => invoke("clear_history"),
 
+  memory: () => invoke<Memory>("memory"),
+  saveMemory: (memory) => invoke<Memory>("save_memory", { memory }),
+  routines: () => invoke<Routine[]>("routines"),
+  saveRoutine: (id, name, schedule) => invoke<Routine>("save_routine", { id, name, schedule }),
+  removeRoutine: (id) => invoke("remove_routine", { id }),
+  restoreRoutine: (id) => invoke<Routine>("restore_routine", { id }),
+
+  speechLanguages: () => invoke<SpeechLanguage[]>("speech_languages"),
+
   settings: () => invoke<Settings>("settings"),
   saveSettings: (patch) => invoke<Settings>("save_settings", { patch }),
+  version: () => invoke<string>("version"),
 
   notch: () => invoke<Notch | null>("notch"),
   resizeCompanion: (width, height) => invoke("resize_companion", { width, height }),

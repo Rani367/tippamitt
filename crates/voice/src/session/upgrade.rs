@@ -3,9 +3,9 @@
 //! Loading happens on a thread of its own while the session goes on working. The engine changes over
 //! between two turns, so no turn ever sees two recognisers.
 
-use super::Command;
 use super::engine::Engine;
-use crate::models::{Part, built_in, load};
+use super::{Command, Part};
+use crate::models::{built_in, load};
 use crate::{SpeechModels, Stage, VoiceError};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -38,6 +38,13 @@ enum State {
     Refused(Version),
 }
 
+impl State {
+    /// A downloaded model does the work, or is about to.
+    fn is_chosen(&self) -> bool {
+        matches!(self, Self::Loading(_) | Self::InUse(_))
+    }
+}
+
 pub(super) struct Loaded {
     stage: Stage,
     version: Version,
@@ -45,7 +52,8 @@ pub(super) struct Loaded {
 }
 
 pub(super) struct Upgrade {
-    locale: String,
+    /// What the person speaks, the likeliest first.
+    languages: Vec<String>,
     models: Option<SpeechModels>,
     states: [State; Stage::ALL.len()],
     /// The worker's own inbox.
@@ -55,9 +63,13 @@ pub(super) struct Upgrade {
 }
 
 impl Upgrade {
-    pub fn new(locale: String, done: Sender<Command>, shown: Arc<Mutex<Vec<Stage>>>) -> Self {
+    pub fn new(
+        languages: Vec<String>,
+        done: Sender<Command>,
+        shown: Arc<Mutex<Vec<Stage>>>,
+    ) -> Self {
         Self {
-            locale,
+            languages,
             models: None,
             states: Default::default(),
             done,
@@ -70,18 +82,41 @@ impl Upgrade {
         self.check(engine);
     }
 
+    /// A downloaded recogniser that does not know all of them gives way.
+    pub fn set_languages(&mut self, languages: Vec<String>, engine: &mut Engine) {
+        if self.languages == languages {
+            return;
+        }
+        let knows = |all: &[String]| {
+            let file = self.models.as_ref()?.file(Stage::Recognizer, all);
+            file.map(|_| ())
+        };
+        let still_knows = knows(&self.languages).is_some() && knows(&languages).is_some();
+        self.languages = languages;
+        let state = &mut self.states[Stage::Recognizer as usize];
+        // "en-US" instead of "en-IL" is no reason to load a gigabyte again.
+        if still_knows && state.is_chosen() {
+            return;
+        }
+        engine.adopt(built_in(Stage::Recognizer, &self.languages));
+        if state.is_chosen() {
+            *state = State::BuiltIn;
+        }
+        self.check(engine);
+    }
+
     /// Looks for files that arrived or went away. Cheap enough for every start.
     pub fn check(&mut self, engine: &mut Engine) {
         for (i, stage) in Stage::ALL.into_iter().enumerate() {
             let found = self
                 .models
                 .as_ref()
-                .and_then(|m| m.file(stage, &self.locale))
+                .and_then(|m| m.file(stage, &self.languages))
                 .map(Version::of);
             let Some(found) = found else {
                 if matches!(self.states[i], State::InUse(_)) {
                     tracing::info!(?stage, "the downloaded speech model is gone");
-                    engine.adopt(built_in(stage, &self.locale));
+                    engine.adopt(built_in(stage, &self.languages));
                 }
                 self.states[i] = State::BuiltIn;
                 continue;
@@ -95,11 +130,12 @@ impl Upgrade {
     }
 
     fn load(&self, stage: Stage, version: Version) -> State {
-        let (done, locale, wanted) = (self.done.clone(), self.locale.clone(), version.clone());
+        let (done, languages, wanted) =
+            (self.done.clone(), self.languages.clone(), version.clone());
         let thread = std::thread::Builder::new()
             .name("speech-models".into())
             .spawn(move || {
-                let part = load(stage, &wanted.path, &locale);
+                let part = load(stage, &wanted.path, &languages);
                 // The session may have ended meanwhile, and then the model is dropped here.
                 let _ = done.send(Command::Loaded(Box::new(Loaded {
                     stage,

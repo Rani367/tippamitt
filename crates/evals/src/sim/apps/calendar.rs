@@ -2,7 +2,8 @@
 //! are typed as a sentence.
 
 use crate::sim::{
-    app::{App, Command, Press, Win, shortcut},
+    AppId,
+    app::{App, Carried, Command, Press, Win, shortcut},
     plain,
     shared::{Facts, Shared, item},
     ui::{Node, Ui, button, checkbox, field, heading, popup, text},
@@ -155,6 +156,11 @@ impl Calendar {
             .collect()
     }
 
+    /// A new event is being written, or one is open.
+    pub fn is_writing(&self) -> bool {
+        self.quick.is_some() || self.opened.is_some()
+    }
+
     fn event(&self, id: Option<u32>) -> Option<&Event> {
         self.events.iter().find(|e| Some(e.id) == id)
     }
@@ -277,7 +283,7 @@ impl App for Calendar {
             let group = format!("list \"{name}\"");
             ui.area(Some(&group), [x, y, width - 6.0, tall], 40.0);
             let is_today = if day == self.today { ", today" } else { "" };
-            ui.add(heading(format!("{name}{is_today}")));
+            ui.add(heading(format!("{name}{is_today}"))).key = format!("date:{day}");
             let mut events: Vec<&Event> = self.events.iter().filter(|e| e.day == day).collect();
             events.sort_by_key(|e| (e.start, e.id));
             for e in events {
@@ -443,6 +449,33 @@ impl App for Calendar {
             _ => return false,
         }
         true
+    }
+
+    fn take(&self, _: &str, key: &str) -> Option<Carried> {
+        let id = key.strip_prefix("event:")?;
+        Some(Carried::Item(AppId::Calendar, id.into()))
+    }
+
+    /// On another day, at the same time.
+    fn land(&mut self, _: &str, key: &str, what: &Carried, _: &mut Shared) -> bool {
+        let Carried::Item(AppId::Calendar, id) = what else {
+            return false;
+        };
+        let day = if let Some(day) = key.strip_prefix("date:") {
+            day.parse().ok()
+        } else {
+            let there = key.strip_prefix("event:").and_then(|i| i.parse().ok());
+            self.event(there).map(|e| e.day)
+        };
+        let id = id.parse::<u32>().ok();
+        let event = self.events.iter_mut().find(|e| Some(e.id) == id);
+        match event.zip(day).filter(|(e, day)| e.day != *day) {
+            Some((e, day)) => {
+                e.day = day;
+                true
+            }
+            None => false,
+        }
     }
 
     fn commands(&self) -> Vec<Command> {

@@ -9,15 +9,18 @@ use super::{
     picture,
     shared::Facts,
     ui::{Area, Node},
+    watching::Watcher,
 };
 use contract::{
-    AppInfo, Button, ControlError, Direction, Effect, Element, Entry, Epoch, Frame, Guard, Input,
-    Perceive, Point, Rect, Ref, Snapshot, Source, States, Target, TypeMode, WindowInfo, WindowRef,
+    Anchor, AppInfo, Button, ControlError, Direction, Effect, Element, Entry, Epoch, Frame, Guard,
+    Input, Mark, Perceive, Point, Rect, Ref, Snapshot, Source, States, Target, Tell, TypeMode,
+    Watched, WindowInfo, WindowRef,
+    keep::{Memory, Routine, Shelf},
 };
 use policy::{Execute, Permit};
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -77,7 +80,7 @@ pub fn changes(old: &Facts, new: &Facts) -> Vec<Change> {
 
 /// What makes an element itself. If any of it changes, its reference is stale.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Identity {
+pub(super) struct Identity {
     app: AppId,
     window: String,
     key: String,
@@ -88,7 +91,7 @@ struct Identity {
 }
 
 #[derive(Clone, Debug)]
-enum Owner {
+pub(super) enum Owner {
     Element(Identity),
     /// A place found by sight or by text recognition, valid while it looks the same.
     Spot {
@@ -132,11 +135,13 @@ impl Refs {
     }
 }
 
-struct Inner {
-    mac: Mac,
+pub(super) struct Inner {
+    pub mac: Mac,
     refs: Refs,
     pressed: Vec<Pressed>,
     snapshots: u64,
+    /// What is drawn over the screen now.
+    pub marks: Vec<Mark>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -146,20 +151,58 @@ enum Hold {
     Stopped,
 }
 
-/// The pretend Mac as the harness sees it.
-pub struct Sim {
-    inner: Mutex<Inner>,
-    epoch: Mutex<(u64, Hold)>,
-    latency: Latency,
-    /// Whether the person is in a protected field, and when they last pressed a key.
-    entry: Mutex<(bool, Option<Instant>)>,
+/// What the hands of the person do. Tip's own inputs never count here.
+#[derive(Default)]
+struct Hands {
+    /// They are in a protected field.
+    protected: bool,
+    last_key: Option<Instant>,
+    last_touch: Option<Instant>,
+    left: u32,
+    right: u32,
+    pointer: Point,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+/// With what the person does something themselves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touch {
+    /// So many clicks at this place.
+    Left(u32, Point),
+    Right(Point),
+    Keys,
+}
+
+/// The thing that the newest step of a lesson points at.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub at: Anchor,
+    /// App, window and key, and where it is. `None` for menus and shortcuts.
+    pub thing: Option<Thing>,
+    /// Where it is to be carried.
+    pub to: Option<Thing>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Thing {
+    pub app: AppId,
+    pub window: String,
+    pub node: Node,
+}
+
+/// The pretend Mac as the harness sees it.
+pub struct Sim {
+    pub(super) inner: Mutex<Inner>,
+    epoch: Mutex<(u64, Hold)>,
+    latency: Latency,
+    hands: Mutex<Hands>,
+    pub(super) watchers: Mutex<Vec<Weak<Watcher>>>,
+}
+
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn failed(message: impl Into<String>) -> ControlError {
+pub(super) fn failed(message: impl Into<String>) -> ControlError {
     ControlError::Failed {
         message: message.into(),
     }
@@ -173,21 +216,68 @@ impl Sim {
                 refs: Refs::default(),
                 pressed: Vec::new(),
                 snapshots: 0,
+                marks: Vec::new(),
             }),
             epoch: Mutex::new((0, Hold::Stopped)),
             latency,
-            entry: Mutex::default(),
+            hands: Mutex::default(),
+            watchers: Mutex::default(),
         }
     }
 
     /// The person is typing something private, or has just finished with it.
     pub fn types_a_secret(&self, is_at_it: bool) {
-        *lock(&self.entry) = (is_at_it, Some(Instant::now()));
+        let mut hands = lock(&self.hands);
+        (hands.protected, hands.last_key) = (is_at_it, Some(Instant::now()));
+    }
+
+    /// The person does something with their own hands.
+    pub fn by_hand<T>(&self, with: Touch, does: impl FnOnce(&mut Mac) -> T) -> T {
+        let now = Some(Instant::now());
+        if let Touch::Left(_, at) | Touch::Right(at) = with {
+            lock(&self.hands).pointer = at;
+        }
+        let out = self.with(does);
+        let mut hands = lock(&self.hands);
+        match with {
+            Touch::Left(times, _) => {
+                (hands.left, hands.last_touch) = (hands.left + times, now);
+            }
+            Touch::Right(_) => (hands.right, hands.last_touch) = (hands.right + 1, now),
+            Touch::Keys => hands.last_key = now,
+        }
+        out
+    }
+
+    /// What the person is to do next, as the drawing shows it.
+    pub fn shown(&self) -> Option<Shown> {
+        let inner = lock(&self.inner);
+        let at = inner.marks.iter().rfind(|m| m.is_step)?.at.clone();
+        let thing = |r: Ref| {
+            let (v, i, _) = inner.find_live(r).ok()?;
+            Some(Thing {
+                app: v.app,
+                window: v.win.key.clone(),
+                node: v.nodes[i?].clone(),
+            })
+        };
+        let (from, to) = match at {
+            Anchor::Element(r) => (thing(r), None),
+            Anchor::Way(from, to) => (thing(from), thing(to)),
+            Anchor::Menu { .. } | Anchor::Window => (None, None),
+        };
+        Some(Shown {
+            at,
+            thing: from,
+            to,
+        })
     }
 
     /// Look at the state, or change it from outside, as another program or a person would.
     pub fn with<T>(&self, f: impl FnOnce(&mut Mac) -> T) -> T {
-        f(&mut lock(&self.inner).mac)
+        let out = f(&mut lock(&self.inner).mac);
+        self.announce();
+        out
     }
 
     pub fn pressed(&self) -> Vec<Pressed> {
@@ -257,6 +347,37 @@ fn identities(v: &View) -> Vec<Identity> {
 }
 
 impl Inner {
+    pub fn window_of(&self, w: WindowRef) -> Option<(AppId, String)> {
+        let at = (w.0 as usize).checked_sub(1)?;
+        self.refs.windows.get(at).cloned()
+    }
+
+    /// One window as the reader reports it.
+    fn read(&mut self, v: &View) -> Snapshot {
+        self.snapshots += 1;
+        let window = self.refs.window(v.app, &v.win.key);
+        let elements = self.elements(v, |n| n.visible);
+        let focus = elements
+            .iter()
+            .find(|(i, _)| Some(*i) == v.focus)
+            .map(|(_, e)| e.r);
+        let elements: Vec<Element> = elements.into_iter().map(|(_, e)| e).collect();
+        Snapshot {
+            id: self.snapshots,
+            app: v.app.info(),
+            window: WindowInfo {
+                window,
+                title: v.win.title.clone(),
+                frame: v.win.frame,
+                modal: v.win.modal,
+            },
+            focus,
+            coverage: coverage(&elements, v.win.frame),
+            elements,
+            partial: false,
+        }
+    }
+
     fn element(&mut self, v: &View, i: usize, id: Identity) -> Element {
         let n = &v.nodes[i];
         let r = if n.ocr {
@@ -307,7 +428,7 @@ impl Inner {
     }
 
     /// The live element behind a reference, wherever its window is.
-    fn find_live(&self, r: Ref) -> Result<(View, Option<usize>, Owner), ControlError> {
+    pub fn find_live(&self, r: Ref) -> Result<(View, Option<usize>, Owner), ControlError> {
         let stale = || ControlError::StaleRef { r };
         let owner = (r.0 as usize)
             .checked_sub(1)
@@ -377,8 +498,13 @@ impl Inner {
     fn seen(&self, target: Option<Ref>) -> Seen {
         let windows = self.mac.windows();
         let front = windows.first();
-        let state = target
-            .and_then(|r| self.find_live(r).ok())
+        let live = target.and_then(|r| self.find_live(r).ok());
+        // What is behind other windows changes unseen, and only the reader notices.
+        let behind = live
+            .as_ref()
+            .map(|(v, ..)| (v.app, v.win.key.clone()))
+            .filter(|own| front.is_none_or(|(a, w)| (*a, &w.key) != (own.0, &own.1)));
+        let state = live
             .and_then(|(v, at, _)| at.map(|i| v.nodes[i].clone()))
             .filter(|n| !n.drawn_only && !n.ocr)
             .map(|n| (n.value, n.states, n.role == "field"));
@@ -389,14 +515,20 @@ impl Inner {
             menu: self.mac.menu.is_some(),
             digest: self.mac.digest(true),
             target: state,
+            behind: behind.and_then(|(app, key)| Some((app, self.mac.digest_of(app, &key)?, key))),
         }
     }
 
     fn effect(&self, before: &Seen, target: Option<Ref>) -> Effect {
         let after = self.seen(target);
+        // The target itself may be gone by now, and its window is not.
+        let is_calm_behind = before
+            .behind
+            .as_ref()
+            .is_none_or(|(app, digest, key)| self.mac.digest_of(*app, key) == Some(*digest));
         if let Some(detail) = explain(before, &after) {
             Effect::Confirmed { detail }
-        } else if before.digest == after.digest {
+        } else if before.digest == after.digest && is_calm_behind {
             Effect::NoVisibleChange
         } else {
             Effect::Unknown
@@ -468,11 +600,7 @@ impl Inner {
                 }
                 let old = n.value.clone().unwrap_or_default();
                 let new = match mode {
-                    // As text set through Accessibility or typed with keys does, it takes the place of what is selected.
-                    TypeMode::Insert if self.mac.has_all_selected(v.app, &v.win.key, &n.key) => {
-                        text.clone()
-                    }
-                    TypeMode::Insert => n.with_typed(text),
+                    TypeMode::Insert => self.mac.typed_into(v.app, &v.win.key, &n, text),
                     TypeMode::Replace => text.clone(),
                 };
                 let before = self.seen(Some(target.r));
@@ -548,11 +676,7 @@ impl Inner {
                 })
             }
             Input::FocusWindow { window } => {
-                let (app, key) = (window.0 as usize)
-                    .checked_sub(1)
-                    .and_then(|i| self.refs.windows.get(i))
-                    .cloned()
-                    .ok_or(ControlError::WindowChanged)?;
+                let (app, key) = self.window_of(*window).ok_or(ControlError::WindowChanged)?;
                 let title = self.mac.view(app, &key).map(|v| v.win.title);
                 let title = title.ok_or(ControlError::WindowChanged)?;
                 self.mac.raise(app, &key);
@@ -560,7 +684,96 @@ impl Inner {
                     detail: format!("\"{title}\" is in front"),
                 })
             }
-            Input::Media { .. } => Ok(Effect::Unknown),
+            Input::Media { action } => {
+                self.mac.media(*action);
+                Ok(Effect::Unknown)
+            }
+            Input::Drag { from, to, .. } => self.carry(from, to),
+            Input::Select { target, text } => {
+                let (v, at, _) = self.live(target)?;
+                let Some(n) = at.map(|i| &v.nodes[i]) else {
+                    return Err(failed("there are no words to select here"));
+                };
+                if n.secure {
+                    return Err(ControlError::SecureInput);
+                }
+                let (chosen, places) = self
+                    .mac
+                    .select(v.app, &v.win.key, n, text)
+                    .map_err(failed)?;
+                let more = if places > 1 {
+                    format!(", the first of {places}")
+                } else {
+                    String::new()
+                };
+                Ok(Effect::Confirmed {
+                    detail: format!("selected “{}”{more}", one_line(&chosen, 60)),
+                })
+            }
+            Input::Slide { target, to } => {
+                let (v, at, _) = self.live(target)?;
+                let n = at.map(|i| v.nodes[i].clone());
+                let Some(n) = n.filter(|n| n.role == "slider") else {
+                    return Err(failed(format!("\"{}\" is not a slider", target.name)));
+                };
+                if !self.mac.slide(v.app, &v.win.key, &n.key, *to) {
+                    return Ok(Effect::NoVisibleChange);
+                }
+                Ok(Effect::Confirmed {
+                    detail: format!("it now shows {to}%"),
+                })
+            }
+            Input::Hover { target } => {
+                let (v, at, _) = self.live(target)?;
+                let key = at.map(|i| v.nodes[i].key.clone()).unwrap_or_default();
+                let before = self.seen(None);
+                self.mac.hover(v.app, &v.win.key, &key);
+                Ok(self.effect(&before, None))
+            }
+        }
+    }
+
+    /// Both ends have to be in view, and a window behind others comes to the front on the way.
+    fn carry(&mut self, from: &Target, to: &Target) -> Result<Effect, ControlError> {
+        const APART: f64 = 8.0;
+        let (a, i, _) = self.live(from)?;
+        let (b, j, _) = self.live(to)?;
+        let end = |v: &View, i: Option<usize>, t: &Target| {
+            let n = i.map(|i| v.nodes[i].clone());
+            let n = n.ok_or_else(|| failed(format!("\"{}\" cannot be dragged", t.name)))?;
+            if !n.visible {
+                return Err(failed(format!(
+                    "\"{}\" is out of view. Scroll to it first, or use cmd+c and cmd+v",
+                    t.name
+                )));
+            }
+            Ok(n)
+        };
+        let (start, goal) = (end(&a, i, from)?, end(&b, j, to)?);
+        let (p, q) = (start.frame.center(), goal.frame.center());
+        if (p.x - q.x).hypot(p.y - q.y) < APART {
+            return Err(failed("these are at the same place"));
+        }
+        let ends = [(&a, &start.key), (&b, &goal.key)].map(|(v, k)| (v.app, &*v.win.key, &**k));
+        if !self.mac.drag(ends[0], ends[1]) {
+            return Ok(Effect::NoVisibleChange);
+        }
+        if self.find_live(from.r).is_err() {
+            let name = one_line(&self.name_for_people(&start, from), 60);
+            return Ok(Effect::Confirmed {
+                detail: format!("“{name}” is no longer where it was"),
+            });
+        }
+        Ok(Effect::Unknown)
+    }
+
+    /// Rows of files are named by their columns, and the file name is beside them.
+    fn name_for_people(&self, n: &Node, t: &Target) -> String {
+        let path = n.key.split_once(':').map_or("", |(_, path)| path);
+        if path.contains('/') {
+            super::shared::leaf(path).into()
+        } else {
+            t.name.clone()
         }
     }
 
@@ -608,6 +821,8 @@ struct Seen {
     digest: u64,
     /// Value, states, and whether it is a text field.
     target: Option<(Option<String>, States, bool)>,
+    /// The window of the target with a digest of it, if it is not the one in front.
+    behind: Option<(AppId, u64, String)>,
 }
 
 /// A change that the action itself explains, in the same words as the real executor.
@@ -732,31 +947,35 @@ impl Perceive for Sim {
         sleep(self.latency.look);
         let mut inner = lock(&self.inner);
         inner.mac.shared.tick += 1;
-        inner.snapshots += 1;
         let v = inner.mac.front_view().ok_or(ControlError::NotFound {
             what: "a window".into(),
         })?;
+        Ok(inner.read(&v))
+    }
+
+    fn snapshot_of(&self, window: WindowRef, _: Duration) -> Result<Snapshot, ControlError> {
+        sleep(self.latency.look);
+        let mut inner = lock(&self.inner);
+        inner.mac.shared.tick += 1;
+        let known = inner.window_of(window);
+        let v = known.and_then(|(app, key)| inner.mac.view(app, &key));
+        let v = v.ok_or(ControlError::WindowChanged)?;
+        Ok(inner.read(&v))
+    }
+
+    fn home_of(&self, r: Ref) -> Result<(AppInfo, WindowRef), ControlError> {
+        let mut inner = lock(&self.inner);
+        let (v, ..) = inner.find_live(r)?;
         let window = inner.refs.window(v.app, &v.win.key);
-        let elements = inner.elements(&v, |n| n.visible);
-        let focus = elements
-            .iter()
-            .find(|(i, _)| Some(*i) == v.focus)
-            .map(|(_, e)| e.r);
-        let elements: Vec<Element> = elements.into_iter().map(|(_, e)| e).collect();
-        Ok(Snapshot {
-            id: inner.snapshots,
-            app: v.app.info(),
-            window: WindowInfo {
-                window,
-                title: v.win.title.clone(),
-                frame: v.win.frame,
-                modal: v.win.modal,
-            },
-            focus,
-            coverage: coverage(&elements, v.win.frame),
-            elements,
-            partial: false,
-        })
+        Ok((v.app.info(), window))
+    }
+
+    fn other_names(&self) -> Vec<AppInfo> {
+        lock(&self.inner).mac.other_names()
+    }
+
+    fn watch(&self, what: Watched, tell: Tell) -> Result<Box<dyn Send>, ControlError> {
+        self.listen(what, tell)
     }
 
     fn find(&self, query: &str) -> Result<Vec<Element>, ControlError> {
@@ -808,11 +1027,7 @@ impl Perceive for Sim {
     fn capture(&self, window: WindowRef) -> Result<Frame, ControlError> {
         sleep(self.latency.look);
         let mut inner = lock(&self.inner);
-        let (app, key) = (window.0 as usize)
-            .checked_sub(1)
-            .and_then(|i| inner.refs.windows.get(i))
-            .cloned()
-            .ok_or(ControlError::WindowChanged)?;
+        let (app, key) = inner.window_of(window).ok_or(ControlError::WindowChanged)?;
         let v = inner
             .mac
             .view(app, &key)
@@ -832,11 +1047,7 @@ impl Perceive for Sim {
     fn adopt_point(&self, frame: &Frame, point: Point, name: &str) -> Result<Target, ControlError> {
         let window = frame.window.ok_or(ControlError::WindowChanged)?;
         let mut inner = lock(&self.inner);
-        let (app, key) = (window.0 as usize)
-            .checked_sub(1)
-            .and_then(|i| inner.refs.windows.get(i))
-            .cloned()
-            .ok_or(ControlError::WindowChanged)?;
+        let (app, key) = inner.window_of(window).ok_or(ControlError::WindowChanged)?;
         let v = inner
             .mac
             .view(app, &key)
@@ -871,12 +1082,33 @@ impl Perceive for Sim {
     }
 
     fn entry(&self) -> Entry {
-        let (protected, last_key) = *lock(&self.entry);
+        let hands = lock(&self.hands);
+        let since = |t: Option<Instant>| t.map_or(Duration::MAX, |t| t.elapsed());
         Entry {
-            protected,
-            since_key: last_key.map_or(Duration::MAX, |t| t.elapsed()),
-            since_touch: Duration::MAX,
+            protected: hands.protected,
+            since_key: since(hands.last_key),
+            since_touch: since(hands.last_touch),
+            left: hands.left,
+            right: hands.right,
+            pointer: hands.pointer,
         }
+    }
+}
+
+impl Shelf for Sim {
+    fn memory(&self) -> Arc<Memory> {
+        lock(&self.inner).mac.kept.memory.clone()
+    }
+    fn routines(&self) -> Arc<Vec<Routine>> {
+        lock(&self.inner).mac.kept.routines.clone()
+    }
+    fn set_memory(&self, memory: Memory) -> Result<(), String> {
+        lock(&self.inner).mac.kept.memory = Arc::new(memory);
+        Ok(())
+    }
+    fn set_routines(&self, routines: Vec<Routine>) -> Result<(), String> {
+        lock(&self.inner).mac.kept.routines = Arc::new(routines);
+        Ok(())
     }
 }
 
@@ -890,7 +1122,9 @@ impl Execute for Sim {
         let mut inner = lock(&self.inner);
         // The last check before anything happens.
         self.check(epoch)?;
-        let (old, front) = (inner.mac.facts(), inner.mac.front());
+        let old = inner.mac.facts();
+        let app = aimed_at(&input).and_then(|r| inner.find_live(r).ok());
+        let app = app.map_or(inner.mac.front(), |(v, ..)| v.app);
         let looked = inner.mac.digest(false);
         let what = describe(&input);
         let result = inner.apply(&input);
@@ -898,17 +1132,32 @@ impl Execute for Sim {
         let without_effect = changed.is_empty() && looked == inner.mac.digest(false);
         if result.is_ok() || !changed.is_empty() {
             inner.pressed.push(Pressed {
-                app: front,
+                app,
                 what,
                 changed,
                 without_effect,
                 mark,
             });
         }
+        drop(inner);
+        self.announce();
         result
     }
 
     fn release_all(&self) {}
+}
+
+fn aimed_at(input: &Input) -> Option<Ref> {
+    match input {
+        Input::Click { target, .. }
+        | Input::Type { target, .. }
+        | Input::Scroll { target, .. }
+        | Input::Drag { from: target, .. }
+        | Input::Select { target, .. }
+        | Input::Slide { target, .. }
+        | Input::Hover { target } => Some(target.r),
+        _ => None,
+    }
 }
 
 fn describe(input: &Input) -> String {
@@ -930,6 +1179,10 @@ fn describe(input: &Input) -> String {
         Input::OpenApp { bundle_id } => format!("open {bundle_id}"),
         Input::OpenUrl { url } => format!("open {url}"),
         Input::FocusWindow { window } => format!("focus {window}"),
-        other => format!("{other:?}"),
+        Input::Media { action } => format!("media {action:?}"),
+        Input::Drag { from, to, .. } => format!("drag {} to {}", of(from), of(to)),
+        Input::Select { target, text } => format!("select \"{text}\" in {}", of(target)),
+        Input::Slide { target, to } => format!("slide {} to {to}", of(target)),
+        Input::Hover { target } => format!("point at {}", of(target)),
     }
 }

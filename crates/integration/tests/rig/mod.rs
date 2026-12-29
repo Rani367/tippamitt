@@ -8,7 +8,11 @@ pub mod server;
 #[path = "../../../harness/tests/common/mod.rs"]
 pub mod mac;
 
-use contract::ui::{Phase, UiCommand, UiEvent};
+use contract::{
+    NoDraw,
+    keep::Drawer,
+    ui::{Phase, UiCommand, UiEvent},
+};
 use control::Liveness;
 use engine::{Client, EngineKind, client::Timeouts};
 use harness::{Config, Handle, Pace, World};
@@ -295,6 +299,8 @@ pub fn rig(setup: impl FnOnce(&mut Mac)) -> Rig {
         execute: mac.clone(),
         guard: live.clone(),
         planner: Arc::new(planner),
+        draw: Arc::new(NoDraw),
+        shelf: Arc::<Drawer>::default(),
     };
     let (handle, events) = harness::spawn(world, config);
     let person = Shared::new(Mutex::new(Person {

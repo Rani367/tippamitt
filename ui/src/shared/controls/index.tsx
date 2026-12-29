@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref, useEffect, useId, useRef } from "react";
+import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes, useEffect, useId, useRef } from "react";
 import "./controls.css";
 
 /*
@@ -98,6 +98,9 @@ export function Segmented<T extends string>({ label, hideLabel, value, options, 
   );
 }
 
+/** The first letter decides on which side a text begins. An empty field stays on the side of the interface. */
+const sideOf = (value: unknown): "auto" | undefined => (value ? "auto" : undefined);
+
 export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "onChange"> {
   label: ReactNode;
   hideLabel?: boolean;
@@ -114,9 +117,26 @@ export function TextField({ label, hideLabel, hint, error, onChange, className, 
   return (
     <div className="field">
       <label className={hideLabel ? "sr-only" : "field-label"} htmlFor={id}>{label}</label>
-      <input tabIndex={0} type="text" {...rest} id={id} className={join("input", className)} aria-invalid={error ? true : undefined} aria-describedby={described || undefined} onChange={(e) => onChange(e.currentTarget.value)} />
+      <input tabIndex={0} type="text" dir={sideOf(rest.value)} {...rest} id={id} className={join("input", className)} aria-invalid={error ? true : undefined} aria-describedby={described || undefined} onChange={(e) => onChange(e.currentTarget.value)} />
       {hint && <span className="field-hint" id={`${id}h`}>{hint}</span>}
       <span role="alert" id={`${id}e`} className={error ? "field-error" : undefined}>{error}</span>
+    </div>
+  );
+}
+
+export interface TextAreaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange"> {
+  label: ReactNode;
+  hint?: ReactNode;
+  onChange: (value: string) => void;
+}
+
+export function TextArea({ label, hint, onChange, className, ...rest }: TextAreaProps) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>{label}</label>
+      <textarea tabIndex={0} dir={sideOf(rest.value)} {...rest} id={id} className={join("input", "is-tall", className)} aria-describedby={hint ? `${id}h` : undefined} onChange={(e) => onChange(e.currentTarget.value)} />
+      {hint && <span className="field-hint" id={`${id}h`}>{hint}</span>}
     </div>
   );
 }

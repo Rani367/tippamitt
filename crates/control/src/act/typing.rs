@@ -1,6 +1,10 @@
 use super::{Env, app_route, click_with_events, failed, prepare, refuse_secret_focus};
 use crate::{
-    ax::{Fault, element::Element, session::Session},
+    ax::{
+        Fault,
+        element::Element,
+        session::{Resolved, Session},
+    },
     hand::{Chord, Hand},
     text,
 };
@@ -57,16 +61,7 @@ pub(crate) fn type_text(
             "this field holds one line, and a line break would submit it",
         ));
     }
-    if !focus(s, hand, &field)? {
-        click_with_events(s, hand, &live, None, Button::Left, 1)?;
-        if !wait_for_focus(s, &field) {
-            return Err(failed(format!(
-                "\"{}\" did not accept the keyboard focus",
-                live.item.name
-            )));
-        }
-    }
-    refuse_secret_focus(Some(&field))?;
+    enter(s, hand, &live)?;
 
     let before = field.text("AXValue").unwrap_or_default();
     let method = method(is_web(s, &field), text);
@@ -100,6 +95,21 @@ fn confirmed(field: &Element) -> Effect {
     Effect::Confirmed {
         detail: format!("the field now reads \"{}\"", text::line(&shown, 80)),
     }
+}
+
+/// Give a field the keyboard.
+pub(super) fn enter(s: &Session, hand: &Hand, live: &Resolved) -> Result<(), ControlError> {
+    let field = &live.element;
+    if !focus(s, hand, field)? {
+        click_with_events(s, hand, live, None, Button::Left, 1)?;
+        if !wait_for_focus(s, field) {
+            return Err(failed(format!(
+                "\"{}\" did not accept the keyboard focus",
+                live.item.name
+            )));
+        }
+    }
+    refuse_secret_focus(Some(field))
 }
 
 fn focus(s: &Session, hand: &Hand, field: &Element) -> Result<bool, ControlError> {

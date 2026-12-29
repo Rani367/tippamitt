@@ -4,7 +4,10 @@
 //! scripted person ([`person`]) who asks for one of the [`tasks`]. Success is read from the state of
 //! the pretend Mac and never from what the planner says about it.
 
+pub mod fresh;
 pub mod heldout;
+pub mod learner;
+pub mod opinion;
 pub mod person;
 pub mod planner;
 pub mod report;
@@ -23,12 +26,18 @@ pub fn suite() -> String {
 
 /// The suite that these tasks belong to.
 pub fn suite_of(tasks: &[&tasks::Task]) -> String {
-    heldout::suite_of(tasks).unwrap_or_else(suite)
+    heldout::suite_of(tasks)
+        .or_else(|| fresh::suite_of(tasks))
+        .or_else(|| tasks::features::suite_of(tasks))
+        .unwrap_or_else(suite)
 }
 
 /// What the suite of this name, perhaps an older one, is called today.
 pub fn suite_like(name: &str) -> String {
-    heldout::suite_like(name).unwrap_or_else(suite)
+    heldout::suite_like(name)
+        .or_else(|| fresh::suite_like(name))
+        .or_else(|| tasks::features::suite_like(name))
+        .unwrap_or_else(suite)
 }
 
 fn fingerprint(tasks: &[&tasks::Task]) -> String {

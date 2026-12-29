@@ -1,7 +1,6 @@
 //! How long Tip shows a step before doing it.
 
-use crate::settings::Pace;
-use contract::{ControlError, Effect, Epoch, Guard};
+use contract::{ControlError, Effect, Epoch, Guard, Point};
 use policy::{Execute, Permit};
 use std::{
     sync::{
@@ -17,35 +16,59 @@ const LOOK: Duration = Duration::from_millis(10);
 /// The aim is published just before the step runs, by another thread.
 const ARRIVES: Duration = Duration::from_millis(25);
 /// The mitt needs up to 0.42 s to arrive.
-const SHOWN: Duration = Duration::from_millis(430);
-const DELIBERATE: Duration = Duration::from_millis(1_300);
+pub const SHOWN: Duration = Duration::from_millis(430);
+
+/// What of the next step is to be seen on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Aim {
+    #[default]
+    Nothing,
+    At,
+    /// Something is picked up and put down here.
+    Carry(Point),
+}
+
+/// Moves the mitt to this point, as the drag below it moves.
+pub type Carry = Box<dyn Fn(Point) + Send + Sync>;
 
 /// Waits before each step, and gives way at once to a stop, new words or the person's hand.
 pub struct Paced {
     inner: Arc<dyn Execute>,
     guard: Arc<dyn Guard>,
-    pace: Mutex<Pace>,
-    /// The next step points at something on screen.
-    aimed: AtomicBool,
+    /// How long a step that has a target is shown first.
+    shown: Duration,
+    aim: Mutex<Aim>,
+    /// The next step was waited for, maybe for hours, and has to come at once.
+    hurry: AtomicBool,
+    carry: Carry,
 }
 
 impl Paced {
-    pub fn new(inner: Arc<dyn Execute>, guard: Arc<dyn Guard>, pace: Pace) -> Self {
+    /// `carry` is called at the moment in which a drag begins.
+    pub fn new(
+        inner: Arc<dyn Execute>,
+        guard: Arc<dyn Guard>,
+        shown: Duration,
+        carry: Carry,
+    ) -> Self {
         Self {
             inner,
             guard,
-            pace: Mutex::new(pace),
-            aimed: AtomicBool::new(false),
+            shown,
+            aim: Mutex::default(),
+            hurry: AtomicBool::new(false),
+            carry,
         }
     }
 
-    pub fn set(&self, pace: Pace) {
-        *self.pace.lock().unwrap_or_else(PoisonError::into_inner) = pace;
+    /// Where the step that is about to run was shown on screen.
+    pub fn aim(&self, aim: Aim) {
+        *self.aim.lock().unwrap_or_else(PoisonError::into_inner) = aim;
     }
 
-    /// Whether the step that is about to run was shown on screen.
-    pub fn aimed(&self, aimed: bool) {
-        self.aimed.store(aimed, SeqCst);
+    /// Whether the next step is to come without being shown first.
+    pub fn hurry(&self, hurry: bool) {
+        self.hurry.store(hurry, SeqCst);
     }
 
     fn wait(&self, time: Duration, epoch: Epoch) -> Result<(), ControlError> {
@@ -63,16 +86,17 @@ impl Paced {
 
 impl Execute for Paced {
     fn execute(&self, permit: Permit) -> Result<Effect, ControlError> {
-        let (pace, epoch) = (
-            *self.pace.lock().unwrap_or_else(PoisonError::into_inner),
-            permit.epoch(),
-        );
+        let epoch = permit.epoch();
         self.wait(ARRIVES, epoch)?;
-        match pace {
-            Pace::Deliberate => self.wait(DELIBERATE, epoch)?,
-            // A step without a target, such as a shortcut, has nothing to look at.
-            Pace::Balanced if self.aimed.load(SeqCst) => self.wait(SHOWN, epoch)?,
-            Pace::Balanced | Pace::Fast => {}
+        // Used up, because a click that was waited for comes without an aim of its own.
+        let aim = std::mem::take(&mut *self.aim.lock().unwrap_or_else(PoisonError::into_inner));
+        let is_urgent = self.hurry.swap(false, SeqCst);
+        // A step without a target, such as a shortcut, has nothing to look at.
+        if aim != Aim::Nothing && !is_urgent {
+            self.wait(self.shown, epoch)?;
+        }
+        if let Aim::Carry(to) = aim {
+            (self.carry)(to);
         }
         self.inner.execute(permit)
     }
@@ -139,10 +163,10 @@ mod tests {
         }
     }
 
-    fn timed(pace: Pace, aimed: bool) -> Duration {
+    fn timed(shown: Duration, aimed: bool) -> Duration {
         let (live, hand) = (Arc::new(Liveness::new()), Arc::new(Hand::default()));
-        let paced = Paced::new(hand.clone(), live.clone(), pace);
-        paced.aimed(aimed);
+        let paced = Paced::new(hand.clone(), live.clone(), shown, Box::new(|_| {}));
+        paced.aim(if aimed { Aim::At } else { Aim::Nothing });
         let permit = permit(live.begin());
         let started = Instant::now();
         paced.execute(permit).unwrap();
@@ -151,17 +175,67 @@ mod tests {
     }
 
     #[test]
-    fn each_pace_takes_its_time() {
-        assert!(timed(Pace::Fast, true) < SHOWN);
-        assert!(timed(Pace::Balanced, false) < SHOWN);
-        assert!(timed(Pace::Balanced, true) >= SHOWN);
-        assert!(timed(Pace::Deliberate, false) >= DELIBERATE);
+    fn only_a_step_with_a_target_is_shown_first() {
+        assert!(timed(Duration::ZERO, true) < SHOWN);
+        assert!(timed(SHOWN, false) < SHOWN);
+        assert!(timed(SHOWN, true) >= SHOWN);
+    }
+
+    #[test]
+    fn what_was_waited_for_comes_at_once_and_only_that() {
+        let live = Arc::new(Liveness::new());
+        let paced = Paced::new(
+            Arc::new(Hand::default()),
+            live.clone(),
+            SHOWN,
+            Box::new(|_| {}),
+        );
+        paced.hurry(true);
+        let took = || {
+            paced.aim(Aim::At);
+            let permit = permit(live.begin());
+            let started = Instant::now();
+            paced.execute(permit).unwrap();
+            started.elapsed()
+        };
+        assert!(took() < SHOWN);
+        assert!(took() >= SHOWN);
+    }
+
+    #[test]
+    fn the_mitt_carries_from_the_moment_in_which_the_drag_begins() {
+        let (live, carried) = (Arc::new(Liveness::new()), Arc::new(Mutex::new(Vec::new())));
+        let seen = carried.clone();
+        let paced = Paced::new(
+            Arc::new(Hand::default()),
+            live.clone(),
+            SHOWN,
+            Box::new(move |to| seen.lock().unwrap().push((to, Instant::now()))),
+        );
+        let to = Point { x: 3.0, y: 4.0 };
+        let started = Instant::now();
+        paced.aim(Aim::Carry(to));
+        for _ in 0..2 {
+            paced.execute(permit(live.begin())).unwrap();
+        }
+        let carried = carried.lock().unwrap();
+        let [(there, when)] = carried[..] else {
+            panic!("{carried:?}");
+        };
+        assert_eq!(there, to);
+        assert!(when - started >= SHOWN, "not before the mitt is there");
+        paced.aim(Aim::Carry(to));
+        let old = permit(live.begin());
+        live.stop();
+        drop(carried);
+        assert!(paced.execute(old).is_err());
     }
 
     #[test]
     fn a_stop_during_the_wait_wins_at_once() {
         let (live, hand) = (Arc::new(Liveness::new()), Arc::new(Hand::default()));
-        let paced = Paced::new(hand.clone(), live.clone(), Pace::Deliberate);
+        let paced = Paced::new(hand.clone(), live.clone(), SHOWN, Box::new(|_| {}));
+        paced.aim(Aim::At);
         let permit = permit(live.begin());
         let stopper = thread::spawn(move || {
             thread::sleep(Duration::from_millis(100));

@@ -4,13 +4,20 @@
 mod act;
 mod hear;
 mod input;
+mod keep;
+mod lookout;
 mod model;
+mod replay;
+mod teach;
 mod turn;
+mod waits;
 
-use crate::context::Context;
-use crate::fastpath::{self, Command};
+use crate::context::{Asked, Context};
+use crate::fastpath::{self, Command, Control, Match, same_words};
 use crate::journal::{Entry, Event, Journal};
+use crate::lesson::{Wish, about, is_next, wish};
 use crate::loops::{Limits, Loops};
+use crate::route::{Known, Route, english_name, route};
 use crate::snapshot::Budget;
 use crate::witness::Witness;
 use crate::words::replaces;
@@ -21,7 +28,9 @@ use contract::{
     voice::{VoiceEvent, VoiceFailure},
 };
 use hear::Hearing;
-use input::{Inbound, Interrupt};
+use input::{Inbound, Interrupt, Next};
+use keep::{Keeping, Record};
+use lookout::Watch;
 use model::{Ahead, Generation};
 use policy::{AppRule, Gate};
 use std::{
@@ -29,10 +38,12 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
+use teach::{Lesson, Pointed};
 use tokio::{
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel},
     task::{JoinHandle, JoinSet},
 };
+use waits::Waits;
 
 /// Waiting times. The defaults suit a real Mac; tests shorten them.
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +76,21 @@ pub struct Pace {
     /// most of a minute, and it may take a second attempt.
     pub engine: Duration,
     pub engine_poll: Duration,
+    /// How long a result stays before one that came meanwhile takes its place.
+    pub result: Duration,
+    /// A stop that comes this soon after work has turned into waiting was meant for the work.
+    pub reaction: Duration,
+    /// How long a step of a lesson stays ticked off before the next one is marked.
+    pub tick: Duration,
+    /// Within this time, downloads that run already are known.
+    pub downloads: Duration,
+    /// While something is waited for: how soon to look again before believing that it is gone, how often to look where
+    /// nothing tells of a change, and how often where something does.
+    pub second_look: Duration,
+    pub slow_look: Duration,
+    pub rare_look: Duration,
+    /// Several things have the name that is waited for. After this time the model decides which one is meant.
+    pub unclear: Duration,
 }
 
 impl Default for Pace {
@@ -86,6 +112,14 @@ impl Default for Pace {
             prefill: ms(4_000),
             engine: ms(120_000),
             engine_poll: ms(500),
+            result: ms(4_000),
+            reaction: ms(1_000),
+            tick: ms(350),
+            downloads: ms(300),
+            second_look: ms(500),
+            slow_look: ms(2_000),
+            rare_look: ms(30_000),
+            unclear: ms(10_000),
         }
     }
 }
@@ -104,6 +138,11 @@ pub struct Config {
     pub budget: Budget,
     /// Fold the conversation once its history is this long, in tokens.
     pub fold_at: usize,
+    /// Most of what the person wants remembered that every conversation begins with, in tokens.
+    pub notes_budget: usize,
+    /// The engine keeps a long conversation while it answers something else. Without that, a question that can be done
+    /// without is not asked, because everything would be read again after it.
+    pub has_prompt_cache: bool,
     pub pace: Pace,
 }
 
@@ -118,6 +157,8 @@ impl Default for Config {
             limits: Limits::default(),
             budget: Budget::default(),
             fold_at: 12_000,
+            notes_budget: 600,
+            has_prompt_cache: true,
             pace: Pace::default(),
         }
     }
@@ -161,8 +202,10 @@ impl Handle {
         lock(&self.journal).export()
     }
 
+    /// Forgets everything about earlier tasks, also what would be needed to do the last one again.
     pub fn clear_journal(&self) {
         lock(&self.journal).clear();
+        self.send(Inbound::Forget);
     }
 
     fn send(&self, message: Inbound) {
@@ -186,16 +229,46 @@ pub fn spawn(world: World, config: Config) -> (Handle, UnboundedReceiver<UiEvent
         journal: journal.clone(),
         world: world.clone(),
     };
-    tokio::spawn(Session::new(world, config, inputs, events, journal).run());
+    // Weak, because the session ends with the last handle.
+    let own = handle.inbox.downgrade();
+    tokio::spawn(Session::new(world, config, (own, inputs), events, journal).run());
     (handle, out)
 }
 
 /// How a task ended.
 #[derive(Debug)]
 enum Outcome {
-    Done { summary: String, verified: bool },
-    Stuck { summary: String },
+    Done {
+        summary: String,
+        verified: bool,
+    },
+    Stuck {
+        summary: String,
+    },
     Stopped,
+    /// It goes on once something has come.
+    Waiting(Box<Watch>),
+}
+
+impl Outcome {
+    /// What the person reads about it. Empty if there is nothing to say.
+    fn summary(&self) -> &str {
+        match self {
+            Self::Done { summary, .. } | Self::Stuck { summary } => summary,
+            Self::Stopped | Self::Waiting(_) => "",
+        }
+    }
+}
+
+/// How work on a request begins.
+enum First {
+    /// With the person's words.
+    Words(String),
+    /// With what the request had waited for, and the window where that was.
+    Met {
+        detail: String,
+        window: Option<WindowRef>,
+    },
 }
 
 /// Facts about the task in hand.
@@ -204,6 +277,8 @@ struct Task {
     /// Time spent waiting for the person.
     waited: Duration,
     words: Vec<String>,
+    /// The language of the first of them, such as `he-IL`. Others may be asked for in another one while this one waits.
+    language: Option<String>,
     /// The last words that put something in the place of what was asked before.
     correction: Option<String>,
     /// What was seen to happen, as proof for the final check.
@@ -246,12 +321,20 @@ struct Task {
     asked: HashSet<String>,
     /// Titles of windows in which signing in was left to the person.
     handed_over: HashSet<String>,
+    lesson: Lesson,
+    /// Things that were marked because the person asked where or what they are.
+    pointed: Vec<Pointed>,
+    /// For doing it again.
+    record: Record,
 }
 
 struct Session {
     world: World,
+    /// The person's settings are kept up to date in here.
     config: Config,
     inputs: UnboundedReceiver<Inbound>,
+    /// For what looks on beside the session.
+    inbox: WeakUnboundedSender<Inbound>,
     /// Arrived while something short was running that must not be interrupted by speech.
     deferred: VecDeque<Inbound>,
     events: UnboundedSender<UiEvent>,
@@ -259,6 +342,8 @@ struct Session {
     gate: Gate,
     context: Context,
     apps: Vec<AppInfo>,
+    /// The same, followed by the names that they have in the person's other languages. Only for reading a request.
+    called: Vec<AppInfo>,
     epoch: Epoch,
     phase: Phase,
     /// The window as the model last saw it.
@@ -280,6 +365,15 @@ struct Session {
     /// Cleans up after an interrupted action. The next action waits for it.
     draining: Option<JoinHandle<()>>,
     partial: Partial,
+    waits: Waits,
+    keeping: Keeping,
+    /// The window to look at instead of the one in front, for a click behind other windows.
+    sight: Option<(AppInfo, WindowRef)>,
+    /// Something of ours is drawn on the screen, as far as we know.
+    has_drawn: bool,
+    marks_made: u32,
+    /// The language of the person's last words, such as `he-IL`.
+    language: Option<String>,
     questions: u64,
 }
 
@@ -311,28 +405,29 @@ impl Session {
     fn new(
         world: World,
         config: Config,
-        inputs: UnboundedReceiver<Inbound>,
+        (inbox, inputs): (WeakUnboundedSender<Inbound>, UnboundedReceiver<Inbound>),
         events: UnboundedSender<UiEvent>,
         journal: Arc<Mutex<Journal>>,
     ) -> Self {
-        let mut gate = Gate::default();
-        config
-            .rules
-            .iter()
-            .for_each(|(id, rule)| gate.set_rule(id, *rule));
-        gate.set_ask_me(config.ask_me);
-        config.own_apps.iter().for_each(|id| gate.protect(id));
+        let gate = gate_for(&config);
         Self {
-            context: Context::new(&[], &config.locale),
+            context: Context::new(
+                &[],
+                &config.locale,
+                &world.shelf.memory(),
+                config.notes_budget,
+            ),
             task: Task::new(config.limits),
             world,
             config,
             inputs,
+            inbox,
             deferred: VecDeque::new(),
             events,
             journal,
             gate,
             apps: Vec::new(),
+            called: Vec::new(),
             epoch: Epoch::default(),
             phase: Phase::Resting,
             shown: None,
@@ -345,6 +440,12 @@ impl Session {
             origin: None,
             draining: None,
             partial: Partial::default(),
+            waits: Waits::default(),
+            keeping: Keeping::default(),
+            sight: None,
+            has_drawn: false,
+            marks_made: 0,
+            language: None,
             questions: 0,
         }
     }
@@ -352,22 +453,32 @@ impl Session {
     async fn run(mut self) {
         self.learn_apps().await;
         self.phase(Phase::Resting);
-        while let Some(input) = self.next_input().await {
-            if let Some(words) = self.idle(input).await {
+        while let Some(next) = self.next().await {
+            let words = match next {
+                Next::Input(input) => self.idle(input).await,
+                Next::Due => self.attend().await,
+            };
+            if let Some(words) = words {
                 self.run_task(words).await;
             }
         }
+        self.clear_drawing();
         self.world.guard.stop();
         self.release(None);
     }
 
     async fn learn_apps(&mut self) {
         let perceive = self.world.perceive.clone();
-        match crate::world::joined(crate::world::blocking(move || perceive.installed_apps()).await)
-        {
-            Ok(apps) => {
+        let read = crate::world::blocking(move || {
+            let apps = perceive.installed_apps()?;
+            Ok((apps, perceive.other_names()))
+        });
+        match crate::world::joined(read.await) {
+            Ok((apps, others)) => {
                 self.gate.know_apps(&apps);
-                self.context = Context::new(&apps, &self.config.locale);
+                let (locale, budget) = (&self.config.locale, self.config.notes_budget);
+                self.context = Context::new(&apps, locale, &self.world.shelf.memory(), budget);
+                self.called = [apps.clone(), others].concat();
                 self.apps = apps;
             }
             Err(e) => self.problem("I could not list your apps", &e.to_string(), None),
@@ -379,20 +490,31 @@ impl Session {
     /// Handle input while no task runs. Returns the words of a new task.
     async fn idle(&mut self, input: Inbound) -> Option<String> {
         match input {
-            Inbound::Rule(id, rule) => self.gate.set_rule(&id, rule),
-            Inbound::AskMe(ask_me) => self.gate.set_ask_me(ask_me),
+            Inbound::Rule(id, rule) => self.set_rule(id, rule),
+            Inbound::AskMe(ask_me) => self.set_ask_me(ask_me),
+            Inbound::Met { id, met } => self.waits.has_come(&id, met),
+            Inbound::Forget => self.keeping = Keeping::default(),
             Inbound::Ui(UiCommand::StartListening) => {
                 self.forget_request();
                 self.phase(Phase::Listening);
                 self.warm_up().await;
             }
             Inbound::Ui(UiCommand::Submit { text }) => return self.new_words(&text),
+            // Closes a hollow that was perhaps opened by accident, so what is waited for goes on.
             Inbound::Ui(UiCommand::Stop) => {
                 self.forget_request();
+                self.clear_drawing();
+                self.stop_new_waits();
                 self.epoch = self.world.guard.stop();
                 self.gate.advance(self.epoch);
                 self.release(None);
                 self.phase(Phase::Resting);
+            }
+            Inbound::Ui(UiCommand::Dismiss) => self.waits.release(),
+            Inbound::Ui(UiCommand::StopWaiting { id }) => self.stop_waiting(&id),
+            Inbound::Ui(UiCommand::Remember { id }) => self.keep_offer(&id),
+            Inbound::Ui(UiCommand::Run { routine, values }) => {
+                return self.run_routine(&routine, values);
             }
             Inbound::Ui(_) => {}
             Inbound::Voice(VoiceEvent::Mic { open: true }) => self.phase(Phase::Listening),
@@ -433,8 +555,13 @@ impl Session {
                     self.phase(Phase::Resting);
                 }
             }
+            Inbound::Voice(VoiceEvent::Language { code }) => self.language = Some(code),
             Inbound::Voice(
-                VoiceEvent::Mic { .. } | VoiceEvent::BargeIn | VoiceEvent::Talking { .. },
+                VoiceEvent::Mic { .. }
+                | VoiceEvent::BargeIn
+                | VoiceEvent::NameWatch { .. }
+                | VoiceEvent::Called
+                | VoiceEvent::Talking { .. },
             ) => {}
         }
         None
@@ -442,8 +569,17 @@ impl Session {
 
     fn new_words(&mut self, text: &str) -> Option<String> {
         let text = text.trim().to_string();
-        if !text.is_empty() && fastpath::control(&text).is_none() {
-            return Some(text);
+        match (fastpath::control(&text), fastpath::aside(&text)) {
+            // Whoever says it while nothing else goes on can only mean this. "Never mind" closes the hollow.
+            (Some(Control::Stop), _) if !same_words(&text, "never mind") => {
+                self.stop_all_waits();
+                self.clear_drawing();
+            }
+            (Some(_), _) => {}
+            (None, Some(fastpath::Aside::StopWaiting)) => self.stop_all_waits(),
+            (None, Some(fastpath::Aside::Clear)) if self.shows_drawing() => self.clear_drawing(),
+            (None, _) if !text.is_empty() => return Some(text),
+            (None, _) => {}
         }
         self.forget_request();
         self.phase(Phase::Resting);
@@ -500,7 +636,7 @@ impl Session {
     /// Two partials that agree on a reversible command are enough to begin. So are two that agree on the app in which
     /// the rest will happen.
     async fn start_early(&mut self, words: &str) {
-        let command = match fastpath::parse(words, &self.apps, &self.config.search_url) {
+        let command = match self.quick_command(words) {
             Some(m) => Some(m)
                 .filter(|m| m.command.is_early() && m.rest.is_none())
                 .map(|m| m.command),
@@ -534,6 +670,29 @@ impl Session {
         }
     }
 
+    /// The quick command that these words are. Asked for the final words, for an answer that is begun early and for
+    /// commands that start early, so that these three never disagree.
+    fn quick_command(&self, words: &str) -> Option<Match> {
+        self.routed(words, |route| match route {
+            Route::Quick(quick) => Some(quick),
+            _ => None,
+        })
+    }
+
+    /// What these words are, by the one order in which requests are read.
+    fn routed<T>(&self, words: &str, read: impl FnOnce(Route<'_>) -> T) -> T {
+        let routines = self.world.shelf.routines();
+        let known = Known {
+            apps: &self.called,
+            search_url: &self.config.search_url,
+            languages: self.language.as_slice(),
+            routines: &routines,
+            has_offer: self.keeping.has_offer(),
+            has_just_learnt: self.keeping.has_just_learnt(),
+        };
+        read(route(words, &known))
+    }
+
     /// The app that the person names as the place for their request, unless they are there already or want to be asked.
     fn workplace(&self, words: &str) -> Option<AppInfo> {
         let is_there = |a: &AppInfo| {
@@ -551,15 +710,30 @@ impl Session {
         self.start_epoch();
         self.task = Task::new(self.config.limits);
         self.task.words.push(words.clone());
+        self.task.language.clone_from(&self.language);
         self.hearing = Hearing::default();
-        self.gate.begin_task(&words, self.epoch);
+        self.waits.release();
+        let is_lesson = self.routed(&words, |route| matches!(route, Route::Lesson));
+        let wanted = if is_lesson {
+            about(&words)
+        } else {
+            words.clone()
+        };
+        self.gate.begin_task(&wanted, self.epoch);
         self.note(Event::Task, &words);
+        // Before the phase, because from then on the person's hand on the mouse would count as a takeover.
+        self.set_lesson(is_lesson);
         self.phase(Phase::Thinking);
+        self.work(First::Words(words)).await;
+    }
 
-        let mut fresh = Some(words);
+    /// Work on the task in hand to its end, or until it has to wait for something.
+    async fn work(&mut self, first: First) {
+        let mut first = Some(first);
         let outcome = loop {
-            let result = match fresh.take() {
-                Some(words) => self.begin(&words).await,
+            let result = match first.take() {
+                Some(First::Words(words)) => self.begin(&words).await,
+                Some(First::Met { detail, window }) => self.pick_up(&detail, window).await,
                 None => self.converse().await,
             };
             let interrupt = match result {
@@ -571,7 +745,10 @@ impl Session {
                 Err(outcome) => break outcome,
             }
         };
-        self.finish(outcome);
+        match outcome {
+            Outcome::Waiting(watch) => self.park(*watch),
+            outcome => self.finish(outcome),
+        }
     }
 
     /// Bring an interrupted task back to a state in which it can go on, or end it.
@@ -592,6 +769,13 @@ impl Session {
                 );
                 Ok(())
             }
+            Err(Interrupt::Words(words)) if self.task.lesson.is_on && is_next(&words) => {
+                self.context.result(
+                    "RESULT the person says that this is done. Look at the screen, and lead on from there\n"
+                        .into(),
+                );
+                Ok(())
+            }
             Err(Interrupt::Words(words)) => self.steer(&words).map_err(|_| Outcome::Stopped),
             Err(Interrupt::Stop | Interrupt::Closed) => Err(Outcome::Stopped),
             // Both waits resolve these themselves.
@@ -602,14 +786,35 @@ impl Session {
     /// New words from the person change the running task.
     fn steer(&mut self, words: &str) -> Result<(), Interrupt> {
         self.renew()?;
+        let rest = self.keep_along(words);
+        if rest.is_empty() {
+            // Nothing about the task has changed, apart from what the model knows now.
+            self.context.sync(&self.world.shelf.memory(), "");
+            self.context.result(
+                "RESULT paused and resumed. Look at the screen again before acting.\n".into(),
+            );
+            return Ok(());
+        }
+        let words = rest.as_str();
         self.gate.add_words(words, self.epoch);
-        if replaces(words) {
+        let switch = self.switch(words);
+        if switch.is_none() && replaces(words) {
             self.task.witness.corrected();
             self.task.correction = Some(words.to_string());
         }
         if !self.adopt_ahead(words) {
+            self.context.sync(&self.world.shelf.memory(), words);
             let done = self.done_so_far();
+            let note = self.switch_note(words);
             self.context.correction(words, &done);
+            self.context.result(note);
+        }
+        // The marks of the last step belong to what was asked before.
+        if self.task.lesson.is_on {
+            self.clear_drawing();
+        }
+        if let Some(wish) = switch {
+            self.set_lesson(wish == Wish::Show);
         }
         self.task.is_puzzled = true;
         self.task.calls_for_help = 0;
@@ -621,6 +826,28 @@ impl Session {
         Ok(())
     }
 
+    /// Whether these words turn work into a lesson, or the other way round. Only the person can do that.
+    fn switch(&self, words: &str) -> Option<Wish> {
+        let now = if self.task.lesson.is_on {
+            Wish::Show
+        } else {
+            Wish::Do
+        };
+        wish(words, true).filter(|w| *w != now)
+    }
+
+    /// The same for the model, also for an answer that is begun early. Empty if nothing changes.
+    fn switch_note(&self, words: &str) -> String {
+        match self.switch(words) {
+            Some(Wish::Show) => {
+                "RESULT the person wants to do the rest themselves. Send the steps that are left, and the app shows them\n"
+            }
+            Some(Wish::Do) => "RESULT the person wants you to do the rest\n",
+            None => "",
+        }
+        .into()
+    }
+
     /// What was done before the person spoke up, because their words may take some of it back.
     fn done_so_far(&self) -> Vec<String> {
         self.task.witness.deeds()
@@ -630,14 +857,18 @@ impl Session {
         let seconds = self.task.started.elapsed().as_secs_f32();
         let steps = self.task.steps;
         self.forget_request();
-        let (summary, verified, phase) = match outcome {
-            Outcome::Done { summary, verified } => (summary, verified, Phase::Done),
-            Outcome::Stuck { summary } => (summary, false, Phase::Stuck),
-            Outcome::Stopped => {
+        self.set_lesson(false);
+        let (summary, verified, phase) = match &outcome {
+            Outcome::Done { summary, verified } => (summary.clone(), *verified, Phase::Done),
+            Outcome::Stuck { summary } => (summary.clone(), false, Phase::Stuck),
+            // One that waits was put aside before it could get here.
+            Outcome::Stopped | Outcome::Waiting(_) => {
                 self.context
                     .result("RESULT the person stopped the task.\n".into());
                 self.note(Event::Finished, "stopped");
+                self.waits.release();
                 self.phase(Phase::Resting);
+                self.after_task(&outcome);
                 return;
             }
         };
@@ -656,6 +887,8 @@ impl Session {
             steps,
         });
         self.phase(phase);
+        self.waits.hold_for(self.config.pace.result);
+        self.after_task(&outcome);
         self.fold_if_long(self.config.fold_at / 2);
     }
 
@@ -728,6 +961,27 @@ impl Session {
     }
 
     // ---- Small helpers ----
+
+    fn set_rule(&mut self, bundle_id: String, rule: AppRule) {
+        self.gate.set_rule(&bundle_id, rule);
+        if rule == AppRule::Never {
+            self.stop_waits_in(&bundle_id);
+        }
+        self.config.rules.insert(bundle_id, rule);
+    }
+
+    /// In a lesson it counts from the end of it.
+    fn set_ask_me(&mut self, ask_me: AskMe) {
+        self.config.ask_me = ask_me;
+        self.gate.set_ask_me(self.asks_now());
+    }
+
+    /// A gate that knows the person's settings and no request.
+    fn another_gate(&self) -> Gate {
+        let mut gate = gate_for(&self.config);
+        gate.know_apps(&self.apps);
+        gate
+    }
 
     /// Start a new epoch for a new task. Everything planned or approved before is void.
     fn start_epoch(&mut self) {
@@ -816,12 +1070,39 @@ impl Session {
     }
 }
 
+/// How a request is meant, beside what it says. The same for an answer that is begun early.
+fn asked(is_lesson: bool, language: Option<&str>) -> Asked<'static> {
+    Asked {
+        is_lesson,
+        answer_in: language.and_then(english_name),
+    }
+}
+
+fn gate_for(config: &Config) -> Gate {
+    let mut gate = Gate::default();
+    let rules = config.rules.iter();
+    rules.for_each(|(id, rule)| gate.set_rule(id, *rule));
+    gate.set_ask_me(config.ask_me);
+    config.own_apps.iter().for_each(|id| gate.protect(id));
+    gate
+}
+
 impl Task {
+    /// The same task after it has waited, which was no work.
+    fn taken_up(self, worked: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            started: now.checked_sub(worked).unwrap_or(now),
+            ..self
+        }
+    }
+
     fn new(limits: Limits) -> Self {
         Self {
             started: Instant::now(),
             waited: Duration::ZERO,
             words: Vec::new(),
+            language: None,
             correction: None,
             witness: Witness::default(),
             steps: 0,
@@ -848,6 +1129,9 @@ impl Task {
             mistakes: HashSet::new(),
             asked: HashSet::new(),
             handed_over: HashSet::new(),
+            lesson: Lesson::default(),
+            pointed: Vec::new(),
+            record: Record::default(),
         }
     }
 

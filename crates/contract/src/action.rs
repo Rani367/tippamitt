@@ -1,6 +1,6 @@
 //! What the model may ask for. `Turn::schema` is the grammar given to the engine.
 
-use crate::{Ref, WindowRef};
+use crate::{Ref, Shape, WindowRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -55,6 +55,26 @@ pub enum MediaAction {
     Mute,
 }
 
+/// What a wait is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cue {
+    Appears,
+    Gone,
+    /// Anything in the window.
+    Changes,
+    Download,
+}
+
+/// What to do once it has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Then {
+    Tell,
+    Click,
+    GoOn,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
@@ -79,6 +99,26 @@ pub enum Step {
     Scroll {
         r: Ref,
         dir: Direction,
+    },
+    /// Pick up `r` and put it down on `to`, which is called `onto`.
+    Drag {
+        r: Ref,
+        onto: String,
+        to: Ref,
+    },
+    /// Mark words. Empty means all of it, `start … end` everything between.
+    Select {
+        r: Ref,
+        text: String,
+    },
+    /// Set a slider, in percent of its way.
+    Slide {
+        r: Ref,
+        to: u8,
+    },
+    /// Point at it and stay.
+    Hover {
+        r: Ref,
     },
     /// Menu bar path, outermost first.
     Menu {
@@ -109,9 +149,16 @@ pub enum Step {
     Look {
         what: String,
     },
+    /// Wait as long as it takes. The Mac and Tip are free meanwhile.
+    Watch {
+        until: Cue,
+        text: String,
+        then: Then,
+    },
     /// Point something out to the person without acting.
     Show {
         r: Ref,
+        mark: Shape,
         note: String,
     },
     Ask {
@@ -128,7 +175,11 @@ impl Step {
     pub fn ends_batch(&self) -> bool {
         matches!(
             self,
-            Step::Find { .. } | Step::Look { .. } | Step::Ask { .. } | Step::Done { .. }
+            Step::Find { .. }
+                | Step::Look { .. }
+                | Step::Watch { .. }
+                | Step::Ask { .. }
+                | Step::Done { .. }
         )
     }
 
@@ -139,6 +190,10 @@ impl Step {
         | Step::RightClick { r }
         | Step::Type { r, .. }
         | Step::Scroll { r, .. }
+        | Step::Drag { r, .. }
+        | Step::Select { r, .. }
+        | Step::Slide { r, .. }
+        | Step::Hover { r }
         | Step::Show { r, .. } = &mut self
         {
             *r = new;
@@ -153,6 +208,10 @@ impl Step {
             | Step::RightClick { r }
             | Step::Type { r, .. }
             | Step::Scroll { r, .. }
+            | Step::Drag { r, .. }
+            | Step::Select { r, .. }
+            | Step::Slide { r, .. }
+            | Step::Hover { r }
             | Step::Show { r, .. } => Some(*r),
             _ => None,
         }
@@ -186,6 +245,13 @@ impl Turn {
                 "scroll",
                 json!({"r": r, "dir": {"enum": ["up", "down", "left", "right"]}}),
             ),
+            step("drag", json!({"r": r, "onto": text(50), "to": r})),
+            step("select", json!({"r": r, "text": text(200)})),
+            step(
+                "slide",
+                json!({"r": r, "to": {"type": "integer", "minimum": 0, "maximum": 100}}),
+            ),
+            step("hover", json!({"r": r})),
             step(
                 "menu",
                 json!({"path": {"type": "array", "minItems": 1, "maxItems": 5, "items": text(80)}}),
@@ -203,7 +269,14 @@ impl Turn {
             step("wait_for", json!({"text": text(200)})),
             step("find", json!({"query": text(120)})),
             step("look", json!({"what": text(160)})),
-            step("show", json!({"r": r, "note": text(120)})),
+            step(
+                "watch",
+                json!({"until": {"enum": ["appears", "gone", "changes", "download"]}, "text": text(120), "then": {"enum": ["tell", "click", "go_on"]}}),
+            ),
+            step(
+                "show",
+                json!({"r": r, "mark": {"enum": ["circle", "arrow", "underline", "number"]}, "note": text(60)}),
+            ),
             step("ask", json!({"question": text(240)})),
             step(
                 "done",
@@ -240,7 +313,7 @@ mod tests {
             .as_array()
             .unwrap()
             .len();
-        assert_eq!(ops, 17, "schema and Step must list the same operations");
+        assert_eq!(ops, 22, "schema and Step must list the same operations");
     }
 
     /// An engine makes the model write keys in schema order. With another key first, the model could not even begin
@@ -262,6 +335,39 @@ mod tests {
                 "{step}"
             );
             assert_eq!(step["required"][0], "op", "{step}");
+        }
+    }
+
+    #[test]
+    fn the_newer_steps_parse_and_name_their_target() {
+        for (step, target, ends) in [
+            (
+                r#"{"op":"drag","r":"r3","onto":"Invoices","to":"r9"}"#,
+                Some(3),
+                false,
+            ),
+            (
+                r#"{"op":"select","r":"r4","text":"Dear Sam … regards"}"#,
+                Some(4),
+                false,
+            ),
+            (r#"{"op":"slide","r":"r5","to":40}"#, Some(5), false),
+            (r#"{"op":"hover","r":"r6"}"#, Some(6), false),
+            (
+                r#"{"op":"watch","until":"appears","text":"Join","then":"click"}"#,
+                None,
+                true,
+            ),
+            (
+                r#"{"op":"show","r":"r7","mark":"circle","note":""}"#,
+                Some(7),
+                false,
+            ),
+        ] {
+            let read: Step = serde_json::from_str(step).unwrap();
+            assert_eq!(read.target(), target.map(Ref), "{step}");
+            assert_eq!(read.ends_batch(), ends, "{step}");
+            assert_eq!(serde_json::to_string(&read).unwrap(), step);
         }
     }
 

@@ -122,7 +122,7 @@ impl Stack {
     fn parts(self, models: &SpeechModels, samples: Vec<f32>) -> Parts {
         let mut recognizer: Box<dyn Recognizer> = match self {
             Stack::Downloaded => Box::new(ParakeetRecognizer::new(&models.recognizer)),
-            _ => Box::new(AppleRecognizer::new("en-US")),
+            _ => Box::new(AppleRecognizer::new(vec!["en-US".into()])),
         };
         recognizer.prepare().expect("the recogniser is not ready");
         let input = Box::new(Tape {
@@ -426,7 +426,7 @@ fn accuracy(
         let mut recognizer: Box<dyn Recognizer> = if downloaded {
             Box::new(ParakeetRecognizer::new(&models.recognizer))
         } else {
-            Box::new(AppleRecognizer::new("en-US"))
+            Box::new(AppleRecognizer::new(vec!["en-US".into()]))
         };
         recognizer.prepare().expect("the recogniser is not ready");
         for (room, clips) in rooms {

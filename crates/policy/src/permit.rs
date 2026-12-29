@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 /// ```
 #[derive(Debug)]
 pub struct Permit {
-    input: Input,
+    input: Box<Input>,
     epoch: Epoch,
     digest: [u8; 32],
     note: Note,
@@ -41,7 +41,7 @@ impl Permit {
     pub(crate) fn issue(input: Input, epoch: Epoch, note: Note) -> Self {
         let digest = digest(&input, epoch);
         Self {
-            input,
+            input: Box::new(input),
             epoch,
             digest,
             note,
@@ -63,7 +63,7 @@ impl Permit {
 
     /// Consume the permit to act once.
     pub fn redeem(self) -> (Input, Epoch) {
-        (self.input, self.epoch)
+        (*self.input, self.epoch)
     }
 }
 

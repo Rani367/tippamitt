@@ -7,34 +7,57 @@
 //! [`Recognizer`], [`Synthesizer`], [`AudioOutput`]), so a stage can be replaced on its own.
 
 mod capture;
+mod devices;
 mod echo;
 mod endpoint;
 mod error;
 mod levels;
 #[cfg(feature = "parakeet")]
 mod models;
+mod name;
 mod permission;
 mod recognizer;
 mod resample;
 mod session;
 mod speaker;
 mod vad;
+mod wake;
 
 pub use capture::{AudioInput, InputFormat, Microphone};
+pub use devices::{has_quiet_microphone, is_locked, microphone_users, saves_power};
 pub use endpoint::{Decision, EndReason, Endpoint, EndpointConfig, TextTurn, TurnModel};
 pub use error::VoiceError;
 pub use levels::LevelMeter;
 #[cfg(feature = "parakeet")]
-pub use models::{ParakeetRecognizer, SileroVad, SmartTurn, SpeechFile, SpeechModels};
+pub use models::{ParakeetRecognizer, SileroVad, SmartTurn, SpeechModels};
+pub use name::{AppleNameCheck, NameCheck, NameTrial, Verdict};
 pub use permission::{
     Access, microphone_access, request_microphone, request_speech, speech_access,
 };
-pub use recognizer::{AppleRecognizer, Recognizer, Transcript, Update, Utterance};
-pub use session::{EventSink, FINAL_LIMIT, Mode, Parts, SessionConfig, VoiceSession};
+pub use recognizer::{
+    AppleRecognizer, Heard, Recognizer, Transcript, Update, Utterance, fetch_language,
+    find_languages, language_of,
+};
+pub use session::{EventSink, FINAL_LIMIT, Languages, Mode, Parts, SessionConfig, VoiceSession};
+#[cfg(feature = "phonon")]
+pub use speaker::PHONON;
 pub use speaker::{
     AppleSynthesizer, AudioOutput, Mixer, Pcm, PlayerSpeaker, Speaker, Speakers, Synthesizer,
 };
 pub use vad::{EnergyVad, Hysteresis, VoiceActivity};
+
+/// A file to download, pinned to one version of its source.
+#[cfg(any(feature = "parakeet", feature = "phonon"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeechFile {
+    /// Name of the Hugging Face repository.
+    pub repo: &'static str,
+    pub revision: &'static str,
+    pub path: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+    pub licence: &'static str,
+}
 
 /// A stage that a downloaded model can take over.
 #[cfg(feature = "parakeet")]

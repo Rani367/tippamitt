@@ -8,7 +8,10 @@ use crate::{
     demo::Demo,
     hub::Hub,
     settings::Settings,
-    types::{AppEntry, AppRule, EngineStatus, Fault, Hardware, Model, PermissionKind, Permissions},
+    types::{
+        AppEntry, AppRule, EngineStatus, Fault, Hardware, Memory, Model, PermissionKind,
+        Permissions, Routine, Schedule, SpeechLanguage,
+    },
 };
 use contract::ui::UiCommand;
 use objc2_foundation::MainThreadMarker;
@@ -43,6 +46,9 @@ pub trait Backend: Send + Sync + 'static {
     /// Called on the same queue as [`send`](Backend::send), after the new settings are on disk.
     fn settings_changed(&self, settings: Settings);
 
+    /// Wipes off whatever is drawn over other apps. Not a stop: nothing else ends. Called on the same queue.
+    fn clear_drawing(&self) {}
+
     fn permissions(&self) -> Permissions;
     /// May show the macOS prompt. Return as soon as it was asked for, and publish the answer when it comes.
     fn request_permission(&self, kind: PermissionKind) -> Result<(), Fault>;
@@ -65,7 +71,44 @@ pub trait Backend: Send + Sync + 'static {
     fn apps(&self) -> Vec<AppEntry>;
     fn set_app_rule(&self, bundle_id: &str, rule: AppRule) -> Result<(), Fault>;
 
-    /// Part of removing Tippamitt, already confirmed by the person: stop, then delete models, app rules and anything
+    fn memory(&self) -> Result<Memory, Fault> {
+        Err(not_yet("remember things"))
+    }
+    /// Refuses passwords, and anything too long.
+    fn save_memory(&self, memory: Memory) -> Result<Memory, Fault> {
+        let _ = memory;
+        Err(not_yet("remember things"))
+    }
+    fn routines(&self) -> Result<Vec<Routine>, Fault> {
+        Err(not_yet("keep routines"))
+    }
+    fn save_routine(
+        &self,
+        id: &str,
+        name: &str,
+        schedule: Option<Schedule>,
+    ) -> Result<Routine, Fault> {
+        let _ = (id, name, schedule);
+        Err(not_yet("keep routines"))
+    }
+    fn remove_routine(&self, id: &str) -> Result<(), Fault> {
+        let _ = id;
+        Err(not_yet("keep routines"))
+    }
+    /// Takes back the last [`remove_routine`](Backend::remove_routine) with this id.
+    fn restore_routine(&self, id: &str) -> Result<Routine, Fault> {
+        let _ = id;
+        Err(not_yet("keep routines"))
+    }
+
+    fn speech_languages(&self) -> Result<Vec<SpeechLanguage>, Fault> {
+        Err(not_yet("learn languages"))
+    }
+
+    /// The person has cleared their history. Forget what else tells of old requests.
+    fn forget_requests(&self) {}
+
+    /// Part of removing Tippamitt, already confirmed by the person: stop, then delete models, app rules, memory and anything
     /// else this side wrote. The shell removes its own files and resets the macOS permissions afterwards.
     fn erase(&self) -> Result<(), Fault>;
 
@@ -77,6 +120,11 @@ pub trait Backend: Send + Sync + 'static {
     fn is_demo(&self) -> bool {
         false
     }
+}
+
+/// What a backend answers that does not have it.
+fn not_yet(what: &str) -> Fault {
+    Fault::new(format!("Tip cannot {what} yet."))
 }
 
 /// The backend for this run, on the main thread. `demo` is the value of `TIPPAMITT_DEMO`.

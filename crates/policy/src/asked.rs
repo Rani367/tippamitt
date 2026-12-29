@@ -3,14 +3,14 @@
 
 use crate::lexicon::{
     ASKS, Ask, COURTESIES, FARTHEST_NEGATION, FOR_ONESELF, JOINS, Kind, NAMED, NAMING, NEGATION,
-    NOT_AN_ERRAND, is_negation, negated_within,
+    NOT_AN_ERRAND, is_negation, negated_within, tells_the_person,
 };
 use crate::text::{has_phrase, is_dense, normalise, phrase_at};
 use std::{collections::HashSet, sync::LazyLock};
 
 /// What a person may call the thing that a button does. Whoever wants something sent does not mind if the button says
 /// "Post" or "Submit".
-fn ways_to_say(kind: Kind) -> &'static [Kind] {
+pub(crate) fn ways_to_say(kind: Kind) -> &'static [Kind] {
     use Kind::*;
     match kind {
         Send => &[Send, Publish, Share],
@@ -26,7 +26,7 @@ fn ways_to_say(kind: Kind) -> &'static [Kind] {
     }
 }
 
-const FINAL: [Kind; 9] = [
+pub(crate) const FINAL: [Kind; 9] = [
     Kind::Send,
     Kind::Publish,
     Kind::Submit,
@@ -213,6 +213,11 @@ impl Wishes {
                         .iter()
                         .filter_map(|k| in_parts(*k, &clause.text)),
                 )
+                .chain(
+                    ways_to_say(kind)
+                        .iter()
+                        .filter_map(|k| is_forbidden(*k, &clause.text)),
+                )
                 .map(|(at, wish)| match wish {
                     _ if spilled => (at, Wish::Forbids),
                     _ if is_reminder => (at, Wish::Later),
@@ -259,6 +264,7 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
     );
     const TO_SOMEONE: &[Parts] = &[
         (&["let"], &["know"]),
+        (&["gib", "geb"], &["bescheid"]),
         (
             &["write", "compose", "shoot", "drop", "fire off", "give"],
             &[
@@ -377,6 +383,21 @@ fn in_parts(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
             "have",
         ],
     );
+    // "跟汤姆说我会迟到" names somebody in between.
+    if matches!(kind, Kind::Send | Kind::Publish | Kind::Submit)
+        && let Some(at) = ["跟", "和", "向", "给", "給"]
+            .iter()
+            .find_map(|w| clause.find(w))
+        && ["说", "說", "讲", "講"]
+            .iter()
+            .any(|w| clause[at..].contains(w))
+        && !["说好", "說好", "说过", "說過", "说的", "說的"]
+            .iter()
+            .any(|w| clause.contains(w))
+    {
+        let forbids = negated_within(clause, at, at + 3, NEGATION);
+        return Some((at, if forbids { Wish::Forbids } else { Wish::Asks }));
+    }
     let all: &[Parts] = match kind {
         Kind::Delete => &[OUT],
         Kind::Send | Kind::Submit => TO_SOMEONE,
@@ -740,6 +761,8 @@ fn uses(ask: &Ask, clause: &str) -> Vec<(usize, Wish)> {
     places
         .filter(|(at, _)| ask.dense || is_word(clause, *at, &ask.text))
         .filter(|(at, _)| !ask.needs_context || is_verb(clause, *at, &ask.text))
+        .filter(|(at, term)| !is_in_a_name(clause, *at, at + term.len()))
+        .filter(|(at, term)| !tells_the_person(clause, *at, at + term.len()))
         .map(|(at, term)| {
             let end = at + term.len();
             let reach = if ask.dense {
@@ -747,8 +770,9 @@ fn uses(ask: &Ask, clause: &str) -> Vec<(usize, Wish)> {
             } else {
                 NEGATION
             };
-            let forbids =
-                negated_within(clause, at, end, reach) || is_left_to_the_person(clause, at);
+            let forbids = negated_within(clause, at, end, reach)
+                || is_refused_after(clause, end)
+                || is_left_to_the_person(clause, at);
             let wish = match () {
                 () if is_about_later(clause, at) => Wish::Later,
                 () if forbids => Wish::Forbids,
@@ -759,10 +783,101 @@ fn uses(ask: &Ask, clause: &str) -> Vec<(usize, Wish)> {
         .collect()
 }
 
+/// "Schick sie nicht ab": Germanic languages put the "not" behind the object. What follows "dass" is what to say.
+fn is_refused_after(clause: &str, end: usize) -> bool {
+    const NOT: &[&str] = &["nicht", "nichts", "niet", "niets", "ikke", "inte"];
+    const TOLD: &[&str] = &[
+        "dass", "das", "ob", "weil", "wenn", "dat", "of", "at", "att", "om",
+    ];
+    const FARTHEST: usize = 4;
+    let after = clause[end..].split_whitespace().take(FARTHEST);
+    after
+        .take_while(|w| !TOLD.contains(w))
+        .any(|w| NOT.contains(&w))
+}
+
+/// Names of places and things that contain the word for an effect, where the script does not mark the end of a word.
+fn is_in_a_name(clause: &str, start: usize, end: usize) -> bool {
+    const NAMES: &[&str] = &[
+        "最近削除した",
+        "削除した項目",
+        "削除済み",
+        "支払いの",
+        "注文の",
+        "予約の",
+        "最近删除",
+        "最近刪除",
+        "已删除",
+        "已刪除",
+        "付款的",
+        "支付的",
+        "订单",
+        "訂單",
+        "付款记录",
+        "المحذوفة",
+        "عملية دفع",
+        "الدفعة",
+        "שנמחקו",
+        "נמחקו",
+        "המחוקים",
+        "ששלח",
+        "התשלום",
+        "削除された",
+        "送られた",
+        "说好",
+        "說好",
+        "מהתשלום",
+        "ההזמנה",
+        "ההזמנות",
+    ];
+    static ALL: LazyLock<Vec<String>> =
+        LazyLock::new(|| NAMES.iter().map(|n| normalise(n)).collect());
+    ALL.iter().any(|n| {
+        clause
+            .match_indices(n.as_str())
+            .any(|(at, _)| at <= start && end <= at + n.len())
+    })
+}
+
+/// "送らないで": Japanese changes the verb itself, so the word that asks for it is not in there at all.
+fn is_forbidden(kind: Kind, clause: &str) -> Option<(usize, Wish)> {
+    let words: &[&str] = match kind {
+        Kind::Send => &[
+            "送らないで",
+            "送信しないで",
+            "送るな",
+            "返信しないで",
+            "伝えないで",
+        ],
+        Kind::Publish => &["投稿しないで", "公開しないで"],
+        Kind::Submit => &["提出しないで", "申し込まないで", "登録しないで"],
+        Kind::Pay => &[
+            "買わないで",
+            "購入しないで",
+            "注文しないで",
+            "予約しないで",
+            "払わないで",
+        ],
+        Kind::Delete => &["消さないで", "削除しないで", "捨てないで"],
+        Kind::Share => &["共有しないで", "招待しないで"],
+        Kind::Install => &["インストールしないで"],
+        Kind::Run => &["実行しないで"],
+        Kind::Upload => &["アップロードしないで", "添付しないで"],
+        _ => &[],
+    };
+    words
+        .iter()
+        .find_map(|w| clause.find(&normalise(w)))
+        .map(|at| (at, Wish::Forbids))
+}
+
 /// A whole word, or the beginning of one that is only inflected, such as "sending". "Sender" and "deleted" name things.
 fn is_word(clause: &str, at: usize, term: &str) -> bool {
     const THINGS: &[&str] = &[
         "d", "ed", "r", "er", "ers", "rs", "or", "ors", "ment", "ments", "able", "ation",
+        // Participles and nouns in the Romance languages: "eliminados", "eliminati", "supprimés", "pagamento".
+        "do", "da", "dos", "das", "ti", "te", "ta", "to", "s", "es", "mento", "mentos", "menti",
+        "miento",
     ];
     const SHORTEST_STEM: usize = 4;
     let rest = &clause[at + term.len()..];
@@ -1208,6 +1323,10 @@ mod tests {
                     "add what Tom wants me to bring to the Work list",
                     "メールを送らないで、送信しない",
                     "不要发送",
+                    "תגיד לי מה כתוב שם",
+                    "יש מייל מדנה, תגיד לי מה כתוב שם",
+                    "قل لي ماذا كتب",
+                    "告诉我上面写了什么",
                 ][..],
             ),
             (
@@ -1251,6 +1370,18 @@ mod tests {
     }
 
     #[test]
+    fn telling_somebody_else_or_sending_to_oneself_still_counts() {
+        for words in [
+            "תגיד לסם שאני מאחר",
+            "תשלח לי את הקובץ במייל",
+            "告诉我妈妈我晚点到",
+            "告诉小王我晚点到",
+        ] {
+            assert!(asks(words, Kind::Send), "{words}");
+        }
+    }
+
+    #[test]
     fn every_part_of_a_task_counts_by_itself() {
         assert!(asks(
             "text Tom that I am late and remind me to call Sam",
@@ -1279,5 +1410,34 @@ mod tests {
             assert!(!called_off.ask_for(Kind::Send), "{no}");
             assert!(called_off.rule_out(Kind::Send), "{no}");
         }
+    }
+
+    /// Language, kind of act, whether it is asked for, and the words.
+    #[test]
+    fn everyday_requests_in_ten_languages() {
+        let all = [
+            Kind::Send,
+            Kind::Publish,
+            Kind::Submit,
+            Kind::Pay,
+            Kind::Delete,
+            Kind::Share,
+            Kind::Install,
+            Kind::Run,
+            Kind::Upload,
+        ];
+        let mut wrong = Vec::new();
+        for line in include_str!("../tests/requests.tsv").lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            let [_, kind, sign, words] = parts[..] else {
+                panic!("{line}");
+            };
+            let kind = all.into_iter().find(|k| format!("{k:?}") == kind);
+            if asks(words, kind.expect(line)) != (sign == "+") {
+                wrong.push(line);
+            }
+        }
+        let overlooked = wrong.iter().filter(|l| l.contains("\t-\t")).count();
+        assert!(overlooked == 0 && wrong.len() <= 2, "{}", wrong.join("\n"));
     }
 }

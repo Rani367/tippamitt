@@ -5,6 +5,8 @@ pub mod finder;
 pub mod mail;
 pub mod notes;
 pub mod plain;
+pub mod reminders;
 pub mod settings;
 pub mod sites;
 pub mod sketchpad;
+pub mod stand;

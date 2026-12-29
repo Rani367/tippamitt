@@ -6,7 +6,9 @@ use crate::rig::{
     server::{Act, Fake, Seen, response},
     voice_of, wait,
 };
-use contract::{BoxFuture, ControlError, ModelError, Planner, Reply, Request, ui::*};
+use contract::{
+    BoxFuture, ControlError, Draw, Mark, ModelError, Planner, Reply, Request, Sight, ui::*,
+};
 use control::Liveness;
 use engine::{
     Catalogue, Client, Downloader, EngineError, EngineKind, Hardware, Status,
@@ -30,10 +32,10 @@ use std::{
 };
 use tempfile::TempDir;
 use tippamitt_shell::{
-    agent::{self, Agent, Engines, Order, Parts, Running, Watch},
+    agent::{self, Agent, Drawn, Engines, Order, Parts, Running, Watch},
     backend::{Backend, Origin},
     hub::Hub,
-    settings::{EngineMode, Settings},
+    settings::Settings,
     sounds::{Chime, Tap},
     types::{DownloadProgress, Fault, ModelState, PermissionKind, PermissionState, Permissions},
 };
@@ -61,6 +63,8 @@ pub fn r(all: &str, name: &str) -> String {
 pub struct System {
     pub permissions: Mutex<Permissions>,
     pub allowed: Arc<Mutex<Vec<String>>>,
+    /// Somebody watches a film.
+    pub film: AtomicBool,
     watching: Arc<AtomicUsize>,
 }
 
@@ -83,6 +87,7 @@ impl System {
                 per_app_control: true,
             }),
             allowed: Arc::default(),
+            film: AtomicBool::new(false),
             watching: Arc::default(),
         }
     }
@@ -125,14 +130,48 @@ impl agent::Mac for System {
         self.watching.fetch_add(1, SeqCst);
         Ok(Box::new(Watching(self.watching.clone())))
     }
+    fn keeps_display_awake(&self) -> bool {
+        self.film.load(SeqCst)
+    }
+}
+
+/// Draws on the pretended Mac, and tells it like the real board: from a thread of its own.
+pub struct Sheet {
+    mac: Arc<FakeMac<Liveness>>,
+    tell: std::sync::mpsc::Sender<bool>,
+}
+
+impl Sheet {
+    fn new(mac: Arc<FakeMac<Liveness>>, drawn: Drawn) -> Self {
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || told.iter().for_each(drawn));
+        Self { mac, tell }
+    }
+    pub fn marks(&self) -> usize {
+        self.mac.mac().marks.len()
+    }
+}
+
+impl Draw for Sheet {
+    fn draw(&self, marks: Vec<Mark>) {
+        let on = !marks.is_empty();
+        self.mac.draw(marks);
+        self.tell.send(on).unwrap();
+    }
+    fn tick(&self, id: u32) {
+        self.mac.tick(id);
+    }
+    fn sights(&self) -> Vec<(u32, Sight)> {
+        self.mac.sights()
+    }
 }
 
 /// Counts engines, all of which answer from the same script.
 #[derive(Default)]
 pub struct Garage {
     refuse: AtomicBool,
-    /// Of each engine that was started.
-    modes: Mutex<Vec<EngineMode>>,
+    /// Every engine that was ever started.
+    started: AtomicUsize,
     running: Arc<AtomicUsize>,
     most: Arc<AtomicUsize>,
     server: Mutex<Option<PathBuf>>,
@@ -150,10 +189,7 @@ impl Garage {
         self.refuse.store(refuse, SeqCst);
     }
     pub fn started(&self) -> usize {
-        self.modes().len()
-    }
-    pub fn modes(&self) -> Vec<EngineMode> {
-        self.modes.lock().unwrap().clone()
+        self.started.load(SeqCst)
     }
     pub fn running(&self) -> usize {
         self.running.load(SeqCst)
@@ -164,10 +200,10 @@ impl Garage {
 }
 
 impl Engines for Garage {
-    fn start(&self, order: Order) -> BoxFuture<'static, Result<Arc<dyn Running>, EngineError>> {
+    fn start(&self, _: Order) -> BoxFuture<'static, Result<Arc<dyn Running>, EngineError>> {
         let refuse = self.refuse.load(SeqCst);
         let place = (!refuse).then(|| {
-            self.modes.lock().unwrap().push(order.mode);
+            self.started.fetch_add(1, SeqCst);
             Place::take(&self.running, &self.most)
         });
         let socket = self.server.lock().unwrap().clone().unwrap();
@@ -350,6 +386,7 @@ pub struct Stage {
     pub system: Arc<System>,
     pub engines: Arc<Garage>,
     pub chime: Arc<Ear>,
+    pub sheet: Arc<Sheet>,
     script: Script,
     agent: Arc<Agent>,
     events: mpsc::UnboundedReceiver<UiEvent>,
@@ -374,20 +411,51 @@ impl Drop for Stage {
 impl Stage {
     /// With a model of the person's own, which is chosen already.
     pub fn new(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
+        Self::with_routines(&serde_json::json!([]), setup, settings)
+    }
+
+    /// Each step is shown for so long before it happens. Everywhere else in these tests it happens at once.
+    pub fn slowly(shown: Duration, setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
+        Self::prepared(&serde_json::json!([]), setup, settings, shown)
+    }
+
+    /// These were taught before.
+    pub fn with_routines(
+        routines: &serde_json::Value,
+        setup: impl FnOnce(&mut Mac),
+        settings: Settings,
+    ) -> Self {
+        Self::prepared(routines, setup, settings, Duration::ZERO)
+    }
+
+    fn prepared(
+        routines: &serde_json::Value,
+        setup: impl FnOnce(&mut Mac),
+        settings: Settings,
+        shown: Duration,
+    ) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
         let file = own_model(dir.path(), "mine");
         let paths = engine::ModelPaths::local(&file, None, None, 1000).unwrap();
         let notes = serde_json::json!({"active": paths.id, "local": [{"name": "mine", "bytes": 1, "paths": paths}]});
         fs::create_dir_all(data(dir.path())).unwrap();
         fs::write(data(dir.path()).join("agent.json"), notes.to_string()).unwrap();
-        Self::open(dir, setup, settings)
+        let routines = serde_json::json!({ "routines": routines }).to_string();
+        fs::write(data(dir.path()).join("routines.json"), routines).unwrap();
+        Self::open(dir, setup, settings, shown)
     }
 
     pub fn without_model(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
-        Self::open(Arc::new(tempfile::tempdir().unwrap()), setup, settings)
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        Self::open(dir, setup, settings, Duration::ZERO)
     }
 
-    fn open(dir: Arc<TempDir>, setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
+    fn open(
+        dir: Arc<TempDir>,
+        setup: impl FnOnce(&mut Mac),
+        settings: Settings,
+        shown: Duration,
+    ) -> Self {
         let live = Arc::new(Liveness::new());
         let mac = Arc::new(FakeMac::new(setup, live.clone()));
         let person = Shared::new(Mutex::new(Person {
@@ -428,10 +496,18 @@ impl Stage {
         let (speaker, socket) = (person.clone(), hub_server.socket.clone());
         let heard = Heard::default();
         let ears = heard.clone();
+        let sheet = Arc::new(std::sync::OnceLock::<Arc<Sheet>>::new());
+        let (desk, screen) = (sheet.clone(), mac.clone());
         let agent = Arc::new(Agent::with(Parts {
             live: live.clone(),
             perceive: mac.clone(),
             execute: mac.clone(),
+            draw: Box::new(move |drawn| {
+                desk.get_or_init(|| Arc::new(Sheet::new(screen, drawn)))
+                    .clone()
+            }),
+            carry: Box::new(|_| {}),
+            shown,
             mac: system.clone(),
             voice: Box::new(move |events| {
                 *ears.lock().unwrap() = Some(events);
@@ -478,6 +554,7 @@ impl Stage {
             system,
             engines,
             chime,
+            sheet: sheet.get().unwrap().clone(),
             script,
             agent,
             events,
@@ -501,6 +578,7 @@ impl Stage {
                 crate::rig::mac::note(m);
             },
             Settings::default(),
+            Duration::ZERO,
         )
     }
 

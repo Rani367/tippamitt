@@ -534,7 +534,8 @@ async fn voice_files_use_the_same_checks() {
     let f = &lab.catalogue.models[0].files[0];
     let list = serde_json::json!({"checked": "today", "models": [], "voice": [{
         "id": "ear", "name": "Ear", "licence": "MIT", "bundled": false, "resident_bytes": 1, "note": "", "file": {
-            "role": "voice", "repo": "a/ear", "revision": f.revision, "path": "ear.gguf", "bytes": f.bytes, "sha256": f.sha256}}]});
+            "role": "voice", "repo": "a/ear", "revision": f.revision, "path": "ear.gguf", "bytes": f.bytes, "sha256": f.sha256},
+        "more": [{"role": "voice", "repo": "a/ear", "revision": f.revision, "path": "ear.json", "bytes": f.bytes, "sha256": f.sha256}]}]});
     let catalogue = Catalogue::parse(&list.to_string()).unwrap();
     let voice = catalogue.voice("ear").unwrap();
     let data = lab.data.clone();
@@ -549,13 +550,27 @@ async fn voice_files_use_the_same_checks() {
         .await
         .unwrap();
     assert_eq!(downloader.installed_voice(voice).as_ref(), Some(&path));
+    let beside = path.with_file_name("ear.json");
+    let kept = fs::read(&beside).unwrap();
+    fs::remove_file(&beside).unwrap();
+    assert_eq!(downloader.installed_voice(voice), None, "all or nothing");
+    assert_eq!(
+        downloader.stored_voice(voice).unwrap().state,
+        StoredState::Partial
+    );
+    fs::write(&beside, kept).unwrap();
+    let (_controller, mut control) = engine::download::control();
+    downloader
+        .fetch_voice(voice, &mut control, &lab.progress)
+        .await
+        .unwrap();
     assert_eq!(
         downloader.stored_voice(voice).unwrap().state,
         StoredState::Ready
     );
     assert_eq!(
         downloader.delete_voice(voice).unwrap() as usize / 1000,
-        lab.data.len() / 1000
+        2 * lab.data.len() / 1000
     );
     assert_eq!(downloader.stored_voice(voice), None);
 }

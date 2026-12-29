@@ -5,13 +5,14 @@ use crate::{
     store::{self, Loaded},
     types::{AppRule, Fault},
 };
+use contract::say;
 use engine::ModelPaths;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 /// A model file of the person's own. Only the path is ours.
@@ -36,7 +37,13 @@ pub struct Notes {
 /// A value that is on disk before anyone can see it in memory.
 pub struct Kept<T> {
     path: PathBuf,
-    value: Mutex<T>,
+    value: Mutex<Value<T>>,
+}
+
+struct Value<T> {
+    now: Arc<T>,
+    /// Tippamitt is being removed, so nothing may come back.
+    closed: bool,
 }
 
 impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned> Kept<T> {
@@ -55,28 +62,56 @@ impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned> Kept<T> {
         };
         Self {
             path,
-            value: Mutex::new(value),
+            value: Mutex::new(Value {
+                now: Arc::new(value),
+                closed: false,
+            }),
         }
     }
 
     pub fn get(&self) -> T {
-        lock(&self.value).clone()
+        (*self.share()).clone()
+    }
+
+    /// For reading often.
+    pub fn share(&self) -> Arc<T> {
+        lock(&self.value).now.clone()
     }
 
     pub fn change(&self, change: impl FnOnce(&mut T)) -> Result<(), Fault> {
+        self.try_change(|value| {
+            change(value);
+            Ok(())
+        })
+    }
+
+    /// Like [`Self::change`], and `change` can refuse. Then nothing has changed.
+    pub fn try_change<R>(
+        &self,
+        change: impl FnOnce(&mut T) -> Result<R, Fault>,
+    ) -> Result<R, Fault> {
         let mut value = lock(&self.value);
-        let mut next = value.clone();
-        change(&mut next);
-        if next == *value {
-            return Ok(());
+        let mut next = (*value.now).clone();
+        let result = change(&mut next)?;
+        if next == *value.now {
+            return Ok(result);
+        }
+        if value.closed {
+            return Err(Fault::new(say!("Tippamitt is being removed.")));
         }
         store::write(&self.path, &next).map_err(|e| {
-            Fault::new(format!(
-                "That could not be saved: {e}. Check that the disk is not full."
+            Fault::new(say!(
+                "That could not be saved: {why}. Check that the disk is not full.",
+                why = e
             ))
         })?;
-        *value = next;
-        Ok(())
+        value.now = Arc::new(next);
+        Ok(result)
+    }
+
+    /// From here on nothing is written, or it is again if Tippamitt stays after all.
+    pub fn close(&self, closed: bool) {
+        lock(&self.value).closed = closed;
     }
 }
 
@@ -94,6 +129,9 @@ pub struct Places {
     pub log: PathBuf,
     pub notes: PathBuf,
     pub rules: PathBuf,
+    /// What the person told Tip about themselves, and what he can do again.
+    pub memory: PathBuf,
+    pub routines: PathBuf,
 }
 
 impl Places {
@@ -106,6 +144,8 @@ impl Places {
             log: data_dir.join("logs/engine.log"),
             notes: data_dir.join("agent.json"),
             rules: data_dir.join("apps.json"),
+            memory: data_dir.join("memory.json"),
+            routines: data_dir.join("routines.json"),
         }
     }
 
@@ -121,8 +161,10 @@ impl Places {
         ] {
             gone(fs::remove_dir_all(folder))?;
         }
-        for file in [&self.notes, &self.rules] {
+        for file in [&self.notes, &self.rules, &self.memory, &self.routines] {
             gone(fs::remove_file(file))?;
+            // Set aside once because it could not be read, and just as private.
+            gone(fs::remove_file(store::aside(file)))?;
         }
         Ok(())
     }
@@ -163,6 +205,37 @@ mod tests {
             Some("x")
         );
         places.erase().unwrap();
+        places.erase().unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_refused_change_and_one_after_the_end_leave_no_trace() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::new(dir.path());
+        let rules = Kept::<Rules>::open(places.rules.clone());
+        let no = rules.try_change(|r| {
+            r.insert("a".into(), AppRule::Never);
+            Err::<(), _>(Fault::new("no"))
+        });
+        assert_eq!(no, Err(Fault::new("no")));
+        assert!(rules.get().is_empty());
+        let add = |r: &mut Rules| r.extend([("a".into(), AppRule::Never)]);
+        rules.close(true);
+        assert!(rules.change(add).is_err());
+        assert!(!places.rules.exists());
+        rules.close(false);
+        rules.change(add).unwrap();
+        assert!(places.rules.exists());
+    }
+
+    #[test]
+    fn a_damaged_file_that_was_set_aside_is_erased_as_well() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::new(dir.path());
+        fs::write(&places.memory, "{ my secrets").unwrap();
+        let _ = Kept::<Notes>::open(places.memory.clone());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         places.erase().unwrap();
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }

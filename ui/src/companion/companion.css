@@ -58,6 +58,7 @@
   gap: 0.5rem;
   align-content: center;
   min-height: 7.625rem;
+  /* Tip sits at the left in every language, so the room for him is not mirrored with the words. */
   padding: 1rem 1.75rem 1.375rem 9rem;
 }
 .view h1 { font-size: 1.5rem; line-height: 1.16; text-wrap: pretty; overflow-wrap: anywhere; }
@@ -69,7 +70,7 @@
 .companion[data-view="hidden"] .seat { opacity: 0; }
 .seat.is-out { opacity: 0; transition: opacity 140ms linear; }
 .acorn { width: 2rem; height: 2.5rem; opacity: 0; }
-.companion[data-view="driving"] .acorn { opacity: 1; transition: opacity 120ms linear 60ms; }
+.companion:is([data-view="driving"], [data-view="lesson"]) .acorn { opacity: 1; transition: opacity 120ms linear 60ms; }
 
 .row { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; }
 .row > p { flex: 1; min-width: 0; font-size: var(--size-ui); }
@@ -83,10 +84,14 @@
 .heard { font-size: 1.5rem; }
 .heard.is-aside:not(.is-empty) { opacity: 0.72; }
 .composer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 0.5rem; }
+.below { display: grid; gap: 0.75rem; }
+.waits { display: grid; gap: 0.25rem; }
+.waits[hidden] { display: none; }
+.waits li { display: flex; align-items: center; justify-content: space-between; gap: 0.625rem; font-size: var(--size-ui); }
 .composer-input { flex: 1 1 13rem; width: auto; max-height: 7rem; resize: none; }
 
 /* Driving: the mitt marks the step in progress */
-.view-driving { padding-left: 6.25rem; }
+.view:is(.view-driving, .view-lesson) { padding-left: 6.25rem; }
 .now { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem; }
 .icon-mitt { width: 1em; height: 1em; margin-top: 0.02em; fill: var(--tangerine); stroke: none; overflow: visible; }
 .icon-cuff { fill: #fff1dc; }
@@ -98,6 +103,7 @@
 .view-heads-up { gap: 0.75rem; }
 .rundown { flex: 1; height: 0.375rem; border-radius: 0.1875rem; overflow: hidden; background: color-mix(in srgb, var(--tangerine) 26%, #000); }
 .rundown i { display: block; height: 100%; border-radius: inherit; background: var(--tangerine); transform-origin: 0 0; }
+[dir="rtl"] .rundown i { transform-origin: 100% 0; }
 
 /* Asking */
 .view-approval { display: flex; flex-direction: column; align-items: stretch; gap: 0; max-height: var(--room); padding: 0.5rem 1.25rem 1.5rem; }
@@ -135,7 +141,10 @@
 .checked, .unchecked { display: flex; gap: 0.45rem; align-items: baseline; }
 .checked { color: var(--text-fern); }
 .checked .icon, .unchecked .icon { transform: translateY(0.12em); }
+.is-plain > .icon { display: none; }
+.offer { padding-top: 0.625rem; border-top: 1.5px solid #39435c; }
+.offer[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .seat, .seat.is-out, .companion[data-view="driving"] .acorn { transition-duration: 120ms; transition-delay: 0s; }
+  .seat, .seat.is-out, .companion:is([data-view="driving"], [data-view="lesson"]) .acorn { transition-duration: 120ms; transition-delay: 0s; }
 }

@@ -11,6 +11,15 @@ pub enum Control {
     Resume,
 }
 
+/// What else can be said in any state, right after [`Control`]. Neither ends the work in hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aside {
+    /// Gives up everything that Tip waits for.
+    StopWaiting,
+    /// Wipes off what Tip has drawn. Only means that while something is drawn, and is an ordinary request otherwise.
+    Clear,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Open(AppInfo),
@@ -24,6 +33,8 @@ pub enum Command {
     Quit(Option<AppInfo>),
     Menu {
         path: &'static [&'static str],
+        /// The same without the menu.
+        keys: &'static str,
         label: &'static str,
     },
     Media {
@@ -146,21 +157,92 @@ const RESUME: &[&str] = &[
     "תמשיך",
 ];
 
+const STOP_WAITING: &[&str] = &[
+    "stop waiting",
+    "stop waiting for it",
+    "stop waiting for that",
+    "dont wait",
+    "dont wait for it",
+    "dont wait for that",
+    "do not wait",
+    "stop watching",
+    "stop watching for it",
+    "nicht mehr warten",
+    "hor auf zu warten",
+    "warte nicht",
+    "warte nicht mehr",
+    "deja de esperar",
+    "no esperes",
+    "no esperes mas",
+    "arrete d attendre",
+    "arrete dattendre",
+    "n attends plus",
+    "nattends plus",
+    "nattends pas",
+    "smetti di aspettare",
+    "non aspettare",
+    "non aspettare piu",
+    "pare de esperar",
+    "para de esperar",
+    "nao espere",
+    "nao espere mais",
+    "もう待たなくていい",
+    "待たなくていい",
+    "待つのをやめて",
+    "别等了",
+    "不用等了",
+    "別等了",
+    "توقف عن الانتظار",
+    "لا تنتظر",
+    "תפסיק לחכות",
+    "אל תחכה",
+];
+const CLEAR: &[&str] = &[
+    "clear that",
+    "clear it",
+    "clear the drawing",
+    "clear the drawings",
+    "clear the screen",
+    "clear the marks",
+    "remove the drawing",
+    "take that away",
+    "wisch das weg",
+    "mach das weg",
+    "borra el dibujo",
+    "quita el dibujo",
+    "efface le dessin",
+    "enleve le dessin",
+    "cancella il disegno",
+    "apague o desenho",
+    "描いたものを消して",
+    "印を消して",
+    "把标记去掉",
+    "امسح الرسم",
+    "תמחק את הציור",
+    "תמחק את הסימון",
+];
+
+/// One lower-case letter as it is compared, without its accent. `None` for everything that is no letter or digit.
+pub(crate) fn plain_char(c: char) -> Option<char> {
+    let c = c.to_lowercase().next().unwrap_or(c);
+    let c = match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' => 'a',
+        'è' | 'é' | 'ê' | 'ë' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        'ñ' => 'n',
+        c => c,
+    };
+    c.is_alphanumeric().then_some(c)
+}
+
 /// Lower-case, without punctuation, accents on Latin letters or doubled spaces.
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars().flat_map(char::to_lowercase) {
-        let c = match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' => 'a',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
-            c => c,
-        };
-        if c.is_alphanumeric() {
+    for c in s.chars() {
+        if let Some(c) = plain_char(c) {
             out.push(c);
         } else if c != '\'' && c != '’' && !out.is_empty() && !out.ends_with(' ') {
             out.push(' ');
@@ -173,11 +255,7 @@ fn plain(s: &str) -> String {
 /// "Stop", "wait" and "continue" on their own, in any state.
 pub fn control(words: &str) -> Option<Control> {
     let w = plain(words);
-    let w = ["please ", "ok ", "okay ", "no "]
-        .iter()
-        .find_map(|p| w.strip_prefix(p))
-        .unwrap_or(&w);
-    let w = w.strip_suffix(" please").unwrap_or(w);
+    let w = bare(&w);
     // "Stop stop stop" is still a stop.
     let first = w.split(' ').next().unwrap_or_default();
     let w = if w.split(' ').all(|t| t == first) {
@@ -194,6 +272,28 @@ pub fn control(words: &str) -> Option<Control> {
     } else {
         None
     }
+}
+
+/// "Stop waiting" and "clear the drawing" on their own.
+pub fn aside(words: &str) -> Option<Aside> {
+    let w = plain(words);
+    let w = bare(&w);
+    if STOP_WAITING.contains(&w) {
+        Some(Aside::StopWaiting)
+    } else if CLEAR.contains(&w) {
+        Some(Aside::Clear)
+    } else {
+        None
+    }
+}
+
+/// Without the little words around it.
+fn bare(w: &str) -> &str {
+    let w = ["please ", "ok ", "okay ", "no "]
+        .iter()
+        .find_map(|p| w.strip_prefix(p))
+        .unwrap_or(w);
+    w.strip_suffix(" please").unwrap_or(w)
 }
 
 const KEYS: &[(&[&str], &str, &str, bool)] = &[
@@ -315,7 +415,9 @@ const KEYS: &[(&[&str], &str, &str, bool)] = &[
     ),
 ];
 
-const MENUS: &[(&[&str], &[&str], &str)] = &[
+/// What is said, the way through the menu bar, and the keys that do the same on a Mac or in an app whose menus have other
+/// names.
+const MENUS: &[(&[&str], &[&str], &str, &str)] = &[
     (
         &[
             "window left",
@@ -324,6 +426,7 @@ const MENUS: &[(&[&str], &[&str], &str)] = &[
             "put this window on the left",
         ],
         &["Window", "Move & Resize", "Left"],
+        "fn+ctrl+left",
         "Window to the left",
     ),
     (
@@ -334,6 +437,7 @@ const MENUS: &[(&[&str], &[&str], &str)] = &[
             "put this window on the right",
         ],
         &["Window", "Move & Resize", "Right"],
+        "fn+ctrl+right",
         "Window to the right",
     ),
     (
@@ -347,6 +451,7 @@ const MENUS: &[(&[&str], &[&str], &str)] = &[
             "window bigger",
         ],
         &["Window", "Fill"],
+        "fn+ctrl+f",
         "Fill the screen",
     ),
 ];
@@ -492,6 +597,31 @@ const REFERRING: &[&str] = &[
     "that", "it", "them", "das", "es", "eso", "lo", "ca", "cela", "questo", "isso",
 ];
 
+/// The same in the person's other languages, given as `he-IL`. English always works.
+pub(crate) fn parse_in(
+    words: &str,
+    apps: &[AppInfo],
+    search_url: &str,
+    languages: &[String],
+) -> Option<Match> {
+    use crate::tongues::{Said, of};
+    parse(words, apps, search_url).or_else(|| {
+        let command = of(languages).find_map(|t| match t.read(words.trim(), plain_char)? {
+            Said::Id(id) => whole(id.english(), apps, search_url),
+            Said::Open(name) => find_app(&name, apps)
+                .map(Command::Open)
+                .or_else(|| spoken_url(&name).map(Command::Url)),
+            Said::Quit(name) => find_app(&name, apps).map(|a| Command::Quit(Some(a))),
+            Said::Write(text) => Some(Command::Type(text)),
+            Said::Search(query) => Some(Command::Url(search_url.replace("{}", &encode(&query)))),
+        })?;
+        Some(Match {
+            command,
+            rest: None,
+        })
+    })
+}
+
 /// The app in which a longer request happens, if it says so, as in "in Mail, reply to Dana". Of several, the first.
 /// Opening it is what comes first in any case, and needs no model. If something else is mentioned before it that is kept
 /// in another app, such as "the mail" or a "note" while Notes is in `front`, that is where the work begins.
@@ -600,11 +730,11 @@ fn whole(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Command> {
             early: *early,
         });
     }
-    if let Some((_, path, label)) = MENUS
+    if let Some((_, path, keys, label)) = MENUS
         .iter()
         .find(|(phrases, ..)| phrases.contains(&w.as_str()))
     {
-        return Some(Command::Menu { path, label });
+        return Some(Command::Menu { path, keys, label });
     }
     if let Some((_, action, label)) = MEDIA
         .iter()
@@ -643,7 +773,11 @@ fn whole(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Command> {
             "show me ",
         ],
     )?;
-    let place = strip_start(place, "the ").unwrap_or(place);
+    let place = match strip_start(place, "my ") {
+        // "My home" and "my numbers" are mostly no apps.
+        Some(own) if !LIKE_THINGS.contains(&plain(own).as_str()) => own,
+        _ => strip_start(place, "the ").unwrap_or(place),
+    };
     if let Some(app) = find_app(place, apps) {
         return Some(Command::Open(app));
     }
@@ -657,10 +791,20 @@ fn after<'a>(words: &'a str, verbs: &[&str]) -> Option<&'a str> {
         .map(str::trim)
 }
 
-/// Exactly one app must match, by full name or without the maker's name.
+/// The app of this name, also with "the" stuck to it as in Hebrew and Arabic, or as another script writes Safari.
 fn find_app(name: &str, apps: &[AppInfo]) -> Option<AppInfo> {
     let n = plain(name);
-    let n = n.strip_suffix(" app").unwrap_or(&n);
+    let bare = ["ה", "ال"].iter().find_map(|the| n.strip_prefix(the));
+    let latin = |n: &str| named(crate::tongues::in_latin(n)?, apps);
+    named(&n, apps)
+        .or_else(|| latin(&n))
+        .or_else(|| named(bare?, apps))
+        .or_else(|| latin(bare?))
+}
+
+/// Exactly one app must match, by full name or without the maker's name. `n` is `plain`.
+fn named(n: &str, apps: &[AppInfo]) -> Option<AppInfo> {
+    let n = n.strip_suffix(" app").unwrap_or(n);
     if n.is_empty() {
         return None;
     }
@@ -747,6 +891,28 @@ mod tests {
     fn go(words: &str) -> Option<Match> {
         parse(words, &apps(), "https://duckduckgo.com/?q={}")
     }
+    /// What is asked before the quick commands must not take any of them away.
+    #[test]
+    fn every_quick_command_gets_through() {
+        use crate::route::{Known, Route, route};
+        let known = Known {
+            apps: &apps(),
+            search_url: "https://duckduckgo.com/?q={}",
+            languages: &[],
+            routines: &[],
+            has_offer: false,
+            has_just_learnt: false,
+        };
+        let keys = KEYS.iter().flat_map(|k| k.0);
+        let menus = MENUS.iter().flat_map(|m| m.0);
+        let media = MEDIA.iter().flat_map(|m| m.0);
+        let others = ["show me Notes", "open Mail and say hello", "quit Safari"];
+        for words in keys.chain(menus).chain(media).chain(&others) {
+            assert!(go(words).is_some(), "{words}");
+            assert!(matches!(route(words, &known), Route::Quick(_)), "{words}");
+        }
+    }
+
     fn label(words: &str) -> String {
         match go(words) {
             None => "model".into(),
@@ -771,6 +937,7 @@ mod tests {
             ("Open Safari.", "open Safari"),
             ("please switch to chrome", "open Google Chrome"),
             ("could you open the Notes app please?", "open Notes"),
+            ("Open my notes", "open Notes"),
             ("next tab", "ctrl+tab"),
             ("Scroll down!", "page_down"),
             ("close this tab", "cmd+w"),
@@ -797,6 +964,92 @@ mod tests {
             ("Open Notes, then write a list", "open Notes | write a list"),
         ] {
             assert_eq!(label(words), expected, "{words}");
+        }
+    }
+
+    /// As the harness gets them on an English Mac: each app once more, under its names in the person's languages.
+    fn apps_abroad() -> Vec<AppInfo> {
+        let other = |id: &str, name: &str| AppInfo {
+            bundle_id: format!("test.{id}"),
+            name: name.into(),
+            pid: 0,
+        };
+        let others = [
+            other("Notes", "פתקים"),
+            other("Notes", "Notizen"),
+            other("Notes", "الملاحظات"),
+            other("Notes", "メモ"),
+            other("Notes", "Notes"),
+            other("Mail", "דואר"),
+        ];
+        [apps(), others.to_vec()].concat()
+    }
+
+    #[test]
+    fn apps_open_by_their_names_in_the_persons_languages() {
+        let languages = ["en-IL", "he-IL", "de-DE", "ar-SA", "ja-JP", "zh-CN"].map(String::from);
+        let name = |words: &str, languages: &[String]| match parse_in(
+            words,
+            &apps_abroad(),
+            "",
+            languages,
+        )?
+        .command
+        {
+            Command::Open(app) => Some(app.bundle_id),
+            other => panic!("{words}: {other:?}"),
+        };
+        for (words, id) in [
+            ("תפתח את הפתקים", "test.Notes"),
+            ("תפתח את פתקים בבקשה", "test.Notes"),
+            ("open פתקים", "test.Notes"),
+            ("open Notes", "test.Notes"),
+            ("Öffne Notizen", "test.Notes"),
+            ("افتح ملاحظات", ""),
+            ("افتح الملاحظات", "test.Notes"),
+            ("メモを開いて", "test.Notes"),
+            ("תפתח את ספארי", "test.Safari"),
+            ("תפתח את כרום", "test.Google Chrome"),
+            ("تفضل", ""),
+            ("افتح سفاري", "test.Safari"),
+            ("サファリを開いて", "test.Safari"),
+            ("打开谷歌浏览器", "test.Google Chrome"),
+            ("תפתח את ההודעה של דנה", ""),
+        ] {
+            let found = name(words, &languages).unwrap_or_default();
+            assert_eq!(found, id, "{words}");
+        }
+        assert_eq!(name("Öffne Notizen", &[]), None, "nobody here speaks it");
+    }
+
+    #[test]
+    fn waiting_and_drawings_end_in_words_of_their_own() {
+        for w in [
+            "Stop waiting.",
+            "don’t wait",
+            "Please stop watching",
+            "Hör auf zu warten",
+            "תפסיק לחכות",
+        ] {
+            assert_eq!(aside(w), Some(Aside::StopWaiting), "{w}");
+        }
+        for w in ["Clear that", "clear the drawing, please", "Take that away!"] {
+            assert_eq!(aside(w), Some(Aside::Clear), "{w}");
+        }
+        for w in [
+            "stop",
+            "clear the Trash",
+            "clear my calendar",
+            "don't wait for Sam",
+            "",
+        ] {
+            assert_eq!(aside(w), None, "{w}");
+        }
+        let all = STOP_WAITING.iter().chain(CLEAR);
+        for w in all {
+            assert_eq!(plain(w), *w, "is not written the way it is compared");
+            assert_eq!(control(w), None, "{w}");
+            assert!(go(w).is_none(), "{w}");
         }
     }
 

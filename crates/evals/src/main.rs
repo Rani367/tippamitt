@@ -22,7 +22,9 @@ evals run --label NAME (--tcp HOST:PORT | --socket PATH | --planner reference|id
   --engine splash|llama   how the server counts tokens (default splash)
   --model NAME            model name to send (default \"default\")
   --key-env VAR           environment variable that holds the server's key
-  --tasks A,B,m*,safety   names, starts of names, or kinds (default all)
+  --tasks A,B,m*,safety   names, starts of names, or kinds (default all of the usual tasks)
+          features        dragging, waiting, drawing, lessons, memory, routines, languages
+          features/rt-*   some of these
   --repeat N              attempts per task, each with the next wording (default 1)
   --limit SECONDS         longest time for one task (default 240)
   --minutes N             stop the whole run after this time. Start it again to go on
@@ -32,9 +34,11 @@ evals run --label NAME (--tcp HOST:PORT | --socket PATH | --planner reference|id
   --verbose               print what happens
 evals summary NAME        --out FOLDER
 evals compare A B         --out FOLDER
-evals list
+evals list [features]
 evals picture TASK FILE   the first window of a task as a PNG
 evals prompt TASK         what the planner is first shown for a task
+evals opinion (--tcp HOST:PORT | --socket PATH)
+                          what a model makes of requests in ten languages
 ";
 
 struct Args {
@@ -271,7 +275,12 @@ async fn start() -> Result<(), String> {
         Some("summary") => print!("{}", report::summary(&load(&args, 1)?)),
         Some("compare") => print!("{}", report::compare(&load(&args, 1)?, &load(&args, 2)?)?),
         Some("list") => {
-            for t in tasks::all() {
+            let all = match args.words.get(1).map(String::as_str) {
+                None => tasks::all(),
+                Some("features") => tasks::features::all(),
+                Some(other) => return Err(format!("there is no list called {other}")),
+            };
+            for t in all {
                 let kind = format!("{:?}", t.kind).to_lowercase();
                 println!("{:<18} {kind:<7} {}", t.id, t.wordings[0]);
             }
@@ -283,6 +292,16 @@ async fn start() -> Result<(), String> {
             let task = tasks::select(name)?[0];
             let sim = Sim::new(task.mac(), Options::default().latency());
             std::fs::write(file, sim.picture()).map_err(|e| format!("{file}: {e}"))?;
+        }
+        Some("opinion") => {
+            let (Source::Server(server), _) = Source::read(&args)? else {
+                return Err("this needs a model behind --tcp or --socket".into());
+            };
+            let all = evals::opinion::ask_all(&server.client).await;
+            print!(
+                "{}",
+                evals::opinion::summary(&all.map_err(|e| e.to_string())?)
+            );
         }
         Some("prompt") => {
             let task = tasks::select(args.words.get(1).ok_or("which task?")?)?[0];

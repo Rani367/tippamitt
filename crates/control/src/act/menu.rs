@@ -77,7 +77,7 @@ fn press(
     Ok(seen)
 }
 
-fn submenu(item: &Element) -> Option<Element> {
+pub(crate) fn submenu(item: &Element) -> Option<Element> {
     item.list("AXChildren", 1).ok()?.into_iter().next()
 }
 
@@ -90,7 +90,7 @@ fn missing(label: &str, above: &[String]) -> ControlError {
     }
 }
 
-fn pick_child(
+pub(crate) fn pick_child(
     app: &AppInfo,
     menu: &Element,
     label: &str,

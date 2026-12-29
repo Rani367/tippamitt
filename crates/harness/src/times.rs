@@ -59,7 +59,7 @@ fn words(text: &str) -> Vec<&str> {
         .collect()
 }
 
-fn times(text: &str) -> Vec<u32> {
+pub fn times(text: &str) -> Vec<u32> {
     let words = words(text);
     let mut out = Vec::new();
     let mut at = 0;

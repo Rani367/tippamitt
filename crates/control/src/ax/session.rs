@@ -21,11 +21,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Entry {
-    element: Element,
+/// An element that somebody has a reference to.
+pub(crate) struct Entry {
+    pub element: Element,
     key: usize,
-    fingerprint: Fingerprint,
-    window: WindowRef,
+    pub fingerprint: Fingerprint,
+    pub window: WindowRef,
 }
 
 /// Elements remembered per app before the oldest are dropped.
@@ -34,13 +35,13 @@ const MAX_ENTRIES: usize = 8_000;
 pub(crate) struct Session {
     pub app: AppInfo,
     pub root: Element,
-    process: ProcessId,
-    live: Live,
+    pub(super) process: ProcessId,
+    pub(super) live: Live,
     refs: Arc<Refs>,
-    windows: Arc<WindowTable>,
-    entries: BTreeMap<Ref, Entry>,
+    pub(super) windows: Arc<WindowTable>,
+    pub(crate) entries: BTreeMap<Ref, Entry>,
     by_key: HashMap<usize, Vec<Ref>>,
-    web: WebAccess,
+    pub(super) web: WebAccess,
     /// What the last look showed. Shortcuts and menu choices were judged against it.
     judged: Option<Stage>,
     /// Digest of the last complete look, for noticing that an action changed nothing.
@@ -134,7 +135,7 @@ impl Session {
         }
     }
 
-    fn fail(&self, fault: Fault) -> ControlError {
+    pub(super) fn fail(&self, fault: Fault) -> ControlError {
         fault.into_error(&self.app)
     }
 
@@ -230,14 +231,34 @@ impl Session {
         deadline: Instant,
         clipped: bool,
     ) -> Result<(Element, Rect, Walk<Element>), ControlError> {
+        self.read(None, deadline, clipped)
+    }
+
+    /// The window in front together with an open menu, or one that is named by its window server id.
+    pub(super) fn read(
+        &mut self,
+        only: Option<u32>,
+        deadline: Instant,
+        clipped: bool,
+    ) -> Result<(Element, Rect, Walk<Element>), ControlError> {
         self.web.enable(&self.root);
         self.web.flush(&self.root);
         loop {
-            let window = self.front_window()?;
+            let window = match only {
+                Some(id) => self
+                    .window_element(id)
+                    .ok_or_else(|| ControlError::NotFound {
+                        what: format!("that window of {}", self.app.name),
+                    })?,
+                None => self.front_window()?,
+            };
             let frame = window.frame();
-            let roots = std::iter::once(window.clone())
-                .chain(self.open_menu())
-                .collect();
+            let menu = if only.is_none() {
+                self.open_menu()
+            } else {
+                None
+            };
+            let roots = std::iter::once(window.clone()).chain(menu).collect();
             let limits = Limits::new(deadline, frame.filter(|_| clipped));
             let mut walk = walk::walk(&self.live, roots, limits).map_err(|f| self.fail(f))?;
             let page = walk
@@ -261,15 +282,29 @@ impl Session {
 
     pub fn look(&mut self, deadline: Instant) -> Result<Look, ControlError> {
         let (window, frame, walk) = self.read_front(deadline, true)?;
-        let window_ref = self.window_ref(&window, frame);
+        let focus = self.focused();
+        self.judged = Some(Stage {
+            window: window.clone(),
+            sheet: has_sheet(&walk),
+            focus: focus.clone(),
+        });
+        self.last_digest = (!walk.partial).then(|| (window.clone(), walk.tree.digest()));
+        Ok(self.describe_all(&window, frame, &walk, focus.as_ref()))
+    }
+
+    /// Everything worth showing of a window that was read, with references.
+    pub(super) fn describe_all(
+        &mut self,
+        window: &Element,
+        frame: Rect,
+        walk: &Walk<Element>,
+        focused: Option<&Element>,
+    ) -> Look {
+        let window_ref = self.window_ref(window, frame);
         let items = walk.tree.prune(frame);
         let coverage = coverage(&items, frame);
         let facts = &walk.tree.nodes[0].facts;
-        let sheet = walk.tree.nodes[0]
-            .children
-            .iter()
-            .any(|c| walk.tree.nodes[*c].facts.role == "AXSheet");
-        let modal = sheet
+        let modal = has_sheet(walk)
             || matches!(facts.subrole.as_str(), "AXDialog" | "AXSystemDialog")
             || window.flag("AXModal") == Some(true);
         let info = WindowInfo {
@@ -278,14 +313,6 @@ impl Session {
             frame,
             modal,
         };
-        let focused = self.focused();
-        self.judged = Some(Stage {
-            window: window.clone(),
-            sheet,
-            focus: focused.clone(),
-        });
-        self.last_digest = (!walk.partial).then(|| (window, walk.tree.digest()));
-
         let mut focus = None;
         let mut elements: Vec<contract::Element> = Vec::with_capacity(items.len());
         for item in items {
@@ -295,18 +322,18 @@ impl Session {
             if elements.iter().rev().take(200).any(|e| e.r == r) {
                 continue;
             }
-            if focused.as_ref() == Some(handle) {
+            if focused == Some(handle) {
                 focus = Some(r);
             }
             elements.push(describe(r, item));
         }
-        Ok(Look {
+        Look {
             window: info,
             focus,
             elements,
             partial: walk.partial,
             coverage,
-        })
+        }
     }
 
     /// Search everything in the front window, including what is scrolled out of view.
@@ -334,7 +361,12 @@ impl Session {
     }
 
     /// The same element with the same identity keeps its reference. Anything else gets a new one.
-    fn reference(&mut self, element: &Element, fingerprint: Fingerprint, window: WindowRef) -> Ref {
+    pub(super) fn reference(
+        &mut self,
+        element: &Element,
+        fingerprint: Fingerprint,
+        window: WindowRef,
+    ) -> Ref {
         let key = element.key();
         let known = self.by_key.get(&key).into_iter().flatten().rev().copied();
         for r in known {
@@ -489,7 +521,13 @@ impl Session {
     }
 }
 
-fn describe(r: Ref, item: Item) -> contract::Element {
+fn has_sheet(walk: &Walk<Element>) -> bool {
+    let nodes = &walk.tree.nodes;
+    let mut children = nodes[0].children.iter();
+    children.any(|c| nodes[*c].facts.role == "AXSheet")
+}
+
+pub(super) fn describe(r: Ref, item: Item) -> contract::Element {
     let Item {
         role,
         name,

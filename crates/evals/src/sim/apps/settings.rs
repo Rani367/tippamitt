@@ -12,7 +12,7 @@ pub enum Control {
     Switch(&'static str, bool),
     Choice(&'static str, &'static [&'static str], usize),
     Radio(&'static str, &'static [&'static str], usize),
-    /// Moves only by dragging, which the agent cannot do.
+    /// In percent of its way. A click on it does nothing.
     Slider(&'static str, u8),
     Words(&'static str),
     /// Opens a sheet with more controls. They count only once Done is pressed.
@@ -258,6 +258,18 @@ impl Settings {
         out.remove(&format!("setting:{pane}/{control}"))
     }
 
+    /// Another state than the usual one, from the start.
+    pub fn set_switch(&mut self, pane: &str, name: &str, to: bool) {
+        let panes = self.panes.iter_mut().filter(|p| p.name == pane);
+        for c in panes.flat_map(|p| &mut p.controls) {
+            if let Switch(n, on) = c
+                && *n == name
+            {
+                *on = to;
+            }
+        }
+    }
+
     fn controls(&mut self) -> &mut Vec<Control> {
         match &mut self.sheet {
             Some((_, c)) => c,
@@ -290,11 +302,17 @@ impl Settings {
                     Self::write_out(&format!("{prefix}/{n}"), inner, out);
                     continue;
                 }
-                Slider(..) | Words(_) => continue,
+                Slider(n, v) => (n, shown(*v)),
+                Words(_) => continue,
             };
             out.insert(format!("{prefix}/{name}"), value);
         }
     }
+}
+
+/// The value of a slider as Accessibility reports it, from 0 to 1.
+fn shown(percent: u8) -> String {
+    format!("{:.2}", f32::from(percent) / 100.0)
 }
 
 /// `place` keeps the controls of a sheet apart from those of the pane behind it, which stay on screen.
@@ -322,7 +340,7 @@ fn draw(place: &str, controls: &[Control], ui: &mut Ui<'_>) {
             Slider(n, v) => {
                 ui.add(text(*n));
                 let slider = Node::new("slider", key, "");
-                ui.beside(slider.value(format!("0.{v}")));
+                ui.beside(slider.value(shown(*v)));
             }
             Words(w) => {
                 ui.add(text(*w));
@@ -405,6 +423,24 @@ impl App for Settings {
         }
         if open.is_some() {
             self.sheet = open;
+        }
+    }
+
+    fn slide(&mut self, _: &str, key: &str, to: u8) -> bool {
+        let place = if self.sheet.is_some() {
+            "sheet:"
+        } else {
+            "set:"
+        };
+        let at = key
+            .strip_prefix(place)
+            .and_then(|i| i.parse::<usize>().ok());
+        match at.and_then(|i| self.controls().get_mut(i)) {
+            Some(Slider(_, v)) => {
+                *v = to;
+                true
+            }
+            _ => false,
         }
     }
 

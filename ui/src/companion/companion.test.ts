@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bridge, UiCommand } from "../shared/bridge.ts";
 import { MockAgent, mockBridge, type TaskScene } from "../shared/bridge-mock.ts";
 import { Companion } from "./companion.ts";
-import { ARMING_MS } from "./state.ts";
+import { putWords } from "../shared/words.ts";
+import { ARMING_MS, BETWEEN_STEPS_MS } from "./state.ts";
 
 let companion: Companion;
 let sent: UiCommand[];
@@ -197,7 +198,156 @@ describe("when Tip cannot go on alone", () => {
   });
 });
 
+describe("a lesson", () => {
+  const title = (): string | null | undefined => companion.element.querySelector(".view:not([inert]) h1")?.textContent;
+
+  it("shows the step, and leaves the keyboard to the app the person works in", async () => {
+    const outside = document.body.appendChild(document.createElement("button"));
+    outside.focus();
+    open("yielded", "lesson");
+    await flush();
+    expect([companion.element.dataset.view, title()]).toEqual(["lesson", "Click “Appearance”"]);
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+    named("Next").click();
+    named("Do it for me").click();
+    named("Stop").click();
+    expect(sent).toEqual([{ type: "resume" }, { type: "submit", text: "Do it for me" }, { type: "stop" }]);
+  });
+
+  it("explains itself twice, and gives the reason for a step when there is one", async () => {
+    const agent = open("yielded", "lesson");
+    const step = async (number: number, say = ""): Promise<string | null | undefined> => {
+      agent.events.emit({ type: "phase", phase: "thinking", epoch: 9 });
+      if (say) agent.events.emit({ type: "say", text: say });
+      agent.events.emit({ type: "phase", phase: "yielded", epoch: 9 });
+      agent.events.emit({ type: "your_turn", id: `s${number}`, number, text: "Click “Dark”" });
+      await flush();
+      return companion.element.querySelector(".view-lesson .quiet")?.textContent;
+    };
+    await flush();
+    expect([await step(2), await step(3), await step(4, "Everything turns dark.")]).toEqual(["Step 2. I’ll go on when you’ve done it.", "Step 3", "Everything turns dark."]);
+  });
+
+  it("keeps the last step for a moment, then says that it is looking for the next", async () => {
+    const agent = open("yielded", "lesson");
+    await flush();
+    agent.events.emit({ type: "phase", phase: "thinking", epoch: 9 });
+    await flush();
+    vi.advanceTimersByTime(BETWEEN_STEPS_MS - 100);
+    agent.events.emit({ type: "say", text: "Now the colours." });
+    await flush();
+    expect(title()).toBe("Click “Appearance”");
+    // Something new in between does not make it stay longer.
+    vi.advanceTimersByTime(101);
+    expect([companion.element.dataset.view, title()]).toEqual(["thinking", "Finding the next step"]);
+  });
+});
+
+describe("watching the person", () => {
+  it("shows the newest step, and Escape stays with the app that is being shown", async () => {
+    const agent = open("yielded", "learn");
+    await flush();
+    expect(companion.element.querySelector(".view-learning .quiet")?.textContent).toBe("3. Type “Sam” into “To:”");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(sent).toEqual([]);
+    named("That’s it").click();
+    named("Forget it").click();
+    expect(sent).toEqual([{ type: "resume" }, { type: "stop" }]);
+    agent.events.emit({ type: "learning", steps: 0, last: "" });
+    await flush();
+    expect(buttons().map((b) => b.textContent)).toEqual(["Forget it"]);
+  });
+});
+
+describe("something to remember", () => {
+  it("comes in quietly under the result, and is kept with one press", async () => {
+    const agent = open("done", "move");
+    await flush();
+    agent.events.emit({ type: "offer", id: "o1", text: "When I say Sam, I mean Sam Okafor" });
+    await flush();
+    expect([companion.element.dataset.view, companion.element.querySelector(".offer p")?.textContent]).toEqual(["done", "Remember “When I say Sam, I mean Sam Okafor”?"]);
+    named("Remember").focus();
+    named("Remember").click();
+    expect(sent).toEqual([{ type: "remember", id: "o1" }]);
+    expect(buttons().map((b) => b.textContent)).toEqual(["Close"]);
+    expect(document.activeElement?.textContent).toBe("Close");
+    agent.events.emit({ type: "drawing", on: true });
+    await flush();
+    expect(companion.element.querySelector(".offer p")?.textContent).toBe("I’ll remember that");
+  });
+});
+
+describe("waiting for something", () => {
+  it("can be given up from the notice, one thing at a time", async () => {
+    open("done", "wait");
+    await flush();
+    expect(companion.element.querySelector(".view-waiting h1")?.textContent).toBe("I’ll click “Join” when it appears in Zoom");
+    named("Stop waiting").click();
+    expect(sent).toEqual([{ type: "stop_waiting", id: "w-1" }, { type: "dismiss" }]);
+    expect(companion.element.dataset.view).toBe("hidden");
+  });
+
+  it("is listed while Tip listens, each with its own way out", async () => {
+    const agent = open("listening", "wait");
+    await flush();
+    agent.events.emit({ type: "waits", items: [{ id: "a", words: "The download" }, { id: "b", words: "“Join” in Zoom" }] });
+    await flush();
+    const ends = buttons().filter((b) => b.textContent === "Stop waiting");
+    expect(ends.map((b) => document.getElementById(b.getAttribute("aria-describedby")!)?.textContent)).toEqual(["The download", "“Join” in Zoom"]);
+    ends[1]!.click();
+    expect(sent).toEqual([{ type: "stop_waiting", id: "b" }]);
+    agent.events.emit({ type: "waits", items: [] });
+    await flush();
+    expect(companion.element.querySelector<HTMLElement>(".waits")!.hidden).toBe(true);
+  });
+
+  it("shows its result also when another one is on screen", async () => {
+    const agent = open("done", "move");
+    await flush();
+    agent.events.emit({ type: "happened", request: "Click Join when it appears" });
+    agent.events.emit({ type: "finished", summary: "Clicked “Join” in Zoom", verified: true, seconds: 1, steps: 1 });
+    await flush();
+    expect(companion.element.querySelector(".view:not([inert]) h1")?.textContent).toBe("Clicked “Join” in Zoom");
+  });
+});
+
+describe("other languages", () => {
+  afterEach(() => putWords("en", {}));
+
+  it("keep what comes from people and apps in its own order", async () => {
+    putWords("he", {});
+    for (const [phase, scene] of [["driving", "move"], ["done", "reply"], ["yielded", "password"], ["yielded", "lesson"], ["done", "wait"], ["asking", "question"], ["stuck", "stuck"]] as const) {
+      open(phase, scene);
+      await flush();
+      expect(companion.element.querySelector(".view:not([inert]) :is(h1, p) bdi"), `${phase} ${scene}`).not.toBeNull();
+      if (scene !== "stuck") companion.destroy();
+    }
+  });
+
+  it("turn a typed line around with its first letter", async () => {
+    open("listening", "move");
+    await flush();
+    const input = companion.element.querySelector("textarea")!;
+    expect(input.dir).toBe("");
+    input.value = "פתח את הפתקים";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(input.dir).toBe("auto");
+  });
+});
+
 describe("other states", () => {
+  it("ends no wait when the notice about it is closed", async () => {
+    const agent = open("thinking", "move");
+    await flush();
+    agent.events.emit({ type: "waits", items: [{ id: "w1", words: "I’ll tell you when the download is done" }] });
+    agent.events.emit({ type: "phase", phase: "done", epoch: 9 });
+    await flush();
+    expect(companion.element.querySelector(".view-waiting h1")?.textContent).toBe("I’ll tell you when the download is done");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(sent).toEqual([{ type: "dismiss" }]);
+  });
+
   it("always offers Stop while it works", async () => {
     for (const phase of ["thinking", "driving"] as const) {
       open(phase, "move");

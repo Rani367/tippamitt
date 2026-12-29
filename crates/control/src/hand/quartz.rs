@@ -26,15 +26,35 @@ pub(crate) const TAG: i64 = 0x4C6F_6361;
 
 /// When we last posted system-wide. Those events look like hardware input to the takeover watch.
 #[derive(Debug, Default)]
-pub(crate) struct OwnPosts(Mutex<Option<(Instant, Instant)>>);
+pub(crate) struct OwnPosts(Mutex<[Option<(Instant, Instant)>; 4]>);
+
+/// Kept apart, because typing or clicking of ours must not hide what the person does with another device meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Key,
+    Button,
+    Wheel,
+    Move,
+}
+
+impl Kind {
+    fn of(stroke: &Stroke) -> Self {
+        match stroke {
+            Stroke::Key { .. } | Stroke::Media { .. } => Self::Key,
+            Stroke::Button { .. } => Self::Button,
+            Stroke::Wheel { .. } => Self::Wheel,
+            Stroke::Move { .. } | Stroke::Drag { .. } | Stroke::Restore { .. } => Self::Move,
+        }
+    }
+}
 
 impl OwnPosts {
     /// Posts this close together are one action.
     const SAME_ACTION: Duration = Duration::from_millis(200);
     const SETTLE: Duration = Duration::from_millis(60);
 
-    pub fn record(&self, now: Instant) {
-        let mut window = lock(&self.0);
+    pub fn record(&self, now: Instant, kind: Kind) {
+        let window = &mut lock(&self.0)[kind as usize];
         *window = Some(match *window {
             Some((start, end)) if now.saturating_duration_since(end) < Self::SAME_ACTION => {
                 (start, now)
@@ -43,8 +63,9 @@ impl OwnPosts {
         });
     }
 
-    pub fn explains(&self, event: Instant) -> bool {
-        lock(&self.0).is_some_and(|(start, end)| {
+    /// Whether an event of this kind at this moment was ours.
+    pub fn explains(&self, kind: Kind, event: Instant) -> bool {
+        lock(&self.0)[kind as usize].is_some_and(|(start, end)| {
             event + Duration::from_millis(10) >= start && event <= end + Self::SETTLE
         })
     }
@@ -89,7 +110,7 @@ impl Quartz {
 impl Sink for Quartz {
     fn post(&self, stroke: &Stroke, route: Route) -> Result<(), ControlError> {
         if let Stroke::Restore { at } = stroke {
-            self.own_posts.record(Instant::now());
+            self.own_posts.record(Instant::now(), Kind::of(stroke));
             CGWarpMouseCursorPosition(CGPoint::new(at.x, at.y));
             CGAssociateMouseAndMouseCursorPosition(true);
             return Ok(());
@@ -99,7 +120,7 @@ impl Sink for Quartz {
         })?;
         match route {
             Route::System => {
-                self.own_posts.record(Instant::now());
+                self.own_posts.record(Instant::now(), Kind::of(stroke));
                 CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
             }
             Route::App {
@@ -133,7 +154,10 @@ pub(crate) fn pointer() -> Option<Point> {
 
 fn position(stroke: &Stroke) -> Option<Point> {
     match stroke {
-        Stroke::Move { at } | Stroke::Button { at, .. } | Stroke::Wheel { at, .. } => Some(*at),
+        Stroke::Move { at }
+        | Stroke::Drag { at, .. }
+        | Stroke::Button { at, .. }
+        | Stroke::Wheel { at, .. } => Some(*at),
         Stroke::Key { .. } | Stroke::Media { .. } | Stroke::Restore { .. } => None,
     }
 }
@@ -169,11 +193,23 @@ fn build(stroke: &Stroke) -> Option<CFRetained<CGEvent>> {
             event
         }
         Stroke::Move { at } => mouse(CGEventType::MouseMoved, at, CGMouseButton::Left)?,
+        Stroke::Drag { at, by } => {
+            let event = mouse(CGEventType::LeftMouseDragged, at, CGMouseButton::Left)?;
+            for (field, value) in [
+                (CGEventField::MouseEventDeltaX, by.0.round() as i64),
+                (CGEventField::MouseEventDeltaY, by.1.round() as i64),
+                (CGEventField::MouseEventClickState, 1),
+            ] {
+                CGEvent::set_integer_value_field(Some(&event), field, value);
+            }
+            event
+        }
         Stroke::Button {
             button,
             at,
             count,
             down,
+            ..
         } => {
             let (kind, number) = match (button, down) {
                 (Button::Left, true) => (CGEventType::LeftMouseDown, CGMouseButton::Left),
@@ -198,8 +234,10 @@ fn build(stroke: &Stroke) -> Option<CFRetained<CGEvent>> {
         Stroke::Media { key, down } => media_event(*key, *down)?,
         Stroke::Restore { .. } => return None,
     };
-    if !matches!(stroke, Stroke::Key { .. } | Stroke::Media { .. }) {
-        CGEvent::set_flags(Some(&event), CGEventFlags::empty());
+    match stroke {
+        Stroke::Key { .. } | Stroke::Media { .. } => {}
+        Stroke::Button { mods, .. } => CGEvent::set_flags(Some(&event), modifiers(*mods)),
+        _ => CGEvent::set_flags(Some(&event), CGEventFlags::empty()),
     }
     CGEvent::set_integer_value_field(Some(&event), CGEventField::EventSourceUserData, TAG);
     Some(event)
@@ -229,16 +267,22 @@ fn media_event(key: MediaKey, down: bool) -> Option<CFRetained<CGEvent>> {
     event.CGEvent().map(Into::into)
 }
 
-fn flags(mods: Mods, code: u16) -> CGEventFlags {
+fn modifiers(mods: Mods) -> CGEventFlags {
     let mut flags = CGEventFlags::empty();
     for (on, flag) in [
         (mods.cmd, CGEventFlags::MaskCommand),
         (mods.shift, CGEventFlags::MaskShift),
         (mods.opt, CGEventFlags::MaskAlternate),
         (mods.ctrl, CGEventFlags::MaskControl),
+        (mods.globe, CGEventFlags::MaskSecondaryFn),
     ] {
         flags.set(flag, on);
     }
+    flags
+}
+
+fn flags(mods: Mods, code: u16) -> CGEventFlags {
+    let mut flags = modifiers(mods);
     // Real arrow and function keys carry these, and some apps check.
     match code {
         123..=126 => flags |= CGEventFlags::MaskSecondaryFn | CGEventFlags::MaskNumericPad,
@@ -287,6 +331,7 @@ mod tests {
             button: Button::Left,
             at,
             count: 2,
+            mods: Mods::default(),
             down: true,
         })
         .unwrap();
@@ -294,6 +339,27 @@ mod tests {
         assert_eq!(number(&click, CGEventField::MouseEventClickState), 2);
         assert_eq!(CGEvent::location(Some(&click)), CGPoint::new(-20.0, 30.0));
         assert_eq!(CGEvent::flags(Some(&click)), CGEventFlags::empty());
+        let extended = build(&Stroke::Button {
+            button: Button::Left,
+            at,
+            count: 1,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+            down: true,
+        })
+        .unwrap();
+        assert_eq!(CGEvent::flags(Some(&extended)), CGEventFlags::MaskShift);
+        let drag = build(&Stroke::Drag {
+            at,
+            by: (3.4, -7.0),
+        })
+        .unwrap();
+        assert_eq!(CGEvent::r#type(Some(&drag)), CGEventType::LeftMouseDragged);
+        assert_eq!(number(&drag, CGEventField::MouseEventDeltaX), 3);
+        assert_eq!(number(&drag, CGEventField::MouseEventDeltaY), -7);
+        assert_eq!(CGEvent::flags(Some(&drag)), CGEventFlags::empty());
 
         let key = build(&Stroke::Key {
             code: 1,
@@ -359,18 +425,22 @@ mod tests {
     #[test]
     fn our_own_system_wide_posts_are_not_the_person() {
         let posts = OwnPosts::default();
+        let explains = |t| posts.explains(Kind::Button, t);
         let t = Instant::now() + Duration::from_secs(10);
-        assert!(!posts.explains(t));
-        posts.record(t);
-        posts.record(t + Duration::from_millis(100));
+        assert!(!explains(t));
+        posts.record(t, Kind::Button);
+        posts.record(t + Duration::from_millis(100), Kind::Button);
         assert!(
-            posts.explains(t + Duration::from_millis(50))
-                && posts.explains(t + Duration::from_millis(150))
+            explains(t + Duration::from_millis(50)) && explains(t + Duration::from_millis(150))
         );
-        assert!(!posts.explains(t + Duration::from_millis(200)));
-        posts.record(t + Duration::from_secs(5));
         assert!(
-            !posts.explains(t + Duration::from_secs(2)),
+            !posts.explains(Kind::Key, t + Duration::from_millis(50)),
+            "a key during our click is theirs"
+        );
+        assert!(!explains(t + Duration::from_millis(200)));
+        posts.record(t + Duration::from_secs(5), Kind::Button);
+        assert!(
+            !explains(t + Duration::from_secs(2)),
             "separate actions leave a gap"
         );
     }

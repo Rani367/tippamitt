@@ -1,6 +1,7 @@
 //! A scripted Mac and a scripted model. No real screen, input or engine is involved.
 #![allow(dead_code)] // Each test file uses a different part.
 
+use contract::keep::{Drawer, Shelf};
 use contract::{
     ui::{Approval, Phase, UiCommand, UiEvent},
     voice::VoiceEvent,
@@ -9,7 +10,7 @@ use contract::{
 use harness::{Config, Handle, Pace, World, spawn};
 use policy::{Execute, Permit};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicU32, Ordering::SeqCst},
@@ -70,6 +71,42 @@ pub struct Win {
     pub focus: Option<Ref>,
 }
 
+impl Win {
+    fn snapshot(&self, id: u64) -> Snapshot {
+        Snapshot {
+            id,
+            app: self.app.clone(),
+            window: self.info.clone(),
+            focus: self.focus,
+            elements: self.elements.clone(),
+            partial: false,
+            coverage: 1.0,
+        }
+    }
+}
+
+pub fn loading(name: &str, share: f32, state: Loading) -> Notice {
+    Notice::Download {
+        id: name.len() as u64,
+        name: name.into(),
+        share: Some(share),
+        state,
+    }
+}
+
+/// The same thing at a place of its own.
+pub fn placed(e: Element, x: f64, y: f64) -> Element {
+    Element {
+        frame: Some(Rect {
+            x,
+            y,
+            w: 80.0,
+            h: 24.0,
+        }),
+        ..e
+    }
+}
+
 type React = Box<dyn Fn(&Input, &mut Mac) -> Option<Result<Effect, ControlError>> + Send>;
 
 /// The state of the pretend Mac.
@@ -94,6 +131,18 @@ pub struct Mac {
     pub denied: Vec<&'static str>,
     /// The app in front has no window.
     pub is_bare: bool,
+    /// Apps under the names that they have in another language of the person.
+    pub others: Vec<AppInfo>,
+    /// Windows that are no longer there.
+    pub closed: HashSet<WindowRef>,
+    /// Nothing tells of changes, so one has to look.
+    pub is_silent: bool,
+    /// Downloads that were running before anybody asked.
+    pub downloads: Vec<Notice>,
+    /// What is drawn on the screen now, and everything that ever was.
+    pub marks: Vec<Mark>,
+    pub drawn: Vec<Mark>,
+    pub ticked: Vec<u32>,
     next: u32,
     ids: u64,
 }
@@ -125,6 +174,15 @@ impl Mac {
         self.next += 1;
         e.r = Ref(self.next);
         e
+    }
+    fn open_windows(&self) -> impl Iterator<Item = &Win> {
+        let is_open = |w: &&Win| !self.closed.contains(&w.info.window);
+        self.windows.iter().filter(is_open)
+    }
+    /// Something new in this window.
+    pub fn add(&mut self, w: usize, e: Element) {
+        let e = self.number(e);
+        self.windows[w].elements.push(e);
     }
     /// Rebuild a window, as web pages do, so that every old ref dies.
     pub fn renumber(&mut self, w: usize) {
@@ -208,6 +266,25 @@ impl Mac {
                 confirmed(url.clone())
             }
             Input::Key { keys, .. } => confirmed(format!("pressed {keys}")),
+            Input::FocusWindow { window } => {
+                let at = self.windows.iter().position(|w| w.info.window == *window);
+                self.front = at.ok_or(ControlError::NotFound {
+                    what: window.to_string(),
+                })?;
+                confirmed("it is in front".into())
+            }
+            Input::Drag { from, .. } => {
+                let all = self.windows.iter_mut();
+                all.for_each(|w| w.elements.retain(|e| e.r != from.r));
+                Ok(Effect::Unknown)
+            }
+            Input::Slide { target, to } => {
+                let e = self.by_ref(target.r);
+                let e = e.ok_or(ControlError::StaleRef { r: target.r })?;
+                e.value = Some(to.to_string());
+                confirmed(format!("it now shows {to}%"))
+            }
+            Input::Select { .. } | Input::Hover { .. } => Ok(Effect::NoVisibleChange),
             Input::Media { action } => confirmed(format!("{action:?}")),
             _ => Ok(Effect::Unknown),
         }
@@ -265,6 +342,16 @@ pub struct FakeMac<G = Live> {
     pub react: Mutex<React>,
     /// Pause before each input lands, during which a stop must still win.
     pub delay: Mutex<Duration>,
+    eyes: Arc<Mutex<HashMap<u64, Eye>>>,
+}
+
+type Eye = (Watched, Arc<dyn Fn(Notice) + Send + Sync>);
+
+struct Eyes(u64, Arc<Mutex<HashMap<u64, Eye>>>);
+impl Drop for Eyes {
+    fn drop(&mut self) {
+        self.1.lock().unwrap().remove(&self.0);
+    }
 }
 
 impl<G> FakeMac<G> {
@@ -276,7 +363,49 @@ impl<G> FakeMac<G> {
             live,
             react: Mutex::new(Box::new(|_, _| None)),
             delay: Mutex::default(),
+            eyes: Arc::default(),
         }
+    }
+    /// Something changes by itself, and whoever looks on is told.
+    pub fn change(&self, f: impl FnOnce(&mut Mac)) {
+        f(&mut self.mac());
+        self.tell(|what| matches!(what, Watched::Window(_)), Notice::Changed);
+    }
+    /// The window of this number is closed for good.
+    pub fn close(&self, window: u32) {
+        self.mac().closed.insert(WindowRef(window));
+        self.tell(
+            |what| what == Watched::Window(WindowRef(window)),
+            Notice::Gone,
+        );
+    }
+    pub fn download(&self, name: &str, share: f32, state: Loading) {
+        let notice = loading(name, share, state);
+        self.tell(|what| what == Watched::Downloads, notice);
+    }
+    /// How many look on for something.
+    pub fn watchers(&self) -> usize {
+        self.eyes.lock().unwrap().len()
+    }
+    fn tell(&self, is_meant: impl Fn(Watched) -> bool, notice: Notice) {
+        let eyes: Vec<Eye> = self.eyes.lock().unwrap().values().cloned().collect();
+        for (_, tell) in eyes.iter().filter(|(what, _)| is_meant(*what)) {
+            tell(notice.clone());
+        }
+    }
+    /// The person presses something with their own hand.
+    pub fn by_hand(&self, name: &str, f: impl FnOnce(&mut Mac)) {
+        let mut m = self.mac();
+        let frame = m.named(name).frame.expect("a place on the screen");
+        let before = m.entry.unwrap_or_default();
+        m.entry = Some(Entry {
+            left: before.left + 1,
+            pointer: frame.center(),
+            since_key: Duration::from_secs(600),
+            since_touch: Duration::ZERO,
+            ..before
+        });
+        f(&mut m);
     }
     pub fn mac(&self) -> MutexGuard<'_, Mac> {
         self.mac.lock().unwrap_or_else(|e| e.into_inner())
@@ -311,10 +440,47 @@ impl<G: Guard> Perceive for FakeMac<G> {
     fn windows(&self) -> Result<Vec<(AppInfo, WindowInfo)>, ControlError> {
         Ok(self
             .mac()
-            .windows
-            .iter()
+            .open_windows()
             .map(|w| (w.app.clone(), w.info.clone()))
             .collect())
+    }
+    fn snapshot_of(&self, window: WindowRef, _: Duration) -> Result<Snapshot, ControlError> {
+        let mut m = self.mac();
+        m.ids += 1;
+        let id = m.ids;
+        let w = m.open_windows().find(|w| w.info.window == window);
+        let w = w.ok_or(ControlError::NotFound {
+            what: window.to_string(),
+        })?;
+        Ok(w.snapshot(id))
+    }
+    fn home_of(&self, r: Ref) -> Result<(AppInfo, WindowRef), ControlError> {
+        let m = self.mac();
+        let holds = |w: &&Win| w.elements.iter().any(|e| e.r == r);
+        let home = m.open_windows().find(holds);
+        let home = home.map(|w| (w.app.clone(), w.info.window));
+        home.ok_or(ControlError::StaleRef { r })
+    }
+    fn watch(&self, what: Watched, tell: Tell) -> Result<Box<dyn Send>, ControlError> {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let (is_silent, running) = {
+            let m = self.mac();
+            (m.is_silent, m.downloads.clone())
+        };
+        if is_silent {
+            return Err(ControlError::Failed {
+                message: "nobody tells".into(),
+            });
+        }
+        if what == Watched::Downloads {
+            running.into_iter().for_each(&*tell);
+        }
+        let id = u64::from(NEXT.fetch_add(1, SeqCst));
+        self.eyes.lock().unwrap().insert(id, (what, tell.into()));
+        Ok(Box::new(Eyes(id, self.eyes.clone())))
+    }
+    fn other_names(&self) -> Vec<AppInfo> {
+        self.mac().others.clone()
     }
     fn installed_apps(&self) -> Result<Vec<AppInfo>, ControlError> {
         let mut apps: Vec<AppInfo> = Vec::new();
@@ -343,16 +509,7 @@ impl<G: Guard> Perceive for FakeMac<G> {
         let id = m.ids;
         let name = m.window().app.name.clone();
         m.snapshots.push(name);
-        let w = m.window();
-        let snapshot = Snapshot {
-            id,
-            app: w.app.clone(),
-            window: w.info.clone(),
-            focus: w.focus,
-            elements: w.elements.clone(),
-            partial: false,
-            coverage: 1.0,
-        };
+        let snapshot = m.window().snapshot(id);
         if let Some(next) = m.after_snapshot.take() {
             m.front = next;
         }
@@ -406,6 +563,7 @@ impl<G: Guard> Perceive for FakeMac<G> {
             protected: false,
             since_key: Duration::from_secs(600),
             since_touch: Duration::from_secs(600),
+            ..Entry::default()
         };
         self.mac().entry.unwrap_or(nothing)
     }
@@ -426,6 +584,33 @@ impl<G: Guard> Perceive for FakeMac<G> {
         };
         m.adopted.insert(r, t.clone());
         Ok(t)
+    }
+}
+
+impl<G: Guard> Draw for FakeMac<G> {
+    fn draw(&self, marks: Vec<Mark>) {
+        let mut m = self.mac();
+        m.drawn.extend(marks.iter().cloned());
+        m.marks = marks;
+    }
+    fn tick(&self, id: u32) {
+        self.mac().ticked.push(id);
+    }
+    fn sights(&self) -> Vec<(u32, Sight)> {
+        let mut m = self.mac();
+        let marks = m.marks.clone();
+        let sight = |mark: Mark| {
+            let r = match mark.at {
+                Anchor::Element(r) | Anchor::Way(r, _) => r,
+                Anchor::Menu { .. } | Anchor::Window => return (mark.id, Sight::Hidden),
+            };
+            let seen = match m.by_ref(r) {
+                Some(e) => e.frame.map_or(Sight::Hidden, Sight::At),
+                None => Sight::Gone,
+            };
+            (mark.id, seen)
+        };
+        marks.into_iter().map(sight).collect()
     }
 }
 
@@ -594,6 +779,8 @@ pub struct Rig {
     pub handle: Handle,
     pub events: UnboundedReceiver<UiEvent>,
     pub seen: Vec<UiEvent>,
+    /// Memory and routines.
+    pub shelf: Arc<dyn Shelf>,
 }
 
 pub fn rig(setup: impl FnOnce(&mut Mac)) -> Rig {
@@ -604,11 +791,14 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
     let live = Arc::<Live>::default();
     let mac = Arc::new(FakeMac::new(setup, live.clone()));
     let model = Arc::<FakeModel>::default();
+    let shelf = Arc::<Drawer>::default();
     let world = World {
         perceive: mac.clone(),
         execute: mac.clone(),
         guard: live,
         planner: model.clone(),
+        draw: mac.clone(),
+        shelf: shelf.clone(),
     };
     let ms = Duration::from_millis;
     let mut config = Config {
@@ -628,6 +818,14 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
             prefill: ms(200),
             engine: ms(500),
             engine_poll: ms(10),
+            result: ms(150),
+            reaction: Duration::ZERO,
+            tick: ms(10),
+            downloads: ms(30),
+            second_look: ms(40),
+            slow_look: ms(40),
+            rare_look: ms(10_000),
+            unclear: ms(150),
         },
         ..Config::default()
     };
@@ -639,10 +837,35 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
         handle,
         events,
         seen: Vec::new(),
+        shelf,
     }
 }
 
 impl Rig {
+    /// What Tip waits for, each time it changes.
+    pub async fn waits(&mut self) -> Vec<ui::Wait> {
+        self.until("the list of what is waited for", |e| match e {
+            UiEvent::Waits { items } => Some(items.clone()),
+            _ => None,
+        })
+        .await
+    }
+    /// Something that was waited for has come. The request it belongs to.
+    pub async fn happened(&mut self) -> String {
+        self.until("what was waited for", |e| match e {
+            UiEvent::Happened { request } => Some(request.clone()),
+            _ => None,
+        })
+        .await
+    }
+    /// The next step of a lesson.
+    pub async fn your_turn(&mut self) -> (u32, String) {
+        self.until("a step for the person", |e| match e {
+            UiEvent::YourTurn { number, text, .. } => Some((*number, text.clone())),
+            _ => None,
+        })
+        .await
+    }
     pub fn turn(&self, f: impl Fn(&View) -> String + Send + 'static) -> &Self {
         self.model.turns.lock().unwrap().push_back(Box::new(f));
         self

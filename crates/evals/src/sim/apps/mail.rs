@@ -1,7 +1,8 @@
 //! Mail: a long inbox, a message view, and compose windows with a file panel.
 
 use crate::sim::{
-    app::{App, Command, Press, Win, press, shortcut},
+    AppId,
+    app::{App, Carried, Command, Press, Win, press, shortcut},
     plain,
     shared::{Facts, Shared, item, leaf},
     ui::{Node, Ui, button, field, heading, link, popup, row, text},
@@ -132,6 +133,10 @@ pub struct Quirks {
     pub dead_archive_button: bool,
     /// How often new mail was asked for. There never is any.
     pub fetched_in_vain: u32,
+    /// The button of the file panel, once an update has given it another name.
+    pub choose_is_called: Option<&'static str>,
+    /// Whatever is written into the address field turns into this once the subject is written.
+    pub fills_in: Option<&'static str>,
 }
 
 #[derive(Clone, Debug)]
@@ -485,7 +490,11 @@ impl Mail {
         ui.add(button("new", "New Message").id("compose"));
         ui.add(button("archive", "Archive").off(none));
         ui.add(button("delete", "Delete").id("delete").off(none));
-        ui.add(button("junk", "Junk").off(none));
+        ui.add(
+            button("junk", "Junk")
+                .help("Move the message to Junk")
+                .off(none),
+        );
         ui.add(button("reply", "Reply").off(none));
         ui.add(button("reply-all", "Reply All").off(none));
         ui.add(button("forward", "Forward").off(none));
@@ -634,7 +643,8 @@ impl Mail {
                 }
                 ui.section(Some("sheet \"Open\""));
                 ui.put(button("cancel", "Cancel"), 520.0, 490.0, 80.0, 24.0);
-                let choose = button("choose", "Choose File").off(p.selected.is_none());
+                let name = self.quirks.choose_is_called.unwrap_or("Choose File");
+                let choose = button("choose", name).off(p.selected.is_none());
                 ui.put(choose, 610.0, 490.0, 110.0, 24.0);
             }
         }
@@ -760,7 +770,12 @@ impl App for Mail {
             match key {
                 "to" => l.to = text.into(),
                 "cc" => l.cc = text.into(),
-                "subject" => l.subject = text.into(),
+                "subject" => {
+                    l.subject = text.into();
+                    if let Some(other) = self.quirks.fills_in.filter(|_| !l.to.is_empty()) {
+                        l.to = other.into();
+                    }
+                }
                 "body" => l.body = text.into(),
                 _ => {}
             }
@@ -826,6 +841,41 @@ impl App for Mail {
             _ => return false,
         }
         true
+    }
+
+    fn take(&self, _: &str, key: &str) -> Option<Carried> {
+        let id = key.strip_prefix("msg:")?;
+        Some(Carried::Item(AppId::Mail, id.into()))
+    }
+
+    /// Files go into a letter, and mails into a mailbox.
+    fn land(&mut self, window: &str, key: &str, what: &Carried, _: &mut Shared) -> bool {
+        match (self.compose_at(window), what) {
+            (Some(at), Carried::Files(files)) => {
+                let c = &mut self.compose[at];
+                let is_open = c.sheet.is_none() && matches!(key, "body" | "subject");
+                if is_open {
+                    let names = files.iter().map(|f| leaf(f).to_string());
+                    c.letter.attachments.extend(names);
+                }
+                is_open
+            }
+            (None, Carried::Item(AppId::Mail, id)) => {
+                const MADE_UP: &[&str] = &["VIPs", "Flagged", "Drafts", "Sent"];
+                let to = key.strip_prefix("box:").filter(|b| !MADE_UP.contains(b));
+                let id = id.parse().unwrap_or_default();
+                let moved = to
+                    .zip(self.message_mut(id))
+                    .filter(|(to, m)| m.folder != *to);
+                let Some((to, m)) = moved else {
+                    return false;
+                };
+                m.folder = to.into();
+                self.selected = None;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn commands(&self) -> Vec<Command> {

@@ -72,11 +72,9 @@ pub fn takes_text(e: &Element) -> bool {
 pub fn shape(thought: Thought, choices: &Choices<'_>, is_useless: impl Fn(&str) -> bool) -> Value {
     let mut schema = Turn::schema();
     let steps = &mut schema["properties"]["steps"]["items"]["anyOf"];
-    steps
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .for_each(name_target);
+    if let Some(steps) = steps.as_array_mut() {
+        steps.iter_mut().for_each(name_target);
+    }
     if let Some(screen) = choices.screen.filter(|_| thought == Thought::Think) {
         let steps = &mut schema["properties"]["steps"]["items"]["anyOf"];
         if let Some(steps) = steps.as_array_mut() {
@@ -116,6 +114,14 @@ fn name_target(step: &mut Value) {
     step["properties"] = Value::Object(properties);
 }
 
+/// What can be done with something that can be pointed at.
+struct Place {
+    r: Ref,
+    takes_text: bool,
+    slides: bool,
+    has_words: bool,
+}
+
 fn narrow(
     steps: &mut [Value],
     screen: &Snapshot,
@@ -124,24 +130,43 @@ fn narrow(
 ) {
     let shown = prune(screen.elements.iter());
     let shown = shown.iter().map(|s| s.element);
-    let mut all: Vec<(Ref, bool)> = shown.map(|e| (e.r, takes_text(e))).collect();
+    let mut all: Vec<Place> = shown
+        .map(|e| Place {
+            r: e.r,
+            takes_text: takes_text(e),
+            slides: e.role == "slider",
+            has_words: takes_text(e) || matches!(e.role.as_str(), "text" | "heading"),
+        })
+        .collect();
     let is_new = |f: &&(Ref, bool)| !screen.elements.iter().any(|e| e.r == f.0);
-    all.extend(found.iter().filter(is_new));
+    // What a picture shows may be anything.
+    all.extend(found.iter().filter(is_new).map(|(r, takes_text)| Place {
+        r: *r,
+        takes_text: *takes_text,
+        slides: !takes_text,
+        has_words: true,
+    }));
     if all.is_empty() || all.len() > MOST_REFS {
         return;
     }
     for step in steps {
         let op = step["properties"]["op"]["const"].as_str();
         let op = op.unwrap_or_default().to_string();
+        // Things can be carried here from a window behind this one, which is not in the list.
+        if op == "drag" {
+            continue;
+        }
         let Some(form) = step["properties"].get_mut("r") else {
             continue;
         };
-        let fits = |(r, text): &&(Ref, bool)| match op.as_str() {
-            "type" => *text,
-            "click" | "double_click" | "right_click" => !is_useless(&format!("{op} {r}")),
+        let fits = |p: &&Place| match op.as_str() {
+            "type" => p.takes_text,
+            "slide" => p.slides,
+            "select" => p.has_words,
+            "click" | "double_click" | "right_click" => !is_useless(&format!("{op} {}", p.r)),
             _ => true,
         };
-        let known = all.iter().filter(fits).map(|(r, _)| *r);
+        let known = all.iter().filter(fits).map(|p| p.r);
         let refs: Vec<String> = known.chain([AHEAD]).map(|r| r.to_string()).collect();
         *form = json!({ "enum": refs });
     }
@@ -228,6 +253,39 @@ mod tests {
             assert_eq!(at("r").map(|i| i - 1), at(ON), "{step}");
             assert_eq!(keys[0], "op");
         }
+    }
+
+    #[test]
+    fn the_prompt_tells_of_every_operation_that_is_offered() {
+        let all = ops(&shape(Thought::None, &Choices::default(), |_| false));
+        assert_eq!(all.len(), 22);
+        let prompt = include_str!("prompt/system.txt");
+        let words: Vec<&str> = prompt
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .collect();
+        // Scrolling explains itself.
+        for op in all.iter().filter(|op| *op != "scroll") {
+            assert!(words.contains(&op.as_str()), "{op}");
+        }
+    }
+
+    #[test]
+    fn a_slider_is_set_and_words_are_marked_only_where_there_are_some() {
+        let elements = vec![
+            el(1, "button", "Go"),
+            valued(2, "slider", "Tracking speed", "3"),
+            el(3, "text", "Dear Sam"),
+            valued(4, "field", "Name", ""),
+        ];
+        let screen = snapshot("App", "Form", elements);
+        let choices = Choices {
+            screen: Some(&screen),
+            ..Choices::default()
+        };
+        let schema = shape(Thought::Think, &choices, |_| false);
+        assert_eq!(refs(&schema, "slide").unwrap(), ["r2", "r0"]);
+        assert_eq!(refs(&schema, "select").unwrap(), ["r3", "r4", "r0"]);
+        assert_eq!(refs(&schema, "drag"), None, "from any window");
     }
 
     #[test]

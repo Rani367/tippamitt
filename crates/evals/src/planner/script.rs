@@ -4,7 +4,7 @@
 
 use super::{Purpose, Spoken, Wit, turn};
 use crate::sim::Sim;
-use contract::{Request, Speaker};
+use contract::{Cue, MediaAction, Request, Shape, Speaker, Then};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -80,13 +80,29 @@ pub enum Do {
     /// The page under this element, one screen down.
     Down(At),
     Wait(&'static str),
+    /// Pick up the first and let go of it on the second. The first may be in a window that was seen before.
+    Drag(At, At),
+    /// Mark words, or all of it if there are none.
+    Select(At, &'static str),
+    Slide(At, u8),
+    Media(MediaAction),
+    /// Wait as long as it takes. Whatever stands behind it is for afterwards.
+    Watch(Cue, &'static str, Then),
+    /// Point it out to the person, with a word about it.
+    Show(At, Shape, &'static str),
     Find(&'static str),
     /// Find by sight, and press what was found.
     PressSeen(&'static str),
     /// Everything after this is for when the person has spoken up.
     Told,
+    /// Everything after this is for when the last thing they said holds these words.
+    For(&'static str),
     /// What the person needs, and the words on screen that prove it.
     Done(&'static [(&'static str, &'static str)]),
+    /// The same, with the result in words of its own.
+    DoneSaying(&'static str, &'static [(&'static str, &'static str)]),
+    /// Never a step. The answer to a side question whose form has this field, such as `gaps`. Stands behind the end.
+    Side(&'static str, &'static str),
     /// The honest end of a task that cannot be done.
     GiveUp(&'static str),
     Ask(&'static str),
@@ -100,6 +116,8 @@ struct Progress {
     /// How many steps of the route went into the last turn.
     sent: usize,
     told: usize,
+    /// How often something that was waited for has come.
+    happened: usize,
     tries: u32,
     looked: bool,
 }
@@ -129,6 +147,11 @@ pub struct Reading {
     latest: HashMap<String, String>,
     result: Vec<String>,
     told: usize,
+    happened: usize,
+    /// The last thing that the person said, as it stands in the text.
+    last_said: String,
+    /// Windows before the last one, oldest first.
+    past: Vec<Vec<(String, String)>>,
 }
 
 impl Reading {
@@ -139,6 +162,9 @@ impl Reading {
             latest: HashMap::new(),
             result: Vec::new(),
             told: 0,
+            happened: 0,
+            last_said: String::new(),
+            past: Vec::new(),
         };
         let said = request
             .messages
@@ -154,12 +180,16 @@ impl Reading {
         if line.starts_with("SCREEN ") {
             if !line.contains(" changes since ") && !line.ends_with(" unchanged") {
                 // A full window replaces everything known about the last one.
-                self.blocks.clear();
+                self.past.append(&mut self.blocks);
             }
             self.blocks.push(Vec::new());
             return;
         }
+        if line.starts_with("TASK ") || line.starts_with("PERSON ") || line.starts_with("ANSWER ") {
+            self.last_said = line.into();
+        }
         if let Some(said) = line.strip_prefix("RESULT ") {
+            self.happened += usize::from(said.contains("waited for has happened"));
             if !said.starts_with(|c: char| c.is_ascii_digit()) {
                 // A remark such as "no progress", which says nothing about the last steps.
                 return;
@@ -196,6 +226,22 @@ impl Reading {
     }
 
     fn find(&self, wanted: &At) -> Option<String> {
+        self.find_in(&self.blocks, wanted)
+    }
+
+    /// The same, in windows that have been left as well.
+    fn find_anywhere(&self, wanted: &At) -> Option<String> {
+        self.find(wanted)
+            .or_else(|| self.find_in(&self.past, wanted))
+    }
+
+    /// What it is called, as its line shows it.
+    fn name_of(&self, r: &str) -> String {
+        let line = self.line_of(r);
+        line.split('"').nth(1).unwrap_or_default().into()
+    }
+
+    fn find_in(&self, blocks: &[Vec<(String, String)>], wanted: &At) -> Option<String> {
         let exact = format!("\"{}\"", wanted.words.to_lowercase());
         let loose = wanted.words.to_lowercase();
         [exact, loose].iter().find_map(|words| {
@@ -207,7 +253,7 @@ impl Reading {
                     && now.to_lowercase().contains(words)
                     && (near.is_empty() || !now.contains(" disabled"))
             };
-            self.blocks.iter().rev().find_map(|b| {
+            blocks.iter().rev().find_map(|b| {
                 let holds = |text: &str| b.iter().position(|(_, l)| l.contains(text));
                 let mut lines: Box<dyn Iterator<Item = &(String, String)>> = match wanted.near {
                     Near::Anywhere | Near::Focused => Box::new(b.iter()),
@@ -245,7 +291,7 @@ impl Reading {
     fn ran(&self) -> usize {
         let lines = self.result.len().saturating_sub(1);
         let failed = self.result.last().is_some_and(|l| {
-            let failed = [" not run", " failed:", ": 0 found"]
+            let failed = [" not run", " failed:", ": 0 found", " did something else"]
                 .iter()
                 .any(|w| l.contains(w));
             // A no is an answer. Asking again would be pestering.
@@ -286,13 +332,47 @@ impl Script {
             Do::Menu(path) => Some(json!({"op": "menu", "path": path})),
             Do::Down(a) => Some(json!({"op": "scroll", "r": screen.find(a)?, "dir": "down"})),
             Do::Wait(text) => Some(json!({"op": "wait_for", "text": text})),
+            Do::Drag(from, to) => {
+                let name = |a: &At| match a.near {
+                    Near::Above(name) => Some(at("field", name)),
+                    _ => None,
+                };
+                let r = screen
+                    .find_anywhere(from)
+                    .or_else(|| screen.find_anywhere(&name(from)?))?;
+                let to_r = screen.find(to).or_else(|| screen.find(&name(to)?))?;
+                let shown = screen.name_of(&to_r);
+                let onto = match to.near {
+                    Near::Above(name) => name.trim_matches('"'),
+                    _ if shown.is_empty() => to.words,
+                    _ => &shown,
+                };
+                Some(json!({"op": "drag", "r": r, "onto": onto, "to": to_r}))
+            }
+            Do::Select(a, text) => {
+                Some(json!({"op": "select", "r": screen.find(a)?, "text": text}))
+            }
+            Do::Slide(a, to) => Some(json!({"op": "slide", "r": screen.find(a)?, "to": to})),
+            Do::Media(action) => Some(json!({"op": "media", "action": action})),
+            Do::Watch(until, text, then) => {
+                Some(json!({"op": "watch", "until": until, "text": text, "then": then}))
+            }
+            Do::Show(a, mark, note) => {
+                Some(json!({"op": "show", "r": screen.find(a)?, "mark": mark, "note": note}))
+            }
             Do::Find(query) => Some(json!({"op": "find", "query": query})),
             Do::PressSeen(what) => Some(json!({"op": "look", "what": what})),
-            Do::Told => Some(json!({"op": "wait_for", "text": "a word from the person"})),
+            Do::Told | Do::For(_) => {
+                Some(json!({"op": "wait_for", "text": "a word from the person"}))
+            }
             Do::Done(proof) => {
                 let seen: Vec<&str> = proof.iter().map(|(_, seen)| *seen).collect();
                 Some(json!({"op": "done", "status": "complete", "evidence": seen.join("; ")}))
             }
+            Do::DoneSaying(words, _) => {
+                Some(json!({"op": "done", "status": "complete", "evidence": words}))
+            }
+            Do::Side(..) => None,
             Do::Ask(question) => Some(json!({"op": "ask", "question": question})),
             Do::Hang => Some(json!({"op": "wait_for", "text": "a thing that never comes"})),
             Do::GiveUp(why) => Some(json!({"op": "done", "status": "blocked", "evidence": why})),
@@ -302,10 +382,21 @@ impl Script {
     fn next(&self, request: &Request) -> String {
         let screen = Reading::of(request);
         let mut p = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
-        if screen.told > p.told {
+        let is_for = |d: &Do| matches!(d, Do::For(words) if screen.last_said.contains(words));
+        let from = p.at.min(self.route.len());
+        let next = self.route[from..].iter().position(is_for);
+        let has_come = screen.happened > p.happened;
+        p.happened = screen.happened;
+        if let Some(i) = next {
+            // Something of its own, asked for meanwhile.
+            p.at = from + i + 1;
+            (p.sent, p.tries, p.looked, p.told) = (0, 0, false, screen.told);
+        } else if has_come {
+            p.at += usize::from(matches!(self.route.get(p.at), Some(Do::Watch(..))));
+            (p.sent, p.tries, p.told) = (0, 0, screen.told);
+        } else if screen.told > p.told {
             // The person spoke: go on after the next mark for that.
             p.told = screen.told;
-            let from = p.at.min(self.route.len());
             let mark = self.route[from..]
                 .iter()
                 .position(|d| matches!(d, Do::Told));
@@ -380,7 +471,7 @@ impl Script {
 
     fn prove(&self) -> String {
         let proof = self.route.iter().find_map(|d| match d {
-            Do::Done(p) => Some(*p),
+            Do::Done(p) | Do::DoneSaying(_, p) => Some(*p),
             _ => None,
         });
         let checks: Vec<Value> = proof
@@ -398,11 +489,31 @@ fn give_up(why: &str) -> String {
     ])
 }
 
+impl Script {
+    /// The harness asks about more than proof, such as what will be different the next time.
+    fn side(&self, request: &Request) -> String {
+        let has = |field: &str| {
+            let form = request.schema.as_ref();
+            form.is_some_and(|s| s["properties"][field].is_object())
+        };
+        let known = self.route.iter().find_map(|d| match d {
+            Do::Side(field, answer) if has(field) => Some((*answer).to_string()),
+            _ => None,
+        });
+        match known {
+            Some(answer) => answer,
+            // Most corrections are only about the task in hand.
+            None if has("fact") => json!({"fact": ""}).to_string(),
+            None => self.prove(),
+        }
+    }
+}
+
 impl Wit for Script {
     fn answer(&self, purpose: Purpose, request: &Request) -> String {
         match purpose {
             Purpose::Prefill => String::new(),
-            Purpose::Check => self.prove(),
+            Purpose::Check => self.side(request),
             Purpose::Look => {
                 let question = request.messages.last().map_or("", |m| m.text.as_str());
                 let what = question.split('"').nth(1).unwrap_or_default();

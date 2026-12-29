@@ -1,10 +1,12 @@
 import { type ComponentType, lazy, StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { bridge } from "./shared/index.ts";
+import { followTongue } from "./shared/tongue.ts";
 import { followTextSize, setTextSize, sizeForKey, textSize } from "./shared/text-size.ts";
 import "./shared/base.css";
 
 void followTextSize();
+const words = followTongue();
 addEventListener("keydown", (e) => {
   const size = sizeForKey(e, textSize());
   if (!size) return;
@@ -34,9 +36,10 @@ const Onboarding = page<OnboardingProps>("./onboarding/index.tsx");
 function Window() {
   const [onboarded, setOnboarded] = useState<boolean | null>(null);
   // Without settings the app itself opens: it says what is wrong and offers to try again.
-  useEffect(() => void bridge.settings().then((s) => setOnboarded(s.onboarded), () => setOnboarded(true)), []);
+  useEffect(() => void words.then(() => bridge.settings()).then((s) => setOnboarded(s.onboarded), () => setOnboarded(true)), []);
   if (onboarded === null) return null;
-  if (!onboarded && Onboarding) return <Onboarding onDone={() => setOnboarded(true)} />;
+  // The words of the tour are not in the files yet, so it stays English and runs from the left.
+  if (!onboarded && Onboarding) return <div lang="en" dir="ltr" style={{ display: "contents" }}><Onboarding onDone={() => setOnboarded(true)} /></div>;
   return Main ? <Main onRestart={() => setOnboarded(false)} /> : null;
 }
 

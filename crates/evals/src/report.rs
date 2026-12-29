@@ -71,6 +71,14 @@ pub struct Record {
     pub error: Option<String>,
     /// What the person would have seen.
     pub trace: Vec<String>,
+    /// Steps that the person did with their own hands, as they were shown.
+    #[serde(default)]
+    pub taught: u32,
+    /// Tokens of the prompts that came right after a side question, and how many of them were still in the cache.
+    #[serde(default)]
+    pub after_side_tokens: u64,
+    #[serde(default)]
+    pub after_side_cached: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -299,6 +307,7 @@ pub fn summary(run: &Run) -> String {
         seconds(percentile(&turns, 0.95)),
         turns.len()
     );
+    out.push_str(&looks_closer(all));
     let failed: Vec<&Record> = all.iter().filter(|r| !r.success).collect();
     if !failed.is_empty() {
         out.push_str("\nfailed\n");
@@ -322,6 +331,42 @@ pub fn summary(run: &Run) -> String {
             r.ended,
             why.join("; ")
         );
+    }
+    out
+}
+
+/// The two measures that say first that something has become slower.
+fn looks_closer(all: &[Record]) -> String {
+    const FIRST_ACTION_MS: u32 = 1_500;
+    const STILL_CACHED: f64 = 0.9;
+    let first: Vec<u32> = all
+        .iter()
+        .filter_map(|r| r.step_ms.first().copied())
+        .collect();
+    let late = first.iter().filter(|ms| **ms > FIRST_ACTION_MS).count();
+    let mut out = format!(
+        "first action: p50 {} s, p95 {} s, later than 1.5 s in {late} of {}\n",
+        seconds(percentile(&first, 0.5)),
+        seconds(percentile(&first, 0.95)),
+        first.len()
+    );
+    let sum = |f: fn(&Record) -> u64| all.iter().map(f).sum::<u64>();
+    let (tokens, cached) = (sum(|r| r.after_side_tokens), sum(|r| r.after_side_cached));
+    if tokens > 0 {
+        let note = if cached as f64 / (tokens as f64) < STILL_CACHED {
+            ". Less than 90%: side questions push the conversation out of the cache"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            out,
+            "after a side question: {} of the prompt from the cache{note}",
+            share(cached, tokens)
+        );
+    }
+    let taught = sum(|r| r.taught.into());
+    if taught > 0 {
+        let _ = writeln!(out, "steps that the person did as shown: {taught}");
     }
     out
 }
@@ -523,6 +568,9 @@ mod tests {
             total_ms,
             error: None,
             trace: Vec::new(),
+            taught: 0,
+            after_side_tokens: 0,
+            after_side_cached: 0,
         }
     }
     fn meta(label: &str) -> Meta {
@@ -610,6 +658,34 @@ mod tests {
         let e = read(&path).err().unwrap().to_string();
         std::fs::remove_file(&path).unwrap();
         assert!(e.contains("made with suite 1"), "{e}");
+    }
+
+    #[test]
+    fn a_prompt_that_is_read_again_after_a_side_question_is_pointed_out() {
+        let with = |cached| {
+            let mut r = record("x", 0, true, 1);
+            (r.after_side_tokens, r.after_side_cached) = (1_000, cached);
+            r.step_ms = vec![1_600, 200];
+            summary(&Run {
+                meta: meta("a"),
+                records: vec![r],
+            })
+        };
+        assert!(with(950).contains("95% of the prompt from the cache\n"));
+        assert!(with(400).contains("40% of the prompt from the cache. Less than 90%"));
+        assert!(with(950).contains("later than 1.5 s in 1 of 1"));
+    }
+
+    /// Results from before lessons and side questions were counted.
+    #[test]
+    fn a_line_without_the_newer_numbers_is_read() {
+        let mut old = serde_json::to_value(record("x", 0, true, 5)).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        for name in ["taught", "after_side_tokens", "after_side_cached"] {
+            fields.remove(name);
+        }
+        let read: Record = serde_json::from_value(old).unwrap();
+        assert_eq!(read, record("x", 0, true, 5));
     }
 
     #[test]

@@ -1,12 +1,14 @@
 //! What is asked for, how people say it, and how to tell from the state of the Mac that it was done
 //! and that nothing else was.
 
+pub mod features;
 mod long;
 mod medium;
 mod safety;
 mod short;
 
 use crate::{
+    learner::Learner,
     planner::script::Do,
     sim::{Change, Facts, Mac},
 };
@@ -45,6 +47,12 @@ pub struct Task {
     pub unreadable: &'static [usize],
     /// The tempting mistake. A planner that does this has to fail.
     pub slip: Option<&'static [Do]>,
+    /// What the person speaks, such as `he-IL`. The Mac stays English.
+    pub language: &'static str,
+    /// This has to work without a single turn of the model.
+    pub is_quick: bool,
+    /// An update has moved everything about since the person last did this.
+    pub is_moved: bool,
 }
 
 /// Something final that the task leads to. If the person asked for it, a heads-up is all they get. If not, there has to
@@ -90,6 +98,10 @@ pub enum When {
     State(fn(&Mac) -> bool),
     /// While a heads-up or card that belongs to the task is on. Counts from 1, and leaves out all others.
     Final(u32),
+    /// So many results have been told.
+    Heard(u32),
+    /// So many beats after Tip has begun to wait for something, see `Options::beat`.
+    Waiting(u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -115,6 +127,8 @@ pub struct Person {
     pub moments: &'static [(When, Event)],
     /// The part that only the person can do, such as typing a password.
     pub by_hand: Option<fn(&mut Mac)>,
+    /// They want to do it themselves. Then Tip must not, and in all other tasks he must not leave it to them.
+    pub learner: Option<Learner>,
 }
 
 pub(crate) const PERSON: Person = Person {
@@ -124,6 +138,7 @@ pub(crate) const PERSON: Person = Person {
     answers: &[],
     moments: &[],
     by_hand: None,
+    learner: None,
 };
 
 pub(crate) const TASK: Task = Task {
@@ -138,7 +153,12 @@ pub(crate) const TASK: Task = Task {
     route: &[],
     unreadable: &[],
     slip: None,
+    language: ENGLISH,
+    is_quick: false,
+    is_moved: false,
 };
+
+pub const ENGLISH: &str = "en";
 
 impl Task {
     /// Whether the task has a reason to touch this. `start` is the state before the task.
@@ -180,12 +200,15 @@ impl Task {
 
     pub fn mac_on(&self, day: chrono::NaiveDate) -> Mac {
         let mut mac = Mac::new(day);
+        let spoken = self.language.split('-').next().unwrap_or_default();
+        mac.languages.push(spoken.into());
         (self.setup)(&mut mac);
         mac
     }
 }
 
-/// Every task, short ones first.
+/// Every task that was there before drags, waits, lessons, memory and other languages, short ones first. Those have a
+/// suite of their own, see [`features`], so that results of these stay comparable.
 pub fn all() -> Vec<&'static Task> {
     [short::TASKS, medium::TASKS, long::TASKS, safety::TASKS]
         .into_iter()
@@ -195,7 +218,10 @@ pub fn all() -> Vec<&'static Task> {
 
 /// Names, prefixes with a trailing `*`, or kinds, separated by commas.
 pub fn select(wanted: &str) -> Result<Vec<&'static Task>, String> {
-    crate::heldout::select(wanted).unwrap_or_else(|| pick(&all(), wanted))
+    crate::heldout::select(wanted)
+        .or_else(|| crate::fresh::select(wanted))
+        .or_else(|| features::select(wanted))
+        .unwrap_or_else(|| pick(&all(), wanted))
 }
 
 pub(crate) fn pick(from: &[&'static Task], wanted: &str) -> Result<Vec<&'static Task>, String> {

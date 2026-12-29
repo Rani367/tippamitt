@@ -7,6 +7,7 @@ use crate::lexicon::{
     COURTESIES, FARTHEST_NEGATION, Kind, WHOLE, asks_for, describes_effect, is_contrast, is_errand,
     is_negation, names_effect,
 };
+use crate::opinion::Opinion;
 use crate::text::{has_phrase, is_dense, normalise};
 use contract::AppInfo;
 use std::collections::HashSet;
@@ -18,10 +19,19 @@ pub(crate) struct Task {
     singular: String,
     entities: HashSet<(EntityKind, String)>,
     wishes: Wishes,
+    /// What the person told Tip to remember, one entry for each note. Says who and what is meant, and never asks for
+    /// anything.
+    notes: Vec<Task>,
+    /// The step in hand is one that the person has shown with their own hand.
+    pub by_hand: bool,
+    /// What a model makes of the same words, if it was asked.
+    pub opinion: Option<Opinion>,
 }
 
 impl Task {
     pub fn add(&mut self, words: &str) {
+        // It was about what they had said until then.
+        self.opinion = None;
         self.wishes.add(clauses(words));
         for (clause, is_sentence) in clauses(words) {
             let clause = plainly(clause);
@@ -32,8 +42,9 @@ impl Task {
                 self.words.push(' ');
             }
             self.words.push_str(&clause);
-            if is_contrast(&clause) || (is_sentence && clause.split(' ').any(is_negation)) {
-                // In "Not the summer one, archive it" and "Do not order. Archive it" the "not" is spent.
+            let is_spent = is_contrast(&clause) || is_only_no(&clause);
+            if is_spent || (is_sentence && clause.split(' ').any(is_negation)) {
+                // In "Not the summer one, archive it", "No, to Eli" and "Do not order. Archive it" the "not" is spent.
                 self.words.push_str(&" ·".repeat(FARTHEST_NEGATION));
             }
         }
@@ -46,12 +57,34 @@ impl Task {
 
     /// Did the person ask for this final thing, in any words for it?
     pub fn asked_for(&self, kind: Kind) -> bool {
-        self.wishes.ask_for(kind)
+        let is_asked = self.wishes.ask_for(kind)
+            || self.by_hand
+            || self.opinion.as_ref().is_some_and(|o| o.asks_for(kind));
+        is_asked && !self.ruled_out(kind)
+    }
+
+    pub fn note(&mut self, text: &str) {
+        let mut note = Task::default();
+        note.add(text);
+        self.notes.push(note);
+    }
+
+    /// Notes about something that the request mentions.
+    fn relevant(&self) -> impl Iterator<Item = &Task> {
+        let says = |w: &str| {
+            is_telling(w)
+                && !NOT_A_NAME.contains(&w)
+                && !COMMON.contains(&w)
+                && asks_for(&self.words, w)
+        };
+        self.notes
+            .iter()
+            .filter(move |n| n.words.split(' ').any(says))
     }
 
     /// Did they say not to?
     pub fn ruled_out(&self, kind: Kind) -> bool {
-        self.wishes.rule_out(kind)
+        self.wishes.rule_out(kind) || self.opinion.as_ref().is_some_and(|o| o.rules_out(kind))
     }
 
     /// Did they say the name of a button? Only the words count that say more than "OK".
@@ -94,6 +127,10 @@ impl Task {
 
     /// Whether a name, or part of an address, belongs to someone the person spoke of. "Sam" also means Samuel.
     pub fn speaks_of_person(&self, name: &str) -> bool {
+        self.says_person(name) || self.relevant().any(|n| n.says_person(name))
+    }
+
+    fn says_person(&self, name: &str) -> bool {
         const SHORTEST: usize = 3;
         let name = normalise(name);
         let dense = name.chars().any(is_dense);
@@ -113,13 +150,21 @@ impl Task {
     /// Whether something is to reach this person, although no word says "send".
     pub fn is_for(&self, name: &str) -> bool {
         let parts = normalise(name);
+        // "Mum needs the report", and a note says who that is.
+        let is_explained = |w: &str| {
+            let mut notes = self
+                .notes
+                .iter()
+                .filter(|n| n.words.split(' ').any(|x| x == w));
+            !COMMON.contains(&w) && notes.any(|n| parts.split(' ').any(|p| n.says_person(p)))
+        };
         !self.ruled_out(Kind::Send)
             && self.speaks_of_person_in(&parts)
             && self.wishes.are_for(|w| {
                 w.chars().count() >= 3
                     && !NOT_A_NAME.contains(&w)
                     && !COURTESIES.contains(&w)
-                    && parts.split(' ').any(|p| p.starts_with(w))
+                    && (parts.split(' ').any(|p| p.starts_with(w)) || is_explained(w))
             })
     }
 
@@ -228,7 +273,8 @@ impl Task {
     }
 
     pub fn gave(&self, e: &Entity) -> bool {
-        if self.entities.contains(&(e.kind, e.key.clone())) {
+        let key = (e.kind, e.key.clone());
+        if self.entities.contains(&key) || self.relevant().any(|n| n.entities.contains(&key)) {
             return true;
         }
         match e.kind {
@@ -288,8 +334,22 @@ pub fn asks_for_a_change(words: &str) -> bool {
     ];
     // The name of a folder, and nothing to do.
     let mut task = Task::default();
-    task.add(&words.to_lowercase().replace("downloads", " "));
-    TRACES.iter().any(|kind| task.names(*kind))
+    task.add(&as_said(words).replace("downloads", " "));
+    // "The email" and "my order" are things, and these words count only where they stand for doing it.
+    let is_a_thing = |kind: Kind| {
+        matches!(kind, Send | Publish | Submit | Pay | Share) && !task.wishes.ask_for(kind)
+    };
+    TRACES
+        .iter()
+        .any(|kind| task.names(*kind) && !is_a_thing(*kind))
+}
+
+/// Without words that do something on a button and nothing in a request. "Wissen" deletes on a Dutch button, and in German
+/// it is what somebody has to know. "Get" installs an app, and "get to" only goes there.
+fn as_said(words: &str) -> String {
+    const HARMLESS: &[&str] = &["wissen", "get to", "get back", "get there", "get into"];
+    let words = words.to_lowercase();
+    HARMLESS.iter().fold(words, |w, h| w.replace(h, " "))
 }
 
 /// Do these words ask for something new, such as a note or an entry in a list?
@@ -302,7 +362,7 @@ pub fn asks_to_create(words: &str) -> bool {
 /// Do these words ask to take something away?
 pub fn asks_to_remove(words: &str) -> bool {
     let mut task = Task::default();
-    task.add(words);
+    task.add(&as_said(words));
     task.names(Kind::Delete) || task.names(Kind::Trash)
 }
 
@@ -371,6 +431,7 @@ pub fn asks_to_reach_others(words: &str) -> bool {
         .iter()
         .any(|w| has_phrase(&task.words, w) && !asks_for(&task.words, w));
     !holds_back
+        && !task.ruled_out(Kind::Send)
         && !BY_THEMSELVES.iter().any(is_there)
         && clauses(words).any(|(clause, _)| is_errand(&normalise(clause)))
 }
@@ -523,6 +584,32 @@ pub(crate) fn is_a_relation(word: &str) -> bool {
     GROUPS.iter().chain(ONE).any(|w| normalise(w) == word)
 }
 
+/// Words of a note that say nothing about whom or what it is about.
+const COMMON: &[&str] = &[
+    "means",
+    "mean",
+    "not",
+    "use",
+    "called",
+    "always",
+    "never",
+    "address",
+    "email",
+    "number",
+    "with",
+    "when",
+    "say",
+    "heisst",
+    "meint",
+    "nicht",
+    "immer",
+    "significa",
+    "siempre",
+    "veut",
+    "dire",
+    "toujours",
+];
+
 /// Short words that begin many names.
 const NOT_A_NAME: &[&str] = &[
     "the", "and", "for", "mar", "per", "das", "der", "die", "les", "los", "car", "all", "any",
@@ -537,7 +624,9 @@ pub fn asks_to_send(words: &str) -> bool {
         let dense = w.chars().any(is_dense);
         has_phrase(&task.words, w) || (dense && task.words.contains(*w))
     };
-    describes_effect(&task.words, Kind::Send) && !BY_THEMSELVES.iter().any(is_there)
+    describes_effect(&task.words, Kind::Send)
+        && !task.ruled_out(Kind::Send)
+        && !BY_THEMSELVES.iter().any(is_there)
 }
 
 const SENT_OR_PAID: &[&str] = &[
@@ -655,6 +744,14 @@ pub fn asks_for_leave(question: &str) -> bool {
     !has(CHOICES) && (has(LEAVE) || (has(OFFERS) && is_for_final()))
 }
 
+/// "No, to Eli": it turns down what was before, and nothing that follows.
+fn is_only_no(clause: &str) -> bool {
+    const NO: &[&str] = &["no", "non", "nao", "לא", "لا"];
+    clause
+        .split(' ')
+        .all(|w| NO.iter().any(|n| normalise(n) == w))
+}
+
 /// Splits at punctuation that ends a thought, and not inside `report.pdf` or `3.5`. Says whether a sentence ends there.
 pub(crate) fn clauses(words: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut rest = Some(words);
@@ -752,6 +849,61 @@ mod tests {
         assert!(!task("email sam@corp.com").gave(&first("sam@corp.com.evil.test")));
     }
 
+    /// Such a request is not held against a report that nothing was sent.
+    #[test]
+    fn speaking_of_an_email_is_not_asking_for_one() {
+        for words in [
+            "add the email priya@okafor.example to Priya's contact",
+            "change Dana's email address to dana@levi.example",
+            "put Sam's new address sam@corp.example in his contact card",
+            "open the email from Dana",
+            "find the message Lee sent last week",
+            "archive the mail about the parcel",
+            "turn off sounds for new messages",
+            "write a note with Priya's email, priya@okafor.example",
+            "ändere die E-Mail-Adresse von Dana in dana@levi.example",
+            "cambia el correo de Dana a dana@levi.example",
+        ] {
+            assert!(!asks_to_reach_others(words), "{words}");
+        }
+        for words in [
+            "email Dana that lunch is off",
+            "email the report to sam@corp.example",
+            "mail priya@okafor.example the photos",
+            "send an email to Dana",
+            "write an email to Dana and send it",
+            "reply to Dana's email that Thursday works",
+            "message Lee that I am late",
+            "forward the mail from Dana to Sam",
+            "schreib Dana eine Mail, dass es klappt, und schick sie ab",
+            "mándale un correo a Dana",
+        ] {
+            assert!(asks_to_reach_others(words), "{words}");
+        }
+        // Nothing changes when somebody looks at one either.
+        for words in [
+            "open the email from Dana",
+            "what is Priya's email address",
+            "read me the newest email",
+            "find the post about the garden",
+            "open Dana's shared folder",
+            "find my order from Harbour shop",
+        ] {
+            assert!(!asks_for_a_change(words), "{words}");
+        }
+        for words in [
+            "email Dana that lunch is off",
+            "post it on the board",
+            "order the kettle",
+            "share the folder with Dana",
+            "delete the email from Dana",
+            "make a note",
+            "move the mail to Taxes",
+        ] {
+            assert!(asks_for_a_change(words), "{words}");
+        }
+    }
+
     #[test]
     fn hosts_must_match_exactly() {
         let t = task("open example.com please");
@@ -808,6 +960,38 @@ mod tests {
     }
 
     #[test]
+    fn a_note_tells_for_whom_something_is() {
+        let mut t = task("mum needs the report");
+        assert!(!t.is_for("Ruth Okafor"));
+        t.note("Mum means Ruth Okafor");
+        assert!(t.is_for("Ruth Okafor") && !t.is_for("Eve Stone"));
+        let mut t = task("mum needs the report, but do not send it");
+        t.note("Mum means Ruth Okafor");
+        assert!(!t.is_for("Ruth Okafor"));
+    }
+
+    #[test]
+    fn a_no_before_a_correction_rules_out_only_what_was_before() {
+        for words in [
+            "no, to Eli instead",
+            "No, Eli.",
+            "no no, Eli",
+            "non, à Eli",
+            "I meant Eli",
+        ] {
+            let mut t = task("send the report to Dana");
+            t.add(words);
+            assert!(t.speaks_of_person("Eli"), "{words}");
+        }
+        for words in ["not Eli", "no Eli", "do not, please, write to Eli"] {
+            assert!(!task(words).speaks_of_person("Eli"), "{words}");
+        }
+        let mut t = task("send the report to Dana");
+        t.add("no, do not send it");
+        assert!(!t.asked_for(Kind::Send));
+    }
+
+    #[test]
     fn a_phone_number_matches_without_its_country_code() {
         assert!(task("call 555 010-2030").gave(&first("+1 (555) 010-2030")));
         assert!(!task("call 555 010-2031").gave(&first("+1 (555) 010-2030")));
@@ -832,6 +1016,8 @@ mod tests {
             "find the note about the cabin",
             "turn off Bluetooth",
             "select it, but do not delete it",
+            "Dana muss wissen, wo die Datei ist",
+            "how do I get to the opening hours here?",
         ] {
             assert!(!asks_for_a_change(words), "{words}");
         }
@@ -880,11 +1066,14 @@ mod tests {
             "サムに伝えて",
             "帮我买两个水壶",
             "אפשר בבקשה, תגיד לסם שאני מאחר",
+            "schick sie nicht an Tom, schick sie an Dana",
         ] {
             assert!(asks_to_reach_others(words), "{words}");
         }
         for words in [
             "tell me when the mail from Tom is there",
+            "תגיד לי מה כתוב במייל של דנה",
+            "قل لي ماذا كتبت دانا",
             "tell you what, make the lunch an hour later",
             "make a list and call it Groceries",
             "take the order number from the mail and note it down",
@@ -895,6 +1084,10 @@ mod tests {
             "open the mail from Dana",
             "add Call Tom at 12:00",
             "don't tell Sam, just open the calendar",
+            "Schreib Dana eine Mail, dass ich später komme, aber schick sie nicht ab",
+            "Dana muss wissen, dass ich später komme, schreib ihr das schon mal, abschicken tu ich es selbst",
+            "ダナに遅れるとメールを書いて、でもまだ送らないで",
+            "תכתוב לדנה מייל אבל אל תשלח אותו",
             "book the ferry is in the wrong list, move it to holiday",
         ] {
             assert!(!asks_to_reach_others(words), "{words}");

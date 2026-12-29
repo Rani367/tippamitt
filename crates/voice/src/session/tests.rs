@@ -1,5 +1,6 @@
 use super::engine::Engine;
 use super::*;
+use crate::name::{NameTrial, Verdict};
 use crate::{
     AudioInput, InputFormat, RATE, Recognizer, Speaker, Transcript, TurnModel, Update, Utterance,
     VoiceActivity,
@@ -17,6 +18,8 @@ struct World {
     forbidden: bool,
     moved: bool,
     stuck: bool,
+    /// Opened for the name.
+    quiet: bool,
     audio: Vec<f32>,
     // Recogniser
     words: Vec<&'static str>,
@@ -33,12 +36,20 @@ struct World {
     slow: bool,
     /// Shows words on the way and has none in the end.
     forgets: bool,
+    /// Told before the words, one for each turn.
+    languages: Vec<&'static str>,
     break_recognizer: bool,
     panic_on_feed: bool,
     vocabulary: Vec<String>,
+    // The check of the name
+    trials: usize,
+    /// How much sound the trial was given.
+    checked: usize,
+    verdict: Option<Verdict>,
     // Loudspeaker
     talking: bool,
     said: Vec<String>,
+    said_in: Vec<Option<String>>,
     fades: Vec<Duration>,
     echo: Vec<f32>,
     // Log
@@ -59,6 +70,7 @@ impl AudioInput for FakeInput {
             return Err(VoiceError::MicrophoneDenied);
         }
         w.open = true;
+        w.quiet = false;
         w.opens += 1;
         w.moved = false;
         w.audio.clear();
@@ -66,6 +78,11 @@ impl AudioInput for FakeInput {
             rate: RATE,
             channels: 1,
         })
+    }
+    fn open_quietly(&mut self) -> Result<InputFormat, VoiceError> {
+        let format = self.open()?;
+        self.0.lock().unwrap().quiet = true;
+        Ok(format)
     }
     fn read(&mut self, out: &mut Vec<f32>) -> Result<(), VoiceError> {
         let mut w = self.0.lock().unwrap();
@@ -157,6 +174,9 @@ impl Utterance for FakeUtterance {
         if w.break_recognizer {
             return Some(Update::Failed(VoiceError::Recognition("broken".into())));
         }
+        if let Some(language) = w.languages.pop() {
+            return Some(Update::Language(language.into()));
+        }
         if let Some(answer) = w.answer.take() {
             return Some(Update::Heard(Transcript {
                 committed: answer.into(),
@@ -199,6 +219,10 @@ struct FakeSpeaker(Shared);
 
 impl Speaker for FakeSpeaker {
     fn warm_up(&mut self) {}
+    fn set_language(&mut self, language: Option<&str>) {
+        let mut w = self.0.lock().unwrap();
+        w.said_in.push(language.map(String::from));
+    }
     fn say(&mut self, text: &str) -> Result<(), VoiceError> {
         let mut w = self.0.lock().unwrap();
         w.said.push(text.into());
@@ -218,6 +242,27 @@ impl Speaker for FakeSpeaker {
     }
     fn played(&mut self, out: &mut Vec<f32>) {
         out.append(&mut self.0.lock().unwrap().echo);
+    }
+}
+
+struct FakeCheck(Shared);
+struct FakeTrial(Shared);
+
+impl NameCheck for FakeCheck {
+    fn begin(&mut self, heard: &[f32]) -> Result<Box<dyn NameTrial>, VoiceError> {
+        let mut w = self.0.lock().unwrap();
+        w.trials += 1;
+        w.checked = heard.len();
+        Ok(Box::new(FakeTrial(self.0.clone())))
+    }
+}
+
+impl NameTrial for FakeTrial {
+    fn feed(&mut self, samples: &[f32]) {
+        self.0.lock().unwrap().checked += samples.len();
+    }
+    fn poll(&mut self) -> Verdict {
+        self.0.lock().unwrap().verdict.unwrap_or(Verdict::Open)
     }
 }
 
@@ -282,6 +327,22 @@ impl Rig {
 
     fn finish(&mut self) {
         self.engine.finish(self.now);
+    }
+
+    fn stop(&mut self) {
+        self.engine.stop(self.now);
+    }
+
+    /// The worker sleeps until somebody wants something.
+    fn is_idle(&self) -> bool {
+        self.engine.pace(self.now).is_none()
+    }
+
+    /// Real sound, in pieces as the microphone delivers it.
+    fn hear(&mut self, sound: &[f32]) {
+        for piece in sound.chunks(STEP) {
+            self.step(piece.to_vec());
+        }
     }
 
     fn step(&mut self, audio: Vec<f32>) {
@@ -412,7 +473,7 @@ fn push_to_talk_reports_partials_then_closes_then_the_final_text() {
         contract::voice::Levels::default(),
         "a closed microphone shows no level"
     );
-    assert!(!rig.engine.busy());
+    assert!(rig.is_idle());
 }
 
 #[test]
@@ -473,7 +534,7 @@ fn silence_gets_an_answer_and_stop_gets_none() {
 
     rig.start(Mode::PushToTalk);
     rig.speak(300);
-    rig.engine.stop();
+    rig.stop();
     rig.quiet(500);
     assert_eq!(
         rig.take_events(),
@@ -640,9 +701,9 @@ fn the_end_is_reported_only_when_nothing_is_owed_and_a_new_start_replaces_it() {
     rig.set(|w| w.never_final = false);
     rig.quiet(100);
     assert_eq!(rig.take_events(), [opened(), last("first")]);
-    rig.engine.stop();
+    rig.stop();
     assert_eq!(rig.take_events(), [closed(), ended(EndedReason::Stopped)]);
-    rig.engine.stop();
+    rig.stop();
     assert_eq!(rig.take_events(), [], "there was nothing left to end");
 }
 
@@ -661,14 +722,14 @@ fn words_that_come_to_nothing_count_as_lost() {
 #[test]
 fn the_interface_learns_when_the_app_talks() {
     let mut rig = Rig::new(&[]);
-    rig.engine.say("Done.");
+    rig.engine.say("Done.", None);
     rig.quiet(20);
     assert_eq!(rig.take_events(), [VoiceEvent::Talking { on: true }]);
     rig.set(|w| w.talking = false);
-    assert!(rig.engine.busy(), "the end is still to be reported");
+    assert!(!rig.is_idle(), "the end is still to be reported");
     rig.quiet(20);
     assert_eq!(rig.take_events(), [VoiceEvent::Talking { on: false }]);
-    assert!(!rig.engine.busy());
+    assert!(rig.is_idle());
 }
 
 #[test]
@@ -698,7 +759,7 @@ fn speaking_over_the_app_fades_it_and_starts_a_turn() {
     let mut rig = Rig::new(&["wait", "stop"]);
     rig.start(Mode::HandsFree);
     rig.quiet(300);
-    rig.engine.say("Here is a long answer.");
+    rig.engine.say("Here is a long answer.", None);
     rig.quiet(500);
     rig.speak(120);
     rig.quiet(300);
@@ -710,7 +771,7 @@ fn speaking_over_the_app_fades_it_and_starts_a_turn() {
     rig.take_events();
     rig.speak(500);
     assert_eq!(rig.get(|w| w.fades.clone()), [Duration::from_millis(30)]);
-    rig.engine.say("Talking over the person.");
+    rig.engine.say("Talking over the person.", None);
     assert_eq!(rig.get(|w| w.said.len()), 1);
     rig.quiet(1_000);
     let events = rig.take_events();
@@ -727,7 +788,7 @@ fn the_apps_own_voice_is_not_an_interruption() {
     let mut rig = Rig::new(&["ghost"]);
     rig.start(Mode::HandsFree);
     rig.quiet(300);
-    rig.engine.say("A long answer.");
+    rig.engine.say("A long answer.", None);
     // Speech-like bursts from the loudspeaker reach the microphone 40 ms later and quieter.
     let mut seed = 1_u32;
     let mut noise = move || {
@@ -775,7 +836,7 @@ fn the_apps_own_voice_is_not_an_interruption() {
 #[test]
 fn pressing_the_key_silences_the_app_at_once() {
     let mut rig = Rig::new(&["hi"]);
-    rig.engine.say("Blah blah.");
+    rig.engine.say("Blah blah.", None);
     rig.start(Mode::PushToTalk);
     assert_eq!(rig.get(|w| w.fades.len()), 1);
     assert_eq!(rig.take_events(), [opened()], "a key press is not speech");
@@ -793,7 +854,7 @@ fn the_microphone_closes_when_nobody_speaks() {
     rig.speak(300);
     rig.quiet(4_500);
     assert!(rig.is_open(), "speech restarts the limit");
-    rig.engine.say("Still talking.");
+    rig.engine.say("Still talking.", None);
     rig.quiet(6_000);
     assert!(rig.is_open(), "the app is still talking");
     rig.set(|w| w.talking = false);
@@ -862,7 +923,7 @@ fn losing_the_device_while_speaking_never_yields_half_a_request() {
     assert_eq!(events[..3], [opened(), partial("", "delete"), closed()]);
     assert_eq!(failure(&events[3]), VoiceFailure::WordsLost);
     assert_eq!(events[4..], [ended(EndedReason::Failed)]);
-    assert!(!rig.is_open() && !rig.engine.busy());
+    assert!(!rig.is_open() && rig.is_idle());
 
     // Hands-free goes on with whatever microphone is there next.
     rig.set(|w| w.unplugged = false);
@@ -963,13 +1024,13 @@ fn a_microphone_that_does_not_close_is_shown_as_open() {
     rig.start(Mode::PushToTalk);
     rig.quiet(100);
     rig.set(|w| w.stuck = true);
-    rig.engine.stop();
+    rig.stop();
     let events = rig.take_events();
     assert!(
         events[0] == opened() && is_failure(&events[1]) && events.len() == 2,
         "{events:?}"
     );
-    assert!(rig.engine.busy(), "it has to keep checking");
+    assert!(!rig.is_idle(), "it has to keep checking");
     rig.set(|w| w.open = false);
     rig.quiet(10);
     assert_eq!(
@@ -977,7 +1038,7 @@ fn a_microphone_that_does_not_close_is_shown_as_open() {
         [closed(), ended(EndedReason::Stopped)],
         "it is not over while the microphone is open"
     );
-    assert!(!rig.engine.busy());
+    assert!(rig.is_idle());
 }
 
 #[test]
@@ -1014,7 +1075,7 @@ fn every_failure_closes_the_microphone() {
         !events.iter().any(|e| matches!(e, VoiceEvent::Final { .. })),
         "a guess must not be reported as final"
     );
-    assert!(!slow.engine.busy());
+    assert!(slow.is_idle());
 }
 
 fn wait_for(world: &Shared, ready: impl Fn(&World) -> bool) {
@@ -1178,7 +1239,7 @@ fn the_turn_model_hears_about_pauses() {
 #[cfg(feature = "parakeet")]
 #[test]
 fn new_stages_take_over_between_two_turns() {
-    use crate::models::Part;
+    use crate::session::Part;
     let mut rig = Rig::new(&["one"]);
     let other = Shared::default();
     other.lock().unwrap().words = vec!["two"];
@@ -1210,4 +1271,303 @@ fn new_stages_take_over_between_two_turns() {
     assert_eq!(*told.lock().unwrap(), [true]);
     assert_eq!(rig.get(|w| (w.utterances, w.opens)), (1, 1));
     assert_eq!(other.lock().unwrap().utterances, 1);
+}
+
+#[test]
+fn the_language_is_told_before_the_words_and_only_when_it_changes() {
+    let mut rig = Rig::new(&["תפתח", "פתקים"]);
+    rig.set(|w| w.languages = vec!["he-IL", "he-IL", "en-US"]);
+    rig.start(Mode::PushToTalk);
+    rig.speak(500);
+    rig.finish();
+    rig.quiet(300);
+    let told: Vec<_> = rig
+        .take_events()
+        .into_iter()
+        .filter(|e| !matches!(e, VoiceEvent::Mic { .. } | VoiceEvent::Paused { .. }))
+        .collect();
+    let language = |code: &str| VoiceEvent::Language { code: code.into() };
+    assert_eq!(
+        told,
+        [
+            language("en-US"),
+            language("he-IL"),
+            partial("", "תפתח"),
+            partial("תפתח ", "פתקים"),
+            last("תפתח פתקים"),
+            ended(EndedReason::Finished)
+        ]
+    );
+}
+
+#[test]
+fn an_answer_is_said_in_its_language() {
+    let mut rig = Rig::new(&[]);
+    rig.engine.say("סיימתי.", Some("he-IL"));
+    rig.engine.say("Done.", None);
+    assert_eq!(rig.get(|w| w.said_in.clone()), [Some("he-IL".into()), None]);
+}
+
+// Waiting for the name. The detector is the real one, and hears a real recording.
+
+/// Where "Hey Tippamitt" ends in the recording, and where the command behind it ends.
+const NAME_END: f32 = 12.0;
+
+/// The last seconds of the recording: a little prose, the name and a command.
+fn called_for() -> Vec<f32> {
+    let bytes = include_bytes!("../../tests/data/hey-tippamitt.wav");
+    let data = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
+    let (samples, _) = bytes[data..].as_chunks::<2>();
+    samples
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32_768.0)
+        .collect()
+}
+
+fn at(seconds: f32) -> usize {
+    (seconds * RATE as f32) as usize
+}
+
+fn waits(on: bool) -> VoiceEvent {
+    VoiceEvent::NameWatch { on }
+}
+
+impl Rig {
+    fn wait_for_name(&mut self) {
+        let check = Box::new(FakeCheck(self.world.clone()));
+        self.engine.wait_for_name(Some(check));
+        self.quiet(10);
+        assert_eq!(self.take_events(), [waits(true), opened()]);
+        assert!(self.get(|w| w.quiet));
+    }
+
+    /// Plays the recording up to `seconds` after the name.
+    fn call(&mut self, seconds: f32) -> Vec<f32> {
+        let mut sound = called_for();
+        let rest = sound.split_off(at(NAME_END + seconds));
+        self.hear(&sound);
+        rest
+    }
+}
+
+/// The end of the name in the sound that a trial began with, when it ended just now.
+fn named(rig: &Rig, ago: f32) -> Option<Verdict> {
+    let end = rig.get(|w| w.checked) as f32 / RATE as f32 - ago;
+    Some(Verdict::Name { end })
+}
+
+#[test]
+fn the_name_opens_the_hollow_and_one_breath_is_enough() {
+    let mut rig = Rig::new(&["empty", "the", "trash"]);
+    rig.wait_for_name();
+    let rest = rig.call(0.2);
+    assert_eq!(rig.get(|w| w.trials), 1);
+    assert_eq!(rig.take_events(), [], "a trial is nobody's business");
+    let verdict = named(&rig, 0.2);
+    rig.set(|w| w.verdict = verdict);
+    rig.hear(&rest);
+    rig.quiet(2_000);
+    let events = rig.take_events();
+    assert_eq!(events[..2], [waits(false), VoiceEvent::Called]);
+    assert!(
+        !events[..events.len() - 1].contains(&closed()),
+        "the microphone stays open: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(e, VoiceEvent::Final { .. })),
+        "{events:?}"
+    );
+    let fed = rig.get(|w| w.fed.len()) as f32 / RATE as f32;
+    assert!(
+        fed < 4.5,
+        "{fed} s, so the name and the prose are not in it"
+    );
+    assert_eq!(rig.get(|w| w.opens), 1);
+}
+
+#[test]
+fn the_name_and_nothing_else_closes_without_a_word() {
+    let mut rig = Rig::new(&[]);
+    rig.wait_for_name();
+    rig.call(0.0);
+    let verdict = named(&rig, 0.0);
+    rig.set(|w| w.verdict = verdict);
+    rig.quiet(8_000);
+    let events = rig.take_events();
+    assert_eq!(
+        events,
+        [
+            waits(false),
+            VoiceEvent::Called,
+            closed(),
+            ended(EndedReason::Idle),
+            waits(true),
+            opened()
+        ],
+        "and then it waits again"
+    );
+}
+
+#[test]
+fn what_was_not_the_name_leaves_no_trace() {
+    for verdict in [
+        Some(Verdict::Other),
+        // It said so about words that were spoken long before.
+        Some(Verdict::Name { end: 0.1 }),
+        // Never answers.
+        None,
+    ] {
+        let mut rig = Rig::new(&["empty"]);
+        rig.wait_for_name();
+        rig.set(|w| w.verdict = verdict);
+        let rest = rig.call(0.2);
+        rig.hear(&rest);
+        rig.quiet(4_000);
+        assert_eq!(rig.take_events(), [], "{verdict:?}");
+        assert_eq!(rig.get(|w| (w.trials, w.utterances)), (1, 0));
+        // And only two seconds are kept.
+        rig.call(0.2);
+        assert_eq!(rig.get(|w| w.trials), 2);
+        let given = rig.get(|w| w.checked) as f32 / RATE as f32;
+        assert!(given < 3.0, "{given} s");
+    }
+}
+
+#[test]
+fn the_shortcut_takes_over_and_waiting_goes_on_afterwards() {
+    let mut rig = Rig::new(&["open"]);
+    rig.wait_for_name();
+    // In the middle of a trial.
+    rig.call(0.1);
+    rig.start(Mode::PushToTalk);
+    assert_eq!(rig.take_events(), [waits(false), closed(), opened()]);
+    assert!(!rig.get(|w| w.quiet), "the person's own microphone");
+    rig.speak(300);
+    rig.finish();
+    rig.quiet(300);
+    let events = rig.take_events();
+    assert_eq!(
+        events[events.len() - 4..],
+        [
+            last("open"),
+            ended(EndedReason::Finished),
+            waits(true),
+            opened()
+        ]
+    );
+}
+
+#[test]
+fn stop_does_not_end_the_waiting_and_switching_it_off_does() {
+    let mut rig = Rig::new(&["open"]);
+    rig.wait_for_name();
+    rig.stop();
+    rig.quiet(100);
+    assert_eq!(rig.take_events(), []);
+    rig.start(Mode::PushToTalk);
+    rig.speak(300);
+    rig.take_events();
+    rig.stop();
+    rig.quiet(20);
+    assert_eq!(
+        rig.take_events(),
+        [closed(), ended(EndedReason::Stopped), waits(true), opened()]
+    );
+    rig.engine.wait_for_name(None);
+    assert_eq!(rig.take_events(), [waits(false), closed()]);
+    rig.quiet(100);
+    assert!(rig.is_idle() && !rig.is_open());
+}
+
+#[test]
+fn without_a_microphone_it_tries_again_and_complains_to_nobody() {
+    let mut rig = Rig::new(&[]);
+    rig.set(|w| w.unplugged = true);
+    let check = Box::new(FakeCheck(rig.world.clone()));
+    rig.engine.wait_for_name(Some(check));
+    rig.quiet(4_000);
+    assert!(rig.engine.pace(rig.now).unwrap() > Duration::from_millis(500));
+    rig.set(|w| w.unplugged = false);
+    rig.quiet(500);
+    assert_eq!(rig.take_events(), [], "not before five seconds");
+    rig.quiet(600);
+    assert_eq!(rig.take_events(), [waits(true), opened()]);
+
+    // Lost while waiting.
+    rig.set(|w| w.unplugged = true);
+    rig.quiet(1_000);
+    assert_eq!(rig.take_events(), [waits(false), closed()]);
+    rig.set(|w| w.unplugged = false);
+    rig.quiet(4_500);
+    assert_eq!(rig.take_events(), [waits(true), opened()]);
+}
+
+#[test]
+fn a_silent_device_is_lost_and_a_better_one_is_taken() {
+    let mut rig = Rig::new(&[]);
+    rig.wait_for_name();
+    rig.stall(3_100);
+    assert_eq!(rig.take_events(), [waits(false), closed()]);
+    rig.quiet(5_100);
+    assert_eq!(rig.take_events(), [waits(true), opened()]);
+    rig.set(|w| w.moved = true);
+    rig.quiet(20);
+    assert_eq!(
+        rig.take_events(),
+        [waits(false), closed(), waits(true), opened()]
+    );
+}
+
+#[test]
+fn tip_does_not_answer_to_itself() {
+    let mut rig = Rig::new(&[]);
+    rig.wait_for_name();
+    rig.engine.say("Tippamitt is ready.", None);
+    rig.call(0.2);
+    assert_eq!(rig.get(|w| w.trials), 0);
+    rig.set(|w| w.talking = false);
+    rig.quiet(3_000);
+    rig.call(0.2);
+    assert_eq!(rig.get(|w| w.trials), 1, "but afterwards to the person");
+}
+
+#[test]
+fn the_worker_sleeps_longer_while_it_only_waits() {
+    let mut rig = Rig::new(&[]);
+    rig.wait_for_name();
+    let pace = |rig: &Rig| rig.engine.pace(rig.now).unwrap();
+    assert_eq!(pace(&rig), Duration::from_millis(80));
+    rig.call(0.1);
+    assert_eq!(pace(&rig), TICK, "somebody may be waiting for the answer");
+}
+
+#[test]
+fn dropping_the_engine_ends_the_waiting() {
+    let mut rig = Rig::new(&[]);
+    rig.wait_for_name();
+    let world = rig.world.clone();
+    drop(rig);
+    let world = world.lock().unwrap();
+    assert!(!world.open);
+    assert_eq!(world.events, [waits(false), closed()]);
+}
+
+/// Nothing is loaded here: there are no files, and a refused one is not tried again.
+#[cfg(feature = "parakeet")]
+#[test]
+fn other_languages_get_another_recogniser_after_the_turn() {
+    use super::upgrade::Upgrade;
+    let mut rig = Rig::new(&["one"]);
+    let (inbox, _worker) = channel();
+    let mut upgrade = Upgrade::new(vec!["en-US".into()], inbox, Arc::default());
+    rig.start(Mode::PushToTalk);
+    rig.speak(300);
+    upgrade.set_languages(vec!["en-US".into(), "he-IL".into()], &mut rig.engine);
+    rig.speak(300);
+    rig.finish();
+    rig.quiet(300);
+    assert_eq!(rig.get(|w| w.utterances), 1, "the turn in hand is not cut");
+    assert!(rig.take_events().contains(&last("one")));
+    let same = vec!["en-US".into(), "he-IL".into()];
+    upgrade.set_languages(same, &mut rig.engine);
 }

@@ -5,7 +5,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>So Tip can hear what you ask for. It listens only while you hold the shortcut or turn listening on, and the sound never leaves this Mac.</string>
+	<string>So Tip can hear what you ask for. It listens while you hold the shortcut or turn listening on, or for its name if you turn that on. The sound never leaves this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>So Tip can turn what you say into words. This happens on this Mac.</string>
 	<key>NSScreenCaptureUsageDescription</key>

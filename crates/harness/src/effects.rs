@@ -161,6 +161,13 @@ fn is_turned_down(step: &Step, before: &Snapshot, now: &Snapshot) -> bool {
 
 /// What a key did that shows nothing. For copying, that is what was selected.
 fn quiet(step: &Step, before: &Snapshot) -> String {
+    match step {
+        Step::Select { .. } => {
+            return "sent. What is selected cannot be read back here, so go on".into();
+        }
+        Step::Hover { .. } => return "the pointer is there, and nothing came up".into(),
+        _ => {}
+    }
     let is_copy = matches!(step, Step::Key { keys } if keys.eq_ignore_ascii_case("cmd+c"));
     let shown = prune(before.elements.iter());
     let named = shown
@@ -334,7 +341,8 @@ pub fn needs_a_look(step: &Step, effect: &Effect, before: &Snapshot) -> bool {
             || role.is_some_and(is_entry)
     };
     match (effect, step) {
-        (Effect::Unknown, _) => true,
+        // What came of it shows at both ends, and a question such as "Replace?" may have come up.
+        (Effect::Unknown, _) | (Effect::Confirmed { .. }, Step::Drag { .. }) => true,
         (Effect::Confirmed { .. }, Step::Click { r }) => opens_menus(*r),
         (Effect::Confirmed { .. }, Step::RightClick { .. }) => true,
         _ => false,
@@ -477,6 +485,9 @@ fn other_way(step: &Step, before: &Snapshot) -> String {
             }
         }
         Step::Key { .. } => ". This key does nothing here. A menu or a control may do it".into(),
+        Step::Drag { .. } => {
+            ". It was not taken. cmd+c here and cmd+v there may do the same".into()
+        }
         _ => String::new(),
     }
 }
@@ -711,14 +722,22 @@ pub fn called(on: &str, s: &Snapshot) -> Vec<Ref> {
 
 /// The one thing of this name that a step can be aimed at. `None` if there are several.
 pub fn named_exactly(on: &str, takes_words: bool, s: &Snapshot) -> Option<Ref> {
+    match all_named(on, takes_words, s).as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// Everything of this name that a step can be aimed at.
+pub fn all_named(on: &str, takes_words: bool, s: &Snapshot) -> Vec<Ref> {
     let wanted = letters(on);
     // "Start time field" is how a model calls the field "Start time".
     let bare = letters(on.trim_end_matches(" field").trim_end_matches(" button"));
     if wanted.is_empty() {
-        return None;
+        return Vec::new();
     }
     let shown = prune(s.elements.iter());
-    let mut fits = shown.iter().filter(|x| {
+    let fits = shown.iter().filter(|x| {
         let e = x.element;
         let is_usable = !e.states.disabled && !e.secure && !is_static(e);
         // The name of a file stands beside its row.
@@ -727,8 +746,7 @@ pub fn named_exactly(on: &str, takes_words: bool, s: &Snapshot) -> Option<Ref> {
         let is_it = names.any(|own| own == wanted || own == bare);
         is_usable && is_it && (!takes_words || takes_text(e))
     });
-    let first = fits.next()?.element.r;
-    fits.next().is_none().then_some(first)
+    fits.map(|x| x.element.r).collect()
 }
 
 /// What a step is aimed at, as the prompt shows it. A number alone would not tell the model that it was the wrong one.

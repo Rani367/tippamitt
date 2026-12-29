@@ -107,7 +107,9 @@ pub(crate) fn window(id: u32, own_pid: i32, patience: Duration) -> Result<Shot, 
     }
 }
 
-fn shareable_content(deadline: Instant) -> Result<Retained<SCShareableContent>, ControlError> {
+pub(crate) fn shareable_content(
+    deadline: Instant,
+) -> Result<Retained<SCShareableContent>, ControlError> {
     let (send, receive) = mpsc::sync_channel(1);
     let done = RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {

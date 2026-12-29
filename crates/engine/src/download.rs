@@ -281,10 +281,12 @@ impl Downloader {
         }
     }
 
-    /// Where a voice file is, if it was downloaded and verified and has not changed since.
+    /// Where a voice file is, if it was downloaded and verified and has not changed since. The others that it needs are
+    /// beside it.
     pub fn installed_voice(&self, voice: &VoiceModel) -> Option<PathBuf> {
-        let path = voice.file.local_path(&self.root);
-        Receipt::matches(&path, &voice.file).then_some(path)
+        let mut files = voice.files().into_iter();
+        let whole = files.all(|f| Receipt::matches(&f.local_path(&self.root), f));
+        whole.then(|| voice.file.local_path(&self.root))
     }
 
     /// The catalogue's models of which at least a part is on this Mac, in catalogue order.
@@ -303,10 +305,11 @@ impl Downloader {
 
     /// `None` if nothing of it is here.
     pub fn stored_voice(&self, voice: &VoiceModel) -> Option<Stored> {
-        let bytes = self.on_disk(&voice.file);
+        let files = voice.files();
+        let bytes = files.iter().map(|f| self.on_disk(f)).sum();
         (bytes > 0).then(|| Stored {
             id: voice.id.clone(),
-            state: self.state_of(&[&voice.file]),
+            state: self.state_of(&files),
             bytes,
         })
     }
@@ -401,7 +404,7 @@ impl Downloader {
     }
 
     pub fn delete_voice(&self, voice: &VoiceModel) -> Result<u64, DownloadError> {
-        self.delete_files([&voice.file])
+        self.delete_files(voice.files())
     }
 
     fn delete_files<'a>(
@@ -472,14 +475,14 @@ impl Downloader {
         Ok(paths)
     }
 
-    /// The same for a file that speech uses.
+    /// The same for the files that speech uses.
     pub async fn fetch_voice(
         &self,
         voice: &VoiceModel,
         control: &mut Control,
         progress: &watch::Sender<Progress>,
     ) -> Result<PathBuf, DownloadError> {
-        self.fetch_files(&[&voice.file], control, progress).await?;
+        self.fetch_files(&voice.files(), control, progress).await?;
         Ok(voice.file.local_path(&self.root))
     }
 

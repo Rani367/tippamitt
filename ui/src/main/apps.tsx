@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { OverrideGuide, SwitchGuide } from "../onboarding/guide.tsx";
 import { bridge, type AppEntry, type AppRule } from "../shared/index.ts";
 import { Button, Dialog, type Option, Segmented, TextField } from "../shared/controls/index.tsx";
+import { t } from "../shared/words.ts";
 import { AppIcon } from "./app-icon.tsx";
 import { useLoaded, usePermissions } from "./data.ts";
 import { Failed, Heading, Waiting } from "./parts.tsx";
 
-const RULES: readonly Option<AppRule>[] = [{ value: "ask", label: "Ask" }, { value: "never", label: "Never" }];
+const rules = (): Option<AppRule>[] => [{ value: "ask", label: t("Ask") }, { value: "never", label: t("Never") }];
 
 const byName = (a: AppEntry, b: AppEntry): number => a.name.localeCompare(b.name);
 
@@ -42,31 +43,31 @@ export function Apps() {
       await bridge.setAppRule(app.bundle_id, rule);
     } catch {
       put(app.rule);
-      setError(`${app.name} is back to how it was, because that could not be saved. Try again.`);
+      setError(t("{app} is back to how it was, because that could not be saved. Try again.", { app: app.name }));
     }
   };
 
   return (
     <>
-      <Heading title="Apps" aside={apps ? <Button ref={add} onClick={() => setAdding(true)}>Add an app</Button> : undefined}>
-        <p className="page-lead">Tip works in every app. List the ones where you want it otherwise.</p>
+      <Heading title={t("Apps")} aside={apps ? <Button ref={add} onClick={() => setAdding(true)}>{t("Add an app")}</Button> : undefined}>
+        <p className="page-lead">{t("Tip works in every app. List the ones where you want it otherwise.")}</p>
       </Heading>
       {control && control !== "granted" && (
         <div className="notice is-row">
-          <p>{control === "some_apps" ? `macOS lets Tip into ${inside === 1 ? "one app" : `${inside} apps`} so far.` : "macOS isn’t letting Tip in yet."}</p>
-          <Button kind="primary" onClick={() => setOpening(true)}>{permissions.per_app_control ? "Open up the whole Mac" : "Let Tip in"}</Button>
+          <p>{control === "some_apps" ? inside === 1 ? t("macOS lets Tip into one app so far.") : t("macOS lets Tip into {n} apps so far.", { n: inside }) : t("macOS isn’t letting Tip in yet.")}</p>
+          <Button kind="primary" onClick={() => setOpening(true)}>{permissions.per_app_control ? t("Open up the whole Mac") : t("Let Tip in")}</Button>
         </div>
       )}
       {error && <p className="problem" role="alert">{error}</p>}
-      {failed && !apps ? <Failed what="Your apps" retry={reload} /> : !apps ? <Waiting slow={slow} what="your apps" />
-        : shown.length === 0 ? <p className="quiet">No exceptions.</p> : (
+      {failed && !apps ? <Failed title={t("Your apps could not be loaded")} retry={reload} /> : !apps ? <Waiting slow={slow} />
+        : shown.length === 0 ? <p className="quiet">{t("No exceptions.")}</p> : (
           <ul className="rows">
             {shown.map((app) => (
               <li key={app.bundle_id} className="app">
                 <AppIcon name={app.name} png={app.icon_png_base64} size={36} />
-                <div className="app-words"><h2>{app.name}</h2><p className="quiet">{app.rule === "never" ? "Tip stays out" : "Tip asks before going in"}</p></div>
-                <Segmented label={`Rule for ${app.name}`} hideLabel value={app.rule} options={RULES} onChange={(rule) => void change(app, rule)} />
-                <Button kind="plain" onClick={() => { void change(app, "allow"); add.current?.focus(); }}>Remove<span className="sr-only"> {app.name}</span></Button>
+                <div className="app-words"><h2><bdi>{app.name}</bdi></h2><p className="quiet">{app.rule === "never" ? t("Tip stays out") : t("Tip asks before going in")}</p></div>
+                <Segmented label={t("Rule for {app}", { app: app.name })} hideLabel value={app.rule} options={rules()} onChange={(rule) => void change(app, rule)} />
+                <Button kind="plain" onClick={() => { void change(app, "allow"); add.current?.focus(); }}>{t("Remove")}<span className="sr-only"> {app.name}</span></Button>
               </li>
             ))}
           </ul>
@@ -83,12 +84,12 @@ function Add({ open, apps, onClose, onPick }: { open: boolean; apps: readonly Ap
   const free = useMemo(() => matching(apps.filter((a) => a.rule === "allow"), search), [apps, search]);
   useEffect(() => { if (open) setSearch(""); }, [open]);
   return (
-    <Dialog open={open} title="Add an app" onClose={onClose} actions={<Button onClick={onClose}>Cancel</Button>}>
-      <TextField label="Search" type="search" data-safe value={search} autoComplete="off" spellCheck={false} onChange={setSearch} />
-      <p className="sr-only" role="status">{search ? `${free.length} apps found` : ""}</p>
-      {free.length === 0 ? <p className="quiet">{search ? `No app called “${search}”` : "Every app is on the list."}</p> : (
+    <Dialog open={open} title={t("Add an app")} onClose={onClose} actions={<Button onClick={onClose}>{t("Cancel")}</Button>}>
+      <TextField label={t("Search")} type="search" data-safe value={search} autoComplete="off" spellCheck={false} onChange={setSearch} />
+      <p className="sr-only" role="status">{search ? free.length === 1 ? t("1 app found") : t("{n} apps found", { n: free.length }) : ""}</p>
+      {free.length === 0 ? <p className="quiet">{search ? t("No app called “{name}”", { name: search }) : t("Every app is on the list.")}</p> : (
         <ul className="picks">
-          {free.map((app) => <li key={app.bundle_id}><button tabIndex={0} type="button" onClick={() => onPick(app)}><AppIcon name={app.name} png={app.icon_png_base64} size={28} />{app.name}</button></li>)}
+          {free.map((app) => <li key={app.bundle_id}><button tabIndex={0} type="button" onClick={() => onPick(app)}><AppIcon name={app.name} png={app.icon_png_base64} size={28} /><bdi>{app.name}</bdi></button></li>)}
         </ul>
       )}
     </Dialog>
@@ -109,12 +110,12 @@ function OpenUp({ open, pane, whole, onClose }: { open: boolean; pane: string; w
   };
   return (
     <div className="fix">
-      <Dialog open={open} title={whole ? "Open up the whole Mac" : "Let Tip in"} onClose={onClose} actions={<>
-        <Button onClick={onClose}>Close</Button>
-        <Button kind="primary" data-safe onClick={() => void go()}>Open System Settings</Button>
+      <Dialog open={open} title={whole ? t("Open up the whole Mac") : t("Let Tip in")} onClose={onClose} actions={<>
+        <Button onClick={onClose}>{t("Close")}</Button>
+        <Button kind="primary" data-safe onClick={() => void go()}>{t("Open System Settings")}</Button>
       </>}>
         {open && (whole ? <OverrideGuide whole /> : <SwitchGuide pane={pane} />)}
-        {failed && <p className="problem" role="alert">System Settings did not open. Open it yourself, then follow the steps here.</p>}
+        {failed && <p className="problem" role="alert">{t("System Settings did not open. Open it yourself, then follow the steps here.")}</p>}
       </Dialog>
     </div>
   );

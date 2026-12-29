@@ -73,7 +73,8 @@ pub(crate) fn scroll(
     Ok(super::unexplained(s))
 }
 
-fn scroll_area(element: &Element) -> Option<Element> {
+/// The nearest area around something that scrolls.
+pub(crate) fn scroll_area(element: &Element) -> Option<Element> {
     const MAX_PARENTS: usize = 60;
     let mut at = element.clone();
     for _ in 0..MAX_PARENTS {

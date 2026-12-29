@@ -1,9 +1,11 @@
 import { bridge, inApp } from "../shared/index.ts";
 import { followTextSize, onTextSize } from "../shared/text-size.ts";
+import { followTongue } from "../shared/tongue.ts";
+import { onTongue } from "../shared/words.ts";
 import { Companion } from "./companion.ts";
 import "./page.css";
 
-await followTextSize();
+await Promise.all([followTextSize(), followTongue()]);
 let notch = await bridge.notch().catch(() => null);
 if (!inApp) {
   // A plain stand-in for the top of a desktop, so the panel can be judged where it will live.
@@ -11,7 +13,7 @@ if (!inApp) {
   pretendDesktop(notch);
 }
 
-// The panel is measured once for a display and a text size. Both rarely change, and every stream starts
+// The panel is measured once for a display, a text size and a language. They rarely change, and every stream starts
 // with a full snapshot, so a new panel picks up exactly where the old one was.
 let companion = new Companion(document.body, bridge, { notch });
 const renew = (): void => {
@@ -19,6 +21,7 @@ const renew = (): void => {
   companion = new Companion(document.body, bridge, { notch });
 };
 onTextSize(renew);
+onTongue(renew);
 bridge.onNotch((next) => {
   if (next?.width === notch?.width && next?.height === notch?.height) return;
   notch = next;

@@ -21,11 +21,18 @@ pub(crate) struct Backed {
     first: Box<dyn Recognizer>,
     second: Shared,
     misses: Arc<AtomicU32>,
+    /// What the first one understands. The second one tells it by itself.
+    language: Option<String>,
 }
 
 impl Backed {
-    pub fn new(first: Box<dyn Recognizer>, second: Box<dyn Recognizer>) -> Self {
+    pub fn new(
+        first: Box<dyn Recognizer>,
+        second: Box<dyn Recognizer>,
+        language: Option<String>,
+    ) -> Self {
         Self {
+            language,
             first,
             second: Arc::new(Mutex::new(second)),
             misses: Arc::default(),
@@ -55,6 +62,7 @@ impl Recognizer for Backed {
         match self.first.begin(vocabulary) {
             Ok(utterance) => Ok(Box::new(BackedUtterance {
                 current: utterance,
+                language: self.language.clone(),
                 second: Some(self.second.clone()),
                 misses: self.misses.clone(),
                 vocabulary: vocabulary.to_vec(),
@@ -73,6 +81,8 @@ impl Recognizer for Backed {
 
 struct BackedUtterance {
     current: Box<dyn Utterance>,
+    /// Until it was reported.
+    language: Option<String>,
     /// `None` once it has taken over.
     second: Option<Shared>,
     misses: Arc<AtomicU32>,
@@ -137,6 +147,9 @@ impl Utterance for BackedUtterance {
     }
 
     fn poll(&mut self) -> Option<Update> {
+        if let Some(language) = self.language.take() {
+            return Some(Update::Language(language));
+        }
         let update = self.current.poll();
         let Some(second) = self.second.take() else {
             return update;
@@ -246,7 +259,7 @@ mod tests {
                 begun: begun.clone(),
             })
         };
-        let backed = Backed::new(make("first", first, &a), make("second", second, &b));
+        let backed = Backed::new(make("first", first, &a), make("second", second, &b), None);
         (backed, a, b)
     }
 
@@ -283,6 +296,15 @@ mod tests {
             MISSES as usize,
             "it must not be asked for ever"
         );
+    }
+
+    #[test]
+    fn the_language_comes_before_the_words() {
+        let (mut backed, ..) = pair(Mood::Fine, Mood::Fine);
+        backed.language = Some("en-GB".into());
+        let mut utterance = backed.begin(&["Priya".into()]).unwrap();
+        assert_eq!(utterance.poll(), Some(Update::Language("en-GB".into())));
+        assert!(matches!(utterance.poll(), Some(Update::Heard(_))));
     }
 
     #[test]

@@ -41,7 +41,9 @@ commands! {
     hardware, models, download_model, pause_download, cancel_download, activate_model, remove_model, add_local_model, engine,
     apps, set_app_rule,
     history, clear_history,
-    settings, save_settings,
+    memory, save_memory, routines, save_routine, remove_routine, restore_routine,
+    speech_languages,
+    settings, save_settings, version,
     notch, resize_companion, show_main_window, finish_onboarding, uninstall,
     companion_visible,
 }
@@ -260,6 +262,49 @@ async fn clear_history(shell: State<'_, Arc<Shell>>) -> Answer {
 }
 
 #[tauri::command]
+async fn memory(shell: State<'_, Arc<Shell>>) -> Answer<Memory> {
+    away(&shell, |s| s.backend.memory()).await?
+}
+
+#[tauri::command]
+async fn save_memory(shell: State<'_, Arc<Shell>>, memory: Memory) -> Answer<Memory> {
+    away(&shell, move |s| s.backend.save_memory(memory)).await?
+}
+
+#[tauri::command]
+async fn routines(shell: State<'_, Arc<Shell>>) -> Answer<Vec<Routine>> {
+    away(&shell, |s| s.backend.routines()).await?
+}
+
+#[tauri::command]
+async fn save_routine(
+    shell: State<'_, Arc<Shell>>,
+    id: String,
+    name: String,
+    schedule: Option<Schedule>,
+) -> Answer<Routine> {
+    away(&shell, move |s| {
+        s.backend.save_routine(&id, &name, schedule)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn remove_routine(shell: State<'_, Arc<Shell>>, id: String) -> Answer {
+    away(&shell, move |s| s.backend.remove_routine(&id)).await?
+}
+
+#[tauri::command]
+async fn restore_routine(shell: State<'_, Arc<Shell>>, id: String) -> Answer<Routine> {
+    away(&shell, move |s| s.backend.restore_routine(&id)).await?
+}
+
+#[tauri::command]
+async fn speech_languages(shell: State<'_, Arc<Shell>>) -> Answer<Vec<SpeechLanguage>> {
+    away(&shell, |s| s.backend.speech_languages()).await?
+}
+
+#[tauri::command]
 async fn settings(shell: State<'_, Arc<Shell>>) -> Answer<Settings> {
     away(&shell, |s| s.settings_now()).await
 }
@@ -275,6 +320,11 @@ async fn save_settings(
 #[tauri::command]
 async fn notch(app: AppHandle) -> Answer<Option<Notch>> {
     on_main(&app, companion::notch).await
+}
+
+#[tauri::command]
+fn version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
 }
 
 /// Resolves when the window has its new size, so the page can start its animation then.
@@ -444,6 +494,12 @@ mod tests {
             "save_settings",
             "set_app_rule",
             "request_permission",
+            "memory",
+            "save_memory",
+            "routines",
+            "save_routine",
+            "remove_routine",
+            "restore_routine",
         ] {
             assert!(!reach.contains(guarded), "{guarded}");
         }

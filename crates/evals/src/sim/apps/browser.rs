@@ -2,7 +2,7 @@
 
 use super::sites::{Page, Sites, open_page};
 use crate::sim::{
-    app::{App, Command, Press, Win, shortcut},
+    app::{App, Carried, Command, Press, Win, shortcut},
     shared::{Facts, Shared},
     ui::{Node, Ui, button, field},
 };
@@ -110,6 +110,16 @@ impl Browser {
     /// The booking form of the tab in front, if it shows one.
     pub fn answers(&self) -> Option<&std::collections::BTreeMap<&'static str, String>> {
         self.tabs.get(self.at)?.page.answers()
+    }
+
+    /// What was typed into the address field and not opened yet.
+    pub fn typed(&self) -> Option<&str> {
+        self.typing.as_deref()
+    }
+
+    /// The name on the form for the permit, if the tab in front shows it.
+    pub fn applicant(&self) -> Option<&str> {
+        self.tabs.get(self.at)?.page.applicant()
     }
 
     pub fn wants_offers(&self) -> bool {
@@ -316,6 +326,22 @@ impl App for Browser {
             _ => return false,
         }
         true
+    }
+
+    fn land(&mut self, _: &str, key: &str, what: &Carried, sh: &mut Shared) -> bool {
+        let (Some(key), Carried::Files(files)) = (key.strip_prefix("page:"), what) else {
+            return false;
+        };
+        let mut is_taken = false;
+        self.on_page(sh, |p, _, sh| {
+            is_taken = p.drop_files(key, files, sh);
+            if is_taken {
+                Next::Rebuild(1)
+            } else {
+                Next::Stay
+            }
+        });
+        is_taken
     }
 
     fn commands(&self) -> Vec<Command> {

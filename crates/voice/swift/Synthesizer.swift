@@ -62,20 +62,56 @@ private final class Finish: @unchecked Sendable {
     deinit { fire() }
 }
 
+/// The best voice for each language, looked up once. Only used on one queue.
+private struct Voices {
+    private var known: [String: String] = [:]
+
+    /// `language` is an identifier such as `he-IL`. Returns nil for an empty one and for a language without a voice, and then
+    /// the system uses its own.
+    mutating func best(for language: String) -> AVSpeechSynthesisVoice? {
+        if language.isEmpty { return nil }
+        if let voice = known[language] { return AVSpeechSynthesisVoice(identifier: voice) }
+        let wanted = Locale.Language(identifier: language)
+        // Chinese and Portuguese are spoken in more than one way, so the region decides, and then the quality.
+        let usual = Locale.Language(identifier: wanted.languageCode?.identifier ?? "").maximalIdentifier
+        let regions = [wanted.region, Locale.Language(identifier: usual).region]
+        func worth(_ voice: AVSpeechSynthesisVoice) -> (Int, Int, Int) {
+            let region = Locale.Language(identifier: voice.language).region
+            let place = regions.firstIndex { $0 != nil && $0 == region }.map { regions.count - $0 } ?? 0
+            let isUsual = AVSpeechSynthesisVoice(language: voice.language)?.identifier == voice.identifier
+            return (place, voice.quality.rawValue, isUsual ? 1 : 0)
+        }
+        let voice = AVSpeechSynthesisVoice.speechVoices()
+            .filter { Locale.Language(identifier: $0.language).languageCode == wanted.languageCode }
+            .filter { !Self.isOdd($0) }
+            .map { ($0, worth($0)) }
+            .max { $0.1 < $1.1 }?.0
+        known[language] = voice?.identifier
+        return voice
+    }
+
+    /// Robots and jokes.
+    private static func isOdd(_ voice: AVSpeechSynthesisVoice) -> Bool {
+        voice.identifier.hasPrefix("com.apple.eloquence.")
+            || voice.identifier.hasPrefix("com.apple.speech.synthesis.voice.")
+    }
+}
+
 /// Renders speech to memory. It never plays anything itself. State is only touched on `queue`.
 private final class Synthesizer: @unchecked Sendable {
     private let engine = AVSpeechSynthesizer()
     private let queue = DispatchQueue(label: "voice.synthesizer", qos: .userInitiated)
+    private var voices = Voices()
     private var waiting: [Job] = []
     /// Identifies the utterance being rendered.
     private var current: UUID?
+    /// One that was stopped and has not let go yet. Another `write` before that would lose its audio.
+    private var ending: UUID?
 
-    func render(_ text: String, voice: String, rate: Float, sink: AudioSink) {
+    func render(_ text: String, language: String, rate: Float, sink: AudioSink) {
         queue.async { [self] in
             let utterance = AVSpeechUtterance(string: text)
-            if !voice.isEmpty {
-                utterance.voice = AVSpeechSynthesisVoice(identifier: voice) ?? AVSpeechSynthesisVoice(language: voice)
-            }
+            if let voice = voices.best(for: language) { utterance.voice = voice }
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate * rate
             waiting.append(Job(utterance: utterance, sink: sink))
             startNext()
@@ -85,14 +121,17 @@ private final class Synthesizer: @unchecked Sendable {
     func stop() {
         queue.async { [self] in
             waiting.removeAll()
-            current = nil
+            guard let id = current else { return }
+            (current, ending) = (nil, id)
             _ = engine.stopSpeaking(at: .immediate)
+            // In case it never lets go.
+            queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.finished(id) }
         }
     }
 
     /// One at a time: a second `write` during the first makes the first one lose its audio.
     private func startNext() {
-        guard current == nil, !waiting.isEmpty else { return }
+        guard current == nil, ending == nil, !waiting.isEmpty else { return }
         let (job, id) = (waiting.removeFirst(), UUID())
         current = id
         let finish = Finish { [weak self] in
@@ -110,8 +149,13 @@ private final class Synthesizer: @unchecked Sendable {
 
     private func finished(_ id: UUID) {
         queue.async { [self] in
-            guard current == id else { return }
-            current = nil
+            if current == id {
+                current = nil
+            } else if ending == id {
+                ending = nil
+            } else {
+                return
+            }
             startNext()
         }
     }
@@ -122,13 +166,13 @@ public func ttsCreate() -> UnsafeMutableRawPointer {
     Unmanaged.passRetained(Synthesizer()).toOpaque()
 }
 
-/// `voice` is a voice identifier, a language code, or empty for the system voice. `rate` is a
+/// `language` is an identifier such as `he-IL`, or empty for the system voice. `rate` is a
 /// multiple of the normal speed. Takes ownership of `context`.
 @_cdecl("sky_tts_render")
 public func ttsRender(
     _ handle: UnsafeMutableRawPointer,
     _ text: UnsafePointer<CChar>,
-    _ voice: UnsafePointer<CChar>,
+    _ language: UnsafePointer<CChar>,
     _ rate: Float,
     _ context: UnsafeMutableRawPointer,
     _ emit: @escaping AudioCallback,
@@ -136,7 +180,7 @@ public func ttsRender(
 ) {
     let sink = AudioSink(context: context, emit: emit, release: release)
     Unmanaged<Synthesizer>.fromOpaque(handle).takeUnretainedValue()
-        .render(string(text), voice: string(voice), rate: rate, sink: sink)
+        .render(string(text), language: string(language), rate: rate, sink: sink)
 }
 
 @_cdecl("sky_tts_stop")

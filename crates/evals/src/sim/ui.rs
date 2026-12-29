@@ -29,6 +29,8 @@ pub struct Node {
     pub locked: bool,
     pub url: Option<String>,
     pub paint: Option<Paint>,
+    /// Comes up while the pointer rests on it.
+    pub help: Option<&'static str>,
     /// Accessibility does not know about it. Only the picture shows it.
     pub drawn_only: bool,
     /// Drawn text that text recognition can read.
@@ -57,6 +59,7 @@ impl Node {
             locked: false,
             url: None,
             paint: None,
+            help: None,
             drawn_only: false,
             ocr: false,
             build: 0,
@@ -68,6 +71,10 @@ impl Node {
     }
     pub fn id(mut self, identifier: &'static str) -> Self {
         self.identifier = Some(identifier);
+        self
+    }
+    pub fn help(mut self, words: &'static str) -> Self {
+        self.help = Some(words);
         self
     }
     pub fn value(mut self, value: impl Into<String>) -> Self {

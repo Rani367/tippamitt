@@ -1,9 +1,9 @@
 //! The microphone and the words that come from it.
 
-use super::{Core, Desk, lock, words};
+use super::{Core, Desk, lock, name::Waiting, shelf, words};
 use crate::{backend::Origin, sounds::Tap, types::Signal};
 use contract::{
-    ui::{Permission, UiEvent},
+    ui::{Permission, UiCommand, UiEvent},
     voice::{EndedReason, VoiceEvent, VoiceFailure},
 };
 use std::{
@@ -53,6 +53,8 @@ pub struct Talk {
     unasked: bool,
     /// Whatever was said is to be dropped. The voice session may still be reporting it, until it opens again.
     deaf: bool,
+    /// Waiting for the name, between the times of listening.
+    pub name: Waiting,
 }
 
 impl Default for Talk {
@@ -64,6 +66,7 @@ impl Default for Talk {
             single: false,
             unasked: false,
             deaf: false,
+            name: Waiting::default(),
         }
     }
 }
@@ -76,6 +79,19 @@ impl Talk {
     /// The talk key may be down.
     pub fn holds_key(&self) -> bool {
         !self.is_closed() && self.mode == Mode::PushToTalk
+    }
+
+    /// The name was heard, and the microphone that was open for it now listens to the person. False if the shortcut came at
+    /// the same moment: then its own microphone is about to open, and this one to close.
+    fn is_called(&mut self, hands_free: bool) -> bool {
+        if !self.is_closed() || !self.name.has_microphone {
+            return false;
+        }
+        self.name.has_microphone = false;
+        self.number += 1;
+        (self.stage, self.mode) = (Stage::Open, Mode::HandsFree);
+        (self.single, self.unasked, self.deaf) = (!hands_free, false, false);
+        true
     }
 }
 
@@ -161,10 +177,12 @@ impl Core {
 
     fn look_for_words(&self) -> JoinHandle<Vec<String>> {
         let (perceive, gate) = (self.perceive.clone(), self.gate());
-        let names = self.app_names.get().cloned();
+        let (shelf, apps) = (self.shelf.clone(), self.app_names.get().cloned());
         spawn_blocking(move || {
+            let mut names = shelf::names(&*shelf);
             // The list of apps takes too long to read here, and is there from the start.
-            words::gather(&*perceive, &gate, &names.unwrap_or_default())
+            names.extend(apps.unwrap_or_default());
+            words::gather(&*perceive, &gate, &names)
         })
     }
 
@@ -173,7 +191,9 @@ impl Core {
         let core = self.clone();
         self.runtime.spawn_blocking(move || {
             let apps = core.perceive.installed_apps().unwrap_or_default();
-            let names: Vec<String> = apps.into_iter().map(|a| a.name).collect();
+            // Whoever speaks Hebrew says "פתקים", also on a Mac in English.
+            let abroad = core.perceive.other_names();
+            let names: Vec<String> = apps.into_iter().chain(abroad).map(|a| a.name).collect();
             let mut desk = lock(&core.desk);
             if desk.words.is_empty() {
                 desk.words.clone_from(&names);
@@ -221,6 +241,8 @@ impl Core {
             self.close_microphone(desk);
         }
         desk.practice = on;
+        // The tour never waits for the name.
+        self.wait_or_not(desk);
     }
 
     pub(super) fn end_practice(self: &Arc<Self>, desk: &mut Desk) {
@@ -253,7 +275,8 @@ impl Core {
         let desk = &mut *desk;
         let is_speech = matches!(
             event,
-            VoiceEvent::Partial { .. }
+            VoiceEvent::Language { .. }
+                | VoiceEvent::Partial { .. }
                 | VoiceEvent::Paused { .. }
                 | VoiceEvent::Resumed
                 | VoiceEvent::BargeIn
@@ -264,6 +287,17 @@ impl Core {
             return;
         }
         match &event {
+            // Nobody speaks up yet, so this is nothing for the harness. The microphone is open all the same, and the pages
+            // say so.
+            VoiceEvent::NameWatch { on } => {
+                desk.talk.name.on = *on;
+                let off = desk.talk.name.off();
+                return self.publish(desk, UiEvent::NameWatch { on: *on, off });
+            }
+            VoiceEvent::Mic { open } if desk.talk.name.takes_microphone(*open) => {
+                return self.publish(desk, UiEvent::Microphone { open: *open });
+            }
+            VoiceEvent::Called => return self.called(desk),
             VoiceEvent::Mic { open } => {
                 desk.talk.deaf &= !open;
                 self.show_microphone(desk, *open);
@@ -316,6 +350,25 @@ impl Core {
         if idle && desk.director.in_task() {
             self.listen_for_answer(desk);
         }
+    }
+
+    /// The name was heard. The same as pressing the shortcut, only that the microphone is open already and nobody will let
+    /// go of a key.
+    fn called(self: &Arc<Self>, desk: &mut Desk) {
+        if desk.practice {
+            // The tour began at the same moment.
+            self.with_voice(VoiceSession::stop);
+            return;
+        }
+        let hands_free = lock(&self.settings).hands_free;
+        if !desk.talk.is_called(hands_free) {
+            return;
+        }
+        self.watch_person(desk);
+        self.brain.wake();
+        self.harness.command(UiCommand::StartListening);
+        self.show_microphone(desk, true);
+        self.harness.voice(VoiceEvent::Mic { open: true });
     }
 
     fn rehearsed(self: &Arc<Self>, desk: &mut Desk, event: VoiceEvent) {
@@ -399,7 +452,51 @@ impl Core {
     pub(super) fn use_voice_files(&self) {
         #[cfg(feature = "parakeet")]
         self.with_voice(|voice| {
+            voice.use_phonon(super::ears::better_voice(&self.library));
             voice.use_models(Some(super::ears::files(&self.library, &self.places)))
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waiting() -> Talk {
+        let mut talk = Talk::default();
+        talk.name.on = true;
+        assert!(talk.name.takes_microphone(true));
+        talk
+    }
+
+    #[test]
+    fn the_name_is_the_same_as_the_shortcut_without_a_key() {
+        for hands_free in [false, true] {
+            let mut talk = waiting();
+            talk.deaf = true;
+            let before = talk.number;
+            talk.name.on = false;
+            assert!(talk.is_called(hands_free));
+            assert_eq!((talk.stage, talk.mode), (Stage::Open, Mode::HandsFree));
+            assert_eq!(talk.single, !hands_free, "one request, unless hands-free");
+            assert!(!talk.deaf && !talk.unasked && !talk.holds_key());
+            assert!(talk.number > before, "an older start is out of date");
+            assert!(
+                !talk.name.takes_microphone(false),
+                "when it closes, the person's own listening is over"
+            );
+        }
+    }
+
+    #[test]
+    fn the_shortcut_wins_over_the_name() {
+        let mut talk = waiting();
+        talk.stage = Stage::Opening { finish: false };
+        assert!(!talk.is_called(false));
+        assert_eq!(talk.stage, Stage::Opening { finish: false });
+        assert!(talk.name.takes_microphone(false), "the quiet one closes");
+        talk.name.on = false;
+        assert!(!talk.name.takes_microphone(true), "and this is the other");
+        assert!(!Talk::default().is_called(false));
     }
 }

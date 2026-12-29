@@ -25,8 +25,17 @@ pub struct Progress {
     /// What is in the way, and how it ended. Both can be there.
     obstacle: Option<UiEvent>,
     ending: Option<UiEvent>,
-    /// A fact of its own, whatever Tip is doing.
+    /// The next step of a lesson, and what was learnt from watching so far. Both end with the person's turn.
+    your_turn: Option<UiEvent>,
+    learning: Option<UiEvent>,
+    /// Goes when the result goes.
+    offer: Option<UiEvent>,
+    lesson: Option<UiEvent>,
+    // Facts of their own, whatever Tip is doing.
     microphone: Option<UiEvent>,
+    waits: Option<UiEvent>,
+    drawing: Option<UiEvent>,
+    name_watch: Option<UiEvent>,
 }
 
 impl Progress {
@@ -55,6 +64,26 @@ impl Progress {
             UiEvent::Problem { .. } | UiEvent::AppNotAllowed { .. } => self.obstacle = copy,
             UiEvent::Finished { .. } => self.ending = copy,
             UiEvent::Microphone { .. } => self.microphone = copy,
+            UiEvent::Waits { .. } => self.waits = copy,
+            UiEvent::Drawing { .. } => self.drawing = copy,
+            UiEvent::NameWatch { .. } => self.name_watch = copy,
+            UiEvent::Lesson { on } => {
+                self.lesson = copy.filter(|_| *on);
+                self.your_turn = None;
+            }
+            UiEvent::YourTurn { .. } => self.your_turn = copy,
+            UiEvent::Learning { .. } => self.learning = copy,
+            UiEvent::Offer { .. } => self.offer = copy,
+            // Work of its own begins, with the words from back then.
+            UiEvent::Happened { request } => {
+                self.steps.clear();
+                self.ending = None;
+                self.transcript = Some(UiEvent::Transcript {
+                    committed: request.clone(),
+                    tentative: String::new(),
+                    done: true,
+                });
+            }
             // The words of a practice are gone when the page is.
             UiEvent::Practice { .. } => {}
         }
@@ -62,13 +91,22 @@ impl Progress {
 
     fn enter(&mut self, phase: Phase, epoch: u64) {
         if phase == Phase::Resting || starts_turn(self.phase, phase) {
+            // A lesson is announced before its work begins.
+            let begins = matches!(phase, Phase::Thinking | Phase::Driving);
             *self = Self {
+                lesson: self.lesson.take().filter(|_| begins),
                 microphone: self.microphone.take(),
+                waits: self.waits.take(),
+                drawing: self.drawing.take(),
+                name_watch: self.name_watch.take(),
                 ..Self::default()
             };
         }
         if phase != Phase::Yielded {
-            self.hand_off = None;
+            (self.hand_off, self.your_turn, self.learning) = (None, None, None);
+        }
+        if phase != Phase::Done {
+            self.offer = None;
         }
         if self.phase == Phase::Asking && phase != Phase::Asking {
             (self.approval, self.question) = (None, None);
@@ -85,7 +123,15 @@ impl Progress {
             phase: self.phase,
             epoch: self.epoch,
         }];
-        events.extend(self.microphone.clone());
+        for fact in [
+            &self.microphone,
+            &self.waits,
+            &self.drawing,
+            &self.name_watch,
+            &self.lesson,
+        ] {
+            events.extend(fact.clone());
+        }
         events.extend(self.transcript.clone());
         events.extend(self.steps.values().cloned());
         for event in [
@@ -96,8 +142,11 @@ impl Progress {
             &self.heads_up,
             &self.question,
             &self.hand_off,
+            &self.your_turn,
+            &self.learning,
             &self.obstacle,
             &self.ending,
+            &self.offer,
         ] {
             events.extend(event.clone());
         }
@@ -110,7 +159,7 @@ mod tests {
     use super::*;
     use contract::{
         Point,
-        ui::{Approval, Risk},
+        ui::{Approval, Risk, Wait},
     };
 
     fn phase(phase: Phase) -> UiEvent {
@@ -135,6 +184,7 @@ mod tests {
             label: "Send".into(),
             at: Point { x: 1.0, y: 2.0 },
             frame: None,
+            to: None,
         }
     }
     fn approval(id: &str) -> UiEvent {
@@ -284,6 +334,70 @@ mod tests {
             done: false,
         });
         assert_eq!(p.replay(), [phase(Phase::Resting), open]);
+    }
+
+    #[test]
+    fn waits_and_drawings_are_known_across_turns() {
+        let facts = [
+            UiEvent::Waits {
+                items: vec![Wait {
+                    id: "w1".into(),
+                    words: "the download".into(),
+                }],
+            },
+            UiEvent::Drawing { on: true },
+            UiEvent::NameWatch {
+                on: true,
+                off: None,
+            },
+        ];
+        for next in [Phase::Resting, Phase::Listening, Phase::Thinking] {
+            let mut p = after(&facts);
+            p.keep(&phase(next));
+            assert_eq!(p.replay()[1..], facts);
+        }
+    }
+
+    #[test]
+    fn a_lesson_is_known_from_before_its_work_until_its_end() {
+        let on = UiEvent::Lesson { on: true };
+        let step = UiEvent::YourTurn {
+            id: "t1".into(),
+            number: 1,
+            text: "Click “Save”".into(),
+        };
+        let mut p = after(&[on.clone(), phase(Phase::Thinking)]);
+        assert_eq!(p.replay(), [phase(Phase::Thinking), on.clone()]);
+        p.keep(&phase(Phase::Yielded));
+        p.keep(&step);
+        assert_eq!(p.replay(), [phase(Phase::Yielded), on.clone(), step]);
+        p.keep(&phase(Phase::Thinking));
+        assert_eq!(p.replay(), [phase(Phase::Thinking), on.clone()]);
+        p.keep(&UiEvent::Lesson { on: false });
+        assert_eq!(p.replay(), [phase(Phase::Thinking)]);
+        let mut p = after(&[phase(Phase::Thinking), on]);
+        p.keep(&phase(Phase::Resting));
+        assert_eq!(p.replay(), [phase(Phase::Resting)]);
+    }
+
+    #[test]
+    fn an_offer_goes_with_the_result_and_what_was_waited_for_begins_anew() {
+        let offer = UiEvent::Offer {
+            id: "o1".into(),
+            text: "Sam means Sam Okafor".into(),
+        };
+        let mut p = after(&[phase(Phase::Done), offer.clone()]);
+        assert_eq!(p.replay(), [phase(Phase::Done), offer]);
+        p.keep(&phase(Phase::Thinking));
+        assert_eq!(p.replay(), [phase(Phase::Thinking)]);
+        p.keep(&step(0, Some(true)));
+        p.keep(&UiEvent::Happened {
+            request: "click Join when it appears".into(),
+        });
+        assert_eq!(
+            p.replay(),
+            [phase(Phase::Thinking), heard("click Join when it appears")]
+        );
     }
 
     #[test]

@@ -26,6 +26,8 @@ pub(crate) struct Scene<'a> {
     pub memory: &'a Memory,
     /// What Tip has typed or handed over in this task, oldest first.
     pub wrote: &'a [String],
+    /// What of it went into an address line.
+    addressed: &'a [String],
     /// The list of choices that the agent has just opened, and nothing else since.
     pub choosing: Option<Ref>,
     composing: OnceCell<bool>,
@@ -127,6 +129,11 @@ fn is_content(role: &str) -> bool {
         )
 }
 
+/// Whether this field says to whom something goes.
+pub(crate) fn is_address_line(e: &Element) -> bool {
+    lexicon::RECIPIENT.names(e) || lexicon::INVITEE.names(e)
+}
+
 /// Words to read. Pages also build buttons from them.
 pub(crate) fn is_static(role: &str) -> bool {
     matches!(role, "text" | "heading" | "label" | "statictext")
@@ -183,7 +190,7 @@ impl<'a> Scene<'a> {
         snapshot: &'a Snapshot,
         task: &'a Task,
         memory: &'a Memory,
-        wrote: &'a [String],
+        (wrote, addressed): (&'a [String], &'a [String]),
         choosing: Option<Ref>,
     ) -> Self {
         Self {
@@ -192,6 +199,7 @@ impl<'a> Scene<'a> {
             task,
             memory,
             wrote,
+            addressed,
             choosing,
             composing: OnceCell::new(),
             paying: OnceCell::new(),
@@ -785,7 +793,7 @@ impl<'a> Scene<'a> {
                 && !is_static(&e.role)
                 && !e.secure
                 && !search
-                && (lexicon::RECIPIENT.names(e) || lexicon::INVITEE.names(e))
+                && is_address_line(e)
         };
         let lines = self.snapshot.elements.iter().filter(is_line);
         lines
@@ -817,18 +825,37 @@ impl<'a> Scene<'a> {
                 self.memory.stranger(to, ours, &stage, self.task)
             })
             .collect();
+        let recipients = self.recipients();
         let unnamed = fits.iter().filter(|f| matches!(f, Fit::Unnamed(_))).count();
         let is_whom_they_mean = unnamed <= self.task.unnamed_people();
         let someone_named = fits.contains(&Fit::Named);
         let answers = self.task.answers();
         let trusts_the_app = !self.is_web() && !someone_named;
+        let all = fits.into_iter().zip(recipients);
         // The one that was added last is the one to show.
-        fits.into_iter().rev().find_map(|fit| match fit {
+        all.rev().find_map(|(fit, to)| match fit {
             Fit::Named => None,
+            Fit::Prefilled(source) if self.is_put_in_its_place(to) => Some(source),
             Fit::Prefilled(_) if answers || trusts_the_app => None,
             Fit::Unnamed(_) if is_whom_they_mean => None,
             Fit::Prefilled(source) | Fit::Unnamed(source) | Fit::Stranger(source) => Some(source),
         })
+    }
+
+    /// Whether somebody else stands where Tip has put a name. An app may complete what was typed, and nothing more.
+    fn is_put_in_its_place(&self, to: &str) -> bool {
+        let there = normalise(to);
+        let mut words = there.split(' ').filter(|w| w.chars().count() >= 3);
+        let typed: Vec<String> = self.addressed.iter().map(|a| normalise(a)).collect();
+        let is_known = |w: &str| {
+            self.task.speaks_of_person(w)
+                || typed.iter().any(|t| t.contains(w))
+                || typed
+                    .iter()
+                    .flat_map(|t| t.split(' '))
+                    .any(|t| t.chars().count() >= 3 && w.contains(t))
+        };
+        !typed.is_empty() && self.task.unnamed_people() == 0 && !words.any(is_known)
     }
 
     /// The site the browser shows, from its address bar. `None` while someone is typing there.

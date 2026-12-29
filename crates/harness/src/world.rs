@@ -1,6 +1,6 @@
-//! The four traits the harness runs on.
+//! The traits the harness runs on.
 
-use contract::{ControlError, Guard, Perceive, Planner};
+use contract::{ControlError, Draw, Guard, Perceive, Planner, keep::Shelf};
 use policy::Execute;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
@@ -12,6 +12,10 @@ pub struct World {
     /// The epoch counter that `execute` checks too, and not another one.
     pub guard: Arc<dyn Guard>,
     pub planner: Arc<dyn Planner>,
+    /// Draws over other apps.
+    pub draw: Arc<dyn Draw>,
+    /// What the person wants kept: memory and routines.
+    pub shelf: Arc<dyn Shelf>,
 }
 
 pub(crate) type Blocking<T> = JoinHandle<Result<T, ControlError>>;

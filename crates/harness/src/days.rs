@@ -93,7 +93,7 @@ pub fn meant(request: &str, today: NaiveDate) -> Option<(&'static str, NaiveDate
 }
 
 /// Every written date in a text, in each way it can be read.
-fn dates(text: &str) -> Vec<Vec<NaiveDate>> {
+pub fn dates(text: &str) -> Vec<Vec<NaiveDate>> {
     let words = text.split(|c: char| !(c.is_ascii_digit() || matches!(c, '/' | '.' | '-')));
     let readings = words.map(|w| {
         let w = w.trim_matches(['.', '/', '-']);

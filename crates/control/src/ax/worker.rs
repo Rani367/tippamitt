@@ -108,6 +108,25 @@ impl<S: 'static> Workers<S> {
         })
     }
 
+    /// Run `job` on the app's thread, whenever that is free.
+    pub fn post(
+        &self,
+        app: &AppInfo,
+        open: impl FnOnce(ProcessId) -> S + Send + 'static,
+        job: impl FnOnce(&mut S) + Send + 'static,
+    ) -> Result<(), ControlError> {
+        let gone = || ControlError::NotFound {
+            what: app.name.clone(),
+        };
+        let process = ProcessId::of(app.pid).ok_or_else(gone)?;
+        self.sender(process, open)?
+            .send(Box::new(job))
+            .map_err(|_| {
+                lock(&self.by_pid).remove(&process.pid);
+                gone()
+            })
+    }
+
     fn sender(
         &self,
         process: ProcessId,
@@ -215,6 +234,30 @@ mod tests {
             Outcome::Done(7)
         );
         assert!(!ran.load(SeqCst));
+    }
+
+    #[test]
+    fn a_job_that_nobody_waits_for_runs_after_the_others() {
+        let workers = Workers::<()>::new();
+        let (send, receive) = mpsc::channel();
+        let first = send.clone();
+        let slow = move |(): &mut ()| {
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = first.send(1);
+        };
+        workers.post(&me(), |_| (), slow).unwrap();
+        workers
+            .post(
+                &me(),
+                |_| (),
+                move |()| {
+                    let _ = send.send(2);
+                },
+            )
+            .unwrap();
+        assert!(receive.try_recv().is_err(), "it does not wait");
+        assert_eq!(receive.recv_timeout(LONG), Ok(1));
+        assert_eq!(receive.recv_timeout(LONG), Ok(2));
     }
 
     #[test]

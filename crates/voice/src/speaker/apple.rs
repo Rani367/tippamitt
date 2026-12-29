@@ -18,7 +18,7 @@ unsafe extern "C" {
     fn sky_tts_render(
         handle: *mut c_void,
         text: *const c_char,
-        voice: *const c_char,
+        language: *const c_char,
         rate: f32,
         context: *mut c_void,
         emit: Emit,
@@ -30,7 +30,6 @@ unsafe extern "C" {
 
 pub struct AppleSynthesizer {
     handle: Option<NonNull<c_void>>,
-    voice: String,
     rate: f32,
 }
 
@@ -38,30 +37,28 @@ pub struct AppleSynthesizer {
 unsafe impl Send for AppleSynthesizer {}
 
 impl AppleSynthesizer {
-    /// `voice` is a voice identifier, a language such as `en-GB`, or empty for the system voice.
-    /// `rate` is a multiple of normal speed.
-    pub fn new(voice: impl Into<String>, rate: f32) -> Self {
+    /// `rate` is a multiple of normal speed. The voice is the best that the Mac has for the language of each text.
+    pub fn new(rate: f32) -> Self {
         Self {
             handle: NonNull::new(sky_tts_create()),
-            voice: voice.into(),
             rate: rate.clamp(0.5, 2.0),
         }
     }
 }
 
 impl Synthesizer for AppleSynthesizer {
-    fn warm_up(&mut self) {
+    fn warm_up(&mut self, language: &str) {
         // Nobody listens to the result. Rendering anything loads the voice.
-        if let Err(e) = self.render("Ready") {
+        if let Err(e) = self.render("Ready", language) {
             tracing::warn!(error = %e, "the system voice did not warm up");
         }
     }
 
-    fn render(&mut self, text: &str) -> Result<Receiver<Pcm>, VoiceError> {
+    fn render(&mut self, text: &str, language: &str) -> Result<Receiver<Pcm>, VoiceError> {
         let Some(handle) = self.handle else {
             return Err(VoiceError::Playback("no system voice".into()));
         };
-        let (text, voice) = (c_string(text), c_string(&self.voice));
+        let (text, language) = (c_string(text), c_string(language));
         let (sender, audio) = channel::<Pcm>();
         let context = Box::into_raw(Box::new(sender)).cast();
         // SAFETY: Swift copies both strings before returning, and passes `context` to `release`
@@ -70,7 +67,7 @@ impl Synthesizer for AppleSynthesizer {
             sky_tts_render(
                 handle.as_ptr(),
                 text.as_ptr(),
-                voice.as_ptr(),
+                language.as_ptr(),
                 self.rate,
                 context,
                 emit,

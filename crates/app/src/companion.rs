@@ -83,7 +83,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let main = MainThreadMarker::new().expect("setup runs on the main thread");
     let configuration = webkit::configuration(main);
     PanelBuilder::<_, Hollow>::new(app, LABEL)
-        .url(WebviewUrl::App("companion.html".into()))
+        .url(WebviewUrl::App(
+            crate::window::address("companion.html", None).into(),
+        ))
         .title("Tippamitt")
         .level(PanelLevel::Status)
         .style_mask(StyleMask::empty().borderless().nonactivating_panel())
@@ -317,8 +319,9 @@ pub fn give_keyboard_back(app: &AppHandle) {
     }
 }
 
-/// When Tip is about to click something under the hollow, the click has to pass through it.
-pub fn let_click_through(app: &AppHandle, target: Option<Point>) {
+/// When Tip is about to click something under the hollow, or to drag something there, that has to pass through it.
+/// Without targets the hollow takes clicks again.
+pub fn let_clicks_through(app: &AppHandle, targets: &[Point]) {
     let (Some(panel), Some(main)) = (panel(app), MainThreadMarker::new()) else {
         return;
     };
@@ -326,9 +329,9 @@ pub fn let_click_through(app: &AppHandle, target: Option<Point>) {
         .firstObject()
         .map_or(0.0, |s| s.frame().size.height);
     let under = is_shown(app)
-        && target.is_some_and(|at| {
-            geometry::covers(&area(panel.as_panel().frame()), primary_height, at)
-        });
+        && targets
+            .iter()
+            .any(|at| geometry::covers(&area(panel.as_panel().frame()), primary_height, *at));
     // Left alone unless needed: macOS lets clicks through the clear corners only until this is first set.
     if std::mem::replace(&mut state(app).lets_clicks_through, under) != under {
         panel.set_ignores_mouse_events(under);

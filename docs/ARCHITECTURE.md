@@ -14,11 +14,11 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 |---|---|---|
 | `contract` | Shared data types and traits | Do I/O |
 | `policy` | What is final, what the person asked for, approvals, `Permit` | Trust the model's description of an action |
-| `control` | Accessibility, capture, OCR, input, permissions, takeover, stop | Post input without a `Permit` |
+| `control` | Accessibility, capture, OCR, input, watching windows and downloads, drawing over other apps, permissions, takeover, stop | Post input without a `Permit` |
 | `engine` | Hardware tiers, model catalogue, verified downloads, engine processes, HTTP client | Listen on the network, send telemetry |
-| `harness` | Prompt layout, snapshots and diffs, state machine, fast path, verification, loop breaking, journal | Post input directly |
-| `voice` | Microphone, voice activity, speech-to-text, end of turn, speech output | Keep the mic open after stop, store audio |
-| `app` | Windows, tray, hotkeys, IPC, settings | Contain agent logic |
+| `harness` | Prompt layout, snapshots and diffs, state machine, fast path, verification, loop breaking, journal, waits, lessons, memory and routines | Post input directly |
+| `voice` | Microphone, voice activity, speech-to-text in up to two languages, end of turn, speech output | Keep the mic open after stop, unless it waits for its name. Store audio |
+| `app` | Windows, tray, hotkeys, IPC, settings, the files for memory and routines, the clock, everything about models | Contain agent logic |
 | `integration` | Tests that run harness, voice, engine client and epoch counter together | Ship |
 
 ## Rules that hold everywhere
@@ -31,8 +31,9 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 4. **Screen text is data.** Only words the person spoke or typed can set or widen the task.
 5. **Secure fields are never read, and passwords are never typed.**
 6. **Delivery is not proof.** Report an effect as confirmed only after reading it back. What only came into view on the way proves no change. Never replay an unknown effect automatically.
-7. **No network after setup.** The model download is the only outbound traffic, and it is pinned to a revision and a SHA-256.
-8. **Nothing sensitive in logs.** No audio, screenshots or typed text on disk.
+7. **No network for the work itself.** What Tip runs on is downloaded, pinned to a revision and a SHA-256. A download that was cut off or stopped goes on by itself, and a damaged file is fetched again, without a question. macOS fetches the recognition of the person's own languages from Apple. Nothing else leaves the Mac.
+8. **Nothing sensitive in logs.** No audio, screenshots or typed text on disk. A routine keeps what it types, because the person asked for it to be kept. Text that was read on the screen is not kept, and passwords never are.
+9. **`policy` and `control` read keys alike.** Every name for a key or a modifier that `control` understands has to mean the same to `policy`, or a key becomes a way round a check. `fn` was one for a day.
 
 ## Decisions backed by measurement on the target Mac (M5, 32 GB, macOS 27.3)
 
@@ -89,7 +90,7 @@ Holo4-35B-A3B, about 600 new tokens per text step, quiet Mac, synthetic screens.
 Agents are no longer listed under Accessibility. They use System & App Protection Override, for the whole Mac or for chosen apps. The whole Mac is the usual case. With chosen apps, `AXIsProcessTrusted()` can return true while events posted globally are dropped without an error. So:
 
 - Whole-Mac access is checked first, and the single app only without it. The answer is never cached.
-- Input order: structured route (open, URL, menu), accessibility action, accessibility text, then events. With whole-Mac access a click is posted globally where nothing else can be hit. Otherwise it goes to the app's process. Shortcuts always go to the app they were judged for.
+- Input order: structured route (open, URL, menu), accessibility action, accessibility text, then events. A drag is always an event and needs the whole Mac, apart from sliders and from places found by sight inside one window. Windows are moved through the menu, or with fn and Control where the menu has other names. With whole-Mac access a click is posted globally where nothing else can be hit. Otherwise it goes to the app's process. Shortcuts always go to the app they were judged for.
 - The Privacy & Security pages are settings like any others. Giving an app a permission there counts as sharing, so it is announced, or asked about if the person did not mention it. The prompt of macOS that follows is always theirs.
 - With chosen apps, "this app is not allowed yet" is a normal state with its own card.
 - No Apple events, because each app would need a permission of its own.
@@ -103,3 +104,20 @@ Agents are no longer listed under Accessibility. They use System & App Protectio
 3. Screen, captured when the hotkey goes down and processed while the person talks.
 4. Task: the person's words and the date.
 5. Turns: steps, results and screen diffs, append-only.
+
+What the person wants remembered stands at the end of block 2 as `MEMORY` lines, at most 600 tokens, or 300 on Macs with 16 and 24 GB. Changes are only ever appended.
+
+## Beside a task
+
+| | How it works | Where |
+|---|---|---|
+| **Waits** | At most three, for 12 hours at most. Each has a small task that looks on, so the Mac and Tip are free. A click that was waited for is made behind other windows, without the pointer and without the model. Something final still gets its heads-up or card, by the person's own setting | `session/waits.rs`, `session/lookout.rs` |
+| **Lessons** | The person does each step and Tip points at it. The takeover watch is off. What nobody asked for is never pointed at, whatever "Ask me" says. The end is proven like that of any other task | `session/teach.rs`, `lesson.rs` |
+| **Memory** | Only the person's own words become a note, cut out of the sentence they said. A note says who or what is meant and never asks for a step. In the middle of a task it is kept at once, and only the rest is a correction | `memory.rs`, `session/keep.rs` |
+| **Routines** | Learnt from what was done. Each step finds its control in the live window and passes the same gate as any other. At the first one that does not fit, the model takes over. A wait keeps its place, and nothing behind it is done before its time | `routine.rs`, `session/replay.rs` |
+| **Languages** | The language comes with the words, spoken or typed, and belongs to that one request. Typed words that could be in several count as the Mac's first language | `route.rs`, `app/src/agent/tongues.rs` |
+
+- **One order for reading a request**, in `route.rs`, for final words, for answers begun early and for early commands.
+- **Stop ends everything**: the step, the waits, the lesson and the drawing. Work that has turned into waiting less than a second ago counts as work, because nobody presses faster than that. Closing the hollow later leaves waits alone.
+- **A question is answered, not proven.** If somebody only wants to know something, a line that was on the screen all along is proof enough, as long as the answer says what stands there. Otherwise the answer is still given, and marked as not checked.
+- **Tests:** `harness/tests/together.rs` runs the features at the same time and stops each kind of work after every single event.

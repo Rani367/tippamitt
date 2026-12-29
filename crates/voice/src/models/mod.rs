@@ -11,23 +11,11 @@ pub use silero::SileroVad;
 pub use smart_turn::SmartTurn;
 
 use crate::recognizer::Backed;
-use crate::{
-    AppleRecognizer, EnergyVad, Recognizer, Stage, TextTurn, TurnModel, VoiceActivity, VoiceError,
-};
+use crate::session::Part;
+use crate::speaker::is_english;
+use crate::{AppleRecognizer, EnergyVad, Recognizer, SpeechFile, Stage, TextTurn, VoiceError};
 use std::path::{Path, PathBuf};
 use trial::Trial;
-
-/// A file to download, pinned to one version of its source.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SpeechFile {
-    /// Name of the Hugging Face repository.
-    pub repo: &'static str,
-    pub revision: &'static str,
-    pub path: &'static str,
-    pub bytes: u64,
-    pub sha256: &'static str,
-    pub licence: &'static str,
-}
 
 const RECOGNIZER: SpeechFile = SpeechFile {
     repo: "handy-computer/parakeet-unified-en-0.6b-gguf",
@@ -75,20 +63,13 @@ impl SpeechModels {
     }
 }
 
-/// One stage, ready to take the place of the one in use.
-pub(crate) enum Part {
-    Recognizer(Box<dyn Recognizer>),
-    Activity(Box<dyn VoiceActivity>),
-    Turn(Box<dyn TurnModel>),
-}
-
 impl SpeechModels {
     /// The file for `stage`, if it is there. One of another size has not arrived completely, or is
     /// not the version this was tested with. The content was checked when it was downloaded.
-    pub(crate) fn file(&self, stage: Stage, locale: &str) -> Option<&Path> {
+    pub(crate) fn file(&self, stage: Stage, languages: &[String]) -> Option<&Path> {
         let (path, file) = match stage {
-            // It knows no other language.
-            Stage::Recognizer if !is_english(locale) => return None,
+            // It knows no other language, and would write English words for all of them.
+            Stage::Recognizer if !matches!(languages, [only] if is_english(only)) => return None,
             Stage::Recognizer => (&self.recognizer, &RECOGNIZER),
             Stage::Activity => (&self.activity, &ACTIVITY),
             Stage::Turn => (&self.turn, &TURN),
@@ -98,22 +79,17 @@ impl SpeechModels {
     }
 }
 
-fn is_english(locale: &str) -> bool {
-    let language = locale.split(['-', '_']).next().unwrap_or_default();
-    language.eq_ignore_ascii_case("en")
-}
-
 /// What macOS and this crate bring along.
-pub(crate) fn built_in(stage: Stage, locale: &str) -> Part {
+pub(crate) fn built_in(stage: Stage, languages: &[String]) -> Part {
     match stage {
-        Stage::Recognizer => Part::Recognizer(Box::new(AppleRecognizer::new(locale))),
+        Stage::Recognizer => Part::Recognizer(Box::new(AppleRecognizer::new(languages.to_vec()))),
         Stage::Activity => Part::Activity(Box::new(EnergyVad::new())),
         Stage::Turn => Part::Turn(Box::new(TextTurn)),
     }
 }
 
 /// Loads a stage and tries it out. Takes seconds at worst, so call it off the voice worker.
-pub(crate) fn load(stage: Stage, file: &Path, locale: &str) -> Result<Part, VoiceError> {
+pub(crate) fn load(stage: Stage, file: &Path, languages: &[String]) -> Result<Part, VoiceError> {
     let trial = Trial::begin(file)
         .map_err(|e| VoiceError::Recognition(format!("{}: {e}", file.display())))?;
     let Some(_trial) = trial else {
@@ -124,8 +100,8 @@ pub(crate) fn load(stage: Stage, file: &Path, locale: &str) -> Result<Part, Voic
     Ok(match stage {
         Stage::Recognizer => {
             let first = Box::new(ParakeetRecognizer::new(file));
-            let second = Box::new(AppleRecognizer::new(locale));
-            let mut pair = Backed::new(first, second);
+            let second = Box::new(AppleRecognizer::new(languages.to_vec()));
+            let mut pair = Backed::new(first, second, languages.first().cloned());
             pair.prepare()?;
             Part::Recognizer(Box::new(pair))
         }
@@ -146,8 +122,11 @@ mod tests {
         file.set_len(RECOGNIZER.bytes).unwrap();
         let models = SpeechModels::at(|_| path.clone());
         let found = ["en-US", "en_GB", "EN", "de-DE", "eng", ""]
-            .map(|locale| models.file(Stage::Recognizer, locale).is_some());
+            .map(|locale| models.file(Stage::Recognizer, &[locale.into()]).is_some());
+        let both = ["en-US".to_owned(), "he-IL".to_owned()];
+        let with_another = models.file(Stage::Recognizer, &both).is_some();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(found, [true, true, true, false, false, false]);
+        assert!(!with_another, "it would write English words for Hebrew");
     }
 }

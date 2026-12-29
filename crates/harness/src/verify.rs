@@ -5,16 +5,17 @@
 
 use crate::ask::{AskError, ask};
 use crate::days::{meant, today, wrong_day};
+use crate::routine::{cut, fill};
 use crate::snapshot::{
     estimate_tokens, header, is_entry, is_renaming, is_undecided, line, prune, quote,
 };
-use crate::times::{Entry, wrong_entry};
+use crate::times::{Entry, times, wrong_entry};
 use crate::witness::{Fact, Found, Told, Witness, facts, letters};
 use crate::words::{
-    asks_to_move, asks_to_search, asks_to_select, asks_to_set, exact, given_names, how_many,
-    replaces, same, telling,
+    asks_to_know, asks_to_move, asks_to_search, asks_to_select, asks_to_set, exact, given_names,
+    how_many, replaces, same, telling,
 };
-use contract::{Planner, Ref, Snapshot};
+use contract::{Planner, Ref, Snapshot, keep};
 use policy::{
     asks_for_a_change, asks_to_create, asks_to_reach_others, asks_to_remove, boasts_of_sending,
     clean, normalise, rules_something_out, says_it_was_sent_or_paid, was_left_undone,
@@ -41,15 +42,15 @@ struct Answer {
     checks: Vec<Check>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Check {
-    need: String,
-    met: bool,
+    pub need: String,
+    pub met: bool,
     /// The lines that prove it. First as the model points at them, and then in their own words.
-    seen: Vec<String>,
+    pub seen: Vec<String>,
     /// Where the things came in that these lines tell of.
     #[serde(skip)]
-    places: Vec<String>,
+    pub places: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +60,62 @@ pub enum Proof {
     Weak(Vec<String>),
     /// What is not proven at all, in short phrases.
     Missing(Vec<String>),
+}
+
+/// The proofs of a task, ready for doing it again with other `values`. A mail or a page that proves something is not
+/// copied in full.
+pub fn to_keep(checks: &[Check], values: &[String]) -> Vec<keep::Proof> {
+    const LONGEST: usize = 160;
+    let short = |t: &str| {
+        let mut out = String::new();
+        for word in t.split_inclusive(' ') {
+            if out.chars().count() + word.trim_end().chars().count() > LONGEST {
+                break;
+            }
+            out.push_str(word);
+        }
+        cut(out.trim_end(), values)
+    };
+    let mut out = Vec::new();
+    for c in checks {
+        let proof = |seen: &str| keep::Proof {
+            need: short(&c.need),
+            seen: short(seen),
+        };
+        let seen: Vec<_> = c.seen.iter().filter(|s| !s.trim().is_empty()).collect();
+        if seen.is_empty() {
+            // Something that was not to be done.
+            out.push(proof(""));
+        }
+        out.extend(seen.into_iter().map(|s| proof(s)));
+    }
+    out
+}
+
+/// What proved it last time, to be looked for again with the values of now. Where things came in is read from what
+/// happened now, and never from last time.
+pub fn as_last_time(proofs: &[keep::Proof], values: &[String], witness: &Witness) -> Vec<Check> {
+    let account = witness.account();
+    let mut out: Vec<Check> = Vec::new();
+    for p in proofs {
+        let (need, seen) = (fill(&p.need, values), fill(&p.seen, values));
+        let lines = account.iter().filter(|l| l.proof == seen);
+        let places: Vec<String> = lines.filter_map(|l| l.arrived_in.clone()).collect();
+        let seen = Some(seen).filter(|s| !s.is_empty());
+        match out.last_mut().filter(|c| c.need == need) {
+            Some(check) => {
+                check.seen.extend(seen);
+                check.places.extend(places);
+            }
+            None => out.push(Check {
+                need,
+                met: true,
+                seen: seen.into_iter().collect(),
+                places,
+            }),
+        }
+    }
+    out
 }
 
 pub struct Claim<'a> {
@@ -101,9 +158,14 @@ pub async fn quotes(
         _ = writeln!(changes, "c{} {}", i + 1, l.shown);
     }
     let question = format!(
-        "{asked}\nCLAIM {}\nCHANGES\n{changes}{}",
+        "{asked}\nCLAIM {}\nCHANGES\n{changes}{}{}",
         quote(evidence, 300),
-        what_matters(&format!("{asked} {evidence}"), screen, witness)
+        what_matters(&format!("{asked} {evidence}"), screen, witness),
+        if is_english(&claim.words.join(". ")) {
+            ""
+        } else {
+            "Write need in English.\n"
+        }
     );
     let answer: Answer = ask(planner, SYSTEM, question, None, schema, 500).await?;
     let mut checks = answer.checks;
@@ -193,14 +255,19 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
         return Proof::Missing(vec!["proof that anything was done".into()]);
     }
     let screen = facts(claim.screen);
+    let request = claim.words.join(". ");
     let only_looked = claim.witness.only_looked();
+    let is_question = only_looked && asks_to_know(&request);
     let (mut missing, mut weak) = (Vec::new(), Vec::new());
     // What the person can be shown as proof, beside what the inputs themselves did.
     let mut proof = String::new();
-    let request = claim.words.join(". ");
     let is_to_go_out = asks_to_reach_others(&request);
     let (has_sent, deeds) = (claim.witness.has_sent(), claim.witness.labels());
-    let asked = telling(&request);
+    let mut asked = telling(&request);
+    if !is_english(&request) {
+        // The parts of it, which were written down in English for this check.
+        asked.extend(checks.iter().flat_map(|c| telling(&c.need)));
+    }
     // Something that was done brought it about, or it has to do with the request.
     let is_to_the_point = |words: &str, seen: &str| {
         let is_related = || telling(words).iter().any(|w| is_among(w, &asked));
@@ -255,6 +322,8 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
             ),
             Found::Offered => Err("it can be chosen, and nothing shows that it was"),
             Found::Title => Err("only a title says so"),
+            // Nobody wants anything to change here, so what stands there is what they want to hear.
+            Found::Before | Found::Unchanged if is_question => Ok(words.clone()),
             Found::Before | Found::Unchanged => as_wanted(&screen, claim.words)
                 .find(|f| f.holds(&letters(seen)))
                 .map(|fact| fact.shown.clone())
@@ -274,6 +343,11 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
                 ));
                 continue;
             }
+        }
+        let is_picked = |(.., seen): &(Found, String, &str)| claim.witness.was_only_picked(seen);
+        if asks_to_move(&need) && !found.is_empty() && found.iter().all(is_picked) {
+            weak.push(format!("{need} (it was only selected)"));
+            continue;
         }
         let pointed_at: Vec<&str> = found.iter().map(|(_, words, _)| words.as_str()).collect();
         if !shows_how_many(&need, &pointed_at, claim.witness.news(&screen)) {
@@ -346,6 +420,12 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
     if !only_looked && is_undecided(claim.screen) {
         weak.push("the end of it (a dialog or menu is still open)".into());
     }
+    if let Some(button) = claim.witness.is_unsaved(claim.screen) {
+        weak.push(format!(
+            "that it was saved (nobody has pressed {} yet)",
+            quote(&button, 40)
+        ));
+    }
     if is_renaming(claim.screen) {
         weak.push("the new name (it is still being typed, and return keeps it)".into());
     }
@@ -361,7 +441,7 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
             _ = write!(proof, " {}", f.shown);
         }
     }
-    weak.extend(unrelated(claim, &proof));
+    weak.extend(unrelated(claim, checks, &proof));
     let left_out = claim.witness.left_out().iter();
     weak.extend(left_out.map(|l| format!("{} (the person said no)", clean(l))));
     if weak.is_empty() {
@@ -369,6 +449,44 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
     } else {
         Proof::Weak(weak)
     }
+}
+
+/// Whether an answer says what stands in the lines that it was read from: at least a word or a number of them, no number
+/// that is not there, and not the opposite of what a switch shows.
+pub fn is_read_from(answer: &str, checks: &[Check]) -> bool {
+    let lines = checks.iter().flat_map(|c| &c.seen);
+    let lines: String = lines.map(|l| format!("{} ", clean(l))).collect();
+    let words = |text: &str| -> HashSet<String> {
+        let normal = normalise(text);
+        normal.split(' ').map(str::to_string).collect()
+    };
+    let is_number = |w: &&String| w.bytes().all(|b| b.is_ascii_digit());
+    let plain = |w: &String| w.trim_start_matches('0').to_string();
+    let mut there: HashSet<String> = words(&lines).iter().map(plain).collect();
+    for time in times(&lines) {
+        // "15:00" is "3 pm".
+        let (hour, minute) = (time / 60, time % 60);
+        let parts = [hour, (hour + 11) % 12 + 1, minute];
+        there.extend(parts.map(|n| plain(&n.to_string())));
+    }
+    let said = words(answer);
+    let says = |list: &str| list.split_whitespace().any(|w| said.contains(w));
+    let shows = |state: &str| lines.split_whitespace().any(|w| w == state);
+    let is_opposite = match (shows("checked"), shows("unchecked")) {
+        (true, false) => says(OFF) && !says(ON),
+        (false, true) => says(ON) && !says(OFF),
+        _ => false,
+    };
+    if is_opposite {
+        return false;
+    }
+    let mut numbers = said.iter().filter(is_number).peekable();
+    let has_numbers = numbers.peek().is_some();
+    numbers.all(|n| there.contains(&plain(n)))
+        && (has_numbers
+            || telling(answer)
+                .iter()
+                .any(|w| is_among(w, &telling(&lines))))
 }
 
 /// Whether something shows the number that this asks for, as in "3 lamps in the basket". Pressing a button three times
@@ -413,8 +531,26 @@ fn was_avoided<'a>(need: &str, mut deeds: impl Iterator<Item = &'a str>) -> bool
     rules_something_out(need) && !about.is_empty() && !deeds.any(concerns)
 }
 
+/// Whether a request is in English, or in words that could be. The rules below compare it with what windows say, and most
+/// of the Mac may be in another language than the person.
+pub fn is_english(request: &str) -> bool {
+    const HERE: &str = "the and of to it is my that this for with please can you what when";
+    // Without those that are English words as well, such as "no" and "pour".
+    const ELSEWHERE: &str = "der das dem ein eine einen und ich nicht mir bitte ist im zu el los las un una que por mi del \
+        le les des une dans mon ma mes sans pas et moi je du il gli di che nel uma com meu minha nao";
+    if request.chars().any(|c| c.is_alphabetic() && c > '\u{24F}') {
+        return false;
+    }
+    let normal = normalise(request);
+    let count = |list: &str| {
+        let is_in = |w: &&str| list.split_whitespace().any(|l| l == *w);
+        normal.split(' ').filter(is_in).count()
+    };
+    count(HERE) >= count(ELSEWHERE)
+}
+
 /// What the person asked for and nothing in the outcome has to do with.
-fn unrelated(claim: &Claim<'_>, outcome: &str) -> Vec<String> {
+fn unrelated(claim: &Claim<'_>, checks: &[Check], outcome: &str) -> Vec<String> {
     let request = claim.words.join(". ");
     let normal = normalise(outcome);
     let there: HashSet<&str> = normal.split(' ').collect();
@@ -436,6 +572,20 @@ fn unrelated(claim: &Claim<'_>, outcome: &str) -> Vec<String> {
     known.retain(|w| {
         !claim.witness.is_app(w) && (is_unwritten || claim.witness.knows(w) || is_among(w, &told))
     });
+    if !claim.witness.only_looked() {
+        // What was not to be done leaves nothing to be seen, and where something was or went need not turn up again.
+        let clauses = request.split([',', '.', ';']);
+        let wanted: Vec<&str> = clauses.filter(|c| !rules_something_out(c)).collect();
+        let wanted = telling(&wanted.join(", "));
+        let is_expected = |w: &String| wanted.contains(w) && !claim.witness.is_in_a_title(w);
+        known.retain(|w| is_expected(w) || is_among(w, &told));
+    }
+    if known.is_empty() && !is_english(&request) {
+        // No window says it in their language. The parts of it were written down in English for this check.
+        let needs: Vec<&str> = checks.iter().map(|c| c.need.as_str()).collect();
+        known = telling(&needs.join(" "));
+        known.retain(|w| claim.witness.knows(w) || is_among(w, &told));
+    }
     let covered = known.iter().filter(|w| is_among(w, &told)).count();
     // If nothing was done, there is nothing but the words to show that nothing had to be.
     let enough = if claim.witness.acted() {
@@ -444,7 +594,8 @@ fn unrelated(claim: &Claim<'_>, outcome: &str) -> Vec<String> {
         known.len()
     };
     let is_related = if known.is_empty() {
-        !numbers.is_empty()
+        // An answer in the language of a question is compared with the lines it was read from, by whoever gives it.
+        !numbers.is_empty() || (claim.witness.only_looked() && asks_to_know(&request))
     } else {
         covered >= enough
     };
@@ -664,6 +815,28 @@ mod tests {
         assert!(story.is_weak("Scheduled"));
     }
 
+    #[test]
+    fn a_thing_that_was_only_selected_was_not_moved() {
+        let list = |on: bool, detail: bool| {
+            let row = el(1, "row", "Book the ferry");
+            let mut all = vec![
+                if on { selected(row) } else { row },
+                el(2, "row", "Holiday"),
+            ];
+            all.extend(detail.then(|| valued(9, "field", "Notes", "")));
+            snapshot("Reminders", "Errands", all)
+        };
+        let story = Story::new(
+            "move Book the ferry to the Holiday list",
+            list(false, false),
+        )
+        .acts("Click \"Edit Details\"", list(false, true))
+        .looks("Click \"Book the ferry\"", list(true, true));
+        let need = "move Book the ferry to the Holiday list";
+        let claim = story.claims(&[(need, true, "Book the ferry selected")]);
+        assert!(matches!(claim, Proof::Weak(_)), "{claim:?}");
+    }
+
     /// Pressing buttons around a list adds nothing to it. What was to be written stands nowhere, and that says it.
     #[test]
     fn an_entry_that_nobody_wrote_is_not_there() {
@@ -793,6 +966,206 @@ mod tests {
         let is_goal = |need: &str| story.witness.is_goal(need, &places);
         assert!(!is_goal("move a.pdf from Old to Taxes") && is_goal("move a.pdf to Papers"));
         assert!(is_goal("a.pdf moved") && is_goal("a.pdf moved to safety"));
+    }
+
+    #[test]
+    fn a_request_in_another_language_is_proven_on_an_english_screen() {
+        let shop = |basket: &str| {
+            let rows = vec![el(1, "button", "Add to basket"), el(2, "row", basket)];
+            snapshot("Safari", "Harbour Shop", rows)
+        };
+        let french = "Mets une petite bouilloire bleue dans le panier, sans rien acheter";
+        let added = |words: &str| {
+            let story = Story::new(words, shop("Basket is empty"));
+            story.acts("Click Add to basket", shop("Enamel kettle, blue, small"))
+        };
+        let kettle = [("a small blue kettle", true, "Enamel kettle, blue, small")];
+        assert_eq!(added(french).claims(&kettle), Proof::Accepted);
+        // Whatever the language, the proof has to be about it, and something has to have gone out if it should.
+        let other = [("a red teapot", true, "Enamel kettle, blue, small")];
+        assert!(added(french).claims(&other) != Proof::Accepted);
+        let to_send = "Contéstale a Dana que el jueves me va bien";
+        assert!(added(to_send).claims(&kettle) != Proof::Accepted);
+        // In English, the words of the request themselves have to turn up.
+        assert!(added("water the plants").claims(&kettle) != Proof::Accepted);
+    }
+
+    /// "In downloads", "to Dana" and "don't send it" say little about what came of it.
+    #[test]
+    fn a_thing_that_was_brought_somewhere_is_known_by_its_own_name() {
+        let files = || {
+            let rows = vec![el(1, "row", "boarding pass.pdf"), el(2, "row", "Dana.vcf")];
+            snapshot("Finder", "Downloads", rows)
+        };
+        let letter = |attached: Option<&str>| {
+            let mut all = vec![
+                valued(11, "field", "To", "Dana Levi"),
+                el(12, "button", "Send"),
+            ];
+            all.extend(attached.map(|a| el(13, "text", a)));
+            snapshot("Mail", "Our flight", all)
+        };
+        for words in [
+            "put the boarding pass that's in downloads into the mail I'm writing to Dana, don't send it yet",
+            "see the boarding pass in downloads, that has to go into dana's mail, I'll send it myself",
+        ] {
+            let story = |file: &str| {
+                Story::new(words, files())
+                    .looks("Open Mail", letter(None))
+                    .acts(
+                        &format!("Drag \"{file}\" to \"message body\""),
+                        letter(Some(file)),
+                    )
+            };
+            assert!(
+                story("boarding pass.pdf").proven_by("boarding pass.pdf"),
+                "{words}"
+            );
+            assert!(!story("Dana.vcf").proven_by("Dana.vcf"), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_no_in_the_request_may_say_what_it_is_about() {
+        let day = |lesson: bool| {
+            let mut all = vec![el(1, "button", "Dentist, 16:30 to 17:00")];
+            all.extend(lesson.then(|| el(2, "button", "Piano lesson, 15:00 to 15:45")));
+            snapshot("Calendar", "Tomorrow", all)
+        };
+        let words = "the piano lesson isn't happening tomorrow, take it out";
+        let story = Story::new(words, day(true)).acts("Press delete", day(false));
+        assert!(story.proven_by("gone button \"Piano lesson, 15:00 to 15:45\""));
+        assert!(!story.proven_by("Dentist, 16:30 to 17:00"));
+    }
+
+    #[test]
+    fn what_was_there_all_along_answers_a_question_and_changes_nothing() {
+        let day = || {
+            let rows = vec![
+                el(1, "button", "Budget review, 09:00 to 10:00"),
+                el(2, "button", "Lunch with Tom, 13:00 to 14:00"),
+            ];
+            snapshot("Calendar", "Wednesday", rows)
+        };
+        let first = [("the first meeting", true, "Budget review, 09:00 to 10:00")];
+        for words in [
+            "what's my first meeting tomorrow?",
+            "מה הפגישה הראשונה מחר?",
+            "wann ist mein erster Termin",
+        ] {
+            assert_eq!(
+                Story::new(words, day()).claims(&first),
+                Proof::Accepted,
+                "{words}"
+            );
+        }
+        for words in [
+            "move the budget review to Friday",
+            "תזיז את הפגישה הראשונה ליום שישי",
+            "add the budget review",
+        ] {
+            assert!(
+                Story::new(words, day()).claims(&first) != Proof::Accepted,
+                "{words}"
+            );
+        }
+        let check = |seen: &str| Check {
+            need: "the first meeting".into(),
+            met: true,
+            seen: vec![seen.into()],
+            places: Vec::new(),
+        };
+        let line = [check("button \"Budget review, 09:00 to 10:00\"")];
+        for answer in [
+            "Your first meeting is Budget review at 9 am",
+            "הפגישה הראשונה מחר היא Budget review בשעה 09:00",
+        ] {
+            assert!(is_read_from(answer, &line), "{answer}");
+        }
+        for answer in ["Your first meeting is at 8 am", "You have nothing tomorrow"] {
+            assert!(!is_read_from(answer, &line), "{answer}");
+        }
+        assert!(is_read_from("Dinner is at 7 pm", &[check("Dinner, 19:00")]));
+        let off = [check("switch \"Bluetooth\" unchecked")];
+        assert!(is_read_from("Bluetooth is off", &off));
+        assert!(!is_read_from("Bluetooth is on", &off));
+    }
+
+    #[test]
+    fn english_is_told_from_other_languages() {
+        for words in [
+            "open Mail",
+            "turn off Bluetooth",
+            "please add a kettle to my basket",
+            "Haifa",
+        ] {
+            assert!(is_english(words), "{words}");
+        }
+        for words in [
+            "תזיז את התספורת ליום שישי בשלוש",
+            "ajoute 2 petites bouilloires bleues à mon panier, mais ne commande pas",
+            "Mach den Tab mit den Nachrichten zu",
+            "Contéstale a Dana que el jueves me va bien",
+        ] {
+            assert!(!is_english(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_proof_of_last_time_is_looked_for_in_what_happened_now() {
+        let folder = |title: &str, names: &[&str]| {
+            let rows = names.iter().zip(1..).map(|(n, r)| el(r, "row", n));
+            snapshot("Finder", title, rows.collect())
+        };
+        let moves = |file: &str, to: &str| {
+            let words = format!("move {file} to Taxes");
+            let story = Story::new(&words, folder("Documents", &["Taxes", "Papers"]));
+            let story = story.looks("Double-click", folder(to, &["Old"]));
+            story.acts("Press cmd+opt+v", folder(to, &["Old", file]))
+        };
+        let first = moves("scan.pdf", "Taxes");
+        let account = first.witness.account();
+        let line = account.iter().find(|l| l.arrived_in.is_some()).unwrap();
+        let taught = [Check {
+            need: "move scan.pdf to Taxes".into(),
+            met: true,
+            seen: vec![line.proof.clone()],
+            places: vec!["Taxes".into()],
+        }];
+        let proofs = to_keep(&taught, &["scan.pdf".to_string()]);
+        let again = |story: &Story| {
+            let checks = as_last_time(&proofs, &["lease.pdf".to_string()], &story.witness);
+            let claim = Claim {
+                words: &story.words,
+                screen: &story.screen,
+                witness: &story.witness,
+            };
+            judge(&checks, &claim)
+        };
+        assert_eq!(again(&moves("lease.pdf", "Taxes")), Proof::Accepted);
+        assert!(again(&moves("other.pdf", "Taxes")) != Proof::Accepted);
+        assert!(
+            again(&moves("lease.pdf", "Papers")) != Proof::Accepted,
+            "the wrong folder"
+        );
+        let nothing = Story::new("move lease.pdf to Taxes", folder("Taxes", &["lease.pdf"]));
+        assert!(again(&nothing) != Proof::Accepted, "it was there before");
+    }
+
+    #[test]
+    fn proofs_are_kept_short_and_what_was_not_to_happen_needs_no_line() {
+        let check = |seen: &[&str]| Check {
+            need: "no reply to Dana".into(),
+            met: true,
+            seen: seen.iter().map(|s| s.to_string()).collect(),
+            places: Vec::new(),
+        };
+        let long = "a sentence of a letter ".repeat(20);
+        let kept = to_keep(&[check(&[]), check(&["one", &long])], &["Dana".to_string()]);
+        let filled: Vec<String> = kept.iter().map(|p| fill(&p.seen, &[])).collect();
+        assert_eq!(filled[..2], ["", "one"]);
+        assert!(filled[2].chars().count() <= 160 && long.starts_with(&filled[2]));
+        assert_eq!(fill(&kept[0].need, &["Sam".to_string()]), "no reply to Sam");
     }
 
     #[test]
@@ -1060,6 +1433,34 @@ mod tests {
         assert!(story.proven_by(&format!("{detail} the week\"")));
         assert!(!story.proven_by("the field now reads \"Friday works for me, and so does any"));
         assert!(!story.proven_by("the field now reads \"Friday\""));
+    }
+
+    #[test]
+    fn a_form_that_nobody_has_saved_is_not_done() {
+        let card = |phone: &str, open: bool| {
+            let mut all = vec![el(1, "row", "Lee Wong"), valued(2, "field", "Phone", phone)];
+            all.extend(open.then(|| el(3, "button", "Save")));
+            snapshot("Contacts", "Lee Wong", all)
+        };
+        let words = "set Lee's phone to 5550142";
+        let mut typed = Story::new(words, card("", true));
+        typed.witness.landed(Input {
+            label: "Type 7 characters into \"Phone\"",
+            said: vec!["5550142".into()],
+            line: Some("5550142".into()),
+            sent: false,
+            effect: &Effect::Confirmed {
+                detail: "the field now reads \"5550142\"".into(),
+            },
+            reach: Reach::Acts,
+        });
+        let typed = typed.looks("Press tab", card("5550142", true));
+        let Proof::Weak(why) = typed.claims(&[("the phone", true, "5550142")]) else {
+            panic!("it was not saved");
+        };
+        assert!(why.iter().any(|w| w.contains("\"Save\"")), "{why:?}");
+        let saved = typed.acts("Click \"Save\"", card("5550142", false));
+        assert!(saved.proven_by("5550142"));
     }
 
     #[test]

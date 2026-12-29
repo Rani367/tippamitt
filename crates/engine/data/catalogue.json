@@ -456,7 +456,7 @@
       "licence": "NVIDIA Open Model License",
       "bundled": false,
       "resident_bytes": 920000000,
-      "note": "Understands English better in noisy rooms. In a quiet room it is no better than what macOS brings along.",
+      "note": "Understands English better in noisy rooms. In a quiet room it is no better than what macOS brings along. For Macs that speak only English.",
       "file": {
         "role": "voice",
         "repo": "handy-computer/parakeet-unified-en-0.6b-gguf",
@@ -497,6 +497,48 @@
         "bytes": 10658336,
         "sha256": "23ff4cde7f41b2466cfe39ef273ef67d84c00fe203a732b808eafceecdb25982"
       }
+    },
+    {
+      "id": "phonon-31m-en",
+      "name": "Phonon 31M",
+      "licence": "Apache-2.0",
+      "bundled": false,
+      "resident_bytes": 250000000,
+      "note": "Speaks Tip’s answers in English.",
+      "file": {
+        "role": "voice",
+        "repo": "gradium/phonon-31m-en",
+        "revision": "a924866d9e6e2ad91fc3c797d3ef28587f021026",
+        "path": "model.q8.gguf",
+        "bytes": 64512352,
+        "sha256": "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae"
+      },
+      "more": [
+        {
+          "role": "voice",
+          "repo": "gradium/phonon-31m-en",
+          "revision": "a924866d9e6e2ad91fc3c797d3ef28587f021026",
+          "path": "default-voice.safetensors",
+          "bytes": 256136,
+          "sha256": "dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a"
+        },
+        {
+          "role": "voice",
+          "repo": "gradium/phonon-31m-en",
+          "revision": "a924866d9e6e2ad91fc3c797d3ef28587f021026",
+          "path": "tokenizer.json",
+          "bytes": 277967,
+          "sha256": "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936"
+        },
+        {
+          "role": "voice",
+          "repo": "gradium/phonon-31m-en",
+          "revision": "a924866d9e6e2ad91fc3c797d3ef28587f021026",
+          "path": "config.json",
+          "bytes": 4634,
+          "sha256": "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85"
+        }
+      ]
     }
   ]
 }

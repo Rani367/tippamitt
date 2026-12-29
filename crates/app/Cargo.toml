@@ -39,6 +39,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 libc = "0.2"
 block2 = "0.6.2"
 dispatch2 = "0.3.1"

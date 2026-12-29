@@ -45,6 +45,10 @@ pub(crate) fn assess(scene: &Scene<'_>, input: &Input) -> Finding {
         Input::Type { target, text, mode } => typing(scene, target, text, *mode),
         Input::Key { keys, .. } => keys::judge(scene, keys),
         Input::Scroll { target, .. } => Finding::plain(&target.name),
+        Input::Drag { from, to, into } => drag(scene, from, to, &into.bundle_id),
+        Input::Select { target, .. } | Input::Slide { target, .. } | Input::Hover { target } => {
+            hands_off(scene, target).unwrap_or_else(|| Finding::plain(&target.name))
+        }
         Input::Menu { path, .. } => menu(scene, path),
         Input::Media { .. } => Finding::plain("volume and playback"),
         Input::OpenApp { bundle_id } => Finding::plain(bundle_id),
@@ -80,12 +84,16 @@ fn forbidden_window(scene: &Scene<'_>) -> Option<Finding> {
     None
 }
 
-fn click(scene: &Scene<'_>, target: &Target, button: Button, count: u8) -> Finding {
+/// What only the person may do with it. The window knows more about a control than the target does, such as its group.
+fn hands_off(scene: &Scene<'_>, target: &Target) -> Option<Finding> {
     let known = scene.snapshot.elements.iter().find(|e| e.r == target.r);
-    let hand_off = scene
+    scene
         .hands_off(target.into())
-        .or_else(|| known.and_then(|e| scene.hands_off(e.into())));
-    if let Some(f) = hand_off {
+        .or_else(|| known.and_then(|e| scene.hands_off(e.into())))
+}
+
+fn click(scene: &Scene<'_>, target: &Target, button: Button, count: u8) -> Finding {
+    if let Some(f) = hands_off(scene, target) {
         return f;
     }
     if button == Button::Right {
@@ -110,6 +118,31 @@ fn click(scene: &Scene<'_>, target: &Target, button: Button, count: u8) -> Findi
         return finding.worst(keys::open_item(scene, target.r, &target.name));
     }
     finding
+}
+
+/// Moving something on this Mac is nothing final. A few places do more with what lands there.
+fn drag(scene: &Scene<'_>, from: &Target, to: &Target, into: &str) -> Finding {
+    if let Some(f) = [from, to].into_iter().find_map(|t| hands_off(scene, t)) {
+        return f;
+    }
+    let mut texts = texts_in(&scene.snapshot.elements, from.r);
+    texts.push(&from.name);
+    let document = texts.iter().find_map(|t| apps::document_name(t));
+    let what = document.unwrap_or(&from.name);
+    let place = normalise(&to.name);
+    if place == "airdrop" {
+        return Finding::new(Kind::Share, what, scene.task);
+    }
+    if place == "applications" && apps::is_finder(into) {
+        return Finding::new(Kind::Install, what, scene.task);
+    }
+    if document.is_some() && apps::is_browser(into) {
+        // A page may send it off the moment it lands.
+        let mut f = Finding::new(Kind::Upload, what, scene.task);
+        f.asked |= scene.task.speaks_of(what);
+        return f;
+    }
+    Finding::plain(what)
 }
 
 /// A double-click in a file panel picks the file, as its button does. A folder only opens.
@@ -417,7 +450,14 @@ pub(crate) fn announcement(scene: &Scene<'_>, finding: &Finding) -> (String, Str
     let quoted = |s: &str| format!("“{}”", shorten(s, LONGEST));
     let selected = || {
         let all = scene.snapshot.elements.iter().filter(|e| e.states.selected);
-        let names: Vec<&str> = all
+        // The place that is open stays selected in the sidebar, and nothing happens to it.
+        let is_place = |e: &&Element| {
+            let mut group = e.group.as_deref().unwrap_or_default().split(' ');
+            group.any(|w| w.to_lowercase().contains("sidebar"))
+        };
+        let (places, picked): (Vec<_>, Vec<_>) = all.partition(is_place);
+        let names: Vec<&str> = if picked.is_empty() { places } else { picked }
+            .into_iter()
             .map(|e| e.name.trim())
             .filter(|n| !n.is_empty())
             .collect();
@@ -443,7 +483,9 @@ pub(crate) fn announcement(scene: &Scene<'_>, finding: &Finding) -> (String, Str
             .map(|c| quoted(&c))
             .or_else(selected)
             .map(|what| ("Running", what)),
-        Kind::Upload => scene.picked_file().map(|f| ("Uploading", quoted(f))),
+        Kind::Upload => apps::document_name(&finding.target)
+            .or_else(|| scene.picked_file())
+            .map(|f| ("Uploading", quoted(f))),
         _ => None,
     };
     if let Some((verb, target)) = known {

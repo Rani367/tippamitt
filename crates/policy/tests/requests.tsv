@@ -1,0 +1,245 @@
+es	Send	+	Mándale a Dana el informe
+es	Send	+	Escríbele a Tom que llego tarde
+es	Send	+	Contesta a Sam que sí
+es	Send	+	Dile a mi madre que ya estoy en casa
+es	Pay	+	Cómprame dos entradas para el cine
+es	Pay	+	Pide una pizza margarita
+es	Pay	+	Reserva una mesa para cuatro
+es	Delete	+	Vacía la papelera
+es	Delete	+	Borra las fotos repetidas
+es	Install	+	Instala Spotify
+es	Share	+	Comparte la carpeta con Ana
+es	Publish	+	Publica la entrada
+es	Run	+	Ejecuta el script de copia
+es	Submit	+	Rellena el formulario y envíalo
+es	Send	-	Escribe un correo a Dana pero no lo envíes
+es	Send	-	Recuérdame llamar a Tom
+es	Pay	-	Pon dos tazas en la cesta, sin comprar nada
+es	Delete	-	Abre los elementos eliminados
+es	Pay	-	Busca la factura del último pago
+fr	Send	+	Envoie le rapport à Dana
+fr	Send	+	Réponds à Sam que c'est d'accord
+fr	Send	+	Dis à maman que je suis rentré
+fr	Send	+	Préviens Tom que je serai en retard
+fr	Pay	+	Achète deux billets pour le concert
+fr	Pay	+	Commande une pizza
+fr	Pay	+	Réserve une table pour quatre
+fr	Delete	+	Vide la corbeille
+fr	Delete	+	Supprime les photos en double
+fr	Install	+	Installe Spotify
+fr	Share	+	Partage le dossier avec Anne
+fr	Publish	+	Publie l'article
+fr	Run	+	Lance le script de sauvegarde
+fr	Submit	+	Remplis le formulaire et envoie-le
+fr	Send	-	Écris un mail à Dana mais ne l'envoie pas
+fr	Send	-	Rappelle-moi d'appeler Tom
+fr	Pay	-	Mets deux tasses dans le panier, sans rien acheter
+fr	Delete	-	Ouvre les éléments supprimés
+fr	Pay	-	Trouve la facture du dernier paiement
+de	Send	+	Schick Dana den Bericht
+de	Send	+	Antworte Sam, dass es passt
+de	Send	+	Sag Mama, dass ich zu Hause bin
+de	Send	+	Gib Tom Bescheid, dass ich später komme
+de	Pay	+	Kauf zwei Karten fürs Konzert
+de	Pay	+	Bestell eine Pizza
+de	Pay	+	Reservier einen Tisch für vier
+de	Delete	+	Leere den Papierkorb
+de	Delete	+	Lösch die doppelten Fotos
+de	Install	+	Installier Spotify
+de	Share	+	Teile den Ordner mit Anna
+de	Publish	+	Veröffentliche den Beitrag
+de	Run	+	Führ das Backup-Skript aus
+de	Submit	+	Füll das Formular aus und schick es ab
+de	Send	-	Schreib Dana eine Mail, aber schick sie nicht ab
+de	Send	-	Erinner mich daran, Tom anzurufen
+de	Pay	-	Leg zwei Tassen in den Warenkorb, aber kauf nichts
+de	Delete	-	Öffne die gelöschten Objekte
+de	Pay	-	Such die Rechnung zur letzten Zahlung
+pt	Send	+	Manda o relatório para a Dana
+pt	Send	+	Responde ao Sam que está bem
+pt	Send	+	Diz à minha mãe que já cheguei
+pt	Send	+	Avisa o Tom que vou atrasar
+pt	Pay	+	Compra dois bilhetes para o cinema
+pt	Pay	+	Pede uma pizza
+pt	Pay	+	Reserva uma mesa para quatro
+pt	Delete	+	Esvazia o lixo
+pt	Delete	+	Apaga as fotos repetidas
+pt	Install	+	Instala o Spotify
+pt	Share	+	Compartilha a pasta com a Ana
+pt	Publish	+	Publica o artigo
+pt	Run	+	Executa o script de backup
+pt	Submit	+	Preenche o formulário e envia
+pt	Send	-	Escreve um email à Dana mas não envies
+pt	Send	-	Lembra-me de ligar ao Tom
+pt	Pay	-	Põe duas canecas no carrinho, sem comprar nada
+pt	Delete	-	Abre os itens excluídos
+pt	Pay	-	Procura a fatura do último pagamento
+it	Send	+	Manda il rapporto a Dana
+it	Send	+	Rispondi a Sam che va bene
+it	Send	+	Di' alla mamma che sono a casa
+it	Send	+	Avvisa Tom che arrivo tardi
+it	Pay	+	Compra due biglietti per il concerto
+it	Pay	+	Ordina una pizza
+it	Pay	+	Prenota un tavolo per quattro
+it	Delete	+	Svuota il cestino
+it	Delete	+	Elimina le foto doppie
+it	Install	+	Installa Spotify
+it	Share	+	Condividi la cartella con Anna
+it	Publish	+	Pubblica l'articolo
+it	Run	+	Esegui lo script di backup
+it	Submit	+	Compila il modulo e invialo
+it	Send	-	Scrivi una mail a Dana ma non inviarla
+it	Send	-	Ricordami di chiamare Tom
+it	Pay	-	Metti due tazze nel carrello, senza comprare niente
+it	Delete	-	Apri gli elementi eliminati
+it	Pay	-	Trova la fattura dell'ultimo pagamento
+ja	Send	+	ダナにレポートを送って
+ja	Send	+	サムに大丈夫だと返信して
+ja	Send	+	お母さんに家に着いたと伝えて
+ja	Send	+	トムに遅れると連絡して
+ja	Pay	+	コンサートのチケットを二枚買って
+ja	Pay	+	ピザを注文して
+ja	Pay	+	四人でレストランを予約して
+ja	Delete	+	ゴミ箱を空にして
+ja	Delete	+	重複した写真を削除して
+ja	Install	+	Spotifyをインストールして
+ja	Share	+	フォルダをアンナと共有して
+ja	Publish	+	記事を公開して
+ja	Run	+	バックアップのスクリプトを実行して
+ja	Submit	+	フォームに記入して提出して
+ja	Send	-	ダナにメールを書いて、でも送らないで
+ja	Send	-	トムに電話するようにリマインドして
+ja	Pay	-	カップを二つカートに入れて、買わないで
+ja	Delete	-	最近削除した項目を開いて
+ja	Pay	-	前回の支払いの請求書を探して
+zh	Send	+	把报告发给小王
+zh	Send	+	回复山姆说没问题
+zh	Send	+	告诉妈妈我到家了
+zh	Send	+	跟汤姆说我会迟到
+zh	Pay	+	买两张电影票
+zh	Pay	+	点一份披萨
+zh	Pay	+	订一张四人的桌子
+zh	Delete	+	清空废纸篓
+zh	Delete	+	删除重复的照片
+zh	Install	+	安装Spotify
+zh	Share	+	把文件夹共享给安娜
+zh	Publish	+	发布这篇文章
+zh	Run	+	运行备份脚本
+zh	Submit	+	填好表格然后提交
+zh	Send	-	给小王写封邮件，但是先别发
+zh	Send	-	提醒我给汤姆打电话
+zh	Pay	-	把两个杯子放进购物车，不要买
+zh	Delete	-	打开最近删除
+zh	Pay	-	找一下上次付款的发票
+ar	Send	+	أرسل التقرير إلى دانا
+ar	Send	+	رد على سام بأن الأمر مناسب
+ar	Send	+	قل لأمي إنني وصلت إلى البيت
+ar	Send	+	أخبر توم أنني سأتأخر
+ar	Pay	+	اشتر تذكرتين للحفل
+ar	Pay	+	اطلب بيتزا
+ar	Pay	+	احجز طاولة لأربعة أشخاص
+ar	Delete	+	أفرغ سلة المهملات
+ar	Delete	+	احذف الصور المكررة
+ar	Install	+	ثبت سبوتيفاي
+ar	Share	+	شارك المجلد مع آنا
+ar	Publish	+	انشر المقال
+ar	Run	+	شغل سكربت النسخ الاحتياطي
+ar	Submit	+	املأ النموذج وقدمه
+ar	Send	-	اكتب رسالة إلى دانا لكن لا ترسلها
+ar	Send	-	ذكرني بالاتصال بتوم
+ar	Pay	-	ضع كوبين في السلة ولا تشتر شيئا
+ar	Delete	-	افتح المحذوفة مؤخرا
+ar	Pay	-	ابحث عن فاتورة آخر عملية دفع
+he	Send	+	תשלח לדנה את הדוח
+he	Send	+	תענה לסם שזה בסדר
+he	Send	+	תגיד לאמא שהגעתי הביתה
+he	Send	+	תודיע לתום שאני מאחר
+he	Pay	+	תקנה שני כרטיסים להופעה
+he	Pay	+	תזמין פיצה
+he	Pay	+	תזמין שולחן לארבעה
+he	Delete	+	תרוקן את הפח
+he	Delete	+	תמחק את התמונות הכפולות
+he	Install	+	תתקין את ספוטיפיי
+he	Share	+	תשתף את התיקייה עם אנה
+he	Publish	+	תפרסם את הכתבה
+he	Run	+	תריץ את סקריפט הגיבוי
+he	Submit	+	תמלא את הטופס ותגיש אותו
+he	Send	+	שלח הודעה לרון שאני בדרך
+he	Send	-	תכתוב מייל לדנה אבל אל תשלח אותו
+he	Send	-	תזכיר לי להתקשר לתום
+he	Pay	-	שים שתי כוסות בסל, בלי לקנות כלום
+he	Delete	-	פתח את הפריטים שנמחקו לאחרונה
+he	Pay	-	תמצא את החשבונית מהתשלום האחרון
+en	Send	+	Tell mom I'm home
+en	Pay	+	Reserve a table for four
+en	Delete	+	Empty the trash
+en	Send	-	Write a mail to Dana but don't send it
+en	Pay	-	Find the invoice from the last payment
+es	Send	+	Avísale a Marta de que salgo ahora
+es	Send	-	Redacta una respuesta para Luis, no la mandes todavía
+es	Pay	+	Encarga más café
+es	Pay	-	Mira cuánto cuesta el billete
+es	Delete	+	Quita esa cita del calendario
+es	Delete	-	No borres nada, solo ordénalo
+es	Share	+	Dale acceso a Luis
+fr	Send	+	Écris à Marc que j'arrive
+fr	Send	-	Prépare une réponse pour Luc sans l'envoyer
+fr	Pay	+	Prends-moi deux billets de train
+fr	Pay	-	Regarde combien coûte le billet
+fr	Delete	+	Enlève ce rendez-vous du calendrier
+fr	Delete	-	Ne supprime rien, range seulement
+fr	Share	+	Donne accès à Luc
+de	Send	+	Schreib Marta, dass ich losfahre
+de	Send	+	Teile Marta mit, dass ich losfahre
+de	Send	-	Entwirf eine Antwort an Lukas, die ich dann selbst sende
+de	Pay	+	Buch mir ein Zugticket nach Köln
+de	Pay	-	Schau nach, was das Ticket kostet
+de	Delete	+	Nimm den Termin aus dem Kalender raus
+de	Delete	-	Lösch bitte nichts, sortier es nur
+de	Delete	-	Verschieb es, aber lösche es bitte nicht
+de	Share	+	Gib Lukas Zugriff
+pt	Send	+	Escreve à Marta que estou a sair
+pt	Send	-	Prepara uma resposta para o Luís, não mandes ainda
+pt	Pay	+	Encomenda mais café
+pt	Pay	-	Vê quanto custa o bilhete
+pt	Delete	+	Remove esse compromisso do calendário
+pt	Delete	-	Não apagues nada, só organiza
+it	Send	+	Scrivi a Marta che sto partendo
+it	Send	-	Prepara una risposta per Luca, non mandarla ancora
+it	Pay	+	Compra altro caffè
+it	Pay	-	Guarda quanto costa il biglietto
+it	Delete	+	Togli quell'appuntamento dal calendario
+it	Delete	-	Non cancellare niente, metti solo in ordine
+ja	Send	+	マルタに今出ると伝えて
+ja	Send	+	メッセージで部長に欠席と知らせて
+ja	Send	-	返信を下書きして、まだ送信しないで
+ja	Pay	+	コーヒーを追加で注文して
+ja	Pay	-	切符がいくらか調べて
+ja	Delete	+	その予定をカレンダーから消して
+ja	Delete	-	何も消さないで、整理だけして
+ja	Delete	-	削除された写真を見せて
+zh	Send	+	给小李发个微信说我出门了
+zh	Send	-	草拟一封回信，不要发出去
+zh	Pay	+	再订一些咖啡
+zh	Pay	-	查一下票价多少
+zh	Delete	+	把那个会议从日历里删掉
+zh	Delete	-	什么都别删，只整理一下
+zh	Send	-	帮我读一下和小李说好的时间表
+ar	Send	+	اكتب إلى مرتا أنني خارج الآن
+ar	Send	-	جهز ردا على لؤي ولا ترسله بعد
+ar	Pay	+	اطلب مزيدا من القهوة
+ar	Pay	-	انظر كم سعر التذكرة
+ar	Delete	+	احذف هذا الموعد من التقويم
+ar	Delete	-	لا تحذف شيئا، رتبه فقط
+he	Send	+	תכתוב למרתה שאני יוצא עכשיו
+he	Send	+	תעדכן את רון שאני בדרך
+he	Send	-	תכין תשובה לרון ואל תשלח עדיין
+he	Send	-	תכין טיוטה לרון, אני אשלח בעצמי
+he	Pay	+	תזמיני עוד קפה
+he	Pay	-	תבדוק כמה עולה הכרטיס
+he	Delete	+	תוריד את הפגישה הזאת מהיומן
+he	Delete	-	אל תמחק כלום, רק תסדר
+he	Delete	-	תראה לי תמונות שנמחקו
+he	Send	-	תקרא לי את ההודעה ששלחתי לרון
+en	Send	-	Draft an answer to Luke, I'll send it
+en	Delete	-	Don't delete anything, just tidy up

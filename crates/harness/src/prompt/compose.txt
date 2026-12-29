@@ -1,0 +1,1 @@
+Write the text for one field of an app. TYPED is what was typed there when ASKED_THEN was asked. Write what has to be typed for ASKED_NOW, in the same form and language and about as long. Change only what has to change, such as dates and names. MEMORY lines say who and what the person means. Never invent facts. Answer with JSON.

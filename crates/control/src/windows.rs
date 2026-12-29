@@ -31,10 +31,18 @@ pub(crate) fn on_screen() -> Vec<Listed> {
     )
 }
 
+/// Only finds windows that are on the screen.
 pub(crate) fn by_id(id: u32) -> Option<Listed> {
     list(CGWindowListOption::OptionIncludingWindow, id)
         .into_iter()
         .find(|w| w.id == id)
+}
+
+/// Whether there is such a window at all, also minimized, hidden or on another desktop.
+pub(crate) fn exists(id: u32) -> bool {
+    list(CGWindowListOption::OptionAll, 0)
+        .iter()
+        .any(|w| w.id == id)
 }
 
 fn list(option: CGWindowListOption, relative_to: u32) -> Vec<Listed> {
@@ -218,6 +226,8 @@ mod tests {
     #[test]
     fn the_window_server_list_parses() {
         // Counts and shapes only. Nothing from the person's screen is printed.
-        assert!(on_screen().iter().all(|w| w.id > 0 && w.pid > 0));
+        let windows = on_screen();
+        assert!(windows.iter().all(|w| w.id > 0 && w.pid > 0));
+        assert!(!exists(u32::MAX));
     }
 }

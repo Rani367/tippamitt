@@ -4,7 +4,9 @@
 use crate::{
     progress::Progress,
     settings::Settings,
-    types::{DownloadProgress, EngineStatus, ModelState, Notch, Page, Permissions, Signal},
+    types::{
+        DownloadProgress, EngineStatus, HistoryItem, ModelState, Notch, Page, Permissions, Signal,
+    },
 };
 use contract::ui::UiEvent;
 use std::{
@@ -138,6 +140,7 @@ impl<M: Memory> Topic<M> {
 }
 
 type Tap = Box<dyn Fn(&UiEvent) + Send + Sync>;
+type Keeper = Box<dyn Fn(HistoryItem) + Send + Sync>;
 
 pub struct Hub {
     events: Topic<Progress>,
@@ -150,6 +153,7 @@ pub struct Hub {
     pages: Topic<Nothing<Page>>,
     newest: watch::Sender<Signal>,
     tap: OnceLock<Tap>,
+    keeper: OnceLock<Keeper>,
 }
 
 impl Default for Hub {
@@ -165,6 +169,7 @@ impl Default for Hub {
             pages: Topic::default(),
             newest: watch::Sender::new(Signal::default()),
             tap: OnceLock::new(),
+            keeper: OnceLock::new(),
         }
     }
 }
@@ -177,6 +182,13 @@ impl Hub {
             tap(&event);
         }
         self.events.publish(&event);
+    }
+
+    /// Something for the history that no event tells of, because nothing has happened.
+    pub fn keep(&self, item: HistoryItem) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper(item);
+        }
     }
 
     /// The live voice, as often as it is measured. Pages get the newest value at most 60 times a second.
@@ -212,6 +224,14 @@ impl Hub {
     /// Sees each event before any page does. It must not publish anything itself.
     pub(crate) fn set_tap(&self, tap: impl Fn(&UiEvent) + Send + Sync + 'static) {
         assert!(self.tap.set(Box::new(tap)).is_ok(), "the tap is set once");
+    }
+
+    /// Who writes the history. It must not publish anything either.
+    pub(crate) fn set_keeper(&self, keeper: impl Fn(HistoryItem) + Send + Sync + 'static) {
+        assert!(
+            self.keeper.set(Box::new(keeper)).is_ok(),
+            "the history has one keeper"
+        );
     }
 
     pub fn on_event(&self, owner: &str, id: SubscriberId, deliver: Deliver<UiEvent>) {
@@ -450,7 +470,7 @@ mod tests {
                 [Settings::default(), sounds_off.clone()]
             );
         }
-        hub.page(Page::Models);
+        hub.page(Page::Memory);
         let (seen, deliver) = listener();
         hub.on_page("main", 2, deliver);
         hub.page(Page::Apps);

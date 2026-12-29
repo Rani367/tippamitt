@@ -1,28 +1,35 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MainProps } from "../window.tsx";
+import type { State } from "../companion/state.ts";
+import { Button } from "../shared/controls/index.tsx";
 import { spoken } from "../shared/controls/shortcut.ts";
-import { bridge, type Page, type Phase } from "../shared/index.ts";
-import { type TipPhase } from "../shared/tip/index.ts";
+import { bridge, type Page } from "../shared/index.ts";
+import { onTongue, t, tongue } from "../shared/words.ts";
+import type { TipPhase } from "../shared/tip/index.ts";
 import { TipView } from "../shared/tip/react.tsx";
 import { Activity } from "./activity.tsx";
 import { Apps } from "./apps.tsx";
-import { useAgent, useEngine, useSettings } from "./data.ts";
-import { Models } from "./models.tsx";
+import { useAgent, useSettings, useSettling } from "./data.ts";
+import { MemoryPage } from "./memory.tsx";
+import { Routines } from "./routines.tsx";
 import { SettingsPage } from "./settings.tsx";
 import "./main.css";
 
 // Helpers for looking at the page in a browser. Never part of the app.
 if (import.meta.env.DEV) await import("./dev.ts");
 
-const PAGES: Record<Page, string> = { activity: "Activity", apps: "Apps", models: "Models", settings: "Settings" };
-const NAMES = Object.keys(PAGES) as Page[];
+const pages = (): Record<Page, string> => ({ activity: t("Activity"), routines: t("Routines"), memory: t("Memory"), apps: t("Apps"), settings: t("Settings") });
+const NAMES = Object.keys(pages()) as Page[];
 
-/** Rust opens a new window on a page by its name in the address: index.html#models. */
+/** Rust opens a new window on a page by its name in the address: index.html#settings. */
 const fromHash = (): Page => NAMES.find((n) => location.hash === `#${n}`) ?? "activity";
 
 export default function Main({ onRestart }: MainProps) {
   const [page, setPage] = useState(fromHash);
   const settings = useSettings();
+  const agent = useAgent();
+  // Every word on the page is looked up while it is drawn, so a new language needs nothing but a new drawing.
+  useSyncExternalStore(onTongue, tongue);
   const content = useRef<HTMLElement>(null);
   const first = useRef(true);
 
@@ -37,25 +44,27 @@ export default function Main({ onRestart }: MainProps) {
     if (content.current) content.current.scrollTop = 0;
   }, [page]);
 
+  const names = pages();
   const shortcut = settings.settings?.shortcut ?? "";
   return (
     <div className="home">
       <div className="home-drag" data-tauri-drag-region="" />
       <aside className="side">
-        <nav aria-label="Pages">
+        <nav aria-label={t("Pages")}>
           <ul>
             {NAMES.map((name) => (
-              <li key={name}><a tabIndex={0} href={`#${name}`} aria-current={page === name ? "page" : undefined}>{PAGES[name]}</a></li>
+              <li key={name}><a tabIndex={0} href={`#${name}`} aria-current={page === name ? "page" : undefined}>{names[name]}</a></li>
             ))}
           </ul>
         </nav>
-        <Resident shortcut={shortcut} />
+        <Resident agent={agent} shortcut={shortcut} />
       </aside>
       <main ref={content} className="page" key={page} tabIndex={-1}>
         <div className="page-column">
           {page === "activity" && <Activity shortcut={shortcut} keeps={settings.settings?.keep_history ?? true} />}
+          {page === "routines" && <Routines busy={agent.phase !== "resting" && agent.phase !== "done" && agent.phase !== "stuck"} />}
+          {page === "memory" && <MemoryPage />}
           {page === "apps" && <Apps />}
-          {page === "models" && <Models />}
           {page === "settings" && <SettingsPage handle={settings} onRestart={onRestart} />}
         </div>
       </main>
@@ -63,34 +72,46 @@ export default function Main({ onRestart }: MainProps) {
   );
 }
 
-const STATUS: Record<Exclude<Phase, "resting" | "listening">, [string, string]> = {
-  thinking: ["Thinking", "Working out the next step."],
-  driving: ["Out working", "Press Esc twice to stop."],
-  asking: ["Waiting for you", "Look at the top of the screen."],
-  yielded: ["You have the mouse", "Tip carries on when you say so."],
-  done: ["Done", "Look at the top of the screen."],
-  stuck: ["Stuck", "Look at the top of the screen."],
-};
+/** What Tip is doing, in two short lines. */
+function status(agent: State, shortcut: string): [string, string] {
+  switch (agent.phase) {
+    case "listening": return [t("Listening"), agent.microphone ? t("The microphone is on.") : t("One moment")];
+    case "thinking": return [t("Thinking"), t("Working out the next step.")];
+    case "driving": return [t("Out working"), t("Press Esc twice to stop.")];
+    case "asking": return [t("Waiting for you"), t("Look at the top of the screen.")];
+    case "yielded":
+      if (agent.learning) return [t("Watching you"), t("Say “that’s it” when you’re done.")];
+      if (agent.yourTurn) return [t("Showing you how"), t("Do the step, and Tip goes on.")];
+      return [t("You have the mouse"), t("Tip carries on when you say so.")];
+    case "done": return [t("Done"), t("Look at the top of the screen.")];
+    case "stuck": return [t("Stuck"), t("Look at the top of the screen.")];
+    case "resting": {
+      const waits = agent.waits.at(-1);
+      if (waits) return [t("On the lookout"), waits.words];
+      if (agent.microphone) return [t("Awake"), t("The microphone is on.")];
+      return [t("Asleep"), shortcut ? t("Press {keys} to wake Tip.", { keys: spoken(shortcut) }) : t("The microphone is off.")];
+    }
+  }
+}
 
 /** Tip at the foot of the sidebar. Asleep only when the microphone is truly off. */
-function Resident({ shortcut }: { shortcut: string }) {
-  const agent = useAgent();
-  const engine = useEngine();
+function Resident({ agent, shortcut }: { agent: State; shortcut: string }) {
+  const { state: settling, error, act } = useSettling();
   const { phase } = agent;
   const resting = phase === "resting";
-  const asleep = resting && !agent.microphone;
+  const asleep = resting && !agent.microphone && agent.waits.length === 0;
   const pose: TipPhase = asleep ? "asleep" : phase === "done" && !agent.finished?.verified ? "resting" : phase;
-  const [title, words] = phase === "listening" ? ["Listening", agent.microphone ? "The microphone is on." : "One moment."]
-    : phase !== "resting" ? STATUS[phase]
-    : engine?.state === "failed" ? ["Out of action", "The model did not start. See Models."]
-    : engine?.state === "no_model" ? ["Asleep", "Get a model under Models, and Tip can start."]
-    : agent.microphone ? ["Awake", "The microphone is on."]
-    : ["Asleep", shortcut ? `Press ${spoken(shortcut)} to wake Tip.` : "The microphone is off."];
+  // Settling in only shows while there is nothing else to say.
+  const needs = resting && !agent.microphone ? settling : null;
+  const [title, words] = needs ? [needs.title, needs.words] : status(agent, shortcut);
   return (
     <div className="resident">
       {/* While Tip is out on the desktop its place stays empty. */}
-      <div className="resident-tip" data-out={phase === "driving" || undefined}><TipView size={120} phase={pose} /></div>
-      <div role="status"><p className="resident-title">{title}</p><p className="resident-words">{words}</p></div>
+      <div className="resident-tip" data-out={phase === "driving" || agent.yourTurn !== null || undefined}><TipView size={120} phase={pose} /></div>
+      <div role="status"><p className="resident-title">{title}</p><p className="resident-words"><bdi>{words}</bdi></p></div>
+      {needs?.share != null && <div className="bar" role="progressbar" aria-label={needs.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(needs.share * 100)}><i style={{ transform: `scaleX(${needs.share})` }} /></div>}
+      {needs && error && <p className="problem" role="alert">{error}</p>}
+      {needs?.action && <Button kind="primary" onClick={() => act(needs.action!)}>{needs.action.label}</Button>}
     </div>
   );
 }

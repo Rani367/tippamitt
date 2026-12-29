@@ -1,9 +1,8 @@
 //! The session state machine. It has no thread and no clock of its own, so tests can drive it.
 
-use super::EventSink;
 use super::front::FrontEnd;
-#[cfg(feature = "parakeet")]
-use crate::models::Part;
+use super::waiting::Name;
+use super::{EventSink, Part, TICK};
 use crate::{
     AudioInput, Decision, EndReason, Endpoint, EndpointConfig, FRAME, Hysteresis, LevelMeter,
     Recognizer, Speaker, Transcript, TurnModel, Update, Utterance, VoiceActivity, VoiceError,
@@ -71,6 +70,8 @@ const RELEASE_STALL: Duration = Duration::from_millis(500);
 pub const FINAL_LIMIT: Duration = Duration::from_secs(5);
 /// A microphone lost again this soon after reopening is not worth another try.
 const REOPEN_GAP: Duration = Duration::from_secs(1);
+/// After Tip's name the person goes on within this time, or did not mean it.
+const NAME_IDLE: Duration = Duration::from_secs(5);
 
 const LOST_WORDS: &str =
     "The microphone was interrupted while you were speaking. Please say that again.";
@@ -82,13 +83,15 @@ const IDLE: &str = "I stopped listening because it was quiet for a while.";
 const CRASHED: &str = "Voice input stopped because of an internal error.";
 const NO_FINAL: &str = "Speech recognition took too long. Please say that again.";
 
-struct Listening {
+pub(super) struct Listening {
     mode: Mode,
+    /// The name opened the microphone, and no word has followed yet.
+    pub is_called: bool,
     front: FrontEnd,
     gate: Hysteresis,
     endpoint: Endpoint,
     /// Clean samples that do not fill a frame yet.
-    pending: Vec<f32>,
+    pub pending: Vec<f32>,
     pre_roll: VecDeque<f32>,
     started: Instant,
     /// Later than `started` if the device changed.
@@ -112,6 +115,8 @@ struct Listening {
 struct Turn {
     utterance: Box<dyn Utterance>,
     heard: Transcript,
+    /// What was reported last, such as `he-IL`.
+    language: Option<String>,
     /// When the audio ended. `None` while the person may still be talking.
     finished: Option<Instant>,
     expect: Expect,
@@ -131,12 +136,14 @@ enum Expect {
 }
 
 pub(super) struct Engine {
-    parts: Parts,
+    pub(super) parts: Parts,
     config: SessionConfig,
     events: EventSink,
     meter: Arc<LevelMeter>,
     vocabulary: Vec<String>,
-    listening: Option<Listening>,
+    /// Never waits while `listening` or `turns` hold anything.
+    pub(super) name: Option<Name>,
+    pub(super) listening: Option<Listening>,
     /// Oldest first. Only the last one can be unfinished, and only the first one is reported on,
     /// so events of different turns never mix.
     turns: VecDeque<Turn>,
@@ -144,10 +151,9 @@ pub(super) struct Engine {
     mic_shown: bool,
     talking_shown: bool,
     /// Why listening is over. Reported once nothing is recorded or owed any more.
-    ending: Option<EndedReason>,
-    raw: Vec<f32>,
+    pub(super) ending: Option<EndedReason>,
+    pub(super) raw: Vec<f32>,
     /// Stages waiting for the end of the current turn.
-    #[cfg(feature = "parakeet")]
     next: Vec<Part>,
 }
 
@@ -164,25 +170,23 @@ impl Engine {
             events,
             meter,
             vocabulary: Vec::new(),
+            name: None,
             listening: None,
             turns: VecDeque::new(),
             mic_shown: false,
             talking_shown: false,
             ending: None,
             raw: Vec::new(),
-            #[cfg(feature = "parakeet")]
             next: Vec::new(),
         }
     }
 
     /// Replaces a stage, at once or as soon as the current turn is over.
-    #[cfg(feature = "parakeet")]
     pub fn adopt(&mut self, part: Part) {
         self.next.push(part);
         self.change_over();
     }
 
-    #[cfg(feature = "parakeet")]
     fn change_over(&mut self) {
         if !self.turns.is_empty() || self.mid_speech() {
             return;
@@ -190,20 +194,28 @@ impl Engine {
         for part in self.next.drain(..) {
             match part {
                 Part::Recognizer(recognizer) => self.parts.recognizer = recognizer,
+                #[cfg(feature = "parakeet")]
                 Part::Activity(activity) => self.parts.activity = activity,
+                #[cfg(feature = "parakeet")]
                 Part::Turn(turn) => self.parts.turn = turn,
             }
         }
     }
 
-    /// Whether `tick` has anything to do.
-    pub fn busy(&self) -> bool {
-        self.listening.is_some()
+    /// How long to wait before the next `tick`. `None` if there is nothing to do.
+    pub fn pace(&self, now: Instant) -> Option<Duration> {
+        let waits = self.name.as_ref().is_some_and(Name::is_waiting);
+        let busy = self.listening.is_some()
             || !self.turns.is_empty()
-            || self.mic_shown
+            || (self.mic_shown && !waits)
             || self.ending.is_some()
             || self.talking_shown
-            || self.parts.speaker.talking()
+            || self.parts.speaker.talking();
+        if busy {
+            Some(TICK)
+        } else {
+            self.name.as_ref().map(|n| n.pace(now))
+        }
     }
 
     pub fn warm_up(&mut self) {
@@ -240,7 +252,7 @@ impl Engine {
         });
         if let Err(e) = opened {
             self.fail(&e);
-            self.settle();
+            self.settle(now);
         }
     }
 
@@ -251,16 +263,26 @@ impl Engine {
         }
     }
 
-    pub fn stop(&mut self) {
+    /// Tip goes on waiting for its name, if it did.
+    pub fn stop(&mut self, now: Instant) {
         if self.listening.is_some() || !self.turns.is_empty() {
             self.ending = Some(EndedReason::Stopped);
+        } else if self.name.as_ref().is_some_and(Name::is_waiting) {
+            return;
         }
         self.turns.clear();
         self.close_mic();
-        self.settle();
+        self.settle(now);
     }
 
-    pub fn say(&mut self, text: &str) {
+    /// Closes everything, for good.
+    fn end(&mut self) {
+        self.wait_for_name(None);
+        self.stop(Instant::now());
+    }
+
+    /// `language` such as `he-IL`, or `None` for the person's first one.
+    pub fn say(&mut self, text: &str, language: Option<&str>) {
         if self
             .turns
             .back()
@@ -268,6 +290,10 @@ impl Engine {
         {
             return;
         }
+        if let Some(name) = &mut self.name {
+            name.will_say(text);
+        }
+        self.parts.speaker.set_language(language);
         if let Err(e) = self.parts.speaker.say(text) {
             tracing::warn!(error = %e, "could not speak");
         }
@@ -279,7 +305,7 @@ impl Engine {
         }
     }
 
-    /// Call every 10 ms or so while [`busy`](Self::busy).
+    /// Call again after [`pace`](Self::pace).
     pub fn tick(&mut self, now: Instant) {
         if let Err(e) = self.parts.speaker.pump(now) {
             tracing::warn!(error = %e, "speech output stopped");
@@ -288,13 +314,14 @@ impl Engine {
         self.parts.speaker.played(&mut played);
         if self.listening.is_some() {
             self.listen(&played, now);
+        } else {
+            self.listen_for_name(&played, now);
         }
         self.report(now);
-        #[cfg(feature = "parakeet")]
         self.change_over();
         self.show_mic();
         self.show_talking();
-        self.settle();
+        self.settle(now);
     }
 
     fn listen(&mut self, played: &[f32], now: Instant) {
@@ -318,7 +345,12 @@ impl Engine {
         if released {
             return self.release(now);
         }
-        if now.duration_since(listening.last_speech) >= self.config.idle_limit {
+        let patience = if listening.is_called && !listening.endpoint.in_turn() {
+            NAME_IDLE
+        } else {
+            self.config.idle_limit
+        };
+        if now.duration_since(listening.last_speech) >= patience {
             let kind = if self.mid_speech() {
                 VoiceFailure::WordsLost
             } else {
@@ -367,6 +399,14 @@ impl Engine {
         listening
             .front
             .process(raw, talking, speaking, &self.meter, &mut listening.pending)?;
+        self.digest(now)
+    }
+
+    /// Takes the clean audio one frame at a time.
+    pub(super) fn digest(&mut self, now: Instant) -> Result<(), VoiceError> {
+        let Some(listening) = &mut self.listening else {
+            return Ok(());
+        };
         let whole = listening.pending.len() / FRAME * FRAME;
         let clean: Vec<f32> = listening.pending.drain(..whole).collect();
         for frame in clean.chunks(FRAME) {
@@ -458,6 +498,7 @@ impl Engine {
         self.turns.push_back(Turn {
             utterance,
             heard: Transcript::default(),
+            language: None,
             finished: None,
             expect: Expect::Anything,
         });
@@ -601,9 +642,16 @@ impl Engine {
         self.parts.activity.reset();
         // The microphone is live from here on, whatever happens next.
         self.show_mic();
-        self.listening = Some(Listening {
+        let front = FrontEnd::new(format)?;
+        self.listening = Some(self.listening(mode, front, now));
+        Ok(())
+    }
+
+    pub(super) fn listening(&self, mode: Mode, front: FrontEnd, now: Instant) -> Listening {
+        Listening {
             mode,
-            front: FrontEnd::new(format)?,
+            is_called: false,
+            front,
             gate: Hysteresis::default(),
             endpoint: Endpoint::new(self.config.endpoint.clone()),
             pending: Vec::new(),
@@ -618,24 +666,27 @@ impl Engine {
             paused: false,
             pause_answer_due: false,
             paused_on: None,
-        });
-        Ok(())
+        }
     }
 
-    fn close_mic(&mut self) {
+    pub(super) fn close_mic(&mut self) {
         self.listening = None;
+        let waited = self.name.as_mut().is_some_and(Name::close);
         let closed = self.parts.input.close();
         self.meter.write(&Levels::default());
         if let Err(e) = closed {
             tracing::error!(error = %e, "the microphone is still open");
             self.tell_failure(e.kind(), &e.to_string());
         }
+        if waited {
+            self.emit(VoiceEvent::NameWatch { on: false });
+        }
         self.show_mic();
     }
 
     /// Reports the state of the device itself, never what was asked of it. While closing is
     /// unconfirmed, this runs on every tick until the system lets go.
-    fn show_mic(&mut self) {
+    pub(super) fn show_mic(&mut self) {
         let open = self.parts.input.is_open();
         if open != self.mic_shown {
             self.mic_shown = open;
@@ -652,7 +703,7 @@ impl Engine {
     }
 
     /// Something broke. Never leave the microphone open behind an error.
-    fn fail(&mut self, error: &VoiceError) {
+    pub(super) fn fail(&mut self, error: &VoiceError) {
         self.give_up(error.kind(), &error.to_string());
     }
 
@@ -670,11 +721,15 @@ impl Engine {
         });
     }
 
-    /// Reports the end once it is really over: the device is closed and no text is owed.
-    fn settle(&mut self) {
+    /// Reports the end once it is really over: the device is closed and no text is owed. Then Tip waits for its name, if it
+    /// should.
+    fn settle(&mut self, now: Instant) {
         let over = self.listening.is_none() && self.turns.is_empty() && !self.parts.input.is_open();
-        if over && let Some(reason) = self.ending.take() {
-            self.emit(VoiceEvent::Ended { reason });
+        if over {
+            if let Some(reason) = self.ending.take() {
+                self.emit(VoiceEvent::Ended { reason });
+            }
+            self.begin_waiting(now);
         }
     }
 
@@ -690,6 +745,13 @@ impl Engine {
         while let Some(turn) = self.turns.front_mut() {
             let update = turn.utterance.poll();
             match update {
+                Some(Update::Language(code)) => {
+                    if turn.language.as_ref() != Some(&code) {
+                        turn.language = Some(code.clone());
+                        self.emit(VoiceEvent::Language { code });
+                    }
+                    continue;
+                }
                 Some(Update::Heard(heard)) => {
                     let changed = heard != turn.heard;
                     turn.heard = heard;
@@ -708,6 +770,7 @@ impl Engine {
                         {
                             // Quiet speech that only the recogniser noticed is still speech.
                             listening.last_speech = now;
+                            listening.is_called = false;
                         }
                         self.emit(VoiceEvent::Partial {
                             committed,
@@ -763,7 +826,7 @@ impl Engine {
         }
     }
 
-    fn emit(&self, event: VoiceEvent) {
+    pub(super) fn emit(&self, event: VoiceEvent) {
         (self.events)(event);
     }
 }
@@ -774,9 +837,10 @@ impl Drop for Engine {
         if std::thread::panicking() {
             self.turns.clear();
             self.give_up(VoiceFailure::Internal, CRASHED);
-            self.settle();
+            self.name = None;
+            self.settle(Instant::now());
         } else {
-            self.stop();
+            self.end();
         }
     }
 }

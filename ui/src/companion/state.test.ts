@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, UiEvent } from "../shared/bridge.ts";
+import { putWords } from "../shared/words.ts";
 import { headsUpWords, plain, reduce, result, START, type State, stuckWords, viewOf, wordsFor } from "./state.ts";
 
 const card: Approval = { id: "a", risk: "external", app: "Mail", verb: "Send", target: "Reply", details: [], reason: "", from_screen: null };
@@ -69,6 +70,45 @@ describe("reduce", () => {
     expect(reduce(open, { type: "practice", listening: true, committed: "Hello", tentative: "", done: false })).toBe(open);
   });
 
+  it("knows what is waited for and what is drawn in every phase", () => {
+    const items = [{ id: "w1", words: "I’ll tell you when the download is done" }];
+    const state = fold({ type: "waits", items }, { type: "drawing", on: true }, { type: "phase", phase: "listening", epoch: 1 }, { type: "phase", phase: "resting", epoch: 2 });
+    expect(state).toMatchObject({ waits: items, drawing: true, armed: null });
+  });
+
+  it("shows a new wait for a moment, and a result wins over it", () => {
+    const first = { id: "w1", words: "one" };
+    const armed = fold({ type: "phase", phase: "thinking", epoch: 1 }, { type: "waits", items: [first] }, { type: "phase", phase: "done", epoch: 1 });
+    expect([viewOf(armed, false), armed.armed]).toEqual(["waiting", "one"]);
+    expect(reduce(armed, { type: "waits", items: [] }).armed).toBe("one");
+    expect(reduce(armed, { type: "phase", phase: "resting", epoch: 1 }).armed).toBeNull();
+    expect(viewOf(reduce(armed, { type: "finished", summary: "Done", verified: true, seconds: 1, steps: 1 }), false)).toBe("done");
+  });
+
+  it("begins anew when what was waited for has come", () => {
+    const before = fold({ type: "phase", phase: "driving", epoch: 1 }, { type: "step", index: 0, label: "Open Mail", ok: true });
+    expect(reduce(before, { type: "happened", request: "Click Join when it appears" })).toMatchObject({ committed: "Click Join when it appears", steps: [], armed: null });
+  });
+
+  it("keeps the last step of a lesson until the next one, and no longer than the lesson", () => {
+    const step: UiEvent = { type: "your_turn", id: "t1", number: 1, text: "Click “Appearance”" };
+    const lesson = fold({ type: "lesson", on: true }, { type: "phase", phase: "yielded", epoch: 1 }, step);
+    expect(viewOf(lesson, false)).toBe("lesson");
+    expect(viewOf(reduce(lesson, { type: "phase", phase: "thinking", epoch: 1 }), false)).toBe("lesson");
+    expect(viewOf(reduce(lesson, { type: "phase", phase: "driving", epoch: 1 }), false)).toBe("driving");
+    expect(viewOf(reduce(lesson, { type: "lesson", on: false }), false)).toBe("yielded");
+    expect(viewOf(reduce(lesson, { type: "hand_off", id: "h", reason: "Your password" }), false)).toBe("yielded");
+  });
+
+  it("watches the person only while they have the Mac, and an offer goes with the result", () => {
+    const learning = fold({ type: "phase", phase: "yielded", epoch: 1 }, { type: "learning", steps: 2, last: "Click “Export”" });
+    expect(viewOf(learning, false)).toBe("learning");
+    expect(reduce(learning, { type: "phase", phase: "thinking", epoch: 1 }).learning).toBeNull();
+    const offer = fold({ type: "phase", phase: "done", epoch: 1 }, { type: "offer", id: "o1", text: "Sam means Sam Okafor" });
+    expect(offer.offer?.id).toBe("o1");
+    expect(reduce(offer, { type: "phase", phase: "resting", epoch: 1 }).offer).toBeNull();
+  });
+
   it("keeps the panel open while someone is typing", () => {
     expect(viewOf(START, true)).toBe("listening");
     expect(viewOf(START, false)).toBe("hidden");
@@ -93,6 +133,26 @@ describe("words", () => {
   it("never says checked for an unchecked result", () => {
     expect(result({ summary: "", verified: false, seconds: 9, steps: 4 })).toMatch(/^Not checked/);
     expect(result({ summary: "", verified: true, seconds: 61.4, steps: 1 })).toBe("Checked. 1\u00a0step, 1\u00a0min 1\u00a0s");
+  });
+
+  it("says nothing about checking when nothing was done", () => {
+    const kept = { summary: "I’ll remember that", verified: true, seconds: 0, steps: 0 };
+    expect([result(kept), result(kept, true)]).toEqual(["", "Esc clears the drawing"]);
+  });
+
+  it("makes one sentence of a heads-up where the language needs one", () => {
+    putWords("ja", { "Sending to {name}": "{name}に送信します", "Deleting {name}": "{name}を削除します" });
+    expect(headsUpWords({ verb: "Sending", target: "to Sam" })).toBe("Samに送信します");
+    expect(headsUpWords({ verb: "Deleting", target: "“Old.pdf” and 2 more" })).toBe("“Old.pdf” and 2 moreを削除します");
+    expect(headsUpWords({ verb: "Sharing", target: "with Sam" })).toBe("Sharing with Sam");
+    putWords("en", {});
+  });
+
+  it("lets the marks pass that Hebrew and Arabic keyboards write, and only there", () => {
+    expect(plain("שלום\u200F, 5")).toBe("שלום\u200F, 5");
+    expect(plain("מ-\u200EZoom")).toBe("מ-\u200EZoom");
+    expect(plain("pay\u200Fpal")).toBe("pay[U+200F]pal");
+    expect(plain("שלום \u202Eabc")).toBe("שלום [U+202E]abc");
   });
 
   it("makes hidden direction and zero-width characters visible", () => {

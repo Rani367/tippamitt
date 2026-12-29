@@ -4,7 +4,10 @@
 mod rig;
 mod stage;
 
-use contract::{ControlError, Effect, Guard, Input, Rect, ui::*, voice::VoiceEvent};
+use contract::{
+    ControlError, Draw, Effect, Guard, Input, Mark, Rect, keep::Memory, marks, ui::*,
+    voice::VoiceEvent,
+};
 use engine::Status;
 use rig::{
     mac::{click, el, field, note, op, steps, typing},
@@ -14,7 +17,7 @@ use stage::{Stage, r};
 use std::time::Duration;
 use tippamitt_shell::{
     backend::Backend,
-    settings::{EngineMode, Pace, Settings},
+    settings::Settings,
     sounds::Tap,
     types::{AppRule, EngineState, ModelState, PermissionState},
 };
@@ -41,7 +44,15 @@ fn list(m: &mut rig::mac::Mac) {
 
 /// Presses that button until something stops it.
 async fn busy(settings: Settings) -> Stage {
-    let mut stage = Stage::new(list, settings);
+    let mut stage = work_on(Stage::new(list, settings));
+    stage
+        .until("the first step", |e| matches!(e, UiEvent::Landed { .. }))
+        .await;
+    stage
+}
+
+/// Clicks on and on.
+fn work_on(stage: Stage) -> Stage {
     stage.mac.on(|_, m| {
         m.window().info.title.push('.');
         None
@@ -49,23 +60,13 @@ async fn busy(settings: Settings) -> Stage {
     stage.always(|all| steps(&[click(&r(all, "Next"))]));
     stage.send(submit("go through the list"));
     stage
-        .until("the first step", |e| matches!(e, UiEvent::Landed { .. }))
-        .await;
-    stage
-}
-
-fn fast() -> Settings {
-    Settings {
-        pace: Pace::Fast,
-        ..Settings::default()
-    }
 }
 
 // Speaking.
 
 #[tokio::test(flavor = "multi_thread")]
 async fn holding_the_key_and_speaking_gets_the_work_done() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.turn(|all| {
         assert!(all.contains("TASK \"Write hello in the note.\""), "{all}");
         steps(&[typing(&r(all, "Note"), "hello")])
@@ -93,7 +94,7 @@ async fn holding_the_key_and_speaking_gets_the_work_done() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_button_in_the_page_needs_no_second_press_to_end_the_sentence() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.always(|_| steps(&[op("ask", "question", "What now?")]));
     stage.send(UiCommand::StartListening);
     stage.recording(true).await;
@@ -149,7 +150,7 @@ async fn taps_are_never_played_into_an_open_microphone() {
         note,
         Settings {
             hands_free: true,
-            ..fast()
+            ..Settings::default()
         },
     );
     stage.always(|_| steps(&[op("ask", "question", "What now?")]));
@@ -173,7 +174,7 @@ async fn sounds_and_spoken_replies_follow_the_settings_at_once() {
         note,
         Settings {
             sounds: false,
-            ..fast()
+            ..Settings::default()
         },
     );
     stage.always(|_| steps(&[op("ask", "question", "Which note?")]));
@@ -188,7 +189,7 @@ async fn sounds_and_spoken_replies_follow_the_settings_at_once() {
     stage
         .settings(Settings {
             spoken_replies: true,
-            ..fast()
+            ..Settings::default()
         })
         .await;
     stage.send(submit("change it"));
@@ -208,7 +209,7 @@ async fn a_question_opens_the_microphone_again_in_hands_free_mode() {
         note,
         Settings {
             hands_free: true,
-            ..fast()
+            ..Settings::default()
         },
     );
     stage.turn(|_| steps(&[op("ask", "question", "Which note?")]));
@@ -244,7 +245,7 @@ async fn a_question_opens_the_microphone_again_in_hands_free_mode() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_microphone_is_explained_and_can_be_tried_again() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.person.lock().unwrap().refused = true;
     stage.press();
     let events = stage
@@ -269,7 +270,7 @@ async fn a_refused_microphone_is_explained_and_can_be_tried_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_pressed_by_mistake_leaves_nothing_on_screen() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.press();
     stage.recording(true).await;
     stage.let_go();
@@ -282,7 +283,7 @@ async fn a_key_pressed_by_mistake_leaves_nothing_on_screen() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn practice_shows_the_words_and_leads_to_nothing() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.send(UiCommand::Practice { on: true });
     stage.send(UiCommand::StartListening);
     stage.recording(true).await;
@@ -315,7 +316,7 @@ async fn practice_shows_the_words_and_leads_to_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_wins_at_once_and_late_words_start_nothing() {
-    let mut stage = busy(fast()).await;
+    let mut stage = busy(Settings::default()).await;
     let before = stage.live.current();
     stage.send(UiCommand::Stop);
     assert!(
@@ -340,7 +341,7 @@ async fn a_stop_wins_at_once_and_late_words_start_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_before_the_microphone_opens_keeps_it_closed() {
-    let stage = Stage::new(note, fast());
+    let stage = Stage::new(note, Settings::default());
     stage.press();
     stage.send(UiCommand::Stop);
     wait(500).await;
@@ -349,7 +350,7 @@ async fn a_stop_before_the_microphone_opens_keeps_it_closed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_persons_hand_is_watched_for_only_while_tip_works() {
-    let mut stage = busy(fast()).await;
+    let mut stage = busy(Settings::default()).await;
     stage.when("the watch", |s| s.system.watching() == 1).await;
     // The held key repeats, and must not count as taking over.
     stage.press();
@@ -373,15 +374,9 @@ async fn the_persons_hand_is_watched_for_only_while_tip_works() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_deliberate_pace_shows_each_step_first_and_a_stop_still_wins() {
-    let mut stage = busy(fast()).await;
-    stage
-        .settings(Settings {
-            pace: Pace::Deliberate,
-            ..Settings::default()
-        })
-        .await;
-    wait(100).await;
+async fn each_step_is_shown_first_and_a_stop_still_wins() {
+    let shown = Duration::from_millis(1_300);
+    let mut stage = work_on(Stage::slowly(shown, list, Settings::default()));
     stage
         .until("an aim", |e| matches!(e, UiEvent::Aim { .. }))
         .await;
@@ -397,7 +392,7 @@ async fn a_deliberate_pace_shows_each_step_first_and_a_stop_still_wins() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_only_the_person_may_do_is_handed_over_and_taken_back() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.turn(|all| steps(&[typing(&r(all, "Note"), "hello")]));
     stage.always(|_| steps(&[op("ask", "question", "Anything else?")]));
     let mut first = true;
@@ -419,7 +414,7 @@ async fn what_only_the_person_may_do_is_handed_over_and_taken_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_that_macos_holds_back_can_be_allowed_and_tried_again() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.always(|all| steps(&[typing(&r(all, "Note"), "hello")]));
     let allowed = stage.system.allowed.clone();
     stage.mac.on(move |input, _| match input {
@@ -470,7 +465,7 @@ async fn an_app_that_macos_holds_back_can_be_allowed_and_tried_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_problem_is_put_away_and_does_not_come_back() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.engines.refuse(true);
     stage.send(submit("do something clever"));
     stage
@@ -491,13 +486,13 @@ async fn without_a_model_tip_says_so_but_still_opens_apps() {
         note(m);
         m.front = m.open("Safari", "Home", vec![]);
     };
-    let mut stage = Stage::without_model(elsewhere, fast());
+    let mut stage = Stage::without_model(elsewhere, Settings::default());
     stage.send(submit("write something nice"));
     let events = stage
         .until("the reason", |e| matches!(e, UiEvent::Problem { .. }))
         .await;
     assert!(
-        matches!(events.last(), Some(UiEvent::Problem { title, .. }) if title == "I have no model yet"),
+        matches!(events.last(), Some(UiEvent::Problem { title, .. }) if title == "I have not settled in yet"),
         "{events:#?}"
     );
     stage.send(submit("open Notes"));
@@ -508,7 +503,7 @@ async fn without_a_model_tip_says_so_but_still_opens_apps() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_model_starts_with_the_first_request_and_ends_with_the_app() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     wait(150).await;
     assert_eq!(
         stage.engines.running(),
@@ -530,7 +525,7 @@ async fn the_model_starts_with_the_first_request_and_ends_with_the_app() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_engine_that_does_not_start_is_reported_and_tried_again() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.always(|_| steps(&[op("ask", "question", "What now?")]));
     stage.engines.refuse(true);
     stage.send(submit("change it"));
@@ -538,7 +533,7 @@ async fn an_engine_that_does_not_start_is_reported_and_tried_again() {
         .until("the reason", |e| matches!(e, UiEvent::Problem { .. }))
         .await;
     assert!(
-        matches!(events.last(), Some(UiEvent::Problem { title, .. }) if title == "My model does not start"),
+        matches!(events.last(), Some(UiEvent::Problem { title, .. }) if title == "I could not wake up"),
         "{events:#?}"
     );
     assert_eq!(stage.with(|b| b.engine().state).await, EngineState::Failed);
@@ -551,7 +546,7 @@ async fn an_engine_that_does_not_start_is_reported_and_tried_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_models_never_share_the_memory() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.always(|_| steps(&[op("ask", "question", "What now?")]));
     stage.send(submit("change it"));
     stage
@@ -580,46 +575,8 @@ async fn two_models_never_share_the_memory() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn another_mode_starts_the_engine_again_but_never_in_the_middle_of_a_task() {
-    let mut stage = Stage::new(note, fast());
-    let quick = Settings {
-        engine_mode: EngineMode::Fast,
-        ..fast()
-    };
-    stage.always(|_| steps(&[op("ask", "question", "What now?")]));
-    stage.send(submit("change it"));
-    stage
-        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
-        .await;
-    stage.settings(quick).await;
-    wait(150).await;
-    assert_eq!(stage.engines.modes(), [EngineMode::Steady]);
-
-    stage.send(UiCommand::Stop);
-    stage
-        .when("the other mode", |s| {
-            s.engines.modes() == [EngineMode::Steady, EngineMode::Fast] && s.engines.running() == 1
-        })
-        .await;
-    assert_eq!(stage.engines.most(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_mode_does_not_load_a_model_that_nobody_asked_for() {
-    let stage = Stage::new(note, fast());
-    stage
-        .settings(Settings {
-            engine_mode: EngineMode::Fast,
-            ..fast()
-        })
-        .await;
-    wait(150).await;
-    assert_eq!(stage.engines.started(), 0);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_download_is_checked_used_and_removed_again() {
-    let mut stage = Stage::without_model(note, fast());
+    let mut stage = Stage::without_model(note, Settings::default());
     stage.with(|b| b.download_model("tiny").unwrap()).await;
     stage.download("tiny", ModelState::Ready).await;
     // The first model goes to work by itself.
@@ -636,7 +593,7 @@ async fn a_download_is_checked_used_and_removed_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_download_can_be_paused_carried_on_and_cancelled() {
-    let mut stage = Stage::without_model(note, fast());
+    let mut stage = Stage::without_model(note, Settings::default());
     stage.hub_is_slow(true);
     stage.with(|b| b.download_model("tiny").unwrap()).await;
     stage.download("tiny", ModelState::Downloading).await;
@@ -651,7 +608,7 @@ async fn a_download_can_be_paused_carried_on_and_cancelled() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_known_model_from_another_folder_is_taken_over_without_a_download() {
-    let mut stage = Stage::without_model(note, fast());
+    let mut stage = Stage::without_model(note, Settings::default());
     let file = stage.copy_of_tiny();
     let picked = file.clone();
     let model = stage
@@ -667,7 +624,7 @@ async fn a_known_model_from_another_folder_is_taken_over_without_a_download() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_permission_is_noticed_without_being_asked() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.system.permissions.lock().unwrap().screen = PermissionState::Denied;
     stage
         .permission(|p| p.screen == PermissionState::Denied)
@@ -680,7 +637,7 @@ async fn a_new_permission_is_noticed_without_being_asked() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn app_rules_work_at_once_and_after_a_restart() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage
         .with(|b| b.set_app_rule("com.apple.Notes", AppRule::Never).unwrap())
         .await;
@@ -704,6 +661,271 @@ async fn app_rules_work_at_once_and_after_a_restart() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_person_wants_kept_is_there_after_a_restart_and_gone_with_the_app() {
+    let stage = Stage::new(note, Settings::default());
+    let memory = Memory {
+        instructions: "Keep mails short.".into(),
+        notes: vec![],
+    };
+    let wanted = memory.clone();
+    stage.with(|b| b.save_memory(memory).unwrap()).await;
+    let secret = Memory {
+        instructions: "My password is tulip".into(),
+        notes: vec![],
+    };
+    assert!(stage.with(|b| b.save_memory(secret)).await.is_err());
+    let again = stage.restart().await;
+    assert_eq!(again.with(|b| b.memory()).await, Ok(wanted));
+    assert_eq!(again.with(|b| b.routines()).await, Ok(vec![]));
+    again.with(|b| b.erase().unwrap()).await;
+    assert_eq!(again.files_left(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_tip_is_told_to_remember_is_on_the_page_and_in_the_file() {
+    let mut stage = Stage::new(note, Settings::default());
+    stage.send(submit("Remember that Sam means Sam Okafor"));
+    stage
+        .until("the result", |e| matches!(e, UiEvent::Finished { .. }))
+        .await;
+    assert_eq!(stage.asked(), 0, "no model is needed");
+    let notes = stage.with(|b| b.memory().unwrap().notes).await;
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].text, "Sam means Sam Okafor");
+    let again = stage.restart().await;
+    assert_eq!(again.with(|b| b.memory().unwrap().notes).await, notes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_that_was_waited_for_is_no_takeover_and_its_result_waits_for_the_person() {
+    let mut stage = Stage::new(
+        |m| {
+            m.open("Zoom", "Zoom", vec![el("button", "Leave")]);
+            m.open("Notes", "Notes", vec![field("Note", "")]);
+        },
+        Settings::default(),
+    );
+    stage.turn(|_| {
+        steps(&[
+            serde_json::json!({"op": "watch", "until": "appears", "text": "Join", "then": "click"})
+                .to_string(),
+        ])
+    });
+    stage.send(submit("Click Join when it appears"));
+    let is_waiting = |e: &UiEvent| matches!(e, UiEvent::Waits { items } if !items.is_empty());
+    stage.until("a wait", is_waiting).await;
+    stage
+        .until("a closed hollow", is_phase(Phase::Resting))
+        .await;
+
+    // They work in Notes when it comes.
+    stage.mac.mac().front = 1;
+    stage.mac.change(|m| m.add(0, el("button", "Join")));
+    let events = stage
+        .until("the result", |e| matches!(e, UiEvent::Finished { .. }))
+        .await;
+    assert!(
+        events.contains(&UiEvent::Happened {
+            request: "Click Join when it appears".into()
+        }),
+        "{events:#?}"
+    );
+    assert_eq!((stage.mac.inputs(), stage.system.watching()), (1, 0));
+    assert!(!events.iter().any(is_phase(Phase::Driving)));
+}
+
+/// AUTONOMY.md: Tip is useful before he has settled in.
+#[tokio::test(flavor = "multi_thread")]
+async fn simple_things_work_from_the_first_minute() {
+    let mut stage = Stage::without_model(note, Settings::default());
+    stage.mac.mac().window().focus = Some(contract::Ref(2));
+    for words in ["open Notes", "turn the volume up", "type hello there"] {
+        stage.send(submit(words));
+        let events = stage
+            .until("the result", |e| {
+                matches!(e, UiEvent::Finished { .. } | UiEvent::Problem { .. })
+            })
+            .await;
+        let is_problem = |e: &UiEvent| matches!(e, UiEvent::Problem { .. });
+        assert!(!events.iter().any(is_problem), "{words}: {events:#?}");
+    }
+    assert_eq!(stage.mac.inputs(), 3);
+    // What needs a thought says so, in words that name no part of the machinery.
+    stage.send(submit("tidy up my notes and tell me what is left to do"));
+    let events = stage
+        .until("a problem", |e| matches!(e, UiEvent::Problem { .. }))
+        .await;
+    let UiEvent::Problem { title, fix, .. } = events.last().unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(title, "I have not settled in yet");
+    assert!(!fix.to_lowercase().contains("model"), "{fix}");
+}
+
+/// The person has read it and puts it away. What came meanwhile need not wait any longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn putting_a_result_away_makes_room_for_the_next() {
+    let mut stage = Stage::new(
+        |m| {
+            m.open("Zoom", "Zoom", vec![el("text", "You are in the lobby")]);
+            m.open("Notes", "Notes", vec![field("Note", "")]);
+        },
+        Settings::default(),
+    );
+    stage.turn(|_| {
+        steps(&[
+            serde_json::json!({"op": "watch", "until": "appears", "text": "Join", "then": "click"})
+                .to_string(),
+        ])
+    });
+    stage.send(submit("Click Join when it appears"));
+    let is_waiting = |e: &UiEvent| matches!(e, UiEvent::Waits { items } if !items.is_empty());
+    stage.until("a wait", is_waiting).await;
+    stage.send(submit("open Notes"));
+    let is_end = |e: &UiEvent| matches!(e, UiEvent::Finished { .. });
+    stage.until("the first result", is_end).await;
+    stage.mac.change(|m| m.add(0, el("button", "Join")));
+    stage
+        .when("the click", |s| {
+            let m = s.mac.mac();
+            let is_click = |i: &contract::Input| matches!(i, contract::Input::Click { .. });
+            m.inputs.iter().any(is_click)
+        })
+        .await;
+    let since = std::time::Instant::now();
+    stage.send(UiCommand::Dismiss);
+    stage.until("the second result", is_end).await;
+    let took = since.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn in_a_lesson_the_mouse_is_theirs_and_one_stop_ends_it_all() {
+    let mut stage = Stage::new(
+        |m| {
+            let row = |name, y| {
+                let mut row = el("row", name);
+                row.frame = Some(Rect {
+                    x: 10.0,
+                    y,
+                    w: 80.0,
+                    h: 30.0,
+                });
+                row
+            };
+            m.open(
+                "Settings",
+                "Settings",
+                vec![row("Appearance", 100.0), row("Dark", 200.0)],
+            );
+        },
+        Settings::default(),
+    );
+    stage.turn(|all| {
+        let on = |name: &str| {
+            serde_json::json!({"op": "click", "on": name, "r": r(all, name)}).to_string()
+        };
+        steps(&[on("Appearance"), on("Dark")])
+    });
+    stage.send(submit("Show me how to turn on dark mode"));
+    let turn = |wanted: u32| move |e: &UiEvent| matches!(e, UiEvent::YourTurn { number, .. } if *number == wanted);
+    stage.until("the first step", turn(1)).await;
+    assert_eq!(stage.system.watching(), 0);
+    stage.mac.by_hand("Appearance", |_| {});
+    let events = stage.until("the second step", turn(2)).await;
+    assert!(events.iter().any(is_phase(Phase::Thinking)));
+    assert_eq!((stage.system.watching(), stage.mac.inputs()), (0, 0));
+    assert!(stage.sheet.marks() > 0);
+    stage.send(UiCommand::Stop);
+    assert_eq!(stage.sheet.marks(), 0, "within the call");
+    let events = stage.until("rest", is_phase(Phase::Resting)).await;
+    assert!(events.contains(&UiEvent::Lesson { on: false }));
+}
+
+/// A routine that presses the button of [`list`] once, and is due now.
+fn due_routine() -> serde_json::Value {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let clock = || {
+        let now = std::process::Command::new("/bin/date")
+            .arg("+%H:%M")
+            .output();
+        String::from_utf8(now.unwrap().stdout).unwrap()
+    };
+    // At the end of the day its time would be over before the app is ready.
+    while clock().trim() == "23:59" {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    serde_json::json!([{
+        "id": "k1", "name": "Turn the page", "say": ["go to the page after ", 0], "gaps": ["one"],
+        "acts": [
+            {"op": "open", "app": "com.apple.Notes", "name": "Notes"},
+            {"op": "click", "at": {"role": "button", "name": ["Next"]}},
+        ],
+        "proofs": [], "done": ["Turned the page"],
+        "schedule": {
+            "days": [0, 1, 2, 3, 4, 5, 6], "at": clock().trim(),
+            "values": ["two"], "handled": now - 3_600,
+        },
+    }])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_routine_runs_when_its_time_has_come_and_nobody_is_there() {
+    let mut stage = Stage::with_routines(&due_routine(), list, Settings::default());
+    stage.mac.on(|input, m| {
+        matches!(input, Input::Click { .. }).then(|| {
+            m.window().info.title.push('.');
+            Ok(Effect::Confirmed {
+                detail: "the window changed".into(),
+            })
+        })
+    });
+    let events = stage
+        .until(
+            "the press",
+            |e| matches!(e, UiEvent::Step { label, ok: Some(true), .. } if label.contains("Next")),
+        )
+        .await;
+    assert!(events.contains(&UiEvent::Transcript {
+        committed: "go to the page after two".into(),
+        tentative: String::new(),
+        done: true,
+    }));
+    assert_eq!(stage.system.watching(), 1, "taking over works as always");
+    let routines = stage.with(|b| b.routines().unwrap()).await;
+    let next = routines[0].next.unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    assert!(next > now.as_secs() + 3_600, "not again today");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_leaves_nothing_on_the_screen() {
+    let mut stage = busy(Settings::default()).await;
+    let mark = Mark {
+        id: 1,
+        at: marks::Anchor::Window,
+        shape: marks::Shape::Circle,
+        note: String::new(),
+        number: None,
+        is_step: false,
+    };
+    stage.sheet.draw(vec![mark]);
+    stage
+        .until("a drawing", |e| *e == UiEvent::Drawing { on: true })
+        .await;
+    stage.send(UiCommand::Stop);
+    assert_eq!(stage.sheet.marks(), 0, "within the call");
+    stage
+        .until("a clean screen", |e| *e == UiEvent::Drawing { on: false })
+        .await;
+}
+
 /// Every app may be used, and the list says so. Only password managers begin as an exception.
 #[tokio::test(flavor = "multi_thread")]
 async fn apps_are_allowed_unless_they_are_password_managers() {
@@ -713,7 +935,7 @@ async fn apps_are_allowed_unless_they_are_password_managers() {
             m.open("Vault", "All items", vec![]);
             m.open("App", "Something new", vec![]);
         },
-        fast(),
+        Settings::default(),
     );
     let apps = stage.with(|b| b.apps()).await;
     let rule = |name: &str| apps.iter().find(|a| a.name == name).unwrap().rule;
@@ -727,7 +949,7 @@ async fn apps_are_allowed_unless_they_are_password_managers() {
 /// The same request under each setting, changed while the app runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_person_is_asked_as_often_as_they_chose() {
-    let mut stage = Stage::new(rig::mac::draft, fast());
+    let mut stage = Stage::new(rig::mac::draft, Settings::default());
     stage.always(|all| {
         let sent = all.lines().rev().find(|l| l.starts_with("RESULT ")) == Some("RESULT 1/1 ok");
         if sent {
@@ -744,7 +966,12 @@ async fn the_person_is_asked_as_often_as_they_chose() {
     .into_iter()
     .enumerate()
     {
-        stage.settings(Settings { ask_me, ..fast() }).await;
+        stage
+            .settings(Settings {
+                ask_me,
+                ..Settings::default()
+            })
+            .await;
         stage.send(submit("send this to sam"));
         let events = stage
             .until("an answer to wait for", |e| {
@@ -770,7 +997,7 @@ async fn the_person_is_asked_as_often_as_they_chose() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_hand_on_the_mouse_counts_during_a_heads_up() {
-    let mut stage = Stage::new(rig::mac::draft, fast());
+    let mut stage = Stage::new(rig::mac::draft, Settings::default());
     stage.always(|all| steps(&[click(&r(all, "Send"))]));
     stage.send(submit("send this to sam"));
     stage
@@ -795,7 +1022,7 @@ async fn the_hand_on_the_mouse_counts_during_a_heads_up() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_the_app_leaves_nothing_running_and_nothing_on_disk() {
-    let stage = Stage::without_model(note, fast());
+    let stage = Stage::without_model(note, Settings::default());
     stage.with(|b| b.download_model("tiny").unwrap()).await;
     stage.when("the engine", |s| s.engines.running() == 1).await;
     stage
@@ -811,7 +1038,7 @@ async fn removing_the_app_leaves_nothing_running_and_nothing_on_disk() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_result_leaves_the_screen_by_itself_unless_something_new_begins() {
-    let mut stage = Stage::new(note, fast());
+    let mut stage = Stage::new(note, Settings::default());
     stage.mac.on(|_, _| {
         Some(Ok(Effect::Confirmed {
             detail: "Notes is open".into(),
@@ -837,7 +1064,7 @@ async fn words_that_were_on_their_way_when_the_person_stopped_start_nothing() {
     let late = || VoiceEvent::Final {
         text: "write hello in the note".into(),
     };
-    let stage = Stage::new(note, fast());
+    let stage = Stage::new(note, Settings::default());
     stage.always(|_| steps(&[op("ask", "question", "What now?")]));
     stage.press();
     stage.recording(true).await;
@@ -868,7 +1095,7 @@ async fn words_that_were_on_their_way_when_the_person_stopped_start_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_ends_the_work_in_every_state() {
     for state in ["thinking", "driving", "asking", "yielded", "listening"] {
-        let mut stage = busy(fast()).await;
+        let mut stage = busy(Settings::default()).await;
         match state {
             "thinking" => {
                 stage.always(|_| {
@@ -902,13 +1129,13 @@ async fn a_stop_ends_the_work_in_every_state() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn quitting_in_the_middle_of_things_leaves_nothing_running() {
-    let stage = busy(fast()).await;
+    let stage = busy(Settings::default()).await;
     stage.with(|b| b.shutdown(Duration::from_secs(3))).await;
     assert_eq!(stage.engines.running(), 0);
     assert_eq!(stage.landed(300).await, 0);
 
     // While the model is still being loaded.
-    let stage = Stage::new(note, fast());
+    let stage = Stage::new(note, Settings::default());
     stage.send(submit("change it"));
     stage.when("a start", |s| s.engines.started() == 1).await;
     stage.with(|b| b.shutdown(Duration::from_secs(3))).await;
@@ -918,7 +1145,7 @@ async fn quitting_in_the_middle_of_things_leaves_nothing_running() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_engine_that_gives_up_in_the_middle_of_a_task_ends_it_and_can_be_started_again() {
-    let mut stage = busy(fast()).await;
+    let mut stage = busy(Settings::default()).await;
     stage.engines.report(Status::Failed {
         reason: "exit code 9".into(),
     });
@@ -926,7 +1153,7 @@ async fn an_engine_that_gives_up_in_the_middle_of_a_task_ends_it_and_can_be_star
         .until("the reason", |e| matches!(e, UiEvent::Problem { .. }))
         .await;
     assert!(
-        matches!(events.last(), Some(UiEvent::Problem { title, .. }) if title == "My model does not start"),
+        matches!(events.last(), Some(UiEvent::Problem { title, .. }) if title == "I could not wake up"),
         "{events:#?}"
     );
     assert_eq!(stage.landed(200).await, 0);
@@ -942,17 +1169,52 @@ async fn an_engine_that_gives_up_in_the_middle_of_a_task_ends_it_and_can_be_star
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forbidden_app_is_left_at_once_even_in_the_middle_of_a_task() {
-    let stage = busy(fast()).await;
+    let stage = busy(Settings::default()).await;
     stage
         .with(|b| b.set_app_rule("com.apple.Notes", AppRule::Never).unwrap())
         .await;
     assert_eq!(stage.landed(300).await, 0);
 }
 
-/// After setup the network is only used when the person asks for a download.
+/// Waiting for the name is nothing that Tip does for somebody, and hearing it is the same as the shortcut.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_damaged_model_is_reported_and_never_downloaded_again_unasked() {
-    let mut stage = Stage::without_model(note, fast());
+async fn the_name_begins_a_request_like_the_shortcut() {
+    let mut stage = Stage::new(note, Settings::default());
+    stage.always(|_| steps(&[op("ask", "question", "What now?")]));
+    stage.hear(VoiceEvent::NameWatch { on: true });
+    stage.hear(VoiceEvent::Mic { open: true });
+    stage
+        .until("the open microphone", |e| {
+            *e == UiEvent::Microphone { open: true }
+        })
+        .await;
+    wait(100).await;
+    assert_eq!(stage.phase(), Phase::Resting);
+    stage.hear(VoiceEvent::NameWatch { on: false });
+    stage.hear(VoiceEvent::Called);
+    stage
+        .until(
+            "the open hollow",
+            |e| matches!(e, UiEvent::Phase { phase, .. } if *phase == Phase::Listening),
+        )
+        .await;
+    stage.hear(VoiceEvent::Language {
+        code: "en-US".into(),
+    });
+    stage.hear(VoiceEvent::Final {
+        text: "change it".into(),
+    });
+    stage
+        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
+        .await;
+    let is_asked = stage.engines.started() == 1;
+    assert!(is_asked, "the engine was woken for it");
+}
+
+/// AUTONOMY.md, "For everyone": Tip checks and repairs what he runs on, and nobody hears about it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_model_is_repaired_without_a_question() {
+    let mut stage = Stage::without_model(note, Settings::default());
     stage.with(|b| b.download_model("tiny").unwrap()).await;
     stage.download("tiny", ModelState::Ready).await;
     stage.when("the engine", |s| s.engines.running() == 1).await;
@@ -961,20 +1223,34 @@ async fn a_damaged_model_is_reported_and_never_downloaded_again_unasked() {
 
     let mut again = stage.restart().await;
     again.failed_download("tiny").await;
-    wait(300).await;
-    assert_eq!(again.downloads(), 0, "nobody asked for it");
-    let models = again.with(|b| b.models()).await;
-    let tiny = models.iter().find(|m| m.id == "tiny").unwrap();
-    assert_eq!(tiny.state, ModelState::Failed);
-
-    again.with(|b| b.download_model("tiny").unwrap()).await;
     again.download("tiny", ModelState::Ready).await;
     assert_eq!(again.downloads(), 1);
+    again.always(|_| steps(&[op("ask", "question", "What now?")]));
+    again.send(submit("change it"));
+    again
+        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
+        .await;
+}
+
+/// They pressed the one button there is, and quitting in between is no reason to ask for it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn settling_in_goes_on_after_a_restart() {
+    let mut stage = Stage::without_model(note, Settings::default());
+    stage.hub_is_slow(true);
+    stage.with(|b| b.download_model("tiny").unwrap()).await;
+    stage.download("tiny", ModelState::Downloading).await;
+    wait(100).await;
+    stage.with(|b| b.shutdown(Duration::from_secs(2))).await;
+    stage.hub_is_slow(false);
+
+    let mut again = stage.restart().await;
+    again.download("tiny", ModelState::Ready).await;
+    again.when("the engine", |s| s.engines.running() == 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_model_from_a_backup_is_checked_and_goes_back_to_work() {
-    let mut stage = Stage::without_model(note, fast());
+    let mut stage = Stage::without_model(note, Settings::default());
     stage.with(|b| b.download_model("tiny").unwrap()).await;
     stage.download("tiny", ModelState::Ready).await;
     stage.when("the engine", |s| s.engines.running() == 1).await;
@@ -993,7 +1269,7 @@ async fn a_model_from_a_backup_is_checked_and_goes_back_to_work() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_the_app_in_the_middle_of_a_download_leaves_no_file_behind() {
-    let mut stage = Stage::without_model(note, fast());
+    let mut stage = Stage::without_model(note, Settings::default());
     stage.hub_is_slow(true);
     stage.with(|b| b.download_model("tiny").unwrap()).await;
     stage.download("tiny", ModelState::Downloading).await;

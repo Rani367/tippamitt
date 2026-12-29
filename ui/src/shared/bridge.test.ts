@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskMe, UiEvent } from "./bridge.ts";
 import { MockAgent } from "./bridge-mock.ts";
 import { decodeSignal } from "./bridge-tauri.ts";
-import { firstChange, NARROW, WIDE, widthFor } from "./voice-text.ts";
+import { firstChange, isFromRight, NARROW, VoiceText, weightFor, WIDE, widthFor, wordsOf } from "./voice-text.ts";
 
 describe("signal", () => {
   it("reads the raw message into the same buffer each time", () => {
@@ -20,6 +20,30 @@ describe("live words", () => {
     expect(widthFor(-1)).toBe(NARROW);
     expect(widthFor(9)).toBe(WIDE);
     expect(widthFor(0.6)).toBeGreaterThan(widthFor(0.3));
+  });
+  it("cuts what has no spaces into words, and keeps punctuation with the word before", () => {
+    expect(wordsOf(" move  the desk")).toEqual(["move ", "the ", "desk "]);
+    expect(wordsOf("העבר את הפגישה.")).toEqual(["העבר ", "את ", "הפגישה. "]);
+    const words = wordsOf("サムにメールを送って、会議を動かしてください。");
+    expect(words.length).toBeGreaterThan(5);
+    expect(words.join("")).toBe("サムにメールを送って、会議を動かしてください。");
+    expect(words.some((w) => /^[、。]/.test(w))).toBe(false);
+    expect(wordsOf("打开设置").length).toBeGreaterThan(1);
+  });
+  it("lets a loud word get heavier where it cannot get wider", () => {
+    expect([weightFor(NARROW), weightFor(WIDE)]).toEqual([400, 900]);
+    const line = document.createElement("p");
+    const live = new VoiceText(line, { reducedMotion: false });
+    live.setSignal({ level: 1, speaking: true });
+    live.setText("open", "");
+    expect(line.querySelector<HTMLElement>(".voice-word")!.style.fontWeight).toBe("");
+    live.setText("פתח", "");
+    expect(line.querySelector<HTMLElement>(".voice-word")!.style.fontWeight).toBe("900");
+    expect(line.querySelector<HTMLElement>(".voice-text-flow")!.dir).toBe("rtl");
+    live.destroy();
+  });
+  it("begins at the side of the first letter", () => {
+    expect(["Open פתקים", "“פתח Notes”", "123", ""].map(isFromRight)).toEqual([false, true, false, false]);
   });
   it("finds the first revised word", () => {
     expect(firstChange(["move", "the", "desk"], ["move", "the", "design", "review"])).toBe(2);

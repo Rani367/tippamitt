@@ -9,6 +9,8 @@ pub(crate) struct Mods {
     pub shift: bool,
     pub opt: bool,
     pub ctrl: bool,
+    /// The key with the globe, also called fn.
+    pub globe: bool,
 }
 
 /// Virtual key codes that are the same on every layout.
@@ -48,10 +50,15 @@ impl Chord {
                 "shift" => &mut mods.shift,
                 "opt" | "option" | "alt" => &mut mods.opt,
                 "ctrl" | "control" => &mut mods.ctrl,
+                "fn" | "globe" => &mut mods.globe,
                 _ => return Err(bad()),
             };
             *slot = true;
         }
+        let key = match key {
+            Key::Fixed(code) if mods.globe => Key::Fixed(with_globe(code)),
+            key => key,
+        };
         Ok(Self { mods, key })
     }
 
@@ -78,8 +85,12 @@ impl Chord {
 
     /// Shortcuts macOS handles itself. An app never sees them, so posting to one does nothing.
     pub fn is_system_wide(self) -> bool {
-        let Mods { cmd, ctrl, .. } = self.mods;
+        let Mods {
+            cmd, ctrl, globe, ..
+        } = self.mods;
         match self.key {
+            // Fill, centre and halves of the screen, whatever the menus are called.
+            _ if globe && ctrl => true,
             Key::Fixed(codes::TAB) => cmd,
             Key::Fixed(codes::SPACE) => cmd || ctrl,
             // Mission Control and Spaces.
@@ -89,6 +100,19 @@ impl Chord {
             Key::Char('`') => cmd,
             _ => false,
         }
+    }
+}
+
+/// What a keyboard sends for a key together with fn. It has no arrows of its own then, so that `fn+ctrl+left` is told
+/// from `ctrl+left`, which goes to another desktop.
+fn with_globe(code: u16) -> u16 {
+    match code {
+        123 => 115,
+        124 => 119,
+        125 => 121,
+        126 => 116,
+        51 => 117,
+        other => other,
     }
 }
 
@@ -183,6 +207,19 @@ mod tests {
                 key: Key::Fixed(123)
             }
         );
+    }
+
+    #[test]
+    fn fn_changes_the_key_as_a_keyboard_does() {
+        let left = Chord::parse("fn+ctrl+left").unwrap();
+        assert_eq!(left.key, Key::Fixed(115));
+        assert!(left.mods.globe && left.mods.ctrl);
+        assert_ne!(left.key, Chord::parse("ctrl+left").unwrap().key);
+        let fill = Chord::parse("globe+ctrl+f").unwrap();
+        assert_eq!(fill.key, Key::Char('f'));
+        assert!(left.is_system_wide() && fill.is_system_wide());
+        assert!(!Chord::parse("ctrl+f").unwrap().is_system_wide());
+        assert!(!Chord::parse("fn+left").unwrap().is_system_wide());
     }
 
     #[test]

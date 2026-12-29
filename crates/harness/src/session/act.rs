@@ -8,7 +8,8 @@ use super::{
 use crate::effects::{Already, Silence, row_around};
 use crate::grammar::takes_text;
 use crate::journal::Event;
-use crate::snapshot::{fingerprint, is_unreadable, quote};
+use crate::lesson;
+use crate::snapshot::{fingerprint, is_unreadable, prune, quote};
 use crate::witness::{self, Reach};
 use crate::world::{blocking, joined};
 use contract::{
@@ -24,6 +25,10 @@ use tokio::time::sleep;
 const MAX_CARDS: u32 = 3;
 
 /// What to do, before its target has been looked up.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there is only ever one, and it is lent and never moved"
+)]
 pub(super) enum Plan {
     Step(Step),
     Fixed(Input),
@@ -44,6 +49,13 @@ pub(super) enum Ran {
     Declined,
     /// The person did this part.
     HandedOver,
+    /// In a lesson. The person did it, or only said so.
+    Taught {
+        seen: bool,
+        before: Arc<Snapshot>,
+    },
+    /// In a lesson. The person went somewhere else.
+    Strayed,
     Refused(String),
     /// Exactly this went out before in this task.
     IsOut,
@@ -68,6 +80,9 @@ impl Session {
     pub(super) async fn glance(
         &mut self,
     ) -> Result<Result<Arc<Snapshot>, ControlError>, Interrupt> {
+        if let Some((app, window)) = self.sight.clone() {
+            return self.glance_at(app, window).await;
+        }
         let front = match self.read(|p| p.frontmost()).await? {
             Ok(front) => front,
             Err(e) => return Ok(Err(e)),
@@ -78,6 +93,20 @@ impl Session {
         let deadline = self.config.pace.snapshot_deadline;
         let snapshot = self.read(move |p| p.snapshot(deadline)).await?;
         Ok(or_bare(snapshot, front).map(|s| self.take_in(s)))
+    }
+
+    /// One window, wherever it is.
+    pub(super) async fn glance_at(
+        &mut self,
+        app: AppInfo,
+        window: WindowRef,
+    ) -> Result<Result<Arc<Snapshot>, ControlError>, Interrupt> {
+        if !self.gate.may_read(&app) {
+            return Ok(Ok(Arc::new(hidden(app))));
+        }
+        let deadline = self.config.pace.snapshot_deadline;
+        let snapshot = self.read(move |p| p.snapshot_of(window, deadline)).await?;
+        Ok(snapshot.map(|s| self.take_in(s)))
     }
 
     /// `glance` for use between tasks, when there is nothing to interrupt.
@@ -97,13 +126,22 @@ impl Session {
 
     /// The front app can change between asking for it and reading it, so check again. An app that
     /// must not be read leaves an empty window with only its name.
-    fn take_in(&mut self, mut snapshot: Snapshot) -> Arc<Snapshot> {
+    pub(super) fn take_in(&mut self, snapshot: Snapshot) -> Arc<Snapshot> {
+        let is_readable = self.gate.may_read(&snapshot.app);
+        let snapshot = self.screened(snapshot);
+        if is_readable {
+            self.task.witness.see(&snapshot);
+        }
+        snapshot
+    }
+
+    /// Without what must stay private.
+    pub(super) fn screened(&mut self, mut snapshot: Snapshot) -> Arc<Snapshot> {
         if !self.gate.may_read(&snapshot.app) {
             return Arc::new(hidden(snapshot.app));
         }
         policy::shield(&mut snapshot.elements);
         self.gate.observe(&snapshot.app, &snapshot.elements);
-        self.task.witness.see(&snapshot);
         Arc::new(snapshot)
     }
 
@@ -166,11 +204,66 @@ impl Session {
             }
             Err(e) => return Ok(Err(e)),
         };
-        let input = match plan {
-            Plan::Fixed(input) => Ok(input.clone()),
-            Plan::Step(step) => self.input_for(step.clone(), target, &screen.app),
+        let input = match (plan, target) {
+            (Plan::Step(Step::Drag { to, .. }), Some(from)) => {
+                return self.aim_drag(from, *to, screen).await;
+            }
+            (Plan::Fixed(input), _) => Ok(input.clone()),
+            (Plan::Step(step), target) => self.input_for(step.clone(), target, &screen.app),
         };
         Ok(input.map(|input| (input, screen)))
+    }
+
+    /// Both ends of a drag. What is picked up may be in a window that is not in front any more, and then that window is
+    /// the one to judge by.
+    async fn aim_drag(
+        &mut self,
+        from: Target,
+        to: Ref,
+        front: Arc<Snapshot>,
+    ) -> Result<Result<(Input, Arc<Snapshot>), ControlError>, Interrupt> {
+        let shows = |s: &Snapshot, r: Ref| s.elements.iter().any(|e| e.r == r);
+        let to = match self.read(move |p| p.resolve(to)).await? {
+            Ok(t) => t,
+            Err(e) => return Ok(Err(e)),
+        };
+        let mut behind = None;
+        let into = if shows(&front, to.r) {
+            front.app.clone()
+        } else {
+            let r = to.r;
+            match self.read(move |p| p.home_of(r)).await? {
+                Ok((app, window)) => {
+                    behind = (window != front.window.window).then(|| (app.clone(), window));
+                    app
+                }
+                Err(e) => return Ok(Err(e)),
+            }
+        };
+        let screen = if shows(&front, from.r) {
+            front
+        } else {
+            let r = from.r;
+            let (app, window) = match self.read(move |p| p.home_of(r)).await? {
+                Ok(home) => home,
+                Err(e) => return Ok(Err(e)),
+            };
+            if window == front.window.window {
+                front
+            } else {
+                let source = match self.glance_at(app, window).await? {
+                    Ok(s) => s,
+                    Err(e) => return Ok(Err(e)),
+                };
+                // The last look before it lands is at the place that gains something, so that this can be told.
+                self.glance().await?.ok();
+                source
+            }
+        };
+        if let Some((app, window)) = behind {
+            self.glance_at(app, window).await?.ok();
+        }
+        Ok(Ok((Input::Drag { from, to, into }, screen)))
     }
 
     fn input_for(
@@ -190,6 +283,9 @@ impl Session {
             (Step::RightClick { .. }, Some(t)) => click(t, Button::Right, 1),
             (Step::Type { text, mode, .. }, Some(target)) => Input::Type { target, text, mode },
             (Step::Scroll { dir, .. }, Some(target)) => Input::Scroll { target, dir },
+            (Step::Select { text, .. }, Some(target)) => Input::Select { target, text },
+            (Step::Slide { to, .. }, Some(target)) => Input::Slide { target, to },
+            (Step::Hover { .. }, Some(target)) => Input::Hover { target },
             (Step::Key { keys }, _) => Input::Key {
                 app: front.clone(),
                 keys,
@@ -271,10 +367,16 @@ impl Session {
                 snapshot: &screen,
                 receiver: receiver.as_ref(),
             };
-            let verdict = self.gate.judge(input.clone(), &facts, self.epoch);
+            let mut verdict = self.gate.judge(input.clone(), &facts, self.epoch);
             if self.partial.running && !matches!(verdict, Verdict::Allow(_)) {
                 // The person is still speaking. Their final words bring us back here.
                 return Ok(Ran::Refused("this needs the whole sentence".into()));
+            }
+            if self.task.lesson.is_on
+                && lesson::can_be_shown(&input)
+                && let Some(goes_out) = self.leave_to_them(&mut verdict)
+            {
+                return self.teach(&input, &screen, goes_out).await;
             }
             let card = match verdict {
                 Verdict::Allow(permit) => {
@@ -289,6 +391,7 @@ impl Session {
                 }
                 Verdict::IsOut => return Ok(Ran::IsOut),
                 Verdict::HandOff { reason, until } => {
+                    self.mark_what_is_theirs(&screen);
                     self.hand_over(&reason, until).await?;
                     return Ok(Ran::HandedOver);
                 }
@@ -427,12 +530,15 @@ impl Session {
         Ok(found)
     }
 
-    /// The app that would open the address an input hands over, whose rule counts as well.
+    /// The app that something is dropped on, or that would open the address an input hands over. Its rule counts as well.
     async fn receiver(
         &mut self,
         input: &Input,
         screen: &Snapshot,
     ) -> Result<Result<Option<AppInfo>, ControlError>, Interrupt> {
+        if let Input::Drag { into, .. } = input {
+            return Ok(Ok(Some(into.clone())));
+        }
         let Some(url) = policy::leads_to(input, &screen.app, screen) else {
             return Ok(Ok(None));
         };
@@ -467,9 +573,13 @@ impl Session {
         screen: Arc<Snapshot>,
         was_announced: bool,
     ) -> Result<Ran, Interrupt> {
-        let label = label(input, &self.apps);
+        let label = self.label_in(input, &screen);
         let note = permit.note().clone();
         self.check_guard()?;
+        // A drawing belongs to what was asked before. A click behind other windows leaves it alone.
+        if !self.task.lesson.is_on && self.sight.is_none() {
+            self.clear_drawing();
+        }
         self.phase(Phase::Driving);
         self.task.steps += 1;
         let index = self.task.steps;
@@ -483,6 +593,10 @@ impl Session {
                 label: label.clone(),
                 at,
                 frame,
+                to: match input {
+                    Input::Drag { to, .. } => aim_at(to).map(|(p, _)| p),
+                    _ => None,
+                },
             });
         }
         let started = Instant::now();
@@ -499,13 +613,7 @@ impl Session {
                 return Err(i);
             }
         };
-        let silence = result.as_ref().ok();
-        let silence = silence.and_then(|effect| silence_of(effect, input, &screen));
-        let result = match silence {
-            // No change that can be read is no news where nothing can be read.
-            Some(Silence::OutOfSight) => Ok(Effect::Unknown),
-            _ => result,
-        };
+        let (result, silence) = weigh(result, input, &screen);
         let ok =
             matches!(result, Ok(Effect::Confirmed { .. } | Effect::Unknown)) || silence.is_some();
         self.send(UiEvent::Landed { ok });
@@ -523,43 +631,79 @@ impl Session {
             ),
         );
         match result {
-            Ok(effect) => {
-                let (action, print) = (action_key(input), fingerprint(&screen));
-                if effect == Effect::NoVisibleChange && silence.is_none() {
-                    self.task.dead_end = Some(label.clone());
-                }
-                match silence {
-                    Some(Silence::Already(_)) => self.task.loops.was_so_already(&action, print),
-                    // Pressing it again may well make sense, as with the arrows.
-                    Some(Silence::Quiet) => {}
-                    Some(Silence::OutOfSight) | None => {
-                        self.task.loops.acted(&action, &effect, print)
-                    }
-                }
-                let sent = note.goes_out;
-                let out = sent.then(|| note.clone());
-                let details = note.details.into_iter().filter(|_| sent || was_announced);
-                let details = details.map(|(k, v)| format!("{k} {v}"));
-                self.task.witness.landed(witness::Input {
-                    label: &label,
-                    said: typed(input).into_iter().chain(details).collect(),
-                    line: line_typed(input, &screen),
-                    sent,
-                    effect: &effect,
-                    reach: reach(input, &screen),
-                });
-                Ok(Ran::Effect {
-                    effect,
-                    was_announced,
-                    silence,
-                    out,
-                    before: screen,
-                })
-            }
+            Ok(effect) => Ok(self.book(input, screen, effect, silence, note, was_announced)),
             Err(ControlError::UserTakeover) => Err(self.hold("the person took over")),
             Err(ControlError::Cancelled) => Err(self.halt()),
             Err(e) => self.no_access(e).await,
         }
+    }
+
+    /// Write down what landed, for the proof at the end, against going in circles, and for doing it again.
+    pub(super) fn book(
+        &mut self,
+        input: &Input,
+        screen: Arc<Snapshot>,
+        effect: Effect,
+        silence: Option<Silence>,
+        note: Note,
+        was_announced: bool,
+    ) -> Ran {
+        let label = self.label_in(input, &screen);
+        if effect != Effect::NoVisibleChange || silence.is_some() {
+            self.record(input, &screen);
+        }
+        let (action, print) = (action_key(input), fingerprint(&screen));
+        if effect == Effect::NoVisibleChange && silence.is_none() {
+            self.task.dead_end = Some(label.clone());
+        }
+        match silence {
+            Some(Silence::Already(_)) => self.task.loops.was_so_already(&action, print),
+            // Pressing it again may well make sense, as with the arrows.
+            Some(Silence::Quiet) => {}
+            Some(Silence::OutOfSight) | None => self.task.loops.acted(&action, &effect, print),
+        }
+        let sent = note.goes_out;
+        let out = sent.then(|| note.clone());
+        let details = note.details.into_iter().filter(|_| sent || was_announced);
+        let details = details.map(|(k, v)| format!("{k} {v}"));
+        self.task.witness.landed(witness::Input {
+            label: &label,
+            said: typed(input).into_iter().chain(details).collect(),
+            line: line_typed(input, &screen),
+            sent,
+            effect: &effect,
+            reach: reach(input, &screen),
+        });
+        Ran::Effect {
+            effect,
+            was_announced,
+            silence,
+            out,
+            before: screen,
+        }
+    }
+
+    fn label_in(&self, input: &Input, screen: &Snapshot) -> String {
+        match input {
+            Input::Drag { .. } | Input::Slide { .. } | Input::Select { .. } => {
+                label(&as_shown(input, screen), &self.apps)
+            }
+            _ => label(input, &self.apps),
+        }
+    }
+
+    /// The person did it with their own hands, in a lesson.
+    pub(super) fn book_theirs(&mut self, input: &Input, screen: &Snapshot, sent: bool) {
+        self.task.witness.landed(witness::Input {
+            label: &self.label_in(input, screen),
+            said: typed(input).into_iter().collect(),
+            line: line_typed(input, screen),
+            sent,
+            effect: &Effect::Confirmed {
+                detail: "the person did it".into(),
+            },
+            reach: reach(input, screen),
+        });
     }
 
     /// The person does this part. No window is read or captured until they are done, which macOS tells us, or they do.
@@ -571,7 +715,11 @@ impl Session {
             id,
             reason: reason.into(),
         });
-        self.wait_for_person_until(until).await?;
+        let done = self.wait_for_person_until(until).await;
+        if self.task.lesson.is_on {
+            self.clear_drawing();
+        }
+        done?;
         self.renew()
     }
 
@@ -579,6 +727,20 @@ impl Session {
     pub(super) fn blocked(&self, step: &Step) -> Option<&'static str> {
         let screen = self.shown.as_deref().map(fingerprint).unwrap_or_default();
         self.task.loops.blocked(&step_key(step), screen)
+    }
+}
+
+/// What an answer of the executor is worth. No change that can be read is no news where nothing can be read.
+pub(super) fn weigh(
+    result: Result<Effect, ControlError>,
+    input: &Input,
+    screen: &Snapshot,
+) -> (Result<Effect, ControlError>, Option<Silence>) {
+    let effect = result.as_ref().ok();
+    let silence = effect.and_then(|effect| silence_of(effect, input, screen));
+    match silence {
+        Some(Silence::OutOfSight) => (Ok(Effect::Unknown), silence),
+        _ => (result, silence),
     }
 }
 
@@ -634,8 +796,11 @@ fn was_so(input: &Input, screen: &Snapshot) -> Option<Already> {
     }
 }
 
-/// Copying shows nothing anywhere, and neither does moving or selecting inside the text of a field.
+/// Copying and pointing show nothing anywhere, and neither does moving or selecting inside the text of a field.
 fn is_quiet(input: &Input, screen: &Snapshot) -> bool {
+    if matches!(input, Input::Select { .. } | Input::Hover { .. }) {
+        return true;
+    }
     let Input::Key { keys, .. } = input else {
         return false;
     };
@@ -703,7 +868,12 @@ fn reach(input: &Input, screen: &Snapshot) -> Reach {
             _ => Reach::Acts,
         },
         Input::Type { target, .. } if finds_in(Some(target.r)) => Reach::Finds,
-        Input::Type { .. } | Input::Menu { .. } | Input::Media { .. } => Reach::Acts,
+        Input::Select { .. } | Input::Hover { .. } => Reach::Looks,
+        Input::Type { .. }
+        | Input::Drag { .. }
+        | Input::Slide { .. }
+        | Input::Menu { .. }
+        | Input::Media { .. } => Reach::Acts,
     }
 }
 
@@ -747,6 +917,8 @@ fn ignores_window(input: &Input) -> bool {
             | Input::OpenUrl { .. }
             | Input::FocusWindow { .. }
             | Input::Media { .. }
+            // Both ends were looked up where they are.
+            | Input::Drag { .. }
     )
 }
 
@@ -759,6 +931,10 @@ pub(super) fn step_key(step: &Step) -> String {
         Step::RightClick { r } => format!("right_click {r}"),
         Step::Type { r, text, .. } => format!("type {r} {text}"),
         Step::Scroll { r, dir } => format!("scroll {r} {dir:?}"),
+        Step::Drag { r, to, .. } => format!("drag {r} {to}"),
+        Step::Select { r, text } => format!("select {r} {text}"),
+        Step::Slide { r, to } => format!("slide {r} {to}"),
+        Step::Hover { r } => format!("hover {r}"),
         Step::Key { keys } => format!("key {keys}"),
         Step::Menu { path } => format!("menu {}", path.join(">")),
         Step::Media { action } => format!("media {action:?}"),
@@ -783,6 +959,10 @@ fn action_key(input: &Input) -> String {
         }
         Input::Type { target, text, .. } => format!("type {} {text}", target.r),
         Input::Scroll { target, dir } => format!("scroll {} {dir:?}", target.r),
+        Input::Drag { from, to, .. } => format!("drag {} {}", from.r, to.r),
+        Input::Select { target, text } => format!("select {} {text}", target.r),
+        Input::Slide { target, to } => format!("slide {} {to}", target.r),
+        Input::Hover { target } => format!("hover {}", target.r),
         Input::Key { keys, .. } => format!("key {keys}"),
         Input::Menu { path, .. } => format!("menu {}", path.join(">")),
         Input::Media { action } => format!("media {action:?}"),
@@ -792,7 +972,7 @@ fn action_key(input: &Input) -> String {
     }
 }
 
-fn outcome_word(result: &Result<Effect, ControlError>) -> String {
+pub(super) fn outcome_word(result: &Result<Effect, ControlError>) -> String {
     match result {
         Ok(Effect::Confirmed { .. }) => "confirmed".into(),
         Ok(Effect::NoVisibleChange) => "no visible change".into(),
@@ -802,8 +982,13 @@ fn outcome_word(result: &Result<Effect, ControlError>) -> String {
 }
 
 fn aim_point(input: &Input) -> Option<(contract::Point, Option<Rect>)> {
-    let (Input::Click { target, .. } | Input::Type { target, .. } | Input::Scroll { target, .. }) =
-        input
+    let (Input::Click { target, .. }
+    | Input::Type { target, .. }
+    | Input::Scroll { target, .. }
+    | Input::Drag { from: target, .. }
+    | Input::Select { target, .. }
+    | Input::Slide { target, .. }
+    | Input::Hover { target }) = input
     else {
         return None;
     };
@@ -814,6 +999,28 @@ pub(super) fn aim_at(t: &Target) -> Option<(contract::Point, Option<Rect>)> {
     t.point
         .or_else(|| t.frame.map(|f| f.center()))
         .map(|p| (p, t.frame))
+}
+
+/// The same input with its things called as the window shows them. The name of a file stands in a field inside its row,
+/// and the row itself is called by everything else about it. Only for words, and never for the executor.
+pub(super) fn as_shown(input: &Input, screen: &Snapshot) -> Input {
+    let shown = prune(screen.elements.iter());
+    let rename = |t: &mut Target| {
+        let label = shown.iter().find(|x| x.element.r == t.r);
+        if let Some(label) = label.and_then(|x| x.label) {
+            t.name = label.into();
+        }
+    };
+    let mut input = input.clone();
+    match &mut input {
+        Input::Drag { from, to, .. } => [from, to].into_iter().for_each(rename),
+        Input::Click { target, .. }
+        | Input::Type { target, .. }
+        | Input::Select { target, .. }
+        | Input::Slide { target, .. } => rename(target),
+        _ => {}
+    }
+    input
 }
 
 /// What the person sees for a step, built from the real target. Typed text is not repeated.
@@ -846,6 +1053,13 @@ pub(super) fn label(input: &Input, apps: &[AppInfo]) -> String {
             name(target),
             format!("{dir:?}").to_lowercase()
         ),
+        Input::Drag { from, to, .. } => format!("Drag {} to {}", name(from), name(to)),
+        Input::Select { target, text } if text.is_empty() => format!("Select {}", name(target)),
+        Input::Select { target, text } => {
+            format!("Select {} in {}", quote(text, 40), name(target))
+        }
+        Input::Slide { target, to } => format!("Set {} to {to}%", name(target)),
+        Input::Hover { target } => format!("Point at {}", name(target)),
         Input::Menu { path, .. } => format!("Choose {}", shorten(&path.join(" ▸ "), 120)),
         Input::Media { action } => match action {
             MediaAction::PlayPause => "Play or pause",

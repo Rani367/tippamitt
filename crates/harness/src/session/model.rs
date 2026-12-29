@@ -1,8 +1,9 @@
 //! Requests to the model: starting one early while the person pauses, and waiting while the engine is being restarted.
 
 use super::{
-    Session,
+    Session, asked,
     input::Interrupt,
+    replay::hint,
     turn::{has_parts, hints},
 };
 use crate::ask::AskError;
@@ -10,7 +11,10 @@ use crate::context::Context;
 use crate::fastpath::{self, same_words};
 use crate::grammar::Thought;
 use crate::journal::Event;
-use contract::{ModelError, Reply, Request, Snapshot, WindowRef, ui::UiEvent};
+use crate::lesson::is_next;
+use crate::memory::{Heard, heard};
+use crate::route::Route;
+use contract::{ModelError, Reply, Request, Snapshot, WindowRef, say, ui::UiEvent};
 use std::{future::Future, sync::Arc, time::Instant};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
@@ -77,8 +81,17 @@ impl Session {
             return;
         }
         self.ahead = None;
-        let quick = fastpath::parse(words, &self.apps, &self.config.search_url).is_some();
-        if quick || words.trim().is_empty() || fastpath::control(words).is_some() {
+        let is_lesson = self.routed(words, |route| match route {
+            Route::Lesson => Some(true),
+            Route::Model => Some(false),
+            // No answer is needed for these.
+            _ => None,
+        });
+        let Some(is_lesson) = is_lesson else {
+            return;
+        };
+        let is_control = fastpath::control(words).is_some() || self.is_aside(words);
+        if is_control || words.trim().is_empty() {
             return;
         }
         let Ok(screen) = self.look_around().await else {
@@ -94,7 +107,9 @@ impl Session {
             }
             None => self.told.clone(),
         };
-        context.task(words, &now());
+        context.sync(&self.world.shelf.memory(), words);
+        context.task(words, &now(), asked(is_lesson, self.language.as_deref()));
+        hint(&mut context, &self.world.shelf.routines(), words);
         context.screen(hints(&[words.to_string()], &screen));
         let thought = if has_parts(words) {
             Thought::Plan
@@ -111,11 +126,17 @@ impl Session {
             return;
         }
         self.ahead = None;
-        if words.trim().is_empty() || fastpath::control(words).is_some() {
+        let is_next = self.task.lesson.is_on && is_next(words);
+        // What is to be remembered comes first, and the answer would not know of it yet.
+        let is_note = matches!(heard(words), Some(Heard::Keep { .. }));
+        let is_control =
+            fastpath::control(words).is_some() || self.is_aside(words) || is_next || is_note;
+        if words.trim().is_empty() || is_control {
             return;
         }
         let mut context = self.context.clone();
         context.correction(words, &self.done_so_far());
+        context.result(self.switch_note(words));
         let (shown, told) = (self.shown.clone(), self.told.clone());
         self.begin_ahead(words, context, Thought::Think, shown, told);
     }
@@ -194,8 +215,7 @@ impl Session {
                 *since = Some(Instant::now());
                 self.note(Event::Model, "waiting for the engine");
                 self.send(UiEvent::Say {
-                    text: "The model is starting again. I will go on as soon as it is ready."
-                        .into(),
+                    text: say!("I need a moment to wake up. Then I’ll go on."),
                 });
             }
         }

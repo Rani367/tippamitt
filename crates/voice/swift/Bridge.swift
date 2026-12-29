@@ -3,7 +3,8 @@
 
 import Foundation
 
-public typealias TextCallback = @convention(c) (UnsafeMutableRawPointer, Int32, UnsafePointer<UInt8>, Int) -> Void
+/// Context, kind, which language of those asked for, how sure, and the text.
+public typealias TextCallback = @convention(c) (UnsafeMutableRawPointer, Int32, Int32, Float, UnsafePointer<UInt8>, Int) -> Void
 public typealias AudioCallback = @convention(c) (UnsafeMutableRawPointer, Int32, UnsafePointer<Float>?, Int, Double) -> Void
 public typealias ReleaseCallback = @convention(c) (UnsafeMutableRawPointer) -> Void
 
@@ -13,7 +14,12 @@ enum TextKind: Int32 {
     case tentative = 1
     case done = 2
     case failed = 3
+    /// This language listens. Comes before any text in it.
+    case present = 4
 }
+
+/// For text that comes without a word on how sure it is.
+let unmeasured: Float = -1
 
 final class TextSink: @unchecked Sendable {
     private let context: UnsafeMutableRawPointer
@@ -26,19 +32,29 @@ final class TextSink: @unchecked Sendable {
         self.release = release
     }
 
-    func send(_ kind: TextKind, _ text: String = "") {
-        var text = text
-        text.withUTF8 { bytes in
-            if let base = bytes.baseAddress {
-                emit(context, kind.rawValue, base, bytes.count)
-            } else {
-                var empty: UInt8 = 0
-                emit(context, kind.rawValue, &empty, 0)
-            }
-        }
+    func send(_ kind: TextKind, _ text: String = "", language: Int32 = 0, sure: Float = unmeasured) {
+        withBytes(text) { emit(context, kind.rawValue, language, sure, $0, $1) }
     }
 
     deinit { release(context) }
+}
+
+/// The text as UTF-8, and never a null pointer.
+func withBytes(_ text: String, _ use: (UnsafePointer<UInt8>, Int) -> Void) {
+    var text = text
+    text.withUTF8 { bytes in
+        if let base = bytes.baseAddress {
+            use(base, bytes.count)
+        } else {
+            var empty: UInt8 = 0
+            use(&empty, 0)
+        }
+    }
+}
+
+/// One item on each line.
+func lines(_ pointer: UnsafePointer<CChar>?) -> [String] {
+    string(pointer).split(separator: "\n").map(String.init)
 }
 
 func string(_ pointer: UnsafePointer<CChar>?) -> String {

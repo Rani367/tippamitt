@@ -24,6 +24,37 @@ export function widthFor(level: number): number {
   return NARROW + (WIDE - NARROW) * l ** 0.8;
 }
 
+/** Only Anybody has a width axis. Letters that it lacks cannot grow in width, so a loud word gets heavier instead, over the same range. */
+export const weightFor = (width: number): number => Math.round(400 + (Math.min(WIDE, Math.max(NARROW, width)) - NARROW) / (WIDE - NARROW) * 500);
+
+const NO_WIDTH = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Greek}]/u;
+const NO_SPACES = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+const FROM_RIGHT = /[\p{Script=Hebrew}\p{Script=Arabic}]/u;
+
+/** The first letter decides the direction, as `dir="auto"` does. */
+export const isFromRight = (text: string): boolean => FROM_RIGHT.test(/\p{L}/u.exec(text)?.[0] ?? "");
+
+let segmenter: Intl.Segmenter | null = null;
+
+/** Words with the space that follows them. Japanese and Chinese have no spaces, so they are cut by the dictionary of the system. */
+export function wordsOf(text: string): string[] {
+  const out: string[] = [];
+  for (const chunk of text.split(/\s+/).filter(Boolean)) {
+    if (!NO_SPACES.test(chunk)) {
+      out.push(`${chunk} `);
+      continue;
+    }
+    segmenter ??= new Intl.Segmenter("ja", { granularity: "word" });
+    const first = out.length;
+    for (const { segment, isWordLike } of segmenter.segment(chunk)) {
+      // Punctuation stays with the word before it, or it could begin a line.
+      if (isWordLike || out.length === first) out.push(segment);
+      else out[out.length - 1] += segment;
+    }
+  }
+  return out;
+}
+
 /** First index at which two word lists differ. */
 export function firstChange(before: readonly string[], after: readonly string[]): number {
   let i = 0;
@@ -50,6 +81,8 @@ export class VoiceText {
   #rows: HTMLSpanElement[] = [];
   #visible = 0;
   #level = 0;
+  /** The words begin at the right. */
+  #right = false;
   #raf = 0;
 
   constructor(element: HTMLElement, options: VoiceTextOptions = {}) {
@@ -70,14 +103,21 @@ export class VoiceText {
   }
 
   setText(committed: string, tentative: string): void {
-    const sure = committed.split(/\s+/).filter(Boolean);
-    const all = [...sure, ...tentative.split(/\s+/).filter(Boolean)];
+    const sure = wordsOf(committed);
+    const all = [...sure, ...wordsOf(tentative)];
     if (!all.length) {
       this.#words = [];
       this.#empty();
       return;
     }
     if (!this.#words.length) this.#flow.replaceChildren();
+    const right = isFromRight(all.join(""));
+    if (right !== this.#right) {
+      // Every place was measured from the other side.
+      this.#right = right;
+      for (const word of this.#words.splice(0)) word.el.remove();
+    }
+    this.#flow.dir = right ? "rtl" : "ltr";
     this.element.classList.remove("is-empty");
 
     const from = firstChange(this.#words.map((w) => w.text), all);
@@ -90,7 +130,7 @@ export class VoiceText {
       const width = this.#still ? 100 : (old[i - from]?.peak ?? (this.#level > 0 ? widthFor(this.#level) : PLAIN));
       const el = document.createElement("span");
       el.className = "voice-word";
-      el.textContent = `${all[i]!} `;
+      el.textContent = all[i]!;
       const word: Word = { text: all[i]!, el, width, peak: width, live: false };
       this.#place(word);
       this.#words.push(word);
@@ -121,6 +161,7 @@ export class VoiceText {
 
   #empty(): void {
     this.#rows = [];
+    this.#flow.removeAttribute("dir");
     this.element.classList.add("is-empty");
     this.#flow.textContent = this.#placeholder;
     this.#flow.style.transform = "";
@@ -138,8 +179,9 @@ export class VoiceText {
       for (const w of growing) this.#stretch(w, w.peak);
       this.#stretch(word, this.#still ? 100 : WIDE);
       const box = word.el.getBoundingClientRect();
-      const start = this.element.getBoundingClientRect().left;
-      if (box.right - start > limit + 6 && row.childElementCount > 1) this.#row().append(word.el);
+      const all = this.element.getBoundingClientRect();
+      const taken = this.#right ? all.right - box.left : box.right - all.left;
+      if (taken > limit + 6 && row.childElementCount > 1) this.#row().append(word.el);
       for (const w of growing) this.#stretch(w, w.width);
     }
     this.#stretch(word, word.width);
@@ -169,7 +211,8 @@ export class VoiceText {
   }
 
   #stretch(word: Word, width: number): void {
-    word.el.style.fontStretch = `${width.toFixed(1)}%`;
+    if (NO_WIDTH.test(word.text)) word.el.style.fontWeight = String(weightFor(width));
+    else word.el.style.fontStretch = `${width.toFixed(1)}%`;
   }
 
   #wake(): void {

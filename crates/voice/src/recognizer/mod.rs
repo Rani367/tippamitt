@@ -3,11 +3,14 @@
 mod apple;
 #[cfg(feature = "parakeet")]
 mod backed;
+mod choice;
+mod languages;
 
 pub use apple::AppleRecognizer;
-pub(crate) use apple::c_string;
+pub(crate) use apple::{c_string, within};
 #[cfg(feature = "parakeet")]
 pub(crate) use backed::Backed;
+pub use languages::{Heard, fetch_language, find_languages, language_of};
 
 use crate::VoiceError;
 
@@ -32,6 +35,8 @@ impl Transcript {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Update {
+    /// The language of what follows, such as `he-IL`. It can change once the recogniser is surer of another one.
+    Language(String),
     Heard(Transcript),
     /// The complete text. Nothing follows.
     Done(String),

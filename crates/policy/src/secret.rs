@@ -1,5 +1,6 @@
 //! Fields that hold a secret even though the app does not say so.
 
+use crate::entity;
 use crate::lexicon;
 use crate::scene::{is_editable, is_static};
 use crate::text::identifier_words;
@@ -11,6 +12,11 @@ const FIELD_NAME: usize = 60;
 /// True if the text speaks of a password, a one-time code or card details, in any language we cover.
 pub fn names_secret(text: &str) -> bool {
     lexicon::PASSWORD.is_in(text) || lexicon::CODE_OR_CARD.is_in(text)
+}
+
+/// True if the text may be a secret itself: it speaks of one, or a card number stands in it. Such text is never kept.
+pub fn holds_secret(text: &str) -> bool {
+    names_secret(text) || entity::has_card_number(text)
 }
 
 /// True if the text is about signing in, as a button or a question may be. Where a page asks for a password, that part

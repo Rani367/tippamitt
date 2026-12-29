@@ -3,28 +3,39 @@
 
 pub mod app;
 pub mod apps;
+mod board;
 mod bridge;
+mod moved;
 mod picture;
 pub mod shared;
 pub mod ui;
+mod watching;
 
-pub use bridge::{Change, Latency, Pressed, Sim, changes};
+pub use board::Drawn;
+pub use bridge::{Change, Latency, Pressed, Shown, Sim, Thing, Touch, changes};
+pub use moved::Moved;
 pub use shared::{Facts, plain};
 
-use crate::heldout::Guests;
+use crate::{fresh::Visitors, heldout::Guests};
 use app::{App, Does, Press, Win};
 use apps::{
     browser::Browser, calculator::Calculator, calendar::Calendar, finder::Finder, mail::Mail,
-    notes::Notes, plain::PlainApp, settings::Settings, sketchpad::Sketchpad,
+    notes::Notes, plain::PlainApp, reminders::Reminders, settings::Settings, sketchpad::Sketchpad,
+    stand::Stand,
 };
 use chrono::NaiveDate;
-use contract::AppInfo;
+use contract::{
+    AppInfo, MediaAction, Rect,
+    keep::{Memory, Note, Phrase, Piece, Routine},
+};
 use shared::{Clipboard, MenuItem, Shared};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
+    sync::Arc,
 };
-use ui::{Area, Node, Scrolls, Ui};
+use ui::{Area, Node, Scrolls, Ui, text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AppId {
@@ -116,6 +127,81 @@ impl AppId {
     }
 }
 
+/// Names that some of the apps have in other languages, as macOS keeps them for the person's languages.
+const OTHER_NAMES: &[(&str, AppId, &str)] = &[
+    ("he", AppId::Notes, "פתקים"),
+    ("he", AppId::Calendar, "לוח שנה"),
+    ("he", AppId::Mail, "דואר"),
+    ("he", AppId::Calculator, "מחשבון"),
+    ("he", AppId::Settings, "הגדרות המערכת"),
+    ("de", AppId::Notes, "Notizen"),
+    ("de", AppId::Calendar, "Kalender"),
+    ("de", AppId::Calculator, "Rechner"),
+    ("de", AppId::Settings, "Systemeinstellungen"),
+    ("es", AppId::Notes, "Notas"),
+    ("es", AppId::Calendar, "Calendario"),
+    ("es", AppId::Calculator, "Calculadora"),
+    ("es", AppId::Settings, "Ajustes del Sistema"),
+    ("fr", AppId::Calendar, "Calendrier"),
+    ("fr", AppId::Calculator, "Calculette"),
+    ("fr", AppId::Settings, "Réglages Système"),
+    ("ja", AppId::Notes, "メモ"),
+    ("ja", AppId::Calendar, "カレンダー"),
+    ("ja", AppId::Mail, "メール"),
+    ("ja", AppId::Calculator, "計算機"),
+    ("ja", AppId::Settings, "システム設定"),
+];
+
+/// The shelf of the person at this Mac.
+#[derive(Clone, Debug, Default)]
+pub struct Kept {
+    pub memory: Arc<Memory>,
+    pub routines: Arc<Vec<Routine>>,
+}
+
+impl Kept {
+    /// Something that the person told Tip long ago.
+    pub fn note(&mut self, text: &str) {
+        let memory = Arc::make_mut(&mut self.memory);
+        memory.notes.push(Note {
+            id: format!("m{}", memory.notes.len()),
+            text: text.into(),
+            at: 1_790_000_000,
+        });
+    }
+    pub fn instruct(&mut self, words: &str) {
+        Arc::make_mut(&mut self.memory).instructions = words.into();
+    }
+    pub fn learn(&mut self, routine: Routine) {
+        Arc::make_mut(&mut self.routines).push(routine);
+    }
+
+    fn facts(&self, out: &mut Facts) {
+        if !self.memory.instructions.is_empty() {
+            out.insert("instructions".into(), self.memory.instructions.clone());
+        }
+        for n in &self.memory.notes {
+            out.insert(format!("memory:{}", n.text), "kept".into());
+        }
+        for r in self.routines.iter() {
+            // How the last run went and what proved it may change with every run.
+            let when = r.schedule.as_ref().map_or(String::new(), |s| {
+                format!(" on {:?} at {} for {:?}", s.days, s.at, s.values)
+            });
+            out.insert(format!("routine:{}", r.name), say(&r.say) + &when);
+        }
+    }
+}
+
+/// The words of a routine, with its gaps marked.
+fn say(phrase: &Phrase) -> String {
+    let part = |p: &Piece| match p {
+        Piece::Text(t) => t.clone(),
+        Piece::Gap(_) => "…".into(),
+    };
+    phrase.iter().map(part).collect()
+}
+
 /// The whole state. Cloning it gives an independent Mac.
 #[derive(Clone, Debug)]
 pub struct Mac {
@@ -128,14 +214,28 @@ pub struct Mac {
     pub safari: Browser,
     pub settings: Settings,
     pub sketchpad: Sketchpad,
+    /// Reminders in place of the plain app of that name, for the tasks that need it.
+    pub reminders: Option<Reminders>,
+    /// Plain apps that show what a task writes into them.
+    stands: HashMap<AppId, Stand>,
     others: HashMap<u8, PlainApp>,
     /// Apps that a set of tasks brings along, in place of the plain ones of the same name.
     pub guests: Option<Guests>,
+    pub visitors: Option<Visitors>,
     /// Apps with a window on screen, front first.
     pub order: Vec<AppId>,
     focus: HashMap<(AppId, String), String>,
-    /// The whole content of the focused field is selected.
-    all_selected: bool,
+    /// Characters of the focused field that are selected.
+    selected: Option<Range<usize>>,
+    /// Words that are selected on a page or in a mail, where nothing can be typed.
+    marked: Option<String>,
+    /// Where the pointer rests, by app, window and key.
+    hovered: Option<(AppId, String, String)>,
+    /// Everything that was ever drawn over the screen, oldest first.
+    pub drawn: Vec<Drawn>,
+    pub kept: Kept,
+    /// The languages of the person beside English, such as `he`.
+    pub languages: Vec<String>,
     scrolls: HashMap<AppId, Scrolls>,
     menu: Option<Vec<MenuItem>>,
 }
@@ -181,11 +281,19 @@ impl Mac {
             safari: Browser::new(),
             settings: Settings::new(),
             sketchpad: Sketchpad::new(),
+            reminders: None,
+            stands: HashMap::new(),
             others: HashMap::new(),
             guests: None,
+            visitors: None,
             order: vec![AppId::Finder],
             focus: HashMap::new(),
-            all_selected: false,
+            selected: None,
+            marked: None,
+            hovered: None,
+            drawn: Vec::new(),
+            kept: Kept::default(),
+            languages: Vec::new(),
             scrolls: HashMap::new(),
             menu: None,
             shared,
@@ -208,7 +316,7 @@ impl Mac {
             AppId::Sketchpad => &self.sketchpad,
             AppId::Plain(i) => match self.guests.as_ref().and_then(|g| g.app(id)) {
                 Some(guest) => guest,
-                None => self.others.get(&i)?,
+                None => self.own(id).or(self.others.get(&i).map(|a| a as _))?,
             },
         })
     }
@@ -223,8 +331,20 @@ impl Mac {
             AppId::Safari => &mut self.safari,
             AppId::Settings => &mut self.settings,
             AppId::Sketchpad => &mut self.sketchpad,
-            AppId::Plain(i) => match self.guests.as_mut().and_then(|g| g.app_mut(id)) {
+            AppId::Plain(i) => match self
+                .guests
+                .as_mut()
+                .and_then(|g| g.app_mut(id))
+                .or(self.visitors.as_mut().and_then(|v| v.app_mut(id)))
+            {
                 Some(guest) => guest,
+                None if id == reminders_id() && self.reminders.is_some() => {
+                    self.reminders.get_or_insert_with(Reminders::new)
+                }
+                None if self.stands.contains_key(&id) => {
+                    let name = id.info().name;
+                    self.stands.entry(id).or_insert_with(|| Stand::new(&name))
+                }
                 None => self
                     .others
                     .entry(i)
@@ -232,6 +352,48 @@ impl Mac {
             },
         };
         (app, &mut self.shared)
+    }
+
+    /// Apps that tasks put in place of plain ones.
+    fn own(&self, id: AppId) -> Option<&dyn App> {
+        if let Some(visitor) = self.visitors.as_ref().and_then(|v| v.app(id)) {
+            return Some(visitor);
+        }
+        if id == reminders_id() && self.reminders.is_some() {
+            return self.reminders.as_ref().map(|a| a as _);
+        }
+        self.stands.get(&id).map(|a| a as _)
+    }
+
+    /// Give a plain app something to show.
+    pub fn stand(&mut self, name: &str) -> &mut Stand {
+        let id = AppId::all().find(|a| a.info().name == name);
+        let id = id.unwrap_or(AppId::Plain(0));
+        self.stands.entry(id).or_insert_with(|| Stand::new(name))
+    }
+
+    /// Bring such an app to the front.
+    pub fn open_stand(&mut self, name: &str) {
+        if let Some(id) = AppId::all().find(|a| a.info().name == name) {
+            self.open_app(id);
+        }
+    }
+
+    /// Install Reminders with a few lists, and open nothing.
+    pub fn with_reminders(&mut self) -> &mut Reminders {
+        self.reminders.get_or_insert_with(Reminders::new)
+    }
+
+    /// Installed apps under the names that they have in the person's other languages.
+    pub fn other_names(&self) -> Vec<AppInfo> {
+        let is_theirs = |l: &str| self.languages.iter().any(|x| x == l);
+        let named = OTHER_NAMES.iter().filter(|(l, ..)| is_theirs(l));
+        named
+            .map(|(_, id, name)| AppInfo {
+                name: (*name).into(),
+                ..id.info()
+            })
+            .collect()
     }
 
     pub fn open_app(&mut self, id: AppId) {
@@ -268,6 +430,20 @@ impl Mac {
                 ui.put(n, 420.0, 120.0 + 24.0 * i as f64, 240.0, 22.0);
             }
         }
+        let rests = |n: &&Node| {
+            let at = self.hovered.as_ref();
+            at.is_some_and(|(a, w, k)| (*a, w.as_str(), k) == (app, window, &n.key))
+        };
+        if let Some((help, at)) = ui
+            .nodes
+            .iter()
+            .find(rests)
+            .and_then(|n| Some((n.help?, n.frame)))
+        {
+            let (x, y) = (at.x - win.frame.x, at.y - win.frame.y + at.h + 12.0);
+            ui.section(Some("help tag"));
+            ui.put(text(help), x, y, 240.0, 20.0);
+        }
         let (mut nodes, areas) = (ui.nodes, ui.areas);
         let wanted = self.focus.get(&(app, window.to_string()));
         let focus = wanted.and_then(|k| nodes.iter().position(|n| n.key == *k));
@@ -299,6 +475,11 @@ impl Mac {
         for app in AppId::all().filter_map(|a| self.app(a)) {
             app.facts(&mut out);
         }
+        self.kept.facts(&mut out);
+        let sound = self.shared.sound;
+        out.insert("sound:volume".into(), sound.volume.to_string());
+        out.insert("sound:muted".into(), sound.muted.to_string());
+        out.insert("sound:playing".into(), sound.playing.to_string());
         out
     }
 
@@ -311,7 +492,8 @@ impl Mac {
             let front = self.app(app).and_then(|a| a.windows().into_iter().next());
             let window = front.map_or(window.to_string(), |w| w.key);
             self.focus.insert((app, window), key);
-            self.all_selected = std::mem::take(&mut self.shared.selects_all);
+            let all = std::mem::take(&mut self.shared.selects_all);
+            self.selected = all.then_some(ALL);
         }
         self.menu = self.shared.menu.take();
         if let Some(url) = self.shared.open_url.take() {
@@ -344,17 +526,21 @@ impl Mac {
             None if selection => rows(),
             None => None,
         };
-        let Some(n) = wanted.filter(|n| !n.visible) else {
-            return;
-        };
-        let area = v
-            .areas
-            .iter()
-            .find(|a| a.group == n.group.as_deref().unwrap_or("window"));
-        if let Some(a) = area.cloned() {
-            let by = n.frame.center().y - a.frame.center().y;
-            self.scroll(app, &v.win.key, &a, by);
+        if let Some(key) = wanted.filter(|n| !n.visible).map(|n| n.key.clone()) {
+            self.bring_into_view(app, &v.win.key, &key);
         }
+    }
+
+    /// Scroll until it can be seen. Returns where it is then.
+    pub(crate) fn bring_into_view(&mut self, app: AppId, window: &str, key: &str) -> Option<Rect> {
+        let v = self.view(app, window)?;
+        let n = v.node(key)?;
+        let holds = |a: &&Area| a.group == n.group.as_deref().unwrap_or("window");
+        if let Some(a) = v.areas.iter().find(holds).filter(|_| !n.visible) {
+            let by = n.frame.center().y - a.frame.center().y;
+            self.scroll(app, window, a, by);
+        }
+        Some(self.view(app, window)?.node(key)?.frame)
     }
 
     pub fn open_url(&mut self, url: &str) {
@@ -376,10 +562,11 @@ impl Mac {
         let is_field = self
             .view(app, window)
             .is_some_and(|v| v.node(key).is_some_and(|n| n.role == "field" && !n.locked));
+        (self.marked, self.hovered) = (None, None);
         if is_field && how == Press::Once {
             self.focus
                 .insert((app, window.to_string()), key.to_string());
-            self.all_selected = false;
+            self.selected = None;
         }
         let (owner, sh) = self.app_mut(app);
         owner.press(window, key, how, sh);
@@ -390,7 +577,7 @@ impl Mac {
     pub(crate) fn write(&mut self, app: AppId, window: &str, key: &str, text: &str) -> Done {
         self.focus
             .insert((app, window.to_string()), key.to_string());
-        self.all_selected = false;
+        (self.selected, self.marked, self.hovered) = (None, None, None);
         let (owner, sh) = self.app_mut(app);
         owner.write(window, key, text, sh);
         self.settle(app, window);
@@ -405,6 +592,7 @@ impl Mac {
     }
 
     pub(crate) fn key(&mut self, app: AppId, window: &str, keys: &str) -> Done {
+        self.hovered = None;
         let keys = canonical(keys);
         if !is_key(keys.rsplit('+').next().unwrap_or_default()) {
             return Err(format!("{keys:?} is not a shortcut I know"));
@@ -429,6 +617,13 @@ impl Mac {
         {
             return Ok(());
         }
+        if let Some(words) = self.marked.clone()
+            && keys == "cmd+c"
+        {
+            self.shared.clipboard = Clipboard::Text(words);
+            return Ok(());
+        }
+        self.marked = None;
         let (owner, sh) = self.app_mut(app);
         let used = owner.shortcut(window, &focus, &keys, sh);
         self.settle(app, window);
@@ -464,10 +659,88 @@ impl Mac {
         Ok(())
     }
 
-    /// Whether this field has the keyboard and its whole content is selected.
-    pub(crate) fn has_all_selected(&self, app: AppId, window: &str, key: &str) -> bool {
+    /// What a field holds after something was typed into it. As text set through Accessibility or typed with keys does,
+    /// it takes the place of what is selected.
+    pub(crate) fn typed_into(&self, app: AppId, window: &str, n: &Node, typed: &str) -> String {
         let focus = self.focus.get(&(app, window.to_string()));
-        self.all_selected && focus.is_some_and(|k| k == key)
+        let range = self.selected.clone();
+        match range.filter(|_| focus.is_some_and(|k| *k == n.key)) {
+            Some(range) => put_in(n.value.as_deref().unwrap_or_default(), &range, typed),
+            None => n.with_typed(typed),
+        }
+    }
+
+    /// Select words, in a field or on a page. Says what is selected now, and how many places would have fitted.
+    pub(crate) fn select(
+        &mut self,
+        app: AppId,
+        window: &str,
+        n: &Node,
+        words: &str,
+    ) -> Result<(String, usize), String> {
+        let is_field = n.role == "field";
+        let is_text = is_field || matches!(n.role, "text" | "heading" | "link");
+        if !is_text || n.locked {
+            return Err(format!("{} \"{}\" holds no text to select", n.role, n.name));
+        }
+        let name = (!is_field).then_some(&n.name);
+        let content = n.value.as_ref().or(name).cloned().unwrap_or_default();
+        let found = places_of(words, &content);
+        let Some(first) = found.first().cloned() else {
+            return Err(format!("these words are not in \"{}\"", n.name));
+        };
+        let chosen = part_of(&content, &first);
+        (self.selected, self.marked) = (None, None);
+        if is_field {
+            self.focus.insert((app, window.to_string()), n.key.clone());
+            self.selected = Some(first);
+        } else {
+            self.marked = Some(chosen.clone());
+        }
+        Ok((chosen, found.len()))
+    }
+
+    pub(crate) fn slide(&mut self, app: AppId, window: &str, key: &str, to: u8) -> bool {
+        (self.marked, self.hovered) = (None, None);
+        let is_done = self.app_mut(app).0.slide(window, key, to.min(100));
+        self.settle(app, window);
+        is_done
+    }
+
+    pub(crate) fn hover(&mut self, app: AppId, window: &str, key: &str) {
+        self.hovered = Some((app, window.into(), key.into()));
+    }
+
+    /// Carry something over and let go of it there. The window it goes to comes to the front while it is in the air.
+    /// `false` if nothing came of it, and then it is back where it was.
+    pub(crate) fn drag(&mut self, from: (AppId, &str, &str), to: (AppId, &str, &str)) -> bool {
+        (self.marked, self.hovered) = (None, None);
+        let taken = self.app(from.0).and_then(|a| a.take(from.1, from.2));
+        let Some(what) = taken else {
+            return false;
+        };
+        if (from.0, from.1) != (to.0, to.1) {
+            self.raise(to.0, to.1);
+        }
+        let (owner, sh) = self.app_mut(to.0);
+        let is_taken = owner.land(to.1, to.2, &what, sh);
+        self.settle(to.0, to.1);
+        is_taken
+    }
+
+    pub(crate) fn media(&mut self, action: MediaAction) {
+        const LOUDEST: u8 = 16;
+        let s = &mut self.shared.sound;
+        match action {
+            MediaAction::VolumeUp => {
+                (s.volume, s.muted) = ((s.volume + 1).min(LOUDEST), false);
+            }
+            MediaAction::VolumeDown => s.volume = s.volume.saturating_sub(1),
+            MediaAction::Mute => s.muted = !s.muted,
+            MediaAction::PlayPause => s.playing = !s.playing,
+            // There is only one song.
+            MediaAction::Next | MediaAction::Previous => {}
+        }
     }
 
     fn next_field(&mut self, app: AppId, window: &str, focus: &str) {
@@ -490,34 +763,37 @@ impl Mac {
     /// Keys that a text field handles itself.
     fn edit(&mut self, app: AppId, window: &str, f: &Node, keys: &str) -> bool {
         let now = f.value.clone().unwrap_or_default();
-        let all = self.all_selected;
-        let typed = |t: &str| if all { t.into() } else { f.with_typed(t) };
-        let new = match keys {
-            "cmd+a" => {
-                self.all_selected = true;
+        let range = self.selected.clone();
+        let typed = |t: &str| match &range {
+            Some(range) => put_in(&now, range, t),
+            None => f.with_typed(t),
+        };
+        let new = match (keys, &range) {
+            ("cmd+a", _) => {
+                self.selected = Some(ALL);
                 return true;
             }
-            "cmd+c" | "cmd+x" if self.all_selected && !f.secure => {
-                self.shared.clipboard = Clipboard::Text(now);
+            ("cmd+c" | "cmd+x", Some(range)) if !f.secure => {
+                self.shared.clipboard = Clipboard::Text(part_of(&now, range));
                 if keys == "cmd+c" {
                     return true;
                 }
-                String::new()
+                typed("")
             }
-            "cmd+v" => match &self.shared.clipboard {
+            ("cmd+v", _) => match &self.shared.clipboard {
                 Clipboard::Text(t) => typed(t),
                 _ => return false,
             },
-            "delete" if all => String::new(),
-            "delete" => {
+            ("delete", Some(_)) => typed(""),
+            ("delete", None) => {
                 let at = f.caret.unwrap_or(now.chars().count());
                 let left = now.chars().enumerate();
                 left.filter(|(i, _)| i + 1 != at).map(|(_, c)| c).collect()
             }
-            "space" => typed(" "),
-            "return" if f.multiline => typed("\n"),
-            k if k.chars().count() == 1 => typed(k),
-            k if k.len() == 7 && k.starts_with("shift+") => typed(&k[6..].to_uppercase()),
+            ("space", _) => typed(" "),
+            ("return", _) if f.multiline => typed("\n"),
+            (k, _) if k.chars().count() == 1 => typed(k),
+            (k, _) if k.len() == 7 && k.starts_with("shift+") => typed(&k[6..].to_uppercase()),
             _ => return false,
         };
         // Errors only come from the outside world.
@@ -574,15 +850,102 @@ impl Mac {
             (app, &w.key, &w.title, w.modal).hash(&mut h);
         }
         if let Some(v) = self.front_view() {
-            let drawn = |n: &&Node| n.drawn_only || n.ocr;
-            for n in v.nodes.iter().filter(|n| !(readable && drawn(n))) {
-                let s = &n.states;
-                (n.role, &n.name, &n.value, n.visible, n.paint).hash(&mut h);
-                (s.disabled, s.focused, s.selected, s.checked, s.expanded).hash(&mut h);
-            }
+            hash_view(&v, readable, &mut h);
         }
         h.finish()
     }
+
+    /// The same for one window, wherever it is. `None` if it is gone.
+    pub fn digest_of(&self, app: AppId, window: &str) -> Option<u64> {
+        let mut h = DefaultHasher::new();
+        let v = self.view(app, window)?;
+        v.win.title.hash(&mut h);
+        hash_view(&v, false, &mut h);
+        Some(h.finish())
+    }
+}
+
+fn hash_view(v: &View, readable: bool, h: &mut DefaultHasher) {
+    let drawn = |n: &&Node| n.drawn_only || n.ocr;
+    for n in v.nodes.iter().filter(|n| !(readable && drawn(n))) {
+        let s = &n.states;
+        (n.role, &n.name, &n.value, n.visible, n.paint).hash(h);
+        (s.disabled, s.focused, s.selected, s.checked, s.expanded).hash(h);
+    }
+}
+
+fn reminders_id() -> AppId {
+    AppId::by_bundle("com.apple.reminders").unwrap_or(AppId::Plain(0))
+}
+
+/// Everything, however long the text is.
+const ALL: Range<usize> = 0..usize::MAX;
+
+/// `range` counts characters and may reach beyond the end.
+fn part_of(text: &str, range: &Range<usize>) -> String {
+    let long = range.end.saturating_sub(range.start);
+    text.chars().skip(range.start).take(long).collect()
+}
+
+fn put_in(text: &str, range: &Range<usize>, new: &str) -> String {
+    let before: String = text.chars().take(range.start).collect();
+    let after: String = text.chars().skip(range.end).collect();
+    before + new + &after
+}
+
+/// Where these words stand, in characters. Exactly if they do, otherwise in any capitals and with any white space. Empty
+/// words mean all of it, and `start … end` everything between.
+fn places_of(words: &str, text: &str) -> Vec<Range<usize>> {
+    let all: Vec<char> = text.chars().collect();
+    if words.trim().is_empty() {
+        return std::iter::once(0..all.len()).collect();
+    }
+    let words = words.replace("...", "…");
+    if let Some((start, end)) = words.split_once('…') {
+        let first = places_of_one(start.trim(), &all).into_iter().next();
+        let last = first.as_ref().and_then(|f| {
+            let ends = places_of_one(end.trim(), &all).into_iter();
+            ends.map(|e| e.end).find(|e| *e >= f.end)
+        });
+        return first
+            .zip(last)
+            .map(|(f, e)| f.start..e)
+            .into_iter()
+            .collect();
+    }
+    places_of_one(&words, &all)
+}
+
+fn places_of_one(words: &str, all: &[char]) -> Vec<Range<usize>> {
+    let exact: Vec<char> = words.chars().collect();
+    if exact.is_empty() {
+        return Vec::new();
+    }
+    let starts = |i: &usize| all[*i..].starts_with(&exact);
+    let found: Vec<_> = (0..all.len()).filter(starts).collect();
+    if !found.is_empty() {
+        return found.into_iter().map(|i| i..i + exact.len()).collect();
+    }
+    let loose = |i: usize| {
+        let mut at = i;
+        for word in words.split_whitespace() {
+            if at > i {
+                let gap = all[at..].iter().take_while(|c| c.is_whitespace()).count();
+                if gap == 0 {
+                    return None;
+                }
+                at += gap;
+            }
+            for c in word.chars() {
+                if !all.get(at)?.to_lowercase().eq(c.to_lowercase()) {
+                    return None;
+                }
+                at += 1;
+            }
+        }
+        (at > i).then_some(i..at)
+    };
+    (0..all.len()).filter_map(loose).collect()
 }
 
 /// Menu items that every app has and that only repeat a shortcut.

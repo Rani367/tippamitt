@@ -1,0 +1,90 @@
+{
+ "id": "k5",
+ "name": "Weekly report",
+ "say": [
+  "send the weekly report to ",
+  0
+ ],
+ "gaps": [
+  "Sam Okafor"
+ ],
+ "acts": [
+  {
+   "op": "open",
+   "app": "com.apple.mail",
+   "name": "Mail"
+  },
+  {
+   "op": "key",
+   "keys": "cmd+n"
+  },
+  {
+   "op": "type",
+   "at": {
+    "role": "field",
+    "name": [
+     "To:"
+    ],
+    "identifier": "to"
+   },
+   "text": [
+    0
+   ],
+   "mode": "insert"
+  },
+  {
+   "op": "type",
+   "at": {
+    "role": "field",
+    "name": [
+     "Subject:"
+    ],
+    "identifier": "subject"
+   },
+   "text": [
+    "Weekly report"
+   ],
+   "mode": "insert"
+  },
+  {
+   "op": "type",
+   "at": {
+    "role": "field",
+    "name": [
+     "message body"
+    ]
+   },
+   "text": [
+    "All berths are taken, and the crane works again."
+   ],
+   "mode": "insert"
+  },
+  {
+   "op": "click",
+   "at": {
+    "role": "button",
+    "name": [
+     "Send"
+    ],
+    "identifier": "send",
+    "group": "toolbar"
+   }
+  }
+ ],
+ "proofs": [
+  {
+   "need": [
+    "the weekly report"
+   ],
+   "seen": [
+    "Weekly report"
+   ]
+  }
+ ],
+ "done": [
+  "The weekly report went to ",
+  0
+ ],
+ "by_hand": false,
+ "made": "Tuesday 2026-12-22 10:05, tomorrow is Wednesday 2026-12-23"
+}

@@ -37,7 +37,7 @@ async fn a_task_waits_for_an_engine_that_is_starting_again() {
     rig.say("write hello in the note");
     rig.phase(Phase::Asking).await;
     assert_eq!(rig.mac.inputs(), 1);
-    assert_eq!(told(&rig, "starting again"), 1, "said once: {:?}", rig.seen);
+    assert_eq!(told(&rig, "wake up"), 1, "said once: {:?}", rig.seen);
     assert!(!gave_up(&rig));
 }
 
@@ -52,7 +52,7 @@ async fn the_wait_ends_and_can_be_stopped() {
     .await;
     rig.handle.command(contract::ui::UiCommand::Stop);
     rig.phase(Phase::Resting).await;
-    // Left alone, it gives up after the limit and says why.
+    // Left alone, it gives up after the limit and says what helps. Why it happened is in the journal.
     rig.say("write hello in the note");
     let fix = rig
         .until("the problem", |e| match e {
@@ -60,7 +60,12 @@ async fn the_wait_ends_and_can_be_stopped() {
             _ => None,
         })
         .await;
-    assert!(fix.contains("not running"), "{fix}");
+    assert!(fix.starts_with("Ask me again."), "{fix}");
+    for part in ["model", "engine", "not running"] {
+        assert!(!fix.contains(part), "{fix}");
+    }
+    let journal = rig.handle.export_journal();
+    assert!(journal.contains("gave up"), "{journal}");
     assert!(!rig.finished().await.1);
 }
 

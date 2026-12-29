@@ -2,7 +2,8 @@ import type { Bridge, Notch, Signal, UiEvent } from "../shared/bridge.ts";
 import acornUrl from "../shared/tip/stills/acorn.webp?url";
 import { Tip, type TipPhase } from "../shared/tip/index.ts";
 import { Hollow, type Size } from "./hollow.ts";
-import { reduce, START, type State, type View, viewOf } from "./state.ts";
+import { t } from "../shared/words.ts";
+import { BETWEEN_STEPS_MS, reduce, START, type State, type View, viewOf } from "./state.ts";
 import { announce, type Made, type Panel, VIEWS } from "./views.ts";
 import "../shared/base.css";
 import "../shared/controls/controls.css";
@@ -14,8 +15,11 @@ const TIP = 118;
 const MARGIN = { x: 30, y: 30 };
 
 const POSE: Record<View, TipPhase> = {
-  hidden: "resting", listening: "listening", thinking: "thinking", driving: "driving", "heads-up": "ready", approval: "asking", question: "asking", yielded: "yielded", done: "done", stuck: "stuck",
+  hidden: "resting", listening: "listening", thinking: "thinking", driving: "driving", "heads-up": "ready", approval: "asking", question: "asking", yielded: "yielded", lesson: "driving", learning: "yielded", waiting: "ready", done: "done", stuck: "stuck",
 };
+
+/** Tip is out on the desktop, and the acorn keeps his place. */
+const isOut = (view: View): boolean => view === "driving" || view === "lesson";
 
 export interface CompanionOptions {
   notch: Notch | null;
@@ -53,6 +57,8 @@ export class Companion {
   /** How high the hollow is going to be. */
   #height = 0;
   #gone = 0;
+  #between = 0;
+  #finished: State["finished"] = null;
 
   constructor(root: HTMLElement, bridge: Bridge, options: CompanionOptions) {
     this.#bridge = bridge;
@@ -113,6 +119,7 @@ export class Companion {
     for (const off of this.#off) off();
     this.#abort.abort();
     clearTimeout(this.#gone);
+    clearTimeout(this.#between);
     this.#made?.destroy?.();
     this.#hollow.destroy();
     this.#tip.destroy();
@@ -150,6 +157,7 @@ export class Companion {
   #receive = (event: UiEvent): void => {
     const before = this.#state;
     this.#state = reduce(before, event);
+    this.#pauseBetweenSteps();
     if (event.type === "phase" && event.phase !== before.phase) this.#dismissed = false;
     if (this.#queued) return;
     this.#queued = true;
@@ -159,9 +167,22 @@ export class Companion {
     });
   };
 
+  /** The step before stays for a moment while Tip looks for the next one, so that the panel does not flicker. */
+  #pauseBetweenSteps(): void {
+    const waits = this.#state.phase === "thinking" && this.#state.yourTurn !== null;
+    if (!waits) {
+      clearTimeout(this.#between);
+      this.#between = 0;
+    } else this.#between ||= window.setTimeout(() => {
+      this.#between = 0;
+      this.#state = { ...this.#state, yourTurn: null };
+      this.#draw();
+    }, BETWEEN_STEPS_MS);
+  }
+
   #lost = (cause: unknown): void => {
     this.#receive({ type: "phase", phase: "stuck", epoch: this.#state.epoch });
-    this.#receive({ type: "problem", permission: null, title: "That did not reach Tip", fix: typeof cause === "string" && cause ? cause : "Try again, or quit Tippamitt and open it once more." });
+    this.#receive({ type: "problem", permission: null, title: t("That did not reach Tip"), fix: typeof cause === "string" && cause ? cause : t("Try again, or quit Tippamitt and open it once more.") });
   };
 
   #hear = (signal: Signal): void => {
@@ -176,8 +197,10 @@ export class Companion {
     if (view === null) return;
     // A second question, approval or heads-up is a new card, even when one is already open.
     const ask = view === "approval" ? state.approval!.id : view === "question" ? state.question!.id : view === "heads-up" ? state.headsUp!.id : "";
-    const fresh = view !== this.#view || ask !== this.#askId;
+    // So is the result of something that was waited for, when it comes on top of another one.
+    const fresh = view !== this.#view || ask !== this.#askId || (view === "done" && state.finished !== this.#finished);
     this.#askId = ask;
+    this.#finished = state.finished;
     if (fresh) this.#show(view);
     this.#made?.update?.(state);
     this.#announce(view);
@@ -204,7 +227,7 @@ export class Companion {
     }
 
     this.#tip.lookAt(null);
-    if (view === "driving") this.#goOut();
+    if (isOut(view)) this.#goOut();
     else {
       // Tip is back in the hollow before anything else, so that it is there to let go or to ask.
       clearTimeout(this.#gone);
@@ -212,7 +235,7 @@ export class Companion {
       this.#seat.classList.remove("is-out");
       // Tip only claps for a result it has checked.
       this.#tip.setPhase(view === "done" && !this.#state.finished?.verified ? "resting" : POSE[view]);
-      if (from === "driving") for (const a of this.#tip.element.getAnimations?.() ?? []) a.finish();
+      if (isOut(from)) for (const a of this.#tip.element.getAnimations?.() ?? []) a.finish();
     }
   }
 
@@ -275,10 +298,13 @@ export class Companion {
     e.preventDefault();
     switch (this.#view) {
       case "hidden":
+      // It belongs to the app that is being shown.
+      case "learning":
         return;
       case "approval":
         this.#panel.send({ type: "decline", id: this.#state.approval!.id }).catch(this.#lost);
         return;
+      case "waiting":
       case "done":
       case "stuck":
         this.#panel.dismiss();

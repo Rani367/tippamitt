@@ -2,7 +2,7 @@
 //! in a field below it, which can be edited only after Return.
 
 use crate::sim::{
-    app::{App, Command, Press, Win, shortcut},
+    app::{App, Carried, Command, Press, Win, shortcut},
     plain,
     shared::{Clipboard, Disk, Facts, Shared, item, leaf, parent},
     ui::{Node, Ui, button, field, popup, row, text},
@@ -439,6 +439,41 @@ impl App for Finder {
             _ => return false,
         }
         true
+    }
+
+    fn take(&self, _: &str, key: &str) -> Option<Carried> {
+        let path = key
+            .strip_prefix("item:")
+            .or_else(|| key.strip_prefix("name:"))?;
+        if self.renaming.as_ref().is_some_and(|r| r.path == path) {
+            return None;
+        }
+        // Whatever is selected together comes along.
+        Some(Carried::Files(if self.selected.iter().any(|p| p == path) {
+            self.selected.clone()
+        } else {
+            vec![path.into()]
+        }))
+    }
+
+    fn land(&mut self, _: &str, key: &str, what: &Carried, sh: &mut Shared) -> bool {
+        let Carried::Files(files) = what else {
+            return false;
+        };
+        let folder = ["item:", "name:", "place:"]
+            .iter()
+            .find_map(|p| key.strip_prefix(p))
+            .filter(|f| sh.disk.files.get(*f).is_some_and(|f| f.folder));
+        let Some(folder) = folder else {
+            return false;
+        };
+        let moved = files.iter().filter(|f| {
+            let to = format!("{folder}/{}", leaf(f));
+            sh.disk.relocate(f, &to)
+        });
+        let is_done = moved.count() > 0;
+        self.selected.retain(|p| sh.disk.has(p));
+        is_done
     }
 
     fn commands(&self) -> Vec<Command> {

@@ -55,6 +55,11 @@ pub enum Loaded<T> {
     Damaged(PathBuf),
 }
 
+/// Where a file goes that could not be understood.
+pub fn aside(path: &Path) -> PathBuf {
+    path.with_extension("damaged.json")
+}
+
 pub fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Loaded<T>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -65,7 +70,7 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Loaded<T>> {
     match serde_json::from_slice(&bytes) {
         Ok(value) => Ok(Loaded::Read(value)),
         Err(_) => {
-            let aside = path.with_extension("damaged.json");
+            let aside = aside(path);
             fs::rename(path, &aside)?;
             Ok(Loaded::Damaged(aside))
         }

@@ -2,18 +2,26 @@
 //! accessibility text, events to the app, and system-wide events last. Each action reads the
 //! result back and claims success only when the change itself was seen.
 
+mod drag;
+mod hover;
 mod media;
-mod menu;
+pub(crate) mod menu;
 mod open;
 mod scroll;
+mod select;
+mod slide;
 mod spot;
 mod typing;
 mod window;
 
+pub(crate) use drag::drag;
+pub(crate) use hover::hover;
 pub(crate) use media::media;
 pub(crate) use menu::choose as menu;
 pub(crate) use open::{app as open_app, app_for_url, shows_page, url as open_url};
-pub(crate) use scroll::scroll;
+pub(crate) use scroll::{scroll, scroll_area};
+pub(crate) use select::select;
+pub(crate) use slide::slide;
 pub(crate) use spot::{click as click_spot, scroll as scroll_spot, type_text as type_at_spot};
 pub(crate) use typing::type_text;
 pub(crate) use window::focus as focus_window;
@@ -41,7 +49,6 @@ use std::{
 /// What an action needs to know besides its target.
 #[derive(Clone)]
 pub(crate) struct Env {
-    pub own_pid: i32,
     pub keys: Arc<KeyMap>,
 }
 
@@ -52,8 +59,8 @@ fn failed(message: impl Into<String>) -> ControlError {
 }
 
 /// Read the target again and insist that it is still what the person or policy approved.
-fn prepare(s: &Session, hand: &Hand, target: &Target) -> Result<Resolved, ControlError> {
-    let live = s.resolve(target.r, hand.deadline())?;
+fn look_up(s: &Session, target: &Target, deadline: Instant) -> Result<Resolved, ControlError> {
+    let live = s.resolve(target.r, deadline)?;
     if !same_target(target, &live.target(target.r)) {
         return Err(ControlError::StaleRef { r: target.r });
     }
@@ -61,6 +68,12 @@ fn prepare(s: &Session, hand: &Hand, target: &Target) -> Result<Resolved, Contro
     if let Some(pid) = live.element.pid().filter(|pid| *pid != s.app.pid) {
         protected::refuse_protected(pid)?;
     }
+    Ok(live)
+}
+
+/// The same for something that has to be usable.
+fn prepare(s: &Session, hand: &Hand, target: &Target) -> Result<Resolved, ControlError> {
+    let live = look_up(s, target, hand.deadline())?;
     if live.item.states.disabled {
         return Err(failed(format!(
             "{} \"{}\" is disabled",
@@ -123,7 +136,7 @@ impl Seen {
 }
 
 /// Window level of pop-up menus.
-const MENU_LAYER: i32 = 101;
+pub(crate) const MENU_LAYER: i32 = 101;
 
 /// A change that the action itself explains, in words, or `None`.
 fn explain_change(before: &Seen, after: &Seen) -> Option<String> {
@@ -334,14 +347,19 @@ fn is_on_top(place: &Place, p: Point, own_pid: i32) -> bool {
     !ours && top.is_some() && top == place.window.map(|(id, _)| id)
 }
 
-fn click_with_events(
+/// Where the pointer goes for something, and which way events take to get there.
+struct Aim {
+    at: Point,
+    route: Route,
+}
+
+/// Bring it into view if necessary, and find a part of it that can be seen.
+fn aim(
     s: &Session,
     hand: &Hand,
     live: &Resolved,
     point: Option<Point>,
-    button: Button,
-    count: u8,
-) -> Result<(), ControlError> {
+) -> Result<Aim, ControlError> {
     let unseen = || ControlError::NotFound {
         what: format!("a visible part of \"{}\"", live.item.name),
     };
@@ -360,23 +378,40 @@ fn click_with_events(
         None => coords::click_point(frame, bounds, &displays).ok_or_else(unseen)?,
     };
     refuse_prompts_at(&place.windows, at)?;
-    let still_there = || {
-        if s.is_at(&live.element, at) {
-            Ok(())
-        } else {
-            Err(failed(format!(
-                "something else is in front of \"{}\"",
-                live.item.name
-            )))
-        }
-    };
-    still_there()?;
-    let route = event_route(
+    is_uncovered(s, live, at)?;
+    let route = route_to(s, &place, at);
+    Ok(Aim { at, route })
+}
+
+fn is_uncovered(s: &Session, live: &Resolved, at: Point) -> Result<(), ControlError> {
+    if s.is_at(&live.element, at) {
+        Ok(())
+    } else {
+        Err(failed(format!(
+            "something else is in front of \"{}\"",
+            live.item.name
+        )))
+    }
+}
+
+fn route_to(s: &Session, place: &Place, at: Point) -> Route {
+    event_route(
         app_route(s, place.window),
         permissions::control_scope(),
-        is_on_top(&place, at, std::process::id() as i32),
-    );
-    hand.click(at, button, count, route, &still_there)
+        is_on_top(place, at, std::process::id() as i32),
+    )
+}
+
+fn click_with_events(
+    s: &Session,
+    hand: &Hand,
+    live: &Resolved,
+    point: Option<Point>,
+    button: Button,
+    count: u8,
+) -> Result<(), ControlError> {
+    let Aim { at, route } = aim(s, hand, live, point)?;
+    hand.click(at, button, count, route, &|| is_uncovered(s, live, at))
 }
 
 fn app_route(s: &Session, window: Option<(u32, Rect)>) -> Route {

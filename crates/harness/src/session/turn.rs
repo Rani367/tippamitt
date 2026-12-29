@@ -2,9 +2,11 @@
 
 use super::{
     Outcome, Session,
-    act::{Plan, Ran, aim_at, step_key},
+    act::{Plan, Ran, step_key},
+    asked,
     input::Interrupt,
     model::{Generation, now},
+    replay::hint,
 };
 use crate::codec::{CodecError, Piece, TurnReader};
 use crate::diff::{Change, between};
@@ -12,20 +14,22 @@ use crate::effects::{
     Silence, Told, also_selects, called, drawn_again, is_meant, is_only_selected, likely,
     named_exactly, needs_a_look, target_of, tell, told_as_text, way_out, ways_on,
 };
-use crate::fastpath::{self, Command};
+use crate::fastpath::Command;
 use crate::grammar::{AHEAD, Choices, Thought, shape, takes_text};
 use crate::journal::Event;
 use crate::look::{Picture, Seen, locate, shows_it};
 use crate::loops::Advice;
+use crate::route::Route;
 use crate::snapshot::{
-    fingerprint, header, is_loading, is_renaming, is_unreadable, line, prune, quote, render,
+    fingerprint, header, is_loading, is_renaming, is_undecided, is_unreadable, line, prune, quote,
+    render,
 };
-use crate::verify::{Claim, Proof, judge, quotes};
+use crate::verify::{Claim, Proof, is_english, is_read_from, judge, quotes};
 use crate::witness::letters;
-use crate::words::{apart, asks_to_move, same, spoken_digits, telling};
+use crate::words::{apart, asks_to_know, asks_to_move, same, spoken_digits, telling};
 use contract::{
     ControlError, DoneStatus, Effect, Element, Frame, Input, ModelError, PermissionKind, Point,
-    Ref, Request, Snapshot, Step, Target, TypeMode, WindowRef,
+    Ref, Request, Snapshot, Step, Target, Then, TypeMode, WindowRef, say,
     ui::{Phase, UiEvent},
 };
 use policy::{Place, Until, clean, normalise};
@@ -52,14 +56,14 @@ const MAX_REMEMBERED: usize = 40;
 
 /// What one turn did. Written into the conversation even if the turn was cut short.
 #[derive(Default)]
-struct Log {
+pub(super) struct Log {
     reader: TurnReader,
     lines: Vec<String>,
     ok: u32,
     /// Something is different now, or the model has learnt something.
-    moved: bool,
+    pub moved: bool,
     /// Something may have changed on screen.
-    acted: bool,
+    pub acted: bool,
     /// Where the last step typed something.
     typed: Option<Ref>,
     /// Text went to the field that had the keyboard, whichever that was.
@@ -125,7 +129,7 @@ impl Log {
         self.opens && self.start == last
     }
 
-    fn push(&mut self, ok: bool, text: String) {
+    pub fn push(&mut self, ok: bool, text: String) {
         self.ok += u32::from(ok);
         self.lines.push(format!(" {} {text}", self.lines.len() + 1));
     }
@@ -138,7 +142,7 @@ enum Answer {
     NotReady,
 }
 
-enum End {
+pub(super) enum End {
     /// The batch is over and the model should look at the result.
     Batch,
     Finished(Outcome),
@@ -160,6 +164,11 @@ impl Session {
 
     /// First pass over a new task: a fast command if one matches, otherwise the model.
     pub(super) async fn begin(&mut self, words: &str) -> Result<Outcome, Interrupt> {
+        let rest = match self.try_shelf(words).await? {
+            Ok(outcome) => return Ok(outcome),
+            Err(rest) => rest,
+        };
+        let words = rest.as_str();
         if self.origin.is_none() {
             self.origin = self.read(|p| p.frontmost()).await?.ok();
         }
@@ -171,7 +180,13 @@ impl Session {
         let ran_early = self.partial.ran.take().filter(super::Early::is_fresh);
         let mut already = None;
         let mut note = None;
-        if let Some(m) = fastpath::parse(words, &self.apps, &self.config.search_url) {
+        if self.routed(words, |route| matches!(route, Route::Download)) {
+            match self.watch_downloads("", Then::Tell).await? {
+                Ok(waiting) => return Ok(waiting),
+                Err(why) => note = Some(format!("RESULT watch not run: {why}\n")),
+            }
+        }
+        if let Some(m) = self.quick_command(words) {
             let quick = match ran_early.filter(|e| e.command == m.command) {
                 Some(early) => Quick::Ran {
                     confirmed: early.confirmed,
@@ -214,7 +229,8 @@ impl Session {
             Err(e) => self.context.screen(format!("SCREEN not readable: {e}\n")),
         }
         self.survey().await?;
-        self.context.task(words, &now());
+        self.put_task(words);
+        hint(&mut self.context, &self.world.shelf.routines(), words);
         // The window was shown before the words were known.
         if let Some(screen) = self.shown.as_deref() {
             self.context
@@ -228,6 +244,13 @@ impl Session {
             self.context.result(note);
         }
         self.converse().await
+    }
+
+    /// Tell the model what the person wants.
+    pub(super) fn put_task(&mut self, words: &str) {
+        self.context.sync(&self.world.shelf.memory(), words);
+        let asked = asked(self.task.lesson.is_on, self.task.language.as_deref());
+        self.context.task(words, &now(), asked);
     }
 
     /// `Ok(None)` if it did not run. Used while the person is still speaking.
@@ -284,15 +307,27 @@ impl Session {
                 }
             }
         };
-        let ran = self.carry_out(&plan, None).await?;
+        let mut ran = self.carry_out(&plan, None).await?;
+        if let (Command::Menu { keys, .. }, Ran::Failed(ControlError::NotFound { .. })) =
+            (command, &ran)
+        {
+            let keys = Step::Key {
+                keys: (*keys).into(),
+            };
+            ran = self.carry_out(&Plan::Step(keys), None).await?;
+        }
         if let (Command::Open(app), Ran::Effect { .. }) = (command, &ran) {
-            self.wait_until_open(&app.name).await?;
+            // It may have been called by a name that it does not show.
+            self.wait_until_open(&app.bundle_id).await?;
         }
         Ok(match ran {
             Ran::Effect { effect, .. } => Quick::Ran {
                 confirmed: matches!(effect, Effect::Confirmed { .. }),
             },
             Ran::HandedOver => Quick::Ran { confirmed: false },
+            // Only a lesson leaves steps to the person, and no quick command begins one.
+            Ran::Taught { seen, .. } => Quick::Ran { confirmed: seen },
+            Ran::Strayed => Quick::NotPossible("the person did something else".into()),
             Ran::Declined => Quick::Closed("You said no, so I left it.".into()),
             Ran::IsOut => Quick::Closed("That went out already.".into()),
             Ran::Refused(reason) => Quick::Closed(reason),
@@ -324,7 +359,7 @@ impl Session {
     }
 
     /// Look which windows are open, and tell the model if that has changed.
-    async fn survey(&mut self) -> Result<(), Interrupt> {
+    pub(super) async fn survey(&mut self) -> Result<(), Interrupt> {
         match self.read(|p| p.windows()).await? {
             Ok(open) => self.tell_windows(open),
             Err(e) => tracing::debug!(error = %e, "no list of windows"),
@@ -350,6 +385,7 @@ impl Session {
 
     pub(super) async fn converse(&mut self) -> Result<Outcome, Interrupt> {
         loop {
+            self.click_what_came().await?;
             if self.phase != Phase::Thinking {
                 self.phase(Phase::Thinking);
             }
@@ -542,7 +578,9 @@ impl Session {
     }
 
     /// Wait until two looks in a row agree, within a limit. A page that is still loading gets more time, once.
-    async fn settled(&mut self) -> Result<Result<Arc<Snapshot>, ControlError>, Interrupt> {
+    pub(super) async fn settled(
+        &mut self,
+    ) -> Result<Result<Arc<Snapshot>, ControlError>, Interrupt> {
         let started = Instant::now();
         let mut calm = started;
         let mut last: Option<u64> = None;
@@ -585,9 +623,15 @@ impl Session {
     }
 
     fn no_model(&mut self, e: &ModelError) -> End {
-        self.problem("The model stopped working", &e.to_string(), None);
+        self.note(Event::Model, &format!("gave up: {e}"));
+        // What Tip thinks with is his own business.
+        self.problem(
+            &say!("I lost my train of thought"),
+            &say!("Ask me again. If that does not help, quit Tippamitt and open it again."),
+            None,
+        );
         End::Finished(Outcome::Stuck {
-            summary: "I could not finish, because the model stopped working.".into(),
+            summary: say!("I could not finish, because I lost my train of thought."),
         })
     }
 
@@ -610,8 +654,9 @@ impl Session {
                     Piece::Say(text) => self.say(&text),
                     Piece::Left(text) => log.left = Some(text).filter(|t| !is_nothing(t)),
                     Piece::On(name) => on = Some(name),
-                    Piece::Step(mut step) => {
+                    Piece::Step(step) => {
                         let on: Option<String> = on.take();
+                        let mut step = self.find_goal(step, log).await?;
                         if log.is_restart(&step, on.as_deref(), &self.task.began_with) {
                             self.task.is_restarting = true;
                             log.push(false, format!("{} not run: your last reply began with the same steps, and they worked. Go on from what SCREEN shows now, and not from the beginning", short(&step)));
@@ -729,6 +774,16 @@ impl Session {
         expected: &mut Option<WindowRef>,
     ) -> Result<Option<End>, Interrupt> {
         match &step {
+            Step::Hover { .. } | Step::Watch { .. } if self.task.lesson.is_on => {
+                log.push(
+                    false,
+                    format!(
+                        "{} not run: in a lesson, only steps that the person does",
+                        short(&step)
+                    ),
+                );
+                return Ok(Some(End::Batch));
+            }
             Step::Done { evidence, .. } if log.acted && log.leaves_open(evidence) => {
                 let left = quote(log.left.as_deref().unwrap_or_default(), 200);
                 log.push(false, format!("done not run, because you wrote that this is still left: {left}. Go on with it"));
@@ -788,23 +843,15 @@ impl Session {
                 );
                 return Ok((!seen).then_some(End::Batch));
             }
-            Step::Show { r, note } => {
+            Step::Show { r, mark, note } => {
                 let r = *r;
-                match self.read(move |p| p.resolve(r)).await? {
-                    Ok(t) => {
-                        if let Some((at, frame)) = aim_at(&t) {
-                            self.send(UiEvent::Aim {
-                                label: clean(note),
-                                at,
-                                frame,
-                            });
-                        }
-                        log.moved = true;
-                        log.push(true, format!("show {r} done"));
-                        return Ok(None);
-                    }
-                    Err(e) => return Ok(Some(self.failed(&step, &e, log))),
-                }
+                return match self.read(move |p| p.resolve(r)).await? {
+                    Ok(t) => Ok(self.point_out(&t, *mark, note, log)),
+                    Err(e) => Ok(Some(self.failed(&step, &e, log))),
+                };
+            }
+            Step::Watch { until, text, then } => {
+                return self.watch_for(*until, text, *then, log).await.map(Some);
             }
             _ => {}
         }
@@ -824,9 +871,14 @@ impl Session {
             }
         }
         let target = looks.iter().find_map(|s| target_of(&step, (*s)?));
-        let mut what = match &target {
-            Some(target) => format!("{} {target}", short(&step)),
-            None => short(&step),
+        let mut what = match (&step, &target) {
+            (Step::Drag { r, onto, to }, target) => {
+                let name = on.as_deref().map(|on| quote(on, 50));
+                let target = target.clone().or(name).unwrap_or_default();
+                format!("drag {r} {target} to {to} {}", quote(onto, 50))
+            }
+            (_, Some(target)) => format!("{} {target}", short(&step)),
+            (_, None) => short(&step),
         };
         let is_command = |s: &Snapshot| {
             let mut all = s.elements.iter();
@@ -983,6 +1035,27 @@ impl Session {
                 }
                 (!(told.goes_on || told.opened) || is_open).then_some(End::Batch)
             }
+            Ran::Taught { seen, before } => {
+                log.moved = true;
+                let how = if seen {
+                    "the person did it"
+                } else {
+                    "the person says that it is done"
+                };
+                log.push(true, format!("{what} {how}"));
+                // Only steps that are meant for a window or a menu that has come up may follow.
+                let now = self.glance().await?.ok();
+                log.opened = now.is_some_and(|now| {
+                    now.window.window != before.window.window
+                        || (is_undecided(&now) && !is_undecided(&before))
+                });
+                None
+            }
+            Ran::Strayed => {
+                log.moved = true;
+                log.push(false, format!("{what}: the person did something else. Look at the screen, and lead on from there"));
+                Some(End::Batch)
+            }
             Ran::Moved => {
                 log.push(
                     false,
@@ -1014,6 +1087,7 @@ impl Session {
                 Some(End::Batch)
             }
             Ran::HandedOver => {
+                self.task.lesson.count_one_more();
                 log.moved = true;
                 log.push(
                     true,
@@ -1092,6 +1166,12 @@ impl Session {
         log: &mut Log,
     ) -> Result<Option<Step>, Interrupt> {
         if step.target().is_none() {
+            return Ok(None);
+        }
+        // The name of what is carried says nothing about where it is to go.
+        if let Step::Drag { onto, to, .. } = step
+            && self.is_wrong_goal(onto, *to).is_some()
+        {
             return Ok(None);
         }
         let is_text = matches!(step, Step::Type { .. });
@@ -1197,8 +1277,61 @@ impl Session {
         Ok(Some(one.0))
     }
 
+    /// The place where a drag ends has a name and a number like the thing that is carried. If the number is of no use, the
+    /// name may still fit one thing exactly.
+    async fn find_goal(&mut self, step: Step, log: &Log) -> Result<Step, Interrupt> {
+        let Step::Drag { r, onto, to } = &step else {
+            return Ok(step);
+        };
+        if self.is_wrong_goal(onto, *to).is_none() {
+            return Ok(step);
+        }
+        let screen = if log.acted {
+            self.settled().await?.ok()
+        } else {
+            self.shown.clone()
+        };
+        let found = screen.and_then(|s| named_exactly(onto, false, &s));
+        self.known.extend(found);
+        Ok(Step::Drag {
+            r: *r,
+            to: found.unwrap_or(*to),
+            onto: onto.clone(),
+        })
+    }
+
+    /// Why something cannot be put down there. The place may be in a window behind this one, whose names are not at hand.
+    fn is_wrong_goal(&self, onto: &str, to: Ref) -> Option<String> {
+        let name = quote(onto, 50);
+        if to == AHEAD || !self.known.contains(&to) {
+            return Some(format!(
+                "you have not seen {name} as {to}. onto and to have to be the name and the ref of something that SCREEN showed"
+            ));
+        }
+        let screen = self.shown.as_deref()?;
+        let e = screen.elements.iter().find(|e| e.r == to)?;
+        if is_meant(onto, screen, e) {
+            return None;
+        }
+        let is = target_of(&Step::Click { r: to }, screen).unwrap_or_default();
+        Some(format!("{to} is {is}, and you meant {name}"))
+    }
+
     /// A reference that the model was never shown, or one that belongs to something else than it says.
     fn is_mistaken(&self, step: &Step, on: Option<&str>, now: Option<&Snapshot>) -> Option<String> {
+        let why = self.is_wrong_target(step, on, now);
+        match step {
+            Step::Drag { onto, to, .. } => why.or_else(|| self.is_wrong_goal(onto, *to)),
+            _ => why,
+        }
+    }
+
+    fn is_wrong_target(
+        &self,
+        step: &Step,
+        on: Option<&str>,
+        now: Option<&Snapshot>,
+    ) -> Option<String> {
         let r = step.target()?;
         if r == AHEAD {
             let there = now.or(self.shown.as_deref());
@@ -1225,7 +1358,8 @@ impl Session {
         let (on, screen) = (on?, self.shown.as_deref()?);
         let is_there = |s: &Snapshot| s.elements.iter().any(|e| e.r == r);
         let was_found = self.task.found.iter().any(|(f, _)| *f == r);
-        if !is_there(screen) && !now.is_some_and(is_there) && !was_found {
+        let is_carried = matches!(step, Step::Drag { .. });
+        if !is_there(screen) && !now.is_some_and(is_there) && !was_found && !is_carried {
             // It may still exist in a window behind this one, where nobody would see what a click on it does.
             return Some(format!(
                 "{r} is not in the window in front. Use the refs below, or open the window it is in first"
@@ -1264,11 +1398,34 @@ impl Session {
         silence: Option<Silence>,
         before: &Snapshot,
     ) -> Result<Told, Interrupt> {
-        let now = if silence.is_none() && needs_a_look(step, effect, before) {
+        if let Step::Drag { to, .. } = step {
+            // The window that it went to may still be behind others.
+            let to = *to;
+            if let Ok((app, window)) = self.read(move |p| p.home_of(to)).await? {
+                self.glance_at(app, window).await?.ok();
+            }
+        }
+        let mut now = if silence.is_none() && needs_a_look(step, effect, before) {
             self.glance().await?.ok()
         } else {
             None
         };
+        // Between two windows, what was carried off is missing in one, or something is new in the other.
+        let shown = self.shown.clone();
+        let mut before = before;
+        if let (Step::Drag { .. }, Some(front)) = (step, &now)
+            && front.window.window != before.window.window
+        {
+            let is_there = |s: &&Snapshot| {
+                s.window.window == front.window.window && fingerprint(s) != fingerprint(front)
+            };
+            if let Some(shown) = shown.as_deref().filter(is_there) {
+                before = shown;
+            } else if !is_undecided(front) {
+                let (app, window) = (before.app.clone(), before.window.window);
+                now = self.glance_at(app, window).await?.ok();
+            }
+        }
         let told = tell(
             step,
             effect,
@@ -1316,6 +1473,9 @@ impl Session {
         log.acted = true;
         log.moved = true;
         log.full_screen = true;
+        if let Some(screen) = self.shown.clone() {
+            self.mark_what_is_theirs(&screen);
+        }
         self.hand_over(
             "This page asks for a password. Please sign in yourself, and I will go on after that.",
             Until::Entered,
@@ -1387,14 +1547,8 @@ impl Session {
     }
 
     /// Wait for words to appear, for as long as something is still going on in the window.
-    async fn wait_for(&mut self, text: &str) -> Result<bool, Interrupt> {
-        let wanted = clean(text).to_lowercase();
-        let has = |s: &str| clean(s).to_lowercase().contains(&wanted);
-        let shows = |s: &Snapshot| {
-            let says =
-                |e: &Element| has(&e.name) || (!e.secure && e.value.as_deref().is_some_and(has));
-            has(&s.window.title) || s.elements.iter().any(says)
-        };
+    pub(super) async fn wait_for(&mut self, text: &str) -> Result<bool, Interrupt> {
+        let shows = |s: &Snapshot| says(text, s);
         let (limit, quiet) = (self.config.pace.wait_for, self.config.pace.quiet);
         let started = Instant::now();
         let mut last = None;
@@ -1725,7 +1879,16 @@ impl Session {
             return self.sign_in(log).await;
         }
         match status {
-            DoneStatus::Complete => {}
+            DoneStatus::Complete => {
+                if self.counts_to_one() && self.task.mistakes.insert("one number".into()) {
+                    log.push(false, "done not run: only one thing has a number. Mark the others that the person means as well".into());
+                    return Ok(End::Batch);
+                }
+                if let Some(outcome) = self.shown() {
+                    log.push(true, "done accepted".into());
+                    return Ok(End::Finished(outcome));
+                }
+            }
             DoneStatus::Partial => {
                 return Ok(End::Finished(Outcome::Done {
                     summary,
@@ -1791,10 +1954,13 @@ impl Session {
             }
             Proof::Accepted => {
                 log.push(true, "done accepted".into());
-                return Ok(End::Finished(Outcome::Done {
+                let is_question =
+                    self.task.witness.only_looked() && asks_to_know(&self.task.words.join(". "));
+                let done = Outcome::Done {
+                    verified: !is_question || is_read_from(&summary, &self.task.record.checks),
                     summary,
-                    verified: true,
-                }));
+                };
+                return Ok(End::Finished(self.taught(true).unwrap_or(done)));
             }
             Proof::Weak(w) => (w, true),
             Proof::Missing(m) => (m, false),
@@ -1817,16 +1983,36 @@ impl Session {
         if self.task.refused_done < MAX_REFUSED_DONE && self.task.claims < MAX_CLAIMS {
             return Ok(End::Batch);
         }
+        if let Some(outcome) = self.taught(false) {
+            return Ok(End::Finished(outcome));
+        }
+        let words = self.task.words.join(". ");
+        let is_answer = asks_to_know(&words) && self.task.witness.only_looked();
+        if is_answer && is_real && !policy::boasts_of_sending(&summary) {
+            // They only wanted to hear it, and nothing was done that could be wrong.
+            return Ok(End::Finished(Outcome::Done {
+                summary,
+                verified: false,
+            }));
+        }
+        // What is missing was written down in English, for the check and not for them.
+        let missing = is_english(&words).then_some(missing);
         // Work that cannot be read back may well be done. It is reported, and never as checked.
         let unsure = self.task.witness.acted() && (is_real || self.task.witness.is_blind());
         Ok(End::Finished(if unsure {
             Outcome::Done {
-                summary: format!("I finished, but I could not confirm: {missing}"),
+                summary: match missing {
+                    Some(missing) => format!("I finished, but I could not confirm: {missing}"),
+                    None => say!("I finished, but I could not confirm that it worked"),
+                },
                 verified: false,
             }
         } else {
             Outcome::Stuck {
-                summary: format!("I could not confirm: {missing}"),
+                summary: match missing {
+                    Some(missing) => format!("I could not confirm: {missing}"),
+                    None => say!("I could not confirm that it worked"),
+                },
             }
         }))
     }
@@ -1867,11 +2053,19 @@ impl Session {
         let answer = self
             .side_question(|| quotes(&*planner, &claim, evidence))
             .await;
+        let mut accepted = None;
         let proof = answer.map(|answer| match answer {
-            Ok(checks) => judge(&checks, &claim),
+            Ok(checks) => {
+                let proof = judge(&checks, &claim);
+                accepted = (proof == Proof::Accepted).then_some(checks);
+                proof
+            }
             Err(e) => Proof::Missing(vec![format!("a check of the result ({e})")]),
         });
         self.task.witness = witness;
+        if let Some(checks) = accepted {
+            self.keep_checks(checks);
+        }
         proof
     }
 }
@@ -1903,6 +2097,14 @@ fn found_line(e: &Element, readable: &Snapshot) -> String {
         out.push_str(" out of view, can be used as it is");
     }
     out
+}
+
+/// Whether a window has these words, in its title or anywhere in it.
+pub(super) fn says(text: &str, s: &Snapshot) -> bool {
+    let wanted = clean(text).to_lowercase();
+    let has = |s: &str| clean(s).to_lowercase().contains(&wanted);
+    let says = |e: &Element| has(&e.name) || (!e.secure && e.value.as_deref().is_some_and(has));
+    has(&s.window.title) || s.elements.iter().any(says)
 }
 
 /// What an open menu or a form offers, for a model that looks for something else in it.
@@ -2017,6 +2219,10 @@ fn short(step: &Step) -> String {
         Step::Type { r, .. } => format!("type into {r}"),
         Step::Key { keys } => format!("key {}", clean(keys)),
         Step::Scroll { r, .. } => format!("scroll {r}"),
+        Step::Drag { r, to, .. } => format!("drag {r} to {to}"),
+        Step::Select { r, .. } => format!("select in {r}"),
+        Step::Slide { r, to } => format!("slide {r} to {to}"),
+        Step::Hover { r } => format!("hover {r}"),
         Step::Menu { path } => format!("menu {}", quote(&path.join(" > "), 80)),
         Step::Media { action } => format!("media {action:?}"),
         Step::Open { app } => format!("open {}", quote(app, 40)),
@@ -2025,6 +2231,7 @@ fn short(step: &Step) -> String {
         Step::WaitFor { .. } => "wait_for".into(),
         Step::Find { .. } => "find".into(),
         Step::Look { .. } => "look".into(),
+        Step::Watch { .. } => "watch".into(),
         Step::Show { r, .. } => format!("show {r}"),
         Step::Ask { .. } => "ask".into(),
         Step::Done { .. } => "done".into(),

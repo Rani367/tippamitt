@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { bridge, type HistoryItem } from "../shared/index.ts";
 import { Button, Dialog } from "../shared/controls/index.tsx";
 import { Keys } from "../shared/controls/shortcut.tsx";
+import { t } from "../shared/words.ts";
 import { useLoaded } from "./data.ts";
 import { advice, byDay, clock, facts } from "./format.ts";
-import { Failed, Heading, Mark, Waiting } from "./parts.tsx";
+import { Failed, Heading, Mark, Sentence, Waiting } from "./parts.tsx";
 
 const SIGN = { done: "ok", unverified: "open", stopped: "stop", stuck: "no" } as const;
 
@@ -13,7 +14,7 @@ export function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cleared, setCleared] = useState(false);
-  const days = useMemo(() => byDay(items ?? []), [items]);
+  const days = byDay(items ?? []);
 
   // A task that ends while the page is open appears by itself.
   useEffect(() => bridge.onEvent((event) => {
@@ -28,17 +29,17 @@ export function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean
       set(() => []);
       setCleared(true);
     } catch {
-      setError("The list could not be cleared. Try again.");
+      setError(t("The list could not be cleared. Try again."));
     }
   };
 
   return (
     <>
-      <Heading title="Activity" aside={items && items.length > 0 ? <Button onClick={() => setAsking(true)}>Clear all</Button> : undefined} />
+      <Heading title={t("Activity")} aside={items && items.length > 0 ? <Button onClick={() => setAsking(true)}>{t("Clear all")}</Button> : undefined} />
       {error && <p className="problem" role="alert">{error}</p>}
-      {!keeps && <p className="notice">New tasks aren’t kept. Turn that on in <a tabIndex={0} href="#settings">Settings</a>.</p>}
-      {failed && !items ? <Failed what="Your activity" retry={reload} />
-        : !items ? <Waiting slow={slow} what="your activity" />
+      {!keeps && <p className="notice"><Sentence text={t("New tasks aren’t kept. Turn that on in {settings}.")} settings={<a tabIndex={0} href="#settings">{t("Settings")}</a>} /></p>}
+      {failed && !items ? <Failed title={t("Your activity could not be loaded")} retry={reload} />
+        : !items ? <Waiting slow={slow} />
         : items.length === 0 ? <Empty shortcut={shortcut} cleared={cleared} />
         : days.map((day) => (
           <section key={day.name} className="day">
@@ -46,11 +47,11 @@ export function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean
             <ul>{day.items.map((item) => <Row key={item.id} item={item} />)}</ul>
           </section>
         ))}
-      <Dialog open={asking} title="Clear all activity?" onClose={() => setAsking(false)} actions={<>
-        <Button data-safe onClick={() => setAsking(false)}>Keep it</Button>
-        <Button kind="primary" onClick={() => void clear()}>Clear all</Button>
+      <Dialog open={asking} title={t("Clear all activity?")} onClose={() => setAsking(false)} actions={<>
+        <Button data-safe onClick={() => setAsking(false)}>{t("Keep it")}</Button>
+        <Button kind="primary" onClick={() => void clear()}>{t("Clear all")}</Button>
       </>}>
-        <p>{items?.length === 1 ? "1 task goes" : `${items?.length ?? 0} tasks go`} from the list for good. What Tip did in your apps stays.</p>
+        <p>{items?.length === 1 ? t("1 task goes from the list for good. What Tip did in your apps stays.") : t("{n} tasks go from the list for good. What Tip did in your apps stays.", { n: items?.length ?? 0 })}</p>
       </Dialog>
     </>
   );
@@ -65,20 +66,20 @@ function Row({ item }: { item: HistoryItem }) {
       <button tabIndex={0} type="button" className="task-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <Mark kind={SIGN[item.outcome]} />
         <span className="task-words">
-          <span className="task-title">{item.summary}</span>
+          <span className="task-title"><bdi>{item.summary}</bdi></span>
           <span className="quiet">{facts(item)}</span>
         </span>
         <time className="quiet" dateTime={new Date(item.at * 1000).toISOString()}>{clock(item.at)}</time>
         <span className="chevron" />
       </button>
       <div id={id} className="task-more" hidden={!open}>
-        <p>You asked: “{item.request}”</p>
+        <p>{t("You asked: “{request}”", { request: item.request })}</p>
         {item.steps.length > 0 && (
           <ol>
             {item.steps.map((step, i) => (
               <li key={i}>
                 <Mark kind={step.ok ? "ok" : "no"} />
-                <span>{step.label}{!step.ok && <b> (did not work)</b>}{step.approved && <span className="quiet"> (you said yes)</span>}</span>
+                <span><bdi>{step.label}</bdi>{!step.ok && <b> {t("(did not work)")}</b>}{step.approved && <span className="quiet"> {t("(you said yes)")}</span>}</span>
               </li>
             ))}
           </ol>
@@ -92,12 +93,12 @@ function Row({ item }: { item: HistoryItem }) {
 function Empty({ shortcut, cleared }: { shortcut: string; cleared: boolean }) {
   return (
     <div className="empty">
-      <h2>{cleared ? "The list is empty" : "Nothing here yet"}</h2>
-      {shortcut && <p>Press <Keys shortcut={shortcut} /> and say what you want done:</p>}
+      <h2>{cleared ? t("The list is empty") : t("Nothing here yet")}</h2>
+      {shortcut && <p><Sentence text={t("Press {keys} and say what you want done:")} keys={<Keys shortcut={shortcut} />} /></p>}
       <ul>
-        <li>“What is on my calendar tomorrow?”</li>
-        <li>“Put the screenshots on my desktop into one folder.”</li>
-        <li>“Tell Sam that Friday works for me.”</li>
+        <li>{t("“What is on my calendar tomorrow?”")}</li>
+        <li>{t("“Put the screenshots on my desktop into one folder.”")}</li>
+        <li>{t("“Tell Sam that Friday works for me.”")}</li>
       </ul>
     </div>
   );

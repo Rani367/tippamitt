@@ -26,44 +26,84 @@ struct BridgeError: LocalizedError {
     init(_ text: String) { errorDescription = text }
 }
 
-private final class Answer: @unchecked Sendable {
-    var value = Readiness.failed
+private final class Answer<T>: @unchecked Sendable {
+    var value: T
+    init(_ value: T) { self.value = value }
 }
 
-/// Checks the on-device recogniser and loads its model. Blocks, and never starts a download.
-@_cdecl("sky_asr_prepare")
-public func asrPrepare(_ locale: UnsafePointer<CChar>) -> Int32 {
-    let locale = Locale(identifier: string(locale))
-    guard #available(macOS 26.0, *) else {
-        return LegacyUtterance.readiness(locale).rawValue
-    }
-    let answer = Answer()
+/// Waits for an answer that only async code can give. Never call it from async code.
+func blocking<T>(_ otherwise: T, _ work: @escaping @Sendable () async -> T) -> T {
+    let answer = Answer(otherwise)
     let answered = DispatchSemaphore(value: 0)
     Task.detached(priority: .userInitiated) {
-        answer.value = await AnalyzerUtterance.prepare(locale)
+        answer.value = await work()
         answered.signal()
     }
     answered.wait()
-    return answer.value.rawValue
+    return answer.value
 }
 
-/// `vocabulary` is newline-separated. Takes ownership of `context`, even when it returns nil.
+/// Checks the on-device recognisers and loads their models. Ready if one of the languages is. Blocks, and never starts a
+/// download.
+@_cdecl("sky_asr_prepare")
+public func asrPrepare(_ languages: UnsafePointer<CChar>) -> Int32 {
+    let locales = lines(languages).map(Locale.init(identifier:))
+    guard #available(macOS 26.0, *) else {
+        let all = locales.map(LegacyUtterance.readiness)
+        return (all.contains(.ready) ? .ready : all.first ?? .unsupported).rawValue
+    }
+    return blocking(.failed) { await AnalyzerUtterance.prepare(locales) }.rawValue
+}
+
+/// Calls `found` at once for each language: its place in the list, its `Readiness`, and the code that macOS has for it, such
+/// as `en-US` for `en-IL`. Loads nothing. Blocks.
+@_cdecl("sky_asr_languages")
+public func asrLanguages(
+    _ languages: UnsafePointer<CChar>,
+    _ context: UnsafeMutableRawPointer,
+    _ found: @convention(c) (UnsafeMutableRawPointer, Int32, Int32, UnsafePointer<UInt8>, Int) -> Void
+) {
+    let locales = lines(languages).map(Locale.init(identifier:))
+    let all: [(Readiness, String)]
+    if #available(macOS 26.0, *) {
+        all = blocking([]) {
+            var all: [(Readiness, String)] = []
+            for locale in locales { all.append(await AnalyzerUtterance.look(up: locale)) }
+            return all
+        }
+    } else {
+        all = locales.map { (LegacyUtterance.readiness($0), $0.identifier(.bcp47)) }
+    }
+    for (index, (readiness, code)) in all.enumerated() {
+        withBytes(code) { found(context, Int32(index), readiness.rawValue, $0, $1) }
+    }
+}
+
+/// Lets macOS fetch the language from Apple, and waits until it is there. Returns a `Readiness`.
+@_cdecl("sky_asr_install")
+public func asrInstall(_ language: UnsafePointer<CChar>) -> Int32 {
+    let locale = Locale(identifier: string(language))
+    guard #available(macOS 26.0, *) else { return LegacyUtterance.readiness(locale).rawValue }
+    return blocking(.failed) { await AnalyzerUtterance.install(locale) }.rawValue
+}
+
+/// `languages` and `vocabulary` are newline-separated. Takes ownership of `context`, even when it returns nil.
 @_cdecl("sky_asr_open")
 public func asrOpen(
-    _ locale: UnsafePointer<CChar>,
+    _ languages: UnsafePointer<CChar>,
     _ vocabulary: UnsafePointer<CChar>,
     _ context: UnsafeMutableRawPointer,
     _ emit: @escaping TextCallback,
     _ release: @escaping ReleaseCallback
 ) -> UnsafeMutableRawPointer? {
     let sink = TextSink(context: context, emit: emit, release: release)
-    let locale = Locale(identifier: string(locale))
-    let words = string(vocabulary).split(separator: "\n").map(String.init)
+    let locales = lines(languages).map(Locale.init(identifier:))
+    let words = lines(vocabulary)
     let utterance: Utterance?
     if #available(macOS 26.0, *) {
-        utterance = AnalyzerUtterance(locale: locale, vocabulary: words, sink: sink)
+        utterance = AnalyzerUtterance(locales: locales, vocabulary: words, sink: sink)
     } else {
-        utterance = LegacyUtterance(locale: locale, vocabulary: words, sink: sink)
+        utterance = LegacyUtterance(locales: locales, vocabulary: words, sink: sink)
     }
     return utterance.map { Unmanaged.passRetained(Box($0)).toOpaque() }
 }

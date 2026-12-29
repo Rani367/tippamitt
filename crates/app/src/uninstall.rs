@@ -11,7 +11,7 @@ use std::{
 pub const BUNDLE_ID: &str = "app.tippamitt.mac";
 
 pub const TITLE: &str = "Remove Tippamitt from this Mac?";
-pub const TEXT: &str = "This deletes the models you downloaded, your settings and your history, and takes back the macOS permissions you gave. The app moves to the Trash. The models and your history cannot be brought back.";
+pub const TEXT: &str = "This deletes what Tip downloaded, your settings, everything Tip remembers and has learnt, and your history, and takes back the macOS permissions you gave. The app moves to the Trash. What is deleted cannot be brought back.";
 pub const DEMO_TEXT: &str = "This is the demo, so only the demo's own settings and history are deleted. The app and your permissions stay as they are.";
 
 /// The `.app` this process runs from, if any.

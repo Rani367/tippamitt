@@ -166,6 +166,8 @@ impl Session {
             | Inbound::Ui(UiCommand::Submit { text }) => match control(text) {
                 Some(Control::Resume) => Some(Verdict::Resume),
                 None if text.trim().is_empty() => Some(Verdict::Nothing),
+                // It is done, and the work goes on. In a lesson, clearing the drawing ends it.
+                None if self.is_aside(text) => Some(Verdict::Resume),
                 _ => None,
             },
             Inbound::Voice(VoiceEvent::Failed { kind, .. }) => {

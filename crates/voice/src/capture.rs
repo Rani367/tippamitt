@@ -1,9 +1,10 @@
 //! Microphone input. The audio callback only copies samples into a lock-free ring.
 
 use crate::VoiceError;
+use crate::devices::quiet_microphone;
 use crate::permission::{Access, microphone_access};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{DeviceId, ErrorKind};
+use cpal::{BufferSize, DeviceId, ErrorKind, SupportedBufferSize};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -15,6 +16,8 @@ const RING: Duration = Duration::from_secs(10);
 const CLOSE_LIMIT: Duration = Duration::from_millis(500);
 /// How often to look for a new default input.
 const DEFAULT_CHECK: Duration = Duration::from_secs(1);
+/// Buffer for waiting: 85 ms at 48 kHz, so that the processor wakes a dozen times a second and not a hundred.
+const QUIET_FRAMES: u32 = 4_096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputFormat {
@@ -26,10 +29,15 @@ pub struct InputFormat {
 pub trait AudioInput: Send {
     /// Starts capturing from the current default input.
     fn open(&mut self) -> Result<InputFormat, VoiceError>;
+    /// Starts capturing from a microphone that costs nobody anything: built in or wired, never Bluetooth. Fails with
+    /// [`VoiceError::NoMicrophone`] if there is none. Uses large buffers, because nobody waits for the sound.
+    fn open_quietly(&mut self) -> Result<InputFormat, VoiceError> {
+        self.open()
+    }
     /// Appends the interleaved samples captured since the last call.
     /// Fails with [`VoiceError::DeviceLost`] once the device is gone or audio went missing.
     fn read(&mut self, out: &mut Vec<f32>) -> Result<(), VoiceError>;
-    /// True once the person has chosen another default input than the one in use.
+    /// True once the person has chosen another default input than the one in use, or once there is a better quiet one.
     fn moved(&mut self) -> bool;
     /// Stops capturing. Returns `Ok` only when the system can no longer deliver audio.
     /// Does nothing if already closed, so it can be retried.
@@ -51,11 +59,25 @@ struct Capture {
     samples: Consumer<f32>,
     lost: Arc<AtomicBool>,
     device: Option<DeviceId>,
+    /// Opened with `open_quietly`.
+    quiet: bool,
     checked: Instant,
 }
 
-impl AudioInput for Microphone {
-    fn open(&mut self) -> Result<InputFormat, VoiceError> {
+/// The input to use now.
+fn choose(quiet: bool) -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    if !quiet {
+        return host.default_input_device();
+    }
+    let wanted = quiet_microphone()?;
+    host.input_devices()
+        .ok()?
+        .find(|d| d.id().is_ok_and(|id| id.id() == wanted))
+}
+
+impl Microphone {
+    fn start(&mut self, quiet: bool) -> Result<InputFormat, VoiceError> {
         self.close()?;
         // Without access macOS delivers silence instead of an error, so ask first.
         match microphone_access() {
@@ -68,10 +90,12 @@ impl AudioInput for Microphone {
             ErrorKind::DeviceNotAvailable => VoiceError::DeviceLost,
             _ => VoiceError::OpenFailed(e.to_string()),
         };
-        let device = cpal::default_host()
-            .default_input_device()
-            .ok_or(VoiceError::NoMicrophone)?;
-        let config = device.default_input_config().map_err(failed)?.config();
+        let device = choose(quiet).ok_or(VoiceError::NoMicrophone)?;
+        let supported = device.default_input_config().map_err(failed)?;
+        let mut config = supported.config();
+        if quiet && let SupportedBufferSize::Range { min, max } = supported.buffer_size() {
+            config.buffer_size = BufferSize::Fixed(QUIET_FRAMES.clamp(*min, *max));
+        }
         let format = InputFormat {
             rate: config.sample_rate,
             channels: config.channels,
@@ -116,6 +140,7 @@ impl AudioInput for Microphone {
             samples,
             lost,
             device,
+            quiet,
             checked: Instant::now(),
         };
         // Stored before starting, so that a failed start is still closed and checked.
@@ -125,6 +150,16 @@ impl AudioInput for Microphone {
             return Err(failed(e));
         }
         Ok(format)
+    }
+}
+
+impl AudioInput for Microphone {
+    fn open(&mut self) -> Result<InputFormat, VoiceError> {
+        self.start(false)
+    }
+
+    fn open_quietly(&mut self) -> Result<InputFormat, VoiceError> {
+        self.start(true)
     }
 
     fn read(&mut self, out: &mut Vec<f32>) -> Result<(), VoiceError> {
@@ -147,9 +182,7 @@ impl AudioInput for Microphone {
             return false;
         }
         capture.checked = Instant::now();
-        let current = cpal::default_host()
-            .default_input_device()
-            .and_then(|d| d.id().ok());
+        let current = choose(capture.quiet).and_then(|d| d.id().ok());
         current.is_some() && current != capture.device
     }
 

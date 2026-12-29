@@ -82,6 +82,8 @@ struct Pending {
     /// it is enough that the same thing goes to the same place.
     content: Option<[u8; 32]>,
     card: Approval,
+    /// What it does, if that is final.
+    kind: Option<Kind>,
     /// Apps that approving this opens for the rest of the task.
     grants: Vec<String>,
     note: Note,
@@ -92,6 +94,8 @@ struct Pending {
 struct After {
     /// What Tip has put somewhere with it.
     wrote: Option<String>,
+    /// The same, if it went into an address line.
+    addressed: Option<String>,
     /// It opened this list of choices.
     choosing: Option<Ref>,
 }
@@ -113,30 +117,55 @@ impl After {
             Input::Type { text, .. } => Some(text.clone()),
             _ => url::leads_to(input, ctx.app, ctx.snapshot).map(|u| url::contents(&u)),
         };
+        let addressed = match input {
+            Input::Type { target, text, .. } => {
+                let mut all = ctx.snapshot.elements.iter();
+                let line = all.find(|e| e.r == target.r);
+                line.filter(|e| scene::is_address_line(e))
+                    .map(|_| text.clone())
+            }
+            _ => None,
+        };
         Self {
             wrote,
+            addressed,
             choosing: list.map(|e| e.r),
         }
     }
 }
 
-/// Holds the task contract and pending approvals for one session.
+/// Everything that belongs to one request.
 #[derive(Default)]
-pub struct Gate {
-    task: Task,
-    memory: Memory,
-    epoch: Epoch,
-    pending: HashMap<String, Pending>,
-    issued: u64,
+pub(crate) struct Work {
+    pub task: Task,
+    /// The person's words as they were said.
+    pub said: Vec<String>,
     /// Apps approved for this task.
     granted: HashSet<String>,
     /// What Tip has typed or handed over in this task.
     wrote: Vec<String>,
+    /// What of it went into an address line.
+    addressed: Vec<String>,
     /// What reached other people or cost money in this task, and through which app.
     out: Vec<(String, Note)>,
     /// The list of choices that the last input opened.
     choosing: Option<Ref>,
-    ask_me: AskMe,
+}
+
+/// A request that waits for something, with its words and what was done for it. Only [`Gate::take_up`] can use it.
+pub struct Aside(Work);
+
+/// Holds the task contract and pending approvals for one session.
+#[derive(Default)]
+pub struct Gate {
+    pub(crate) work: Work,
+    memory: Memory,
+    pub(crate) epoch: Epoch,
+    pending: HashMap<String, Pending>,
+    issued: u64,
+    pub(crate) ask_me: AskMe,
+    /// Of the request, such as `he-IL`. Empty for English.
+    pub(crate) language: String,
     rules: HashMap<String, AppRule>,
     known_apps: HashMap<String, AppInfo>,
     own_apps: HashSet<String>,
@@ -147,26 +176,58 @@ impl Gate {
     pub fn begin_task(&mut self, words: &str, epoch: Epoch) {
         self.advance(epoch);
         self.pending.clear();
-        self.granted.clear();
-        self.wrote.clear();
-        self.out.clear();
-        self.choosing = None;
-        self.task = Task::default();
-        self.task.add(words);
+        self.work = Work::default();
+        self.hear(words);
+    }
+
+    fn hear(&mut self, words: &str) {
+        self.work.said.push(words.to_string());
+        self.work.task.add(words);
+    }
+
+    /// What the steps do that wait for the person or for the end of a heads-up.
+    pub(crate) fn waiting_kinds(&self) -> impl Iterator<Item = Kind> {
+        self.pending.values().filter_map(|p| p.kind)
+    }
+
+    /// Put the request in hand aside, because it waits for something. Others can run meanwhile, and neither gains words
+    /// from the other. What went out already stays known, so that it does not go out twice.
+    pub fn set_aside(&mut self) -> Aside {
+        self.pending.clear();
+        Aside(std::mem::take(&mut self.work))
+    }
+
+    /// Go on with it. Every approval from before is void.
+    pub fn take_up(&mut self, aside: Aside, epoch: Epoch) {
+        self.advance(epoch);
+        self.pending.clear();
+        self.work = aside.0;
+        self.work.choosing = None;
+    }
+
+    /// What the person told Tip to remember. It says who is meant by a name, and never counts as asking for a step. Call
+    /// it after [`Gate::begin_task`].
+    pub fn add_notes<'a>(&mut self, notes: impl Iterator<Item = &'a str>) {
+        notes.for_each(|n| self.work.task.note(n));
+    }
+
+    /// The next input repeats what the person has shown with their own hand, so they want it.
+    pub fn repeats_their_hand(&mut self, on: bool) {
+        self.work.task.by_hand = on;
     }
 
     /// The app that was in front when the person began their request. "Close this tab" names it as clearly as its name
     /// would, so it is not asked about. A rule of [`AppRule::Never`] still holds.
     pub fn started_in(&mut self, app: &AppInfo) {
-        self.granted.insert(app.bundle_id.clone());
+        self.work.granted.insert(app.bundle_id.clone());
     }
 
     /// Add more words from the person. Screen text must never reach this.
     pub fn add_words(&mut self, words: &str, epoch: Epoch) {
         self.advance(epoch);
         // They may well want it once more.
-        self.out.clear();
-        self.task.add(words);
+        self.work.out.clear();
+        self.hear(words);
     }
 
     /// Void every approval from an older epoch. Judging and approving do this too.
@@ -174,7 +235,7 @@ impl Gate {
         if epoch > self.epoch {
             self.epoch = epoch;
             self.pending.clear();
-            self.choosing = None;
+            self.work.choosing = None;
         }
     }
 
@@ -317,6 +378,11 @@ impl Gate {
             return Err(GateError::Changed);
         }
         let assessed = self.assess(live, ctx).map_err(|_| GateError::Changed)?;
+        let is_heads_up = p.content.is_none();
+        if is_heads_up && matches!(self.answer(&assessed), Answer::Ask) {
+            // It has turned out meanwhile that they did not ask for it, or they want to be asked now.
+            return Err(GateError::Changed);
+        }
         let mut card = self.card(live, ctx, &assessed);
         card.id.clone_from(&p.card.id);
         if still(card) != still(p.card.clone()) {
@@ -327,12 +393,12 @@ impl Gate {
 
     /// A permitted input that reaches other people or costs money has landed.
     pub fn went_out(&mut self, app: &AppInfo, note: Note) {
-        self.out.push((app.bundle_id.clone(), note));
+        self.work.out.push((app.bundle_id.clone(), note));
     }
 
     fn is_out(&self, app: &AppInfo, note: &Note) -> bool {
         let same = |(a, n): &(String, Note)| *a == app.bundle_id && n == note;
-        note.is_recognisable() && self.out.iter().any(same)
+        note.is_recognisable() && self.work.out.iter().any(same)
     }
 
     /// Whether this id belongs to a heads-up that is still on, and not to a card.
@@ -358,7 +424,8 @@ impl Gate {
         let Input::OpenUrl { url } = input else {
             return false;
         };
-        url::host_of(url).is_some_and(|h| self.task.gave_host(&h) || self.task.names_site(&h))
+        url::host_of(url)
+            .is_some_and(|h| self.work.task.gave_host(&h) || self.work.task.names_site(&h))
     }
 
     fn redeem(&mut self, p: Pending) -> Permit {
@@ -373,9 +440,10 @@ impl Gate {
         note: Note,
         after: After,
     ) -> Permit {
-        self.granted.extend(grants);
-        self.wrote.extend(after.wrote);
-        self.choosing = after.choosing;
+        self.work.granted.extend(grants);
+        self.work.wrote.extend(after.wrote);
+        self.work.addressed.extend(after.addressed);
+        self.work.choosing = after.choosing;
         Permit::issue(input, epoch, note)
     }
 
@@ -426,8 +494,13 @@ impl Gate {
                 return Err(reason.into());
             }
             if self.rule_for(&receiver.bundle_id) == AppRule::Never {
+                let goes = if matches!(input, Input::Drag { .. }) {
+                    "go to"
+                } else {
+                    "open in"
+                };
                 return Err(format!(
-                    "This would open in {}, and you told me never to use it.",
+                    "This would {goes} {}, and you told me never to use it.",
                     shorten(&receiver.name, 60)
                 ));
             }
@@ -444,10 +517,10 @@ impl Gate {
         let scene = Scene::new(
             ctx.app,
             ctx.snapshot,
-            &self.task,
+            &self.work.task,
             &self.memory,
-            &self.wrote,
-            self.choosing,
+            (&self.work.wrote, &self.work.addressed),
+            self.work.choosing,
         );
         let mut finding = rules::check_target(&scene, rules::assess(&scene, input));
         if finding.is_final() {
@@ -469,7 +542,7 @@ impl Gate {
         let needs_grant = app
             .filter(|_| rule == AppRule::Ask)
             .or(opens.cloned())
-            .filter(|a| !self.granted.contains(&a.bundle_id) && !self.task.names_app(a))
+            .filter(|a| !self.work.granted.contains(&a.bundle_id) && !self.work.task.names_app(a))
             .map(|a| a.bundle_id);
         if (finding.is_final() || needs_grant.is_some())
             && let Some(r) = rules::operated(&scene, input)
@@ -511,6 +584,10 @@ impl Gate {
                 Input::Type { .. } => "Type",
                 Input::Key { .. } | Input::Media { .. } => "Press",
                 Input::Scroll { .. } => "Scroll",
+                Input::Drag { .. } => "Drag",
+                Input::Select { .. } => "Select in",
+                Input::Slide { .. } => "Set",
+                Input::Hover { .. } => "Point at",
                 Input::Menu { .. } => "Choose",
                 Input::OpenApp { .. } | Input::OpenUrl { .. } => "Open",
                 Input::FocusWindow { .. } => "Switch to",
@@ -518,7 +595,14 @@ impl Gate {
         };
         let target = match input {
             Input::OpenApp { .. } => app.clone(),
-            Input::Click { target, .. } | Input::Type { target, .. } if !target.confirmed_name => {
+            Input::Click { target, .. }
+            | Input::Type { target, .. }
+            | Input::Drag { from: target, .. }
+            | Input::Select { target, .. }
+            | Input::Slide { target, .. }
+            | Input::Hover { target }
+                if !target.confirmed_name =>
+            {
                 // The model's wording must not pass for a label.
                 format!(
                     "a place found by sight, which I took for “{}”",
@@ -587,6 +671,7 @@ impl Gate {
             digest,
             content: is_card.then(|| content_of(ctx.snapshot, &input)),
             card,
+            kind: assessed.finding.is_final().then_some(assessed.finding.kind),
             grants: granted.into_iter().chain(opened_by(&input, ctx)).collect(),
             note: assessed.note(ctx.snapshot),
             after: After::new(&input, ctx),

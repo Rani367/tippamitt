@@ -1,17 +1,19 @@
 import catalogue from "../../../crates/engine/data/catalogue.json";
-import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus, Hardware, HistoryItem, Model, Notch, Page, Permissions, PermissionState, Phase, Settings, Signal, UiEvent } from "./bridge.ts";
+import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus, Hardware, HistoryItem, Memory, Model, Notch, Page, Permissions, PermissionState, Phase, Routine, Settings, Signal, SpeechLanguage, UiEvent } from "./bridge.ts";
 
 /**
  * A stand-in for Rust in a plain browser. Everything is scripted, nothing leaves the page.
  *
  *   ?scene=<task>   plays a task from speech to result and reacts to what you press
- *                   move (default), reply, screen, question, takeover, stuck, password, long
+ *                   move (default), reply, screen, question, takeover, stuck, password, long,
+ *                   lesson, learn (Tip watches), wait, offer (something to remember), point (draws on the screen)
  *   ?scene=<setup>  puts the Mac in a state for onboarding and settings
  *                   fresh, downloading, paused, failed, denied, some_apps, old_macos,
- *                   unsupported, low_disk, empty
+ *                   unsupported, low_disk, engine_failed, empty
  *                   broken: nothing can be read or saved. half_broken: only the settings can
  *                   slow: every answer takes three seconds
  *   ?phase=<phase>  holds one phase still, with the words of the scene. heads_up holds the moment before sending
+ *   ?lang=he        the interface in another language, also an unfinished one. long: every text 40% longer
  *   ?notch=none     a display without a notch
  *   ?ask=<rule>     never, surprises (default) or always, as in the settings
  *   ?speed=2        twice as fast
@@ -20,7 +22,7 @@ import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus,
  * Scenes combine with a comma: ?scene=reply,denied
  */
 
-export type TaskScene = "move" | "reply" | "screen" | "question" | "takeover" | "stuck" | "password" | "long";
+export type TaskScene = "move" | "reply" | "screen" | "question" | "takeover" | "stuck" | "password" | "long" | "lesson" | "learn" | "wait" | "offer" | "point";
 
 interface Task {
   said: string;
@@ -42,6 +44,13 @@ interface Task {
   blocked?: { bundle_id: string; name: string };
   /** What the person has to do themselves at `pauseAt`. */
   handOff?: string;
+  /** The steps are for the person: Tip points at them, or watches. */
+  hands?: "taught" | "watched";
+  /** What Tip waits for before the first step. */
+  waits?: string;
+  offer?: string;
+  /** It ends with a drawing on the screen. */
+  draws?: boolean;
 }
 
 const reply: Approval = {
@@ -120,6 +129,30 @@ export const TASKS: Record<TaskScene, Task> = {
     },
     headsUp: ["Sending", "to Priya Natarajan"], pauseAt: 7, summary: "Added 1,284.50 next to Travel and wrote to Priya", declined: "Added 1,284.50 next to Travel. The message was not sent", verified: false, seconds: 38,
   },
+  lesson: {
+    said: "Show me how to turn on dark mode",
+    steps: ["Open the Apple menu", "Choose “System Settings…”", "Click “Appearance”", "Click “Dark”"],
+    hands: "taught", summary: "You did it in 4 steps", verified: true, seconds: 41,
+  },
+  learn: {
+    said: "Watch me do this",
+    steps: ["Open Mail", "Press ⌘N", "Type “Sam” into “To:”", "Type “Week 52” into “Subject:”", "Click “Send”"],
+    hands: "watched", summary: "I’ll do it the same way when you say “Send the weekly report to Sam”", verified: true, seconds: 0,
+  },
+  wait: {
+    said: "Click Join when it appears",
+    waits: "I’ll click “Join” when it appears in Zoom",
+    steps: ["Click “Join”"], summary: "Clicked “Join” in Zoom", verified: true, seconds: 1,
+  },
+  offer: {
+    said: "No, I meant Sam Okafor",
+    steps: ["Open Mail", "Change the address to Sam Okafor"],
+    summary: "The draft is for Sam Okafor now", verified: true, seconds: 5, offer: "When I say Sam, I mean Sam Okafor",
+  },
+  point: {
+    said: "Where do I find the archive",
+    steps: [], summary: "Here is “Archive”", verified: true, seconds: 2, draws: true,
+  },
 };
 
 const ASK_ME: readonly AskMe[] = ["never", "surprises", "always"];
@@ -184,6 +217,7 @@ export class MockAgent {
   hold(phase: Phase, scene: TaskScene = this.#scene): void {
     this.#run++;
     this.#scene = scene;
+    this.#facts();
     const task = TASKS[scene];
     const asks = task.approval || task.question ? task : TASKS.reply;
     const now: UiEvent = { type: "phase", phase, epoch: ++this.#epoch };
@@ -191,15 +225,22 @@ export class MockAgent {
     const said: UiEvent = { type: "transcript", committed: task.said, tentative: "", done: true };
     const words = task.said.split(" ");
     const middle = Math.min(2, task.steps.length - 1);
+    const wait: UiEvent = { type: "waits", items: task.waits ? [{ id: "w-1", words: task.waits }] : [] };
     const steps: UiEvent[] = task.steps.slice(0, middle + 1).map((label, index) => ({ type: "step", index, label, ok: index < middle ? true : null }));
     const by: Record<Phase, UiEvent[]> = {
       resting: [now],
-      listening: [now, mic, { type: "transcript", committed: words.slice(0, -2).join(" "), tentative: words.slice(-2).join(" "), done: false }],
+      listening: [wait, now, mic, { type: "transcript", committed: words.slice(0, -2).join(" "), tentative: words.slice(-2).join(" "), done: false }],
       thinking: [said, now],
-      driving: [said, now, ...steps, { type: "aim", label: task.steps[middle]!, at: { x: 640, y: 400 }, frame: { x: 600, y: 384, w: 80, h: 32 } }],
+      driving: [said, now, ...steps, { type: "aim", label: task.steps[middle] ?? "", at: { x: 640, y: 400 }, frame: { x: 600, y: 384, w: 80, h: 32 }, to: null }],
       asking: [said, now, asks.approval ? { type: "approval_needed", approval: asks.approval } : { type: "question", id: "q-1", text: asks.question ?? "" }],
-      yielded: [said, ...steps, now, ...(task.handOff ? [{ type: "hand_off", id: "h-1", reason: task.handOff } as const] : [])],
-      done: [said, now, { type: "finished", summary: task.summary, verified: task.verified, seconds: task.seconds, steps: task.steps.length }],
+      yielded: task.hands === "taught" ? [said, now, { type: "lesson", on: true }, { type: "your_turn", id: "s-3", number: middle + 1, text: task.steps[middle]! }]
+        : task.hands === "watched" ? [said, now, { type: "learning", steps: middle + 1, last: task.steps[middle]! }]
+        : [said, ...steps, now, ...(task.handOff ? [{ type: "hand_off", id: "h-1", reason: task.handOff } as const] : [])],
+      done: task.waits ? [said, wait, now] : [
+        said, now, { type: "drawing", on: task.draws === true },
+        { type: "finished", summary: task.summary, verified: task.verified, seconds: task.seconds, steps: task.hands === "watched" ? 0 : task.steps.length },
+        ...(task.offer ? [{ type: "offer", id: "o-1", text: task.offer } as const] : []),
+      ],
       stuck: [said, now, { type: "app_not_allowed", ...(task.blocked ?? TASKS.stuck.blocked!) }],
     };
     this.#state = by[phase];
@@ -236,8 +277,62 @@ export class MockAgent {
       await this.#wait(run, 900);
       await this.#speak(run, TASKS[scene].said);
       await this.#wait(run, 550);
-      await this.#work(run, TASKS[scene]);
+      const task = TASKS[scene];
+      if (task.hands === "taught") await this.#teach(run, task);
+      else if (task.hands === "watched") await this.#watch(run, task);
+      else if (task.waits) await this.#await(run, task, task.waits);
+      else await this.#work(run, task);
     });
+  }
+
+  /** Tip points at each step. The person does it after a while, or `resume` skips it. */
+  async #teach(run: number, task: Task): Promise<void> {
+    this.#emit({ type: "transcript", committed: task.said, tentative: "", done: true });
+    this.#phase("thinking");
+    this.#emit({ type: "lesson", on: true });
+    for (const [index, text] of task.steps.entries()) {
+      await this.#wait(run, index === 0 ? 1500 : 700);
+      if (index === 2) this.#emit({ type: "say", text: "How everything looks is decided here." });
+      this.#phase("yielded");
+      this.#emit({ type: "your_turn", id: `s-${index}`, number: index + 1, text });
+      await Promise.race([this.#resumed(run), this.#wait(run, 5000)]);
+      this.#phase("thinking");
+    }
+    this.#emit({ type: "lesson", on: false });
+    this.#finish(task.summary, task.verified, task.seconds, task.steps.length);
+  }
+
+  async #watch(run: number, task: Task): Promise<void> {
+    this.#emit({ type: "transcript", committed: task.said, tentative: "", done: true });
+    this.#phase("yielded");
+    this.#emit({ type: "learning", steps: 0, last: "" });
+    const kept = this.#resumed(run);
+    void (async () => {
+      for (const [index, last] of task.steps.entries()) {
+        await this.#wait(run, 1800);
+        if (this.#now() !== "yielded") return;
+        this.#emit({ type: "learning", steps: index + 1, last });
+      }
+    })().catch(() => {});
+    await kept;
+    this.#phase("thinking");
+    await this.#wait(run, 900);
+    this.#finish(task.summary, true, 0, 0);
+  }
+
+  /** Says what it waits for, leaves, and comes back once it is there. */
+  async #await(run: number, task: Task, words: string): Promise<void> {
+    this.#emit({ type: "transcript", committed: task.said, tentative: "", done: true });
+    this.#phase("thinking");
+    await this.#wait(run, 900);
+    this.#emit({ type: "waits", items: [{ id: "w-1", words }] });
+    this.#phase("done");
+    await this.#wait(run, 4000);
+    this.#phase("resting");
+    await this.#wait(run, 6000);
+    this.#emit({ type: "waits", items: [] });
+    this.#emit({ type: "happened", request: task.said });
+    this.#finish(task.summary, task.verified, task.seconds, task.steps.length);
   }
 
   /** Words without a task, as in the tour. */
@@ -262,7 +357,8 @@ export class MockAgent {
         this.start();
         break;
       case "submit": {
-        const task: Task = { ...TASKS[this.#scene], said: command.text };
+        const task: Task = { ...TASKS[this.#scene], said: command.text, hands: undefined };
+        this.#facts();
         void this.#play((run) => this.#work(run, task));
         break;
       }
@@ -285,9 +381,24 @@ export class MockAgent {
         if (this.#practice && !command.on) this.#endPractice();
         this.#practice = command.on;
         break;
+      case "stop_waiting": {
+        const open = this.#state.find((e) => e.type === "waits");
+        this.#run++;
+        this.#emit({ type: "waits", items: open?.type === "waits" ? open.items.filter((w) => w.id !== command.id) : [] });
+        break;
+      }
+      case "remember":
+        break;
+      case "run":
+        void this.#play((run) => this.#work(run, { ...TASKS.move, said: command.routine }));
+        break;
+      case "dismiss":
+        // Reading a notice ends no wait.
+        if (this.#state.some((e) => e.type === "waits" && e.items.length)) this.#phase("resting");
+        else this.stop();
+        break;
       case "stop_listening":
       case "stop":
-      case "dismiss":
         this.stop();
         break;
     }
@@ -298,8 +409,17 @@ export class MockAgent {
     this.#run++;
     this.#quiet();
     const open = this.#state.find((e) => e.type === "heads_up");
+    this.#facts();
     if (open?.type === "heads_up") this.events.emit({ type: "heads_up_over", id: open.id, went_ahead: false });
     this.#phase("resting");
+  }
+
+  /** Stop ends every wait, every lesson and every drawing. */
+  #facts(): void {
+    for (const event of this.#state) {
+      if (event.type === "waits" && event.items.length) this.#emit({ type: "waits", items: [] });
+      else if ((event.type === "drawing" || event.type === "lesson") && event.on) this.#emit({ ...event, on: false });
+    }
   }
 
   #endPractice(): void {
@@ -346,7 +466,7 @@ export class MockAgent {
       }
       if (this.#now() !== "driving") this.#phase("driving");
       this.#emit({ type: "step", index, label, ok: null });
-      this.#emit({ type: "aim", label, at: { x: 420 + index * 160, y: 260 + (index % 2) * 180 }, frame: { x: 400 + index * 160, y: 244 + (index % 2) * 180, w: 96, h: 32 } });
+      this.#emit({ type: "aim", label, at: { x: 420 + index * 160, y: 260 + (index % 2) * 180 }, frame: { x: 400 + index * 160, y: 244 + (index % 2) * 180, w: 96, h: 32 }, to: null });
       await this.#wait(run, 1300);
       if (task.blocked && index === task.steps.length - 1) {
         this.#emit({ type: "landed", ok: false });
@@ -364,8 +484,13 @@ export class MockAgent {
       this.#emit({ type: "step", index, label, ok: true });
       await this.#wait(run, 350);
     }
+    if (task.draws) this.#emit({ type: "drawing", on: true });
     this.#finish(task.summary, task.verified, task.seconds, task.steps.length);
-    await this.#wait(run, 9000);
+    if (task.offer) {
+      await this.#wait(run, 1200);
+      this.#emit({ type: "offer", id: "o-1", text: task.offer });
+    }
+    await this.#wait(run, task.offer ? 14_000 : 9000);
     this.#phase("resting");
   }
 
@@ -423,8 +548,8 @@ export class MockAgent {
   }
 
   #phase(phase: Phase): void {
-    // The microphone is a fact of its own, whatever Tip is doing.
-    if (phase === "resting" || phase === "listening") this.#state = this.#state.filter((e) => e.type === "microphone");
+    // Facts of their own, whatever Tip is doing.
+    if (phase === "resting" || phase === "listening") this.#state = this.#state.filter((e) => e.type === "microphone" || e.type === "waits" || e.type === "drawing");
     this.#emit({ type: "phase", phase, epoch: this.#epoch });
   }
 
@@ -508,7 +633,7 @@ const progressOf = (model: Model): DownloadProgress => ({
   error: model.state === "failed" ? "The connection dropped at 12.2 GB. It can carry on from there." : null,
 });
 
-let engine: EngineStatus = chosen.active ? { state: "ready", name: "Splash", detail: chosen.name } : { state: "no_model", name: "", detail: "" };
+let engine: EngineStatus = has("engine_failed") ? { state: "failed", name: "Splash", detail: "exit status 1" } : chosen.active ? { state: "ready", name: "Splash", detail: chosen.name } : { state: "no_model", name: "", detail: "" };
 
 /** With `some_apps`, macOS lets Tip into the first five only. */
 const NAMES: [string, string][] = [
@@ -533,9 +658,28 @@ let history: HistoryItem[] = has("empty") || fresh ? [] : [
 ];
 
 let settings: Settings = {
-  shortcut: "ctrl+opt+space", hands_free: false, spoken_replies: false, sounds: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", pace: "balanced", engine_mode: "steady", text_size: "normal", open_at_login: false, keep_history: true,
+  shortcut: "ctrl+opt+space", hands_free: false, spoken_replies: false, sounds: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", text_size: "normal", language: null, wake_word: false, open_at_login: false, keep_history: true,
   onboarding_step: 0, onboarded: params.has("onboarded") ? params.get("onboarded") === "1" : !fresh && !has("downloading") && !has("paused") && !has("denied") && !has("some_apps"),
 };
+
+let memory: Memory = has("empty") || fresh ? { instructions: "", notes: [] } : {
+  instructions: "Keep mails short. Sign them with “Best, Robin”.",
+  notes: [
+    { id: "n1", text: "I use Fantastical, not Calendar", at: at(17 * 24 * hour) },
+    { id: "n2", text: "The weekly report is the newest file in Reports", at: at(30 * hour) },
+    { id: "n3", text: "Sam means Sam Okafor", at: at(2 * hour) },
+  ],
+};
+let routines: Routine[] = has("empty") || fresh ? [] : [
+  {
+    id: "r1", name: "Weekly report", say: ["send the weekly report to ", 0], gaps: ["Sam"],
+    steps: ["Open Mail", "Press ⌘N", "Type “Sam” into “To:”", "Write something like “Week 52” into “Subject:”", "Click “Send”"],
+    schedule: { days: [4], at: "16:00", values: ["Sam"] }, next: at(-3 * 24 * hour), last: { at: at(4 * 24 * hour), end: "checked" }, stumbled: 4,
+  },
+  { id: "r2", name: "Tidy up", say: ["tidy up my desktop"], gaps: [], steps: ["Open Finder", "Sort the desktop by kind", "Make a folder called “Screenshots”"], schedule: null, next: null, last: null, stumbled: null },
+];
+const erased: Routine[] = [];
+const languages: SpeechLanguage[] = [{ code: "en-US", name: "English", state: "ready" }, { code: "he-IL", name: "Hebrew", state: has("fresh") ? "adding" : "ready" }];
 
 const downloads = new Topic<DownloadProgress>(() => models.filter((m) => bytes.has(m.id)).map(progressOf));
 const permissionChanges = new Topic<Permissions>(() => [permissions]);
@@ -642,8 +786,33 @@ export const mockBridge: Bridge = {
   history: () => later(history),
   clearHistory: () => { history = []; return nothing(); },
 
+  memory: () => later(memory),
+  saveMemory: (next) => {
+    if (next.notes.some((n) => /password/i.test(n.text))) return Promise.reject("I never keep passwords, codes or card numbers. A password manager does that better.");
+    memory = next;
+    return later(memory);
+  },
+  routines: () => later(routines),
+  saveRoutine: (id, name, schedule) => {
+    const routine = routines.find((r) => r.id === id);
+    if (!routine) return Promise.reject("This routine is gone.");
+    const next: Routine = { ...routine, name, schedule };
+    routines = routines.map((r) => (r.id === id ? next : r));
+    return later(next);
+  },
+  removeRoutine: (id) => { erased.push(...routines.filter((r) => r.id === id)); routines = routines.filter((r) => r.id !== id); return nothing(); },
+  restoreRoutine: (id) => {
+    const back = erased.findLast((r) => r.id === id);
+    if (!back) return Promise.reject("This routine is gone.");
+    if (!routines.some((r) => r.id === id)) routines = [back, ...routines];
+    return later(back);
+  },
+
+  speechLanguages: () => later(languages),
+
   settings: () => later(settings, 0),
   saveSettings: (patch) => { settings = { ...settings, ...patch }; settingsChanges.emit(settings); return later(settings, 0); },
+  version: () => later("1.0.0", 0),
 
   notch: () => later(notch, 0),
   resizeCompanion: nothing,

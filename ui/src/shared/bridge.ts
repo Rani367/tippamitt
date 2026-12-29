@@ -17,11 +17,17 @@ export interface Approval {
   from_screen: string | null;
 }
 
+/** One thing that Tip waits for, in words for the person. */
+export interface Wait { id: string; words: string }
+/** Why Tip does not listen for its name although it was asked to. */
+export type NameOff = "in_use" | "locked" | "power" | "bluetooth" | "no_access";
+
 export type UiEvent =
   | { type: "phase"; phase: Phase; epoch: number }
   | { type: "transcript"; committed: string; tentative: string; done: boolean }
   | { type: "say"; text: string }
-  | { type: "aim"; label: string; at: Point; frame: Rect | null }
+  /** With `to`, the mitt carries it there. */
+  | { type: "aim"; label: string; at: Point; frame: Rect | null; to: Point | null }
   | { type: "landed"; ok: boolean }
   | { type: "step"; index: number; label: string; ok: boolean | null }
   | { type: "approval_needed"; approval: Approval }
@@ -44,7 +50,23 @@ export type UiEvent =
   /** The microphone is really open or really closed. */
   | { type: "microphone"; open: boolean }
   /** Speech while practice is on. Never part of a task. */
-  | { type: "practice"; listening: boolean; committed: string; tentative: string; done: boolean };
+  | { type: "practice"; listening: boolean; committed: string; tentative: string; done: boolean }
+  /** Everything Tip waits for, each time it changes. A fact of its own, whatever the phase is. */
+  | { type: "waits"; items: Wait[] }
+  /** What Tip waited for has come, and a piece of work of its own begins. `request` is what the person had asked for. */
+  | { type: "happened"; request: string }
+  /** Something is drawn on the screen, or nothing is any more. A fact of its own. */
+  | { type: "drawing"; on: boolean }
+  /** The person is being taught, and works with their own hands. */
+  | { type: "lesson"; on: boolean }
+  /** The next step of a lesson, which is for the person. The phase is `yielded`. `resume` skips it. */
+  | { type: "your_turn"; id: string; number: number; text: string }
+  /** Tip watches the person, to learn from them. The phase is `yielded`. `resume` keeps it, `stop` forgets it. */
+  | { type: "learning"; steps: number; last: string }
+  /** Something worth remembering, in the person's own words. It goes when the result goes. */
+  | { type: "offer"; id: string; text: string }
+  /** The microphone is open for Tip's name and nothing else. A fact of its own. */
+  | { type: "name_watch"; on: boolean; off: NameOff | null };
 
 export type UiCommand =
   /** During work this is the person speaking up. While a question is open, what they say is the answer. */
@@ -62,7 +84,13 @@ export type UiCommand =
   /** The person has read the result or the problem. Changes nothing else. */
   | { type: "dismiss" }
   /** While on, listening only shows words as `practice` events, and nothing said becomes a request. */
-  | { type: "practice"; on: boolean };
+  | { type: "practice"; on: boolean }
+  /** Gives up one of the things in the last `waits`. */
+  | { type: "stop_waiting"; id: string }
+  /** Keeps what the last `offer` says. */
+  | { type: "remember"; id: string }
+  /** One value for each gap of the routine. */
+  | { type: "run"; routine: string; values: string[] };
 
 export type PermissionKind = "microphone" | "screen" | "control";
 export type PermissionState = "unknown" | "denied" | "some_apps" | "granted";
@@ -83,7 +111,7 @@ export interface Hardware {
   free_disk_gb: number;
   macos: string;
   supported: boolean;
-  /** The engine for this Mac can work in either `engine_mode`. Otherwise that setting changes nothing. */
+  /** Its fast engine runs on this Mac. */
   engine_modes: boolean;
   /** One plain sentence on what to expect on this Mac. */
   expectation: string;
@@ -143,7 +171,33 @@ export interface HistoryItem {
 export type TextSize = "normal" | "large" | "larger";
 /** `surprises`: only before something final that the person did not ask for. `always`: before anything final. */
 export type AskMe = "never" | "surprises" | "always";
-export type Page = "activity" | "apps" | "models" | "settings";
+export type Page = "activity" | "routines" | "memory" | "apps" | "settings";
+/** The languages of the interface. */
+export type Tongue = "en" | "he" | "es" | "fr" | "de" | "ja";
+
+export interface Note { id: string; text: string; /** Unix seconds. */ at: number }
+export interface Memory { /** How Tip should work. */ instructions: string; notes: Note[] }
+
+export interface Schedule { /** Monday is 0. */ days: number[]; /** Such as "16:00". */ at: string; /** One for each gap. */ values: string[] }
+export interface Routine {
+  id: string;
+  name: string;
+  /** Text with gaps: a number is the place of a value. */
+  say: (string | number)[];
+  /** What stood in each gap last time. */
+  gaps: string[];
+  /** For the person to read. */
+  steps: string[];
+  schedule: Schedule | null;
+  /** Unix seconds of the next run by itself. */
+  next: number | null;
+  last: { at: number; end: "checked" | "not_checked" | "stopped" | "stuck" | "missed" } | null;
+  /** The step at which Tip had to find another way last time. The first one is 1. */
+  stumbled: number | null;
+}
+
+/** A language that Tip can hear. Those of the person come from Apple by themselves, and `adding` ones are on their way. */
+export interface SpeechLanguage { code: string; name: string; state: "ready" | "missing" | "adding" }
 
 export interface Settings {
   shortcut: string;
@@ -152,11 +206,12 @@ export interface Settings {
   spoken_replies: boolean;
   sounds: boolean;
   ask_me: AskMe;
-  pace: "deliberate" | "balanced" | "fast";
-  /** How the model answers. A change starts the engine again, after the task in hand. */
-  engine_mode: "steady" | "fast";
   /** For both windows. */
   text_size: TextSize;
+  /** Of the interface. Null is the first language of macOS that we have. */
+  language: Tongue | null;
+  /** Answer to "Hey Tippamitt". No page shows it until the detector is good enough. */
+  wake_word: boolean;
   open_at_login: boolean;
   keep_history: boolean;
   onboarding_step: number;
@@ -180,7 +235,7 @@ export interface Bridge {
   onNotch(handler: (notch: Notch | null) => void): () => void;
   /** Settings saved in either window. */
   onSettings(handler: (settings: Settings) => void): () => void;
-  /** Go to this page. The first page of a new window is in its address, as in `index.html#models`, so nothing is sent at first. */
+  /** Go to this page. The first page of a new window is in its address, as in `index.html#memory`, so nothing is sent at first. */
   onPage(handler: (page: Page) => void): () => void;
 
   send(command: UiCommand): Promise<void>;
@@ -209,8 +264,21 @@ export interface Bridge {
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;
 
+  memory(): Promise<Memory>;
+  /** Refuses passwords, and anything too long, with a sentence for the person. */
+  saveMemory(memory: Memory): Promise<Memory>;
+  routines(): Promise<Routine[]>;
+  saveRoutine(id: string, name: string, schedule: Schedule | null): Promise<Routine>;
+  removeRoutine(id: string): Promise<void>;
+  /** Takes back the last `removeRoutine` with this id. A time that it had begins again now. */
+  restoreRoutine(id: string): Promise<Routine>;
+
+  speechLanguages(): Promise<SpeechLanguage[]>;
+
   settings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
+  /** Of the app, such as "1.0.2". */
+  version(): Promise<string>;
 
   notch(): Promise<Notch | null>;
   /** The companion asks for its window to be this big. Call once per layout change, never per frame. */

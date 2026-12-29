@@ -1,4 +1,5 @@
-//! Names the person is likely to say now: what is in front of them, then their windows, then their apps.
+//! Names the person is likely to say now: what is in front of them, then their windows, then what they told Tip about,
+//! then their apps.
 
 use contract::Perceive;
 use policy::{Gate, clean};
@@ -15,7 +16,7 @@ const NAMED: [&str; 9] = [
 ];
 
 /// Reads the window in front, unless its app may not be read. Blocks, so keep it off the async threads.
-pub fn gather(perceive: &dyn Perceive, gate: &Gate, apps: &[String]) -> Vec<String> {
+pub fn gather(perceive: &dyn Perceive, gate: &Gate, known: &[String]) -> Vec<String> {
     let mut words = Words::default();
     let readable = perceive.frontmost().is_ok_and(|app| gate.may_read(&app));
     if readable
@@ -36,7 +37,7 @@ pub fn gather(perceive: &dyn Perceive, gate: &Gate, apps: &[String]) -> Vec<Stri
             words.add(&window.title);
         }
     }
-    apps.iter().for_each(|name| words.add(name));
+    known.iter().for_each(|name| words.add(name));
     words.list
 }
 

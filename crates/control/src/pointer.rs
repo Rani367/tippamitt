@@ -1,10 +1,19 @@
-//! The agent's own pointer: a click-through layer that shows where input is about to land.
+//! The agent's own pointer, and what it draws: a click-through layer that shows where input is about to land, and what
+//! the person should look at.
 //!
 //! Core Animation does all the moving, so our process does no work between calls, and nothing at
 //! all once the pointer is hidden.
 
-use crate::coords;
-use contract::{Point, Rect};
+use crate::{
+    coords,
+    marks::{
+        Placed, Words,
+        paint::{self, DUSK, FOG, TANGERINE, color},
+        scene::{Around, Pen, Sheet},
+    },
+    windows,
+};
+use contract::{Point, Rect, Sight};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
     NSBackingStoreType, NSBitmapImageRep, NSColor, NSFont, NSFontAttributeName,
@@ -12,21 +21,18 @@ use objc2_app_kit::{
     NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGColor, CGImage, CGMutablePath, CGPath};
-use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString, ns_string};
+use objc2_core_graphics::{CGImage, CGMutablePath, CGPath};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSNumber, NSString, NSValue, ns_string};
 use objc2_quartz_core::{
     CABasicAnimation, CAFrameRateRange, CAKeyframeAnimation, CALayer, CAMediaTiming,
-    CAMediaTimingFunction, CAShapeLayer, CATextLayer, CATransaction, kCALineJoinRound,
+    CAMediaTimingFunction, CAShapeLayer, CATextLayer, CATransaction, kCAAnimationDiscrete,
+    kCALineJoinRound,
 };
 use std::time::Duration;
 
 /// Just above pop-up menus. Hit-testing recognises our click-through panels by this level.
 pub(crate) const LEVEL: isize = 102;
 
-/// Tangerine, dusk and fog from docs/DESIGN.md.
-const ACCENT: [f64; 3] = [1.0, 0.541, 0.361];
-const INK: [f64; 3] = [0.153, 0.196, 0.306];
-const WORDS: [f64; 3] = [0.863, 0.898, 0.937];
 const FADE: f64 = 0.12;
 /// Long enough to be seen as a pat, and over before the next step.
 const PAT: f64 = 0.16;
@@ -116,10 +122,6 @@ fn label_origin(at: Point, width: f64, screen: Rect) -> Point {
     }
 }
 
-fn color([r, g, b]: [f64; 3], alpha: f64) -> CFRetained<CGColor> {
-    CGColor::new_srgb(r, g, b, alpha)
-}
-
 fn rounded(frame: Rect, radius: f64) -> CFRetained<CGPath> {
     // CoreGraphics aborts when the radius is more than half of a side.
     let radius = radius.min(frame.w / 2.0).min(frame.h / 2.0).max(0.0);
@@ -146,7 +148,7 @@ fn arrow_layer() -> Retained<CALayer> {
     let arrow_shape = CAShapeLayer::new();
     arrow_shape.setAnchorPoint(CGPoint::ZERO);
     arrow_shape.setPath(Some(&arrow()));
-    arrow_shape.setFillColor(Some(&color(ACCENT, 1.0)));
+    arrow_shape.setFillColor(Some(&color(TANGERINE, 1.0)));
     arrow_shape.setStrokeColor(Some(&color([1.0; 3], 1.0)));
     arrow_shape.setLineWidth(1.8);
     // SAFETY: an immutable constant exported by QuartzCore.
@@ -168,6 +170,9 @@ pub(crate) struct Scene {
     ring: Retained<CAShapeLayer>,
     label: Retained<CALayer>,
     text: Retained<CATextLayer>,
+    /// Lies below everything that belongs to the pointer.
+    marks: Sheet,
+    scale: f64,
 }
 
 impl Scene {
@@ -181,10 +186,12 @@ impl Scene {
         let root = CALayer::new();
         root.setGeometryFlipped(true);
         root.setFrame(coords::to_cg(size));
+        let below = CALayer::new();
+        root.addSublayer(&below);
 
         let outline = CAShapeLayer::new();
-        outline.setStrokeColor(Some(&color(ACCENT, 1.0)));
-        outline.setFillColor(Some(&color(ACCENT, 0.10)));
+        outline.setStrokeColor(Some(&color(TANGERINE, 1.0)));
+        outline.setFillColor(Some(&color(TANGERINE, 0.10)));
         outline.setLineWidth(2.5);
 
         let ring = CAShapeLayer::new();
@@ -195,7 +202,7 @@ impl Scene {
         // SAFETY: a null transform means identity.
         let circle = unsafe { CGPath::with_ellipse_in_rect(ring.bounds(), std::ptr::null()) };
         ring.setPath(Some(&circle));
-        ring.setStrokeColor(Some(&color(ACCENT, 1.0)));
+        ring.setStrokeColor(Some(&color(TANGERINE, 1.0)));
         ring.setFillColor(None);
         ring.setLineWidth(2.0);
 
@@ -205,10 +212,10 @@ impl Scene {
         let label = CALayer::new();
         label.setAnchorPoint(CGPoint::ZERO);
         label.setCornerRadius(LABEL_HEIGHT / 2.0);
-        label.setBackgroundColor(Some(&color(INK, 0.94)));
+        label.setBackgroundColor(Some(&color(DUSK, 0.94)));
         let text = CATextLayer::new();
         text.setFontSize(FONT_SIZE);
-        text.setForegroundColor(Some(&color(WORDS, 1.0)));
+        text.setForegroundColor(Some(&color(FOG, 1.0)));
         text.setContentsScale(scale);
         label.addSublayer(&text);
 
@@ -226,6 +233,8 @@ impl Scene {
             ring,
             label,
             text,
+            marks: Sheet::new(below),
+            scale,
         }
     }
 
@@ -279,6 +288,7 @@ impl Scene {
     ) -> Duration {
         let position = CGPoint::new(at.x, at.y);
         let was_visible = self.arrow.opacity() > 0.0;
+        self.arrow.removeAllAnimations();
         self.arrow.setPosition(position);
         self.arrow.setOpacity(1.0);
         self.ring.setPosition(position);
@@ -350,6 +360,123 @@ impl Scene {
         }
     }
 
+    /// Takes along what it holds, as the drag below it does. `after` is the time until that begins to move.
+    pub fn carry(
+        &self,
+        from: Point,
+        to: Point,
+        after: Duration,
+        time: Duration,
+        reduce_motion: bool,
+    ) {
+        let (after, time) = (after.as_secs_f64(), time.as_secs_f64());
+        self.arrow.setPosition(CGPoint::new(to.x, to.y));
+        self.arrow.setOpacity(1.0);
+        let outline = self.outline.opacity();
+        self.outline.setOpacity(0.0);
+        fade(&self.outline, outline, 0.0, FADE);
+        if let Some(pat) = &self.pat {
+            hold(&self.arrow, pat, after + time);
+        }
+        // The one animation that a new target has to replace.
+        let key = ns_string!("position");
+        if reduce_motion {
+            // It goes at the one place and comes at the other, and nothing travels.
+            let whole = after + time;
+            let (gone, back) = (after / whole, 1.0 - FADE / whole);
+            let middle = f64::midpoint(gone, back);
+            let there = CAKeyframeAnimation::animationWithKeyPath(Some(key));
+            // SAFETY: an immutable constant exported by QuartzCore.
+            there.setCalculationMode(unsafe { kCAAnimationDiscrete });
+            let places = [from, to].map(point_value);
+            keyframes(&there, &places, &[0.0, middle, 1.0], whole);
+            self.arrow.addAnimation_forKey(&there, Some(key));
+            let seen = CAKeyframeAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
+            let times = [0.0, gone, middle, back, 1.0];
+            let shown = [1.0, 1.0, 0.0, 0.0, 1.0].map(NSNumber::new_f64);
+            keyframes(&seen, &shown.map(Into::into), &times, whole);
+            self.arrow
+                .addAnimation_forKey(&seen, Some(ns_string!("opacity")));
+            return;
+        }
+        paint::carry(&self.arrow, from, to, time, after, key);
+    }
+
+    /// Draw, move or take away marks. The mitt draws what is new, rests beside a step, and leaves after everything else.
+    pub fn show_marks(&mut self, marks: &[Placed], around: &Around<'_>, may_draw: bool) {
+        let from = self.arrow_position();
+        let lead = |start: Point| {
+            from.map_or(0.0, |p| glide_seconds((p.x - start.x).hypot(p.y - start.y)))
+        };
+        let nothing = |_: Point| 0.0;
+        let is_led = may_draw && !around.reduce_motion;
+        let pens = self
+            .marks
+            .show(marks, around, if is_led { &lead } else { &nothing });
+        let step = marks.iter().rev().find(|p| p.mark.is_step);
+        if !may_draw {
+            return;
+        }
+        if let Some((first, last)) = pens.first().zip(pens.last()) {
+            self.follow_pens(
+                &pens,
+                first,
+                last,
+                from,
+                step.is_some(),
+                around.reduce_motion,
+            );
+        } else if let Some(rest) = step.and_then(|p| self.marks.rest_at(p.mark.id)) {
+            let at = self.arrow.position();
+            if self.arrow.opacity() > 0.0 && (at.x, at.y) != (rest.x, rest.y) {
+                self.arrow.removeAllAnimations();
+                self.arrow.setPosition(CGPoint::new(rest.x, rest.y));
+            }
+        }
+    }
+
+    fn follow_pens(
+        &self,
+        pens: &[Pen],
+        first: &Pen,
+        last: &Pen,
+        from: Option<Point>,
+        stays: bool,
+        reduce_motion: bool,
+    ) {
+        /// After the last line, when nobody waits for the next step.
+        const LINGER: f64 = 0.2;
+        let (Some(start), Some(end)) = (first.line.first(), last.line.last()) else {
+            return;
+        };
+        if reduce_motion && !stays {
+            return;
+        }
+        self.arrow.removeAllAnimations();
+        self.arrow.setPosition(CGPoint::new(end.x, end.y));
+        self.arrow.setOpacity(1.0);
+        if from.is_none() || reduce_motion {
+            fade(&self.arrow, 0.0, 1.0, FADE);
+        }
+        if reduce_motion {
+            return;
+        }
+        if let Some(from) = from {
+            fly(&self.arrow, from, *start, first.delay);
+        }
+        for (n, pen) in pens.iter().enumerate() {
+            let key = NSString::from_str(&format!("pen{n}"));
+            paint::trace(&self.arrow, &pen.line, pen.seconds, pen.delay, &key);
+        }
+        if !stays {
+            paint::fade_out(&self.arrow, FADE, last.delay + last.seconds + LINGER);
+        }
+    }
+
+    fn has_pointer(&self) -> bool {
+        self.arrow.opacity() > 0.0
+    }
+
     fn clear(&self) {
         for layer in [&*self.arrow, &*self.outline, &*self.ring, &*self.label] {
             layer.removeAllAnimations();
@@ -367,6 +494,25 @@ impl Scene {
             .map_or(self.arrow.position(), |l| l.position());
         Some(Point { x: p.x, y: p.y })
     }
+}
+
+fn point_value(p: Point) -> Retained<AnyObject> {
+    // SAFETY: plain geometry, which the value copies.
+    let value = unsafe { NSValue::valueWithPoint(CGPoint::new(p.x, p.y)) };
+    value.into()
+}
+
+fn keyframes(
+    animation: &CAKeyframeAnimation,
+    values: &[Retained<AnyObject>],
+    times: &[f64],
+    seconds: f64,
+) {
+    // SAFETY: callers pass values of the type of their property, and times from 0 to 1.
+    unsafe { animation.setValues(Some(&NSArray::from_retained_slice(values))) };
+    let times: Vec<_> = times.iter().map(|t| NSNumber::new_f64(*t)).collect();
+    animation.setKeyTimes(Some(&NSArray::from_retained_slice(&times)));
+    animation.setDuration(seconds);
 }
 
 /// Bends upwards on the way, as something that glides does, and always arrives from above.
@@ -421,6 +567,10 @@ fn animate(layer: &CALayer, key: &NSString, from: &AnyObject, to: &AnyObject, se
 
 /// Shows another picture for a moment.
 fn swap(layer: &CALayer, picture: &CGImage) {
+    hold(layer, picture, PAT);
+}
+
+fn hold(layer: &CALayer, picture: &CGImage, seconds: f64) {
     let key = ns_string!("contents");
     let animation = CABasicAnimation::animationWithKeyPath(Some(key));
     // SAFETY: a CGImage is one of the types that `contents` takes.
@@ -428,7 +578,7 @@ fn swap(layer: &CALayer, picture: &CGImage) {
         animation.setFromValue(Some(picture.as_ref()));
         animation.setToValue(Some(picture.as_ref()));
     }
-    animation.setDuration(PAT);
+    animation.setDuration(seconds);
     layer.addAnimation_forKey(&animation, Some(key));
 }
 
@@ -454,6 +604,8 @@ fn at_once<T>(change: impl FnOnce() -> T) -> T {
 struct Stage {
     /// The display in global points.
     bounds: Rect,
+    /// The menu bar, in points of the display. Empty if there is none now.
+    menu_bar: Rect,
     panel: Retained<NSPanel>,
     scene: Scene,
 }
@@ -504,8 +656,16 @@ impl Stage {
         // The pointer is decoration. VoiceOver should not find an empty window.
         objc2_app_kit::NSAccessibility::setAccessibilityElement(&*panel, false);
         panel.setContentView(Some(&view));
+        let visible = screen.visibleFrame();
+        let menu_bar = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: frame.size.width,
+            h: frame.origin.y + frame.size.height - visible.origin.y - visible.size.height,
+        };
         Self {
             bounds: coords::from_appkit(frame, main_height),
+            menu_bar,
             panel,
             scene,
         }
@@ -517,15 +677,45 @@ impl Stage {
             y: p.y - self.bounds.y,
         }
     }
+
+    fn local_rect(&self, r: Rect) -> Rect {
+        Rect {
+            x: r.x - self.bounds.x,
+            y: r.y - self.bounds.y,
+            ..r
+        }
+    }
+
+    fn local_mark(&self, p: &Placed) -> Placed {
+        Placed {
+            sight: match p.sight {
+                Sight::At(frame) => Sight::At(self.local_rect(frame)),
+                other => other,
+            },
+            to: p.to.map(|r| self.local_rect(r)),
+            view: self.local_rect(p.view),
+            ..p.clone()
+        }
+    }
+
+    /// Off the screen as soon as there is nothing on it.
+    fn settle(&self) {
+        if !self.scene.has_pointer() && self.scene.marks.is_empty() {
+            self.panel.orderOut(None);
+        }
+    }
 }
 
 /// Main thread only. Creates its panels on first use and rebuilds them when displays change.
 pub struct PointerOverlay {
     main: MainThreadMarker,
     mitt: Option<Mitt>,
+    words: Words,
     stages: Vec<Stage>,
     /// The display the pointer is on.
     current: Option<usize>,
+    /// The mitt is here because of the marks, and leaves with them.
+    is_drawing: bool,
 }
 
 impl PointerOverlay {
@@ -534,9 +724,16 @@ impl PointerOverlay {
         Self {
             main,
             mitt,
+            words: Words::new(&[], 1.0),
             stages: vec![],
             current: None,
+            is_drawing: false,
         }
+    }
+
+    /// The typeface and size for what is written beside marks from now on.
+    pub fn set_words(&mut self, words: Words) {
+        self.words = words;
     }
 
     /// Point at `at`, outline `frame` and name the action, all in global points. Wait for the
@@ -554,17 +751,14 @@ impl PointerOverlay {
                 .and_then(|i| self.stages.get(i))
             {
                 old.scene.clear();
-                old.panel.orderOut(None);
+                old.settle();
             }
             self.current = Some(next);
+            self.is_drawing = false;
             let stage = &self.stages[next];
             let from = stage.scene.arrow_position();
             stage.panel.orderFrontRegardless();
-            let frame = frame.map(|f| Rect {
-                x: f.x - stage.bounds.x,
-                y: f.y - stage.bounds.y,
-                ..f
-            });
+            let frame = frame.map(|f| stage.local_rect(f));
             stage
                 .scene
                 .aim(from, stage.local(at), frame, label, reduce_motion)
@@ -578,13 +772,118 @@ impl PointerOverlay {
         }
     }
 
-    /// Remove everything from the screen, for example when the run ends or the person takes over.
+    /// Where the mitt or arrow is right now, in global points.
+    pub fn position(&self) -> Option<Point> {
+        let stage = self.stages.get(self.current?)?;
+        let at = stage.scene.arrow_position()?;
+        Some(Point {
+            x: at.x + stage.bounds.x,
+            y: at.y + stage.bounds.y,
+        })
+    }
+
+    /// Move to `to` after a pause, as the drag below it does. `time` is what `carry_time` says for the way.
+    pub fn carry(&mut self, to: Point, after: Duration, time: Duration) {
+        let Some(start) = self.current else {
+            return;
+        };
+        let Some(end) = self.stages.iter().position(|s| s.bounds.contains(to)) else {
+            return;
+        };
+        let Some(from) = self.position() else {
+            return;
+        };
+        let reduce_motion = reduces_motion();
+        at_once(|| {
+            // From one display to another it leaves the one at its edge while it comes in on the other.
+            for (n, stage) in self.stages.iter().enumerate() {
+                if n == start || n == end {
+                    stage.panel.orderFrontRegardless();
+                    let (from, to) = (stage.local(from), stage.local(to));
+                    stage.scene.carry(from, to, after, time, reduce_motion);
+                }
+            }
+        });
+        self.current = Some(end);
+    }
+
+    /// Everything that is drawn now. An empty list clears it in the same screen update.
+    pub fn show_marks(&mut self, marks: &[Placed]) {
+        if marks.is_empty() {
+            at_once(|| {
+                for stage in &mut self.stages {
+                    stage.scene.marks.clear();
+                    if self.is_drawing {
+                        stage.scene.clear();
+                    }
+                    stage.settle();
+                }
+            });
+            if std::mem::take(&mut self.is_drawing) {
+                self.current = None;
+            }
+            return;
+        }
+        self.follow_displays();
+        let reduce_motion = reduces_motion();
+        let others = obstacles();
+        let homes: Vec<Option<usize>> = marks.iter().map(|p| self.home_of(p)).collect();
+        // The mitt goes to the display of the newest mark that can be seen, unless it is busy with an action.
+        let is_free = self.current.is_none() || self.is_drawing;
+        let wanted = homes.iter().rev().flatten().next().copied();
+        let pen = wanted.filter(|_| is_free);
+        at_once(|| {
+            for (n, stage) in self.stages.iter_mut().enumerate() {
+                let here: Vec<Placed> = marks
+                    .iter()
+                    .zip(&homes)
+                    .filter(|(_, home)| **home == Some(n))
+                    .map(|(p, _)| stage.local_mark(p))
+                    .collect();
+                let mut avoid: Vec<Rect> = others.iter().map(|r| stage.local_rect(*r)).collect();
+                avoid.push(stage.menu_bar);
+                let around = Around {
+                    words: &self.words,
+                    scale: stage.scene.scale,
+                    screen: stage.scene.size,
+                    avoid: &avoid,
+                    reduce_motion,
+                };
+                if !here.is_empty() {
+                    stage.panel.orderFrontRegardless();
+                } else if self.is_drawing && pen.is_some() && pen != Some(n) {
+                    stage.scene.clear();
+                }
+                stage.scene.show_marks(&here, &around, pen == Some(n));
+                stage.settle();
+            }
+        });
+        if let Some(pen) = pen {
+            self.current = Some(pen);
+            self.is_drawing = true;
+        }
+    }
+
+    /// The display that shows a mark. One that cannot be seen now stays where it was, so that it can fade.
+    fn home_of(&self, placed: &Placed) -> Option<usize> {
+        let on = |p: Point| self.stages.iter().position(|s| s.bounds.contains(p));
+        match placed.middle() {
+            Some(middle) => on(middle),
+            None => {
+                let id = placed.mark.id;
+                self.stages.iter().position(|s| s.scene.marks.has(id))
+            }
+        }
+    }
+
+    /// Take the pointer from the screen, for example when the run ends or the person takes over. Marks stay.
     pub fn hide(&mut self) {
         self.current = None;
+        self.is_drawing = false;
         at_once(|| {
             for stage in &self.stages {
                 stage.scene.clear();
-                stage.panel.orderOut(None);
+                stage.settle();
             }
         });
     }
@@ -605,18 +904,34 @@ impl PointerOverlay {
         {
             return;
         }
-        self.hide();
+        self.put_away();
         self.stages = screens
             .iter()
             .map(|s| Stage::new(self.main, &s, main_height, self.mitt.as_ref()))
             .collect();
     }
+
+    fn put_away(&mut self) {
+        self.show_marks(&[]);
+        self.hide();
+    }
 }
 
 impl Drop for PointerOverlay {
     fn drop(&mut self) {
-        self.hide();
+        self.put_away();
     }
+}
+
+/// What a slip should not lie over: our own windows and open menus, in global points.
+fn obstacles() -> Vec<Rect> {
+    const MENU_LAYER: i32 = 101;
+    let own_pid = std::process::id() as i32;
+    let windows = windows::on_screen().into_iter();
+    windows
+        .filter(|w| w.layer == MENU_LAYER || w.pid == own_pid && w.layer as isize != LEVEL)
+        .map(|w| w.frame)
+        .collect()
 }
 
 fn reduces_motion() -> bool {
@@ -626,6 +941,7 @@ fn reduces_motion() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use contract::{Anchor, Mark, Ref, Shape};
 
     #[test]
     fn glides_take_longer_for_longer_ways_within_limits() {
@@ -667,6 +983,94 @@ mod tests {
         for wrong in [&b""[..], b"not a picture", &two] {
             assert!(read(&[wrong]).is_none());
         }
+    }
+
+    fn step(id: u32, x: f64, is_step: bool) -> Placed {
+        let frame = Rect {
+            x,
+            y: 300.0,
+            w: 90.0,
+            h: 28.0,
+        };
+        Placed {
+            mark: Mark {
+                id,
+                at: Anchor::Element(Ref(id)),
+                shape: Shape::Circle,
+                note: "Click “Save”".into(),
+                number: None,
+                is_step,
+            },
+            sight: Sight::At(frame),
+            to: None,
+            view: frame,
+            is_ticked: false,
+            is_still: true,
+        }
+    }
+
+    fn show(scene: &mut Scene, marks: &[Placed], reduce_motion: bool) {
+        let words = Words::new(&[], 1.0);
+        let around = Around {
+            words: &words,
+            scale: 1.0,
+            screen: scene.size,
+            avoid: &[],
+            reduce_motion,
+        };
+        at_once(|| scene.show_marks(marks, &around, true));
+    }
+
+    #[test]
+    fn the_mitt_rests_beside_a_step_and_goes_along_with_it() {
+        for reduce_motion in [false, true] {
+            let mut scene = Scene::new(1200.0, 800.0, 1.0, None);
+            show(&mut scene, &[step(1, 400.0, true)], reduce_motion);
+            assert!(scene.has_pointer());
+            let at = |s: &Scene| s.arrow.position();
+            let first = at(&scene);
+            assert!(
+                first.x > 445.0 && first.y > 300.0,
+                "at the lower right: {first:?}"
+            );
+            show(&mut scene, &[step(1, 450.0, true)], reduce_motion);
+            assert_eq!(at(&scene), CGPoint::new(first.x + 50.0, first.y));
+            // The next step, while the last one is still being ticked off.
+            show(
+                &mut scene,
+                &[step(1, 450.0, true), step(2, 800.0, true)],
+                reduce_motion,
+            );
+            assert!(at(&scene).x > 845.0);
+        }
+    }
+
+    #[test]
+    fn the_mitt_leaves_after_pointing_something_out() {
+        let mut scene = Scene::new(1200.0, 800.0, 1.0, None);
+        show(&mut scene, &[step(1, 400.0, false)], false);
+        assert!(!scene.has_pointer(), "once the animation is over");
+        let keys = scene.arrow.animationKeys().map(|k| k.to_vec());
+        let keys: Vec<String> = keys.iter().flatten().map(|k| k.to_string()).collect();
+        assert!(
+            keys.contains(&"pen0".into()) && keys.contains(&"opacity".into()),
+            "until then it draws: {keys:?}"
+        );
+        let mut calm = Scene::new(1200.0, 800.0, 1.0, None);
+        show(&mut calm, &[step(1, 400.0, false)], true);
+        assert!(calm.arrow.animationKeys().is_none_or(|k| k.is_empty()));
+    }
+
+    #[test]
+    fn a_new_target_replaces_every_movement_of_the_mitt() {
+        let mut scene = Scene::new(1200.0, 800.0, 1.0, None);
+        show(&mut scene, &[step(1, 400.0, true)], false);
+        let at = Point { x: 50.0, y: 60.0 };
+        scene.aim(None, at, None, "Click Save", false);
+        let keys = scene.arrow.animationKeys().map(|k| k.to_vec());
+        let is_pen = |k: &objc2::rc::Retained<NSString>| k.to_string().starts_with("pen");
+        assert!(!keys.iter().flatten().any(is_pen));
+        assert_eq!(scene.arrow.position(), CGPoint::new(50.0, 60.0));
     }
 
     #[test]

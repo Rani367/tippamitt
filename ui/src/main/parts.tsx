@@ -1,5 +1,10 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Button } from "../shared/controls/index.tsx";
+import { t } from "../shared/words.ts";
+
+/** A sentence with something other than words in it, such as keys or a link. Its place is a gap: "Press {keys}". */
+export const Sentence = ({ text, ...gaps }: { text: string } & Record<string, ReactNode>) =>
+  <>{text.split(/\{(\w+)\}/).map((part, i) => <Fragment key={i}>{i % 2 ? gaps[part] : part}</Fragment>)}</>;
 
 export function Heading({ title, children, aside }: { title: string; children?: ReactNode; aside?: ReactNode }) {
   return (
@@ -11,17 +16,22 @@ export function Heading({ title, children, aside }: { title: string; children?: 
 }
 
 /** Loading is only mentioned once it takes noticeable time. */
-export const Waiting = ({ slow, what }: { slow: boolean; what: string }) => <p className="quiet" role="status">{slow ? `Loading ${what}` : ""}</p>;
+export const Waiting = ({ slow }: { slow: boolean }) => <p className="quiet" role="status">{slow ? t("One moment") : ""}</p>;
 
-export function Failed({ what, retry }: { what: string; retry: () => void }) {
+export function Failed({ title, retry }: { title: string; retry: () => void }) {
   return (
     <div className="failed" role="alert">
-      <h2>{what} could not be loaded</h2>
-      <p>Try again, or quit Tippamitt and open it once more.</p>
-      <Button onClick={retry}>Try again</Button>
+      <h2>{title}</h2>
+      <p>{t("Try again, or quit Tippamitt and open it once more.")}</p>
+      <Button onClick={retry}>{t("Try again")}</Button>
     </div>
   );
 }
+
+/** In place of something that was erased, until the page is left. */
+export const Erased = ({ onUndo }: { onUndo: () => void }) => (
+  <p className="erased quiet" role="status">{t("Erased.")} <Button kind="plain" autoFocus onClick={onUndo}>{t("Undo")}</Button></p>
+);
 
 const MARKS = {
   ok: "M3 8.6L6.4 12L13 4.6",

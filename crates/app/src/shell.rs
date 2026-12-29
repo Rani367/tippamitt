@@ -2,6 +2,7 @@
 //! the panel, the menu bar and the history.
 
 use crate::{
+    agent::languages,
     backend::{Backend, Origin},
     children, companion,
     history::{History, Recorder},
@@ -11,12 +12,13 @@ use crate::{
     pointer::{self, Show},
     settings::{Settings, SettingsFile},
     shortcut,
-    talk::{Act, DOUBLE, Escape, HOLD, Talk, watches_escape},
+    talk::{Act, DOUBLE, Escape, Escaping, HOLD, Stance, Talk},
     types::{Fault, HistoryItem},
 };
 use contract::{
     Point,
-    ui::{Phase, UiCommand, UiEvent},
+    ui::{Phase, UiCommand, UiEvent, Wait},
+    words,
 };
 use serde_json::{Map, Value};
 use std::{
@@ -41,15 +43,22 @@ const GRACE: Duration = Duration::from_secs(3);
 /// Work for the backend, done one at a time.
 enum Job {
     Command(UiCommand, Option<oneshot::Sender<Result<(), Fault>>>),
+    ClearDrawing,
     Settings(Settings),
 }
 
 /// Work for the shell that must not hold up whoever published an event.
 enum Chore {
     Phase(Phase),
-    /// A click is about to land here, or has landed.
-    Click(Option<Point>),
+    /// Esc may mean something else now.
+    Escape,
+    /// The person is about to press keys in another app.
+    ForOtherApps,
+    /// Clicks are about to land here, or have landed.
+    Clicks(Vec<Point>),
     Pointer(Show),
+    Waits(Vec<Wait>),
+    NameWatch(bool),
     SaveHistory,
     Flush(Sender<()>),
 }
@@ -66,6 +75,7 @@ pub struct Shell {
     recorder: Mutex<Recorder>,
     talk: Mutex<Talk>,
     escape: Mutex<Escape>,
+    stance: Mutex<Stance>,
     menu_bar: MenuBar,
     jobs: Sender<Job>,
     chores: Sender<Chore>,
@@ -98,6 +108,7 @@ impl Shell {
             recorder: Mutex::default(),
             talk: Mutex::default(),
             escape: Mutex::default(),
+            stance: Mutex::default(),
             menu_bar: MenuBar::build(app)?,
             jobs,
             chores,
@@ -109,12 +120,20 @@ impl Shell {
             data_dir,
         });
         app.manage(shell.clone());
+        words::set(shell.settings().tongue(&languages()));
+        pointer::set_text_size(shell.settings().text_size.scale());
         shell.hub.settings(shell.settings_now());
 
         let listener = Arc::downgrade(&shell);
         shell.hub.set_tap(move |event| {
             if let Some(shell) = listener.upgrade() {
                 shell.follow(event);
+            }
+        });
+        let keeper = Arc::downgrade(&shell);
+        shell.hub.set_keeper(move |item| {
+            if let Some(shell) = keeper.upgrade() {
+                shell.remember([item]);
             }
         });
         let worker = shell.clone();
@@ -165,6 +184,7 @@ impl Shell {
                         (None, Ok(())) => {}
                     }
                 }
+                Job::ClearDrawing => self.backend.clear_drawing(),
                 Job::Settings(settings) => self.backend.settings_changed(settings),
             }
         }
@@ -187,8 +207,8 @@ impl Shell {
             self.practising.store(on, Ordering::Relaxed);
             lock(&self.talk).practice(false);
         }
-        let item = lock(&self.recorder).command(&command, SystemTime::now());
-        self.remember(item);
+        let items = lock(&self.recorder).command(&command, SystemTime::now());
+        self.remember(items);
         let _ = self.jobs.send(Job::Command(command, reply));
     }
 
@@ -281,10 +301,20 @@ impl Shell {
                 else {
                     return;
                 };
-                let twice = lock(&shell.escape).press(Instant::now());
-                // Someone typing in the hollow expects one press to be enough.
-                if twice || companion::has_keyboard(&shell.app) {
-                    shell.command(UiCommand::Stop);
+                let means = lock(&shell.stance).escape();
+                match means {
+                    Some(Escaping::Clear) => {
+                        let _ = shell.jobs.send(Job::ClearDrawing);
+                    }
+                    Some(Escaping::Once) => shell.command(UiCommand::Stop),
+                    // Also right after Tip has let go, see `enter`.
+                    Some(Escaping::Twice) | None => {
+                        let twice = lock(&shell.escape).press(Instant::now());
+                        // Someone typing in the hollow expects one press to be enough.
+                        if twice || companion::has_keyboard(&shell.app) {
+                            shell.command(UiCommand::Stop);
+                        }
+                    }
                 }
             })
         } else {
@@ -299,8 +329,9 @@ impl Shell {
 
     /// Runs before any page sees the event, so history is complete when a page reads it on `finished`.
     fn follow(&self, event: &UiEvent) {
-        let item = lock(&self.recorder).event(event, SystemTime::now());
-        self.remember(item);
+        let items = lock(&self.recorder).event(event, SystemTime::now());
+        self.remember(items);
+        let is_new_stance = lock(&self.stance).follow(event);
         let chore = match event {
             UiEvent::Phase { phase, epoch } => {
                 self.epoch.store(*epoch, Ordering::Relaxed);
@@ -311,18 +342,27 @@ impl Shell {
                 }
                 Chore::Phase(*phase)
             }
-            UiEvent::Aim { label, at, frame } => {
+            UiEvent::Learning { steps: 0, .. } => Chore::ForOtherApps,
+            _ if is_new_stance => Chore::Escape,
+            UiEvent::Waits { items } => Chore::Waits(items.clone()),
+            UiEvent::NameWatch { on, .. } => Chore::NameWatch(*on),
+            UiEvent::Aim {
+                label,
+                at,
+                frame,
+                to,
+            } => {
                 let show = Show::Aim {
                     at: *at,
                     frame: *frame,
                     label: label.clone(),
                 };
                 let _ = self.chores.send(Chore::Pointer(show));
-                Chore::Click(Some(*at))
+                Chore::Clicks([Some(*at), *to].into_iter().flatten().collect())
             }
             UiEvent::Landed { ok } => {
                 let _ = self.chores.send(Chore::Pointer(Show::Land { ok: *ok }));
-                Chore::Click(None)
+                Chore::Clicks(Vec::new())
             }
             UiEvent::Practice { listening, .. } => {
                 return lock(&self.talk).practice(*listening);
@@ -332,11 +372,11 @@ impl Shell {
         let _ = self.chores.send(chore);
     }
 
-    fn remember(&self, item: Option<HistoryItem>) {
-        if let Some(item) = item
-            && self.settings().keep_history
-        {
-            lock(&self.history).add(item);
+    fn remember(&self, items: impl IntoIterator<Item = HistoryItem>) {
+        let mut items = items.into_iter().peekable();
+        if items.peek().is_some() && self.settings().keep_history {
+            let mut history = lock(&self.history);
+            items.for_each(|item| history.add(item));
             let _ = self.chores.send(Chore::SaveHistory);
         }
     }
@@ -354,9 +394,25 @@ impl Shell {
                 let _ = reply.send(());
                 Ok(())
             }
-            Chore::Click(at) => self
+            Chore::Clicks(at) => self
                 .app
-                .run_on_main_thread(move || companion::let_click_through(&shell.app, at)),
+                .run_on_main_thread(move || companion::let_clicks_through(&shell.app, &at)),
+            Chore::Escape => self
+                .app
+                .run_on_main_thread(move || shell.watch_escape_if_needed()),
+            Chore::ForOtherApps => self
+                .app
+                .run_on_main_thread(move || companion::give_keyboard_back(&shell.app)),
+            Chore::Waits(items) => self.app.run_on_main_thread(move || {
+                if let Err(e) = shell.menu_bar.show_waits(&items) {
+                    tracing::warn!("the menu does not show what Tip waits for: {e}");
+                }
+            }),
+            Chore::NameWatch(on) => self.app.run_on_main_thread(move || {
+                if let Err(e) = shell.menu_bar.show_name_watch(on) {
+                    tracing::warn!("the menu bar item was not updated: {e}");
+                }
+            }),
             Chore::Pointer(show) => self.app.run_on_main_thread(move || pointer::show(show)),
             Chore::Phase(phase) => self.app.run_on_main_thread(move || shell.enter(phase)),
         };
@@ -366,13 +422,22 @@ impl Shell {
     }
 
     /// On the main thread.
+    fn watch_escape_if_needed(self: &Arc<Self>) {
+        let wanted = lock(&self.stance).escape().is_some();
+        self.watch_escape(wanted);
+    }
+
+    /// On the main thread.
     fn enter(self: &Arc<Self>, phase: Phase) {
         if let Err(e) = self.menu_bar.show_phase(phase) {
             tracing::warn!("the menu bar item was not updated: {e}");
         }
         let turn = self.phases.fetch_add(1, Ordering::Relaxed) + 1;
-        // The first Esc is also the person touching the keyboard, so Tip has let go by now. The second one still stops.
-        if phase == Phase::Yielded && lock(&self.escape).is_waiting(Instant::now()) {
+        // The first Esc is also the person touching the keyboard, so Tip has let go by now, or his work has just turned into
+        // waiting for something. The second one still stops.
+        if matches!(phase, Phase::Yielded | Phase::Done)
+            && lock(&self.escape).is_waiting(Instant::now())
+        {
             let shell = self.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(DOUBLE).await;
@@ -383,13 +448,15 @@ impl Shell {
                 });
             });
         } else {
-            self.watch_escape(watches_escape(phase));
+            self.watch_escape_if_needed();
         }
-        if !pointer::stays(phase) {
+        // In a lesson the mitt rests beside the thing that the person is to press.
+        let is_their_turn = lock(&self.stance).is_their_turn();
+        if !pointer::stays(phase) && !is_their_turn {
             pointer::show(Show::Nothing);
         }
         if phase != Phase::Driving {
-            companion::let_click_through(&self.app, None);
+            companion::let_clicks_through(&self.app, &[]);
         }
         match phase {
             Phase::Resting => {
@@ -404,6 +471,7 @@ impl Shell {
                 });
             }
             Phase::Driving => companion::give_keyboard_back(&self.app),
+            Phase::Yielded if is_their_turn => companion::give_keyboard_back(&self.app),
             _ => {}
         }
     }
@@ -461,12 +529,18 @@ impl Shell {
             }
             let _ = self.menu_bar.show_shortcut(Some(&new_keys));
         }
+        words::set(next.tongue(&languages()));
+        if before.text_size != next.text_size {
+            pointer::set_text_size(next.text_size.scale());
+        }
         self.hub.settings(next.clone());
         let _ = self.jobs.send(Job::Settings(next.clone()));
         Ok(next)
     }
 
     pub fn history(&self) -> Vec<HistoryItem> {
+        let items = lock(&self.recorder).settle(SystemTime::now());
+        self.remember(items);
         lock(&self.history).items().to_vec()
     }
 
@@ -476,7 +550,9 @@ impl Shell {
     }
 
     pub fn clear_history(&self) -> Result<(), Fault> {
-        lock(&self.history).clear()
+        lock(&self.history).clear()?;
+        self.backend.forget_requests();
+        Ok(())
     }
 
     // The end.
@@ -508,6 +584,8 @@ impl Shell {
         if self.closing.swap(true, Ordering::SeqCst) {
             return;
         }
+        let items = lock(&self.recorder).quit();
+        self.remember(items);
         let (saved, wait_saved) = mpsc::channel();
         let _ = self.chores.send(Chore::Flush(saved));
         let (stopped, wait_stopped) = mpsc::channel();

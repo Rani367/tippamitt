@@ -1,5 +1,6 @@
 //! Reading other apps through Accessibility.
 
+pub(crate) mod behind;
 pub(crate) mod chromium;
 pub(crate) mod element;
 pub(crate) mod role;

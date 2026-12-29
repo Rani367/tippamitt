@@ -1,7 +1,7 @@
 //! Everything that can arrive while work is going on, and what it does to that work.
 
-use super::{Session, hear::Hearing};
-use crate::fastpath::{Control, control};
+use super::{Session, hear::Hearing, lookout::Met};
+use crate::fastpath::{Aside, Control, aside, control};
 use crate::journal::Event;
 use contract::{
     ControlError, Entry,
@@ -22,6 +22,20 @@ pub(super) enum Inbound {
     Voice(VoiceEvent),
     Rule(String, AppRule),
     AskMe(AskMe),
+    /// What a request waited for has come, or cannot come any more.
+    Met {
+        id: String,
+        met: Met,
+    },
+    /// The person has cleared the journal.
+    Forget,
+}
+
+/// What there is to do between two tasks.
+pub(super) enum Next {
+    Input(Inbound),
+    /// Something that was waited for has come.
+    Due,
 }
 
 /// Why work was cut short. The epoch has already moved on by the time one of these exists.
@@ -75,10 +89,24 @@ pub(super) enum Decision {
 }
 
 impl Session {
-    pub(super) async fn next_input(&mut self) -> Option<Inbound> {
-        match self.deferred.pop_front() {
-            Some(i) => Some(i),
-            None => self.inputs.recv().await,
+    pub(super) async fn next(&mut self) -> Option<Next> {
+        if let Some(i) = self.deferred.pop_front() {
+            return Some(Next::Input(i));
+        }
+        loop {
+            tokio::select! {
+                biased;
+                input = self.inputs.recv() => {
+                    if let Some(i) = &input {
+                        self.keeping.notice(i);
+                    }
+                    return input.map(Next::Input);
+                }
+                () = self.waits.due(&*self.world.perceive, self.phase, self.config.pace) => {
+                    return Some(Next::Due);
+                }
+                text = self.keeping.offered() => self.make_offer(text),
+            }
         }
     }
 
@@ -117,6 +145,8 @@ impl Session {
         // Words from before the stop must not start the next task.
         self.deferred.clear();
         self.forget_ahead();
+        self.clear_drawing();
+        self.stop_all_waits();
         self.epoch = self.world.guard.stop();
         self.gate.advance(self.epoch);
         self.release(None);
@@ -143,11 +173,20 @@ impl Session {
         self.hearing.heard(&input);
         match input {
             Inbound::Rule(id, rule) => {
-                self.gate.set_rule(&id, rule);
+                self.set_rule(id, rule);
                 None
             }
             Inbound::AskMe(ask_me) => {
-                self.gate.set_ask_me(ask_me);
+                self.set_ask_me(ask_me);
+                None
+            }
+            // Seen to between two turns, or while the person is waited for.
+            Inbound::Met { id, met } => {
+                self.waits.has_come(&id, met);
+                None
+            }
+            Inbound::Forget => {
+                self.keeping = Default::default();
                 None
             }
             Inbound::Ui(UiCommand::Stop) => Some(self.halt()),
@@ -161,6 +200,10 @@ impl Session {
                 if !self.partial.running =>
             {
                 Some(self.speech())
+            }
+            Inbound::Ui(UiCommand::StopWaiting { id }) => {
+                self.stop_waiting(&id);
+                None
             }
             // Answers to a card or question that is no longer open.
             Inbound::Ui(_) => None,
@@ -196,11 +239,17 @@ impl Session {
                 let lost = kind.loses_words() && !self.partial.running;
                 lost.then(|| self.hold("the person's words were lost"))
             }
+            Inbound::Voice(VoiceEvent::Language { code }) => {
+                self.language = Some(code);
+                None
+            }
             Inbound::Voice(
                 VoiceEvent::Mic { .. }
                 | VoiceEvent::BargeIn
                 | VoiceEvent::Paused { .. }
                 | VoiceEvent::Resumed
+                | VoiceEvent::NameWatch { .. }
+                | VoiceEvent::Called
                 | VoiceEvent::Talking { .. }
                 | VoiceEvent::Ended { .. },
             ) => None,
@@ -231,7 +280,25 @@ impl Session {
             Some(Control::Pause) => Some(self.hold("the person said wait")),
             Some(Control::Resume) => None,
             None if text.trim().is_empty() => None,
+            None if self.is_aside(&text) => {
+                match aside(&text) {
+                    Some(Aside::StopWaiting) => self.stop_all_waits(),
+                    // In a lesson the drawing is the lesson.
+                    _ if self.task.lesson.is_on => return Some(self.halt()),
+                    _ => self.clear_drawing(),
+                }
+                None
+            }
             None => Some(self.renew().err().unwrap_or(Interrupt::Words(text))),
+        }
+    }
+
+    /// Whether these words are about something beside the work in hand, which goes on.
+    pub(super) fn is_aside(&self, words: &str) -> bool {
+        match aside(words) {
+            Some(Aside::StopWaiting) => true,
+            Some(Aside::Clear) => self.shows_drawing(),
+            None => false,
         }
     }
 
@@ -291,6 +358,7 @@ impl Session {
             if let Some(phase) = shown.filter(|p| *p != self.phase) {
                 self.phase(phase);
             }
+            self.click_meanwhile(true).await;
         };
         self.hearing = Hearing::default();
         self.task.waited += began.elapsed();
@@ -347,11 +415,16 @@ impl Session {
             return Err(self.halt());
         }
         self.renew()?;
+        // "Okafor. Remember that Sam means Sam Okafor." If that is all they say, it is the answer as well.
+        let answer = Some(self.keep_along(&answer))
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or(answer);
         self.gate.add_words(&answer, self.epoch);
         // "Only to Sam" says how it should be done after all, and "no, leave it" does not.
         if !policy::rules_something_out(&answer) {
             self.task.loops.allow_again();
         }
+        self.context.sync(&self.world.shelf.memory(), &answer);
         self.context.answer(&answer);
         self.note(Event::Words, &answer);
         self.task.words.push(answer.clone());
@@ -385,6 +458,7 @@ impl Session {
             if let Some(i) = self.sort(input) {
                 break Err(i);
             }
+            self.click_meanwhile(false).await;
         };
         self.task.waited += began.elapsed();
         result

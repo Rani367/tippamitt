@@ -28,7 +28,7 @@ Everything else stays quiet so that this reads.
 | Dusk | `#27324E` | Main dark ground, text on light |
 | Fog | `#DCE5EF` | Main light ground, text on dark |
 | Fur | `#5B6A92` | Tip, secondary shapes, quiet controls |
-| Tangerine | `#FF8A5C` | **Only Tip's mitts and what they touch**: the pointer, the target outline, the step in progress |
+| Tangerine | `#FF8A5C` | **Only Tip's mitts and what they touch**: the pointer, the target outline, the step in progress, the lines that Tip draws over other apps |
 | Amber | `#F6B73C` | **Only when Tip is waiting for the person.** It fills the whole panel |
 | Fern | `#2F8F7A` | Verified results, and "stays on this Mac" |
 
@@ -70,10 +70,10 @@ Main window, 1080 x 720, left aligned:
 ```
  ┌───────────────┬────────────────────────────────────────────┐
  │ Activity      │  Today                                      │
- │ Apps          │  Moved "Design review" to Friday 3 pm       │
- │ Models        │     4 steps, checked, 9 seconds             │
- │ Settings      │  Drafted a reply to Sam. You sent it.       │
- │               │                                             │
+ │ Routines      │  Moved "Design review" to Friday 3 pm       │
+ │ Memory        │     4 steps, checked, 9 seconds             │
+ │ Apps          │  Drafted a reply to Sam. You sent it.       │
+ │ Settings      │                                             │
  │ Tip, asleep   │                                             │
  └───────────────┴────────────────────────────────────────────┘
 ```
@@ -111,6 +111,8 @@ Springs, so that any state can interrupt any other without a jump.
 | Asking | One change to amber, palms up, then **complete stillness**. Tip never points at "Send" |
 | Person takes over | Tip lets go within 120 ms, mitts up |
 | Done | One clap, about 600 ms |
+| Teaching | The mitt draws a loop around the control and rests beside it. A fern tick shows that the person has done it |
+| Waiting for its name | One ear up, breathing. The microphone is on, so never asleep |
 | Stuck | Ears droop, holds up the dropped acorn, next to a plain fix |
 | Asleep | Curled up in its tail. Only when the microphone is truly off |
 

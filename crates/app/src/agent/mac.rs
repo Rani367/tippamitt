@@ -13,13 +13,17 @@ use control::{
 };
 use dispatch2::DispatchQueue;
 use engine::{Hardware, hardware::HardwareError};
-use objc2::{AnyThread, rc::autoreleasepool};
+use objc2::{
+    AnyThread,
+    rc::{Retained, autoreleasepool},
+};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace,
     NSGraphicsContext, NSWorkspace,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSDictionary, NSLocale, NSPoint, NSRect, NSSize, NSString,
+    MainThreadMarker, NSDictionary, NSLocale, NSNumber, NSPoint, NSRect, NSSize, NSString,
+    ns_string,
 };
 use std::{
     collections::HashMap,
@@ -45,6 +49,8 @@ pub trait Mac: Send + Sync {
     fn watch(&self, live: Arc<Liveness>) -> Result<Watch, ControlError>;
     /// A task is about to begin.
     fn prepare(&self) {}
+    /// Some app keeps the display on, as for a film or a talk.
+    fn keeps_display_awake(&self) -> bool;
 }
 
 pub struct System {
@@ -200,6 +206,30 @@ impl Mac for System {
             }
         });
     }
+
+    fn keeps_display_awake(&self) -> bool {
+        display_assertions() > 0
+    }
+}
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    /// Shows no prompt and needs no permission.
+    fn IOPMCopyAssertionsStatus(status: *mut *mut NSDictionary<NSString, NSNumber>) -> i32;
+}
+
+/// How many apps keep the display on.
+fn display_assertions() -> isize {
+    autoreleasepool(|_| {
+        let mut status = std::ptr::null_mut();
+        // SAFETY: the function writes one retained dictionary of strings and numbers, or leaves the null in place.
+        let status = unsafe {
+            let result = IOPMCopyAssertionsStatus(&raw mut status);
+            Retained::from_raw(status).filter(|_| result == 0)
+        };
+        let level = status.and_then(|s| s.objectForKey(ns_string!("PreventUserIdleDisplaySleep")));
+        level.map_or(0, |n| n.integerValue())
+    })
 }
 
 /// The app's icon as a small PNG.
@@ -236,8 +266,16 @@ fn draw_icon(bundle_id: &str) -> Option<String> {
 
 /// The language the person speaks to their Mac, for example `en-GB`.
 pub fn locale() -> String {
-    let first = NSLocale::preferredLanguages().firstObject();
-    first.map_or_else(|| "en-US".into(), |l| l.to_string())
+    languages()
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "en-US".into())
+}
+
+/// All of the person's languages, the first one first.
+pub fn languages() -> Vec<String> {
+    let languages = NSLocale::preferredLanguages();
+    languages.iter().map(|l| l.to_string()).collect()
 }
 
 #[cfg(test)]
@@ -278,6 +316,11 @@ mod tests {
         let png = STANDARD.decode(icon).unwrap();
         assert!(png.starts_with(b"\x89PNG") && png.len() > 500);
         assert_eq!(draw_icon("com.example.missing"), None);
+    }
+
+    #[test]
+    fn the_display_can_be_asked_without_a_prompt() {
+        assert!(display_assertions() >= 0);
     }
 
     #[test]

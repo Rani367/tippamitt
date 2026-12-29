@@ -5,19 +5,10 @@ use crate::{
     types::Fault,
 };
 pub use contract::ui::AskMe;
-pub use engine::Mode as EngineMode;
+use contract::words::Tongue;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Pace {
-    Deliberate,
-    #[default]
-    Balanced,
-    Fast,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +17,17 @@ pub enum TextSize {
     Normal,
     Large,
     Larger,
+}
+
+impl TextSize {
+    /// 1 for normal. The pages have the same, `TEXT_SIZES` in `text-size.ts`, in percent.
+    pub fn scale(self) -> f64 {
+        match self {
+            Self::Normal => 1.0,
+            Self::Large => 1.25,
+            Self::Larger => 1.5,
+        }
+    }
 }
 
 /// Missing fields take their default, so an older file keeps working after an update.
@@ -38,10 +40,11 @@ pub struct Settings {
     pub sounds: bool,
     /// When Tip asks before it acts.
     pub ask_me: AskMe,
-    pub pace: Pace,
-    /// Only for the Macs that `Hardware::engine_modes` is about.
-    pub engine_mode: EngineMode,
     pub text_size: TextSize,
+    /// Of the interface. `None` is the first language of macOS that we have.
+    pub language: Option<Tongue>,
+    /// Answer to "Hey Tippamitt". No page shows it until the detector is good enough.
+    pub wake_word: bool,
     pub open_at_login: bool,
     pub keep_history: bool,
     pub onboarding_step: u32,
@@ -57,9 +60,9 @@ impl Default for Settings {
             spoken_replies: false,
             sounds: true,
             ask_me: AskMe::Surprises,
-            pace: Pace::Balanced,
-            engine_mode: EngineMode::Steady,
             text_size: TextSize::Normal,
+            language: None,
+            wake_word: false,
             open_at_login: false,
             keep_history: true,
             onboarding_step: 0,
@@ -68,7 +71,15 @@ impl Default for Settings {
     }
 }
 
+/// The languages whose words a native reader has read. The pages have the same list, `OFFERED` in `words.ts`.
+const OFFERED: &[Tongue] = &[Tongue::En];
+
 impl Settings {
+    /// What the person chose, or else the first of their languages that we have.
+    pub fn tongue(&self, languages: &[String]) -> Tongue {
+        tongue(self.language, languages, OFFERED)
+    }
+
     /// A copy with the given fields replaced. Unknown names and wrong types are refused, and nothing changes.
     pub fn with(&self, patch: Map<String, Value>) -> Result<Settings, Fault> {
         let mut whole = serde_json::to_value(self).expect("settings are plain data");
@@ -81,6 +92,19 @@ impl Settings {
         serde_json::from_value(whole)
             .map_err(|e| Fault::new(format!("That setting could not be saved: {e}.")))
     }
+}
+
+fn tongue(chosen: Option<Tongue>, languages: &[String], offered: &[Tongue]) -> Tongue {
+    let one = |code: &String| {
+        let tongue = Tongue::of(std::slice::from_ref(code));
+        // English also stands for every language that we do not know.
+        (tongue != Tongue::En || code.starts_with("en")).then_some(tongue)
+    };
+    chosen
+        .into_iter()
+        .chain(languages.iter().filter_map(one))
+        .find(|tongue| offered.contains(tongue))
+        .unwrap_or_default()
 }
 
 pub struct SettingsFile {
@@ -138,12 +162,12 @@ mod tests {
     fn a_patch_changes_only_what_it_names() {
         let before = Settings::default();
         let after = before
-            .with(patch(json!({ "pace": "fast", "sounds": false })))
+            .with(patch(json!({ "text_size": "large", "sounds": false })))
             .unwrap();
         assert_eq!(
             after,
             Settings {
-                pace: Pace::Fast,
+                text_size: TextSize::Large,
                 sounds: false,
                 ..before
             }
@@ -155,11 +179,11 @@ mod tests {
         let settings = Settings::default();
         for bad in [
             json!({ "sounds": false, "nope": 1 }),
-            json!({ "pace": "reckless" }),
             json!({ "sounds": null }),
             json!({ "onboarding_step": -1 }),
             json!({ "text_size": "enormous" }),
             json!({ "ask_me": "sometimes" }),
+            json!({ "language": "klingon" }),
         ] {
             assert!(settings.with(patch(bad)).is_err());
         }
@@ -180,6 +204,44 @@ mod tests {
                 // Some can be set in the address of the page, and then the usual value comes last.
                 assert!(said.ends_with(&format!(" {value}")), "{name}: {said}");
             }
+        }
+    }
+
+    #[test]
+    fn a_language_is_used_only_once_somebody_has_read_it() {
+        let mac = |list: &[&str]| -> Vec<String> { list.iter().map(|l| l.to_string()).collect() };
+        let some = [Tongue::En, Tongue::He, Tongue::De];
+        for (chosen, languages, wanted) in [
+            (None, mac(&["he-IL", "en-US"]), Tongue::He),
+            (None, mac(&["pt-BR", "de-AT", "en-GB"]), Tongue::De),
+            (None, mac(&["fr-FR"]), Tongue::En),
+            (None, mac(&["fr-FR", "en-FR", "de-DE"]), Tongue::En),
+            (Some(Tongue::De), mac(&["he-IL"]), Tongue::De),
+            (Some(Tongue::Fr), mac(&["he-IL"]), Tongue::He),
+        ] {
+            assert_eq!(tongue(chosen, &languages, &some), wanted, "{languages:?}");
+        }
+        let pages = include_str!("../../../ui/src/shared/words.ts");
+        let list = pages
+            .lines()
+            .find_map(|l| l.strip_prefix("export const OFFERED: readonly Tongue[] = "));
+        assert_eq!(
+            list.unwrap().replace(", ", ","),
+            format!("{};", json!(OFFERED)),
+            "the pages and the rest speak the same languages"
+        );
+    }
+
+    #[test]
+    fn text_is_as_large_in_a_drawing_as_on_a_page() {
+        let pages = include_str!("../../../ui/src/shared/text-size.ts");
+        for (name, size) in [
+            ("normal", TextSize::Normal),
+            ("large", TextSize::Large),
+            ("larger", TextSize::Larger),
+        ] {
+            let percent = format!("{name}: {}", size.scale() * 100.0);
+            assert!(pages.contains(&percent), "{percent}");
         }
     }
 

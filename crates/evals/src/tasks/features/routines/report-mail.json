@@ -1,0 +1,100 @@
+{
+ "id": "k1",
+ "name": "Report mail",
+ "say": [
+  "draft the report mail to ",
+  0
+ ],
+ "gaps": [
+  "Sam Okafor"
+ ],
+ "acts": [
+  {
+   "op": "open",
+   "app": "com.apple.mail",
+   "name": "Mail"
+  },
+  {
+   "op": "key",
+   "keys": "cmd+n"
+  },
+  {
+   "op": "type",
+   "at": {
+    "role": "field",
+    "name": [
+     "To:"
+    ],
+    "identifier": "to"
+   },
+   "text": [
+    0
+   ],
+   "mode": "insert"
+  },
+  {
+   "op": "type",
+   "at": {
+    "role": "field",
+    "name": [
+     "Subject:"
+    ],
+    "identifier": "subject"
+   },
+   "text": [
+    "Q3 report"
+   ],
+   "mode": "insert"
+  },
+  {
+   "op": "key",
+   "keys": "cmd+shift+a"
+  },
+  {
+   "op": "click",
+   "at": {
+    "role": "row",
+    "name": [
+     "Q3 report.pdf"
+    ],
+    "group": "sheet \"Open\""
+   }
+  },
+  {
+   "op": "click",
+   "at": {
+    "role": "button",
+    "name": [
+     "Choose File"
+    ],
+    "group": "sheet \"Open\""
+   }
+  }
+ ],
+ "proofs": [
+  {
+   "need": [
+    "to ",
+    0
+   ],
+   "seen": [
+    0
+   ]
+  },
+  {
+   "need": [
+    "the report"
+   ],
+   "seen": [
+    "Attachment: Q3 report.pdf"
+   ]
+  }
+ ],
+ "done": [
+  "The report mail to ",
+  0,
+  " is ready"
+ ],
+ "by_hand": false,
+ "made": "Tuesday 2026-12-22 10:05, tomorrow is Wednesday 2026-12-23"
+}

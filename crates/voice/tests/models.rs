@@ -18,6 +18,7 @@ fn finish(utterance: &mut dyn Utterance) -> (Vec<Transcript>, String) {
             Some(Update::Heard(text)) => heard.push(text),
             Some(Update::Done(text)) => return (heard, text),
             Some(Update::Failed(e)) => panic!("{e}"),
+            Some(Update::Language(_)) => {}
             None => std::thread::sleep(Duration::from_millis(2)),
         }
         assert!(started.elapsed() < Duration::from_secs(20), "no text");

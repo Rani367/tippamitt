@@ -1,3 +1,5 @@
+import { t } from "../words.ts";
+
 /** Shortcuts are written "Control+Option+Shift+Command+K". Rust reads any case and the short names, such as "ctrl+opt+space". */
 export const MODIFIERS = ["Control", "Option", "Shift", "Command"] as const;
 export type Modifier = (typeof MODIFIERS)[number];
@@ -26,25 +28,25 @@ export const heldBy = (e: Pressed): Modifier[] =>
 export type Reading = { ok: true; shortcut: string } | { ok: false; why: string } | null;
 
 /** Shortcuts that macOS or nearly every app already uses for something people rely on. */
-const TAKEN: Record<string, string> = {
-  "Command+Space": "Spotlight", "Command+Tab": "switching apps", "Command+Q": "quitting apps", "Command+W": "closing windows", "Command+H": "hiding apps", "Command+M": "minimising windows",
-  "Command+C": "Copy", "Command+V": "Paste", "Command+X": "Cut", "Command+Z": "Undo", "Command+A": "Select all", "Command+S": "Save", "Command+N": "new windows", "Command+T": "new tabs", "Command+F": "Find", "Command+P": "Print",
-  "Command+,": "app settings", "Control+Space": "switching the keyboard language", "Option+Command+Escape": "Force Quit",
-  "Shift+Command+3": "screenshots", "Shift+Command+4": "screenshots", "Shift+Command+5": "screenshots",
-};
+const taken = (): Record<string, string> => ({
+  "Command+Space": t("Spotlight"), "Command+Tab": t("switching apps"), "Command+Q": t("quitting apps"), "Command+W": t("closing windows"), "Command+H": t("hiding apps"), "Command+M": t("minimising windows"),
+  "Command+C": t("Copy"), "Command+V": t("Paste"), "Command+X": t("Cut"), "Command+Z": t("Undo"), "Command+A": t("Select all"), "Command+S": t("Save"), "Command+N": t("new windows"), "Command+T": t("new tabs"), "Command+F": t("Find"), "Command+P": t("Print"),
+  "Command+,": t("app settings"), "Control+Space": t("switching the keyboard language"), "Option+Command+Escape": t("Force Quit"),
+  "Shift+Command+3": t("screenshots"), "Shift+Command+4": t("screenshots"), "Shift+Command+5": t("screenshots"),
+});
 
 /** Reads a key press as a shortcut. Null while only modifiers are down. */
 export function read(e: Pressed): Reading {
   if (/^(Control|Alt|AltGraph|Shift|Meta|OS|Fn|CapsLock|Dead)$/.test(e.key ?? "") && !keyOf(e.code)) return null;
   if (/^(Control|Alt|Shift|Meta|OS)(Left|Right)?$|^(Fn|CapsLock)$/.test(e.code)) return null;
   const key = keyOf(e.code);
-  if (!key) return { ok: false, why: "That key can’t be part of a shortcut. Try a letter, a number or Space." };
+  if (!key) return { ok: false, why: t("That key can’t be part of a shortcut. Try a letter, a number or Space.") };
   const held = heldBy(e);
   const shortcut = [...held, key].join("+");
   const plain = held.length === 0 || (held.length === 1 && held[0] === "Shift");
-  if (plain && !/^F\d+$/.test(key)) return { ok: false, why: "Add Control, Option or Command, so that normal typing doesn’t start Tip." };
-  const use = TAKEN[shortcut];
-  if (use) return { ok: false, why: `${shortcut.replaceAll("+", " ")} is already used for ${use}. Try another one.` };
+  if (plain && !/^F\d+$/.test(key)) return { ok: false, why: t("Add Control, Option or Command, so that normal typing doesn’t start Tip.") };
+  const use = taken()[shortcut];
+  if (use) return { ok: false, why: t("{keys} is already used for {use}. Try another one.", { keys: shortcut.replaceAll("+", " "), use }) };
   return { ok: true, shortcut };
 }
 

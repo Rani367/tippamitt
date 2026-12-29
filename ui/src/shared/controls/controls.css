@@ -31,7 +31,7 @@
 .field-label { font-size: var(--size-ui); font-weight: 600; }
 .field-hint { color: var(--text-quiet); font-size: var(--size-ui); }
 .field-error { font-size: var(--size-ui); font-weight: 600; }
-.field-error::before { content: "!"; display: inline-grid; place-items: center; width: 1.25em; height: 1.25em; margin-right: 0.4em; border-radius: 50%; background: var(--text); color: var(--ground); font-size: 0.85em; }
+.field-error::before { content: "!"; display: inline-grid; place-items: center; width: 1.25em; height: 1.25em; margin-inline-end: 0.4em; border-radius: 50%; background: var(--text); color: var(--ground); font-size: 0.85em; }
 
 .input, .select {
   width: 100%;
@@ -48,12 +48,14 @@
 .input:focus-visible, .select:focus-visible { outline-offset: 0; }
 .input[aria-invalid="true"] { border-color: var(--text); border-width: 2px; }
 
-.select-box { position: relative; display: inline-block; min-width: 9rem; }
-.select { appearance: none; padding-right: 2rem; font-size: var(--size-ui); }
+.input.is-tall { display: block; resize: vertical; min-height: 6.5rem; line-height: 1.5; }
+
+.select-box { position: relative; display: inline-block; justify-self: start; min-width: 9rem; }
+.select { appearance: none; padding-inline-end: 2rem; font-size: var(--size-ui); }
 .select-box::after {
   content: "";
   position: absolute;
-  right: 0.75rem;
+  inset-inline-end: 0.75rem;
   top: 50%;
   width: 0.5rem;
   height: 0.5rem;
@@ -80,7 +82,8 @@
 .switch input::after {
   content: "";
   position: absolute;
-  inset: 0.1875rem auto auto 0.1875rem;
+  inset-block-start: 0.1875rem;
+  inset-inline-start: 0.1875rem;
   width: 0.9375rem;
   height: 0.9375rem;
   border-radius: 50%;
@@ -89,18 +92,19 @@
 }
 .switch input:checked { border-color: var(--primary); background: var(--primary); }
 .switch input:checked::after { background: var(--on-primary); transform: translateX(1.125rem); }
+[dir="rtl"] .switch input:checked::after { transform: translateX(-1.125rem); }
 .switch input:disabled { opacity: 0.5; }
 
 .segmented { min-width: 0; margin: 0; padding: 0; border: 0; }
 .segmented legend { padding: 0; margin-bottom: var(--s1); font-size: var(--size-ui); font-weight: 600; }
 .segmented-row { display: inline-flex; flex-wrap: wrap; border: 1.5px solid var(--line); border-radius: var(--radius-control); background: var(--ground-high); }
 .segmented label { position: relative; display: grid; place-items: center; min-height: 2.0625rem; padding: 0.25rem 0.875rem; font-size: var(--size-ui); font-weight: 600; }
-.segmented label + label { border-left: 1.5px solid var(--hairline); }
+.segmented label + label { border-inline-start: 1.5px solid var(--hairline); }
 .segmented input { position: absolute; inset: 0; margin: 0; opacity: 0; }
 .segmented label:has(input:checked) { background: var(--primary); color: var(--on-primary); border-color: transparent; }
 .segmented label:has(input:checked) + label { border-color: transparent; }
-.segmented label:first-child { border-radius: 4px 0 0 4px; }
-.segmented label:last-child { border-radius: 0 4px 4px 0; }
+.segmented label:first-child { border-start-start-radius: 4px; border-end-start-radius: 4px; }
+.segmented label:last-child { border-start-end-radius: 4px; border-end-end-radius: 4px; }
 .segmented label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; z-index: 1; }
 
 .dialog {

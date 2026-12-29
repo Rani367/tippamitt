@@ -24,6 +24,9 @@ const FADE_GRACE: Duration = Duration::from_millis(200);
 pub struct PlayerSpeaker {
     voice: Box<dyn Synthesizer>,
     output: Box<dyn AudioOutput>,
+    /// Of the person, and used unless a text is in another one. Empty for that of the system.
+    first_language: String,
+    language: String,
     /// Texts being rendered, oldest first.
     texts: VecDeque<Receiver<Pcm>>,
     playback: Option<Playback>,
@@ -49,10 +52,19 @@ impl PlayerSpeaker {
         Self {
             voice,
             output,
+            first_language: String::new(),
+            language: String::new(),
             texts: VecDeque::new(),
             playback: None,
             last_sound: None,
         }
+    }
+
+    /// The language of texts that come without one, such as `en-US`.
+    pub fn speaking(mut self, language: &str) -> Self {
+        self.first_language = language.into();
+        self.language = language.into();
+        self
     }
 
     fn open(&mut self) -> Result<(), VoiceError> {
@@ -193,12 +205,17 @@ impl Playback {
 
 impl Speaker for PlayerSpeaker {
     fn warm_up(&mut self) {
-        self.voice.warm_up();
+        self.voice.warm_up(&self.first_language);
+    }
+
+    fn set_language(&mut self, language: Option<&str>) {
+        self.language = language.unwrap_or(&self.first_language).to_owned();
     }
 
     fn say(&mut self, text: &str) -> Result<(), VoiceError> {
         if !text.trim().is_empty() {
-            self.texts.push_back(self.voice.render(text)?);
+            self.texts
+                .push_back(self.voice.render(text, &self.language)?);
         }
         Ok(())
     }
@@ -264,11 +281,13 @@ mod tests {
     struct Voice {
         senders: Arc<Mutex<Vec<Sender<Pcm>>>>,
         stops: Arc<Mutex<u32>>,
+        languages: Arc<Mutex<Vec<String>>>,
     }
 
     impl Synthesizer for Voice {
-        fn warm_up(&mut self) {}
-        fn render(&mut self, _: &str) -> Result<Receiver<Pcm>, VoiceError> {
+        fn warm_up(&mut self, _: &str) {}
+        fn render(&mut self, _: &str, language: &str) -> Result<Receiver<Pcm>, VoiceError> {
+            self.languages.lock().unwrap().push(language.into());
             let (sender, audio) = channel();
             self.senders.lock().unwrap().push(sender);
             Ok(audio)
@@ -364,6 +383,21 @@ mod tests {
         assert_eq!(heard.iter().filter(|&&s| s == 0.25).count(), 100 * 48);
         assert!(heard.iter().position(|&s| s == 0.25) > heard.iter().rposition(|&s| s == 0.5));
         assert!(!output.is_open());
+    }
+
+    #[test]
+    fn each_text_is_said_in_its_language() {
+        let (speaker, voice, _) = speaker();
+        let mut speaker = speaker.speaking("en-IL");
+        speaker.say("one").unwrap();
+        speaker.set_language(Some("he-IL"));
+        speaker.say("שתיים").unwrap();
+        speaker.set_language(None);
+        speaker.say("three").unwrap();
+        assert_eq!(
+            *voice.languages.lock().unwrap(),
+            ["en-IL", "he-IL", "en-IL"]
+        );
     }
 
     #[test]

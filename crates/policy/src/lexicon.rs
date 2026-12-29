@@ -428,7 +428,7 @@ pergunta a|pergunta ao|escreve a|escreve ao|escreve para|agradece|\
     ),
     (
         Kind::Run,
-        "git|npm|new branch|the repo|the server|dev server|localhost|terminal|command line|the command|this command|a command|the script|this script|shell|fuhr|fuhre|befehl|kommandozeile|skript|ejecuta|el comando|lance|la commande|le script|execute|esegui|il comando|roda|o comando|実行して|ターミナル|コマンド|スクリプト|终端|終端機|命令|脚本|运行|شغل|الطرفية|الأمر|תריץ|תריצי|מסוף|פקודה|סקריפט",
+        "git|npm|new branch|the repo|the server|dev server|localhost|terminal|command line|the command|this command|a command|the script|this script|shell|fuhr|fuhre|befehl|kommandozeile|skript|ejecuta|el comando|lance|la commande|le script|execute|esegui|il comando|roda|executa|o comando|実行して|ターミナル|コマンド|スクリプト|终端|終端機|命令|脚本|运行|شغل|الطرفية|الأمر|תריץ|תריצי|מסוף|פקודה|סקריפט",
     ),
     (
         Kind::Upload,
@@ -443,7 +443,7 @@ pergunta a|pergunta ao|escreve a|escreve ao|escreve para|agradece|\
         Kind::Delete,
         "don t need|don t want|no longer need|cancel|call off|clear my|clear the|clear today|clear tomorrow|clear next|lose the|kill the|kill that|kill it|get rid of|take out|take it out|throw out|throw away|throw it|throw them|toss|scrap|bin it|bin them|bin that|bin the|trash it|trash them|trash that|empty the|empty my|clean out|clear out|\
 losch|losche|losch es|entferne|wirf|schmeiss|leere|leer den|weg damit|borra|borralo|borrala|elimina|eliminalo|quita|vacia|tira|supprime|efface|enleve|jette|vide|apaga|exclui|esvazia|joga fora|deita fora|cancella|rimuovi|togli|svuota|butta|\
-消して|捨てて|空にして|删掉|扔掉|倒掉|清掉|احذف|تخلص|أفرغ|תמחק|תמחקי|תזרוק|תיפטר|תרוקן|gooi|slett|ta bort|usun|удали|sil",
+消して|捨てて|空にして|删掉|扔掉|倒掉|清掉|احذف|تخلص|أفرغ|תמחק|תמחקי|תוריד את|תזרוק|תיפטר|תרוקן|gooi|slett|ta bort|usun|удали|sil",
     ),
     (
         Kind::Send,
@@ -968,7 +968,9 @@ pub(crate) fn is_contrast(clause: &str) -> bool {
 }
 
 pub(crate) fn is_negation(word: &str) -> bool {
-    NEGATIONS.contains(&word)
+    // "And" is part of the next word in Hebrew and Arabic: "ואל תשלח", "ولا ترسله".
+    let bare = word.strip_prefix(['ו', 'و']).unwrap_or(word);
+    NEGATIONS.contains(&word) || NEGATIONS.contains(&bare)
 }
 
 /// How many words before a verb can still forbid it.
@@ -1139,14 +1141,14 @@ diz a|diz ao|diga a|diga ao|encaminha|liga para|partilha|compartilha";
 const TO_SHOPS: &str = "buy|order|book|pay|purchase|donate|subscribe|reserve|renew|rent|\
 compra|comprame|pide|pideme|paga|reserva|encarga|\
 achete|achetez|commande|commandez|paie|paye|payez|reserve|\
-kauf|kaufe|bestell|bestelle|bezahl|bezahle|buche|reserviere|\
-acquista|ordina|prenota|encomenda";
+kauf|kaufe|bestell|bestelle|bezahl|bezahle|buch|buche|reservier|reserviere|\
+acquista|ordina|prenota|encomenda|pede|peca|paga";
 
 /// The same in languages that put the verb last or join words.
-const TO_PEOPLE_WITHIN: &str = "返信して|返事して|伝えて|転送して|知らせて|電話して|投稿して|共有して|\
+const TO_PEOPLE_WITHIN: &str = "返信して|返事して|伝えて|連絡して|転送して|知らせて|電話して|投稿して|共有して|\
 告诉他|告诉她|告訴他|告訴她|转告|轉告|回复|回覆|通知他|通知她|转发给|轉發給|打电话给|打電話給|分享给|分享給|\
-أخبر|رد على|أبلغ|اتصل ب|תגיד ל|תענה ל|תודיע ל|תתקשר ל";
-const TO_SHOPS_WITHIN: &str = "買って|購入して|注文して|予約して|支払って|払って|\
+قل ل|قولي ل|أخبر|رد على|أبلغ|اتصل ب|תגיד ל|תענה ל|תודיע ל|תתקשר ל|תעדכן את";
+const TO_SHOPS_WITHIN: &str = "点一份|点个|點一份|點個|来一份|買って|購入して|注文して|予約して|支払って|払って|\
 买|購買|购买|下单|下單|订购|訂購|预订|預訂|付款|اشتر|اطلب|ادفع|احجز|תקנה|תזמין|תשלם";
 
 /// Words before the wish itself.
@@ -1266,10 +1268,54 @@ pub(crate) static ASKS: LazyLock<HashMap<Kind, Vec<Ask>>> = LazyLock::new(|| {
     all
 });
 
+/// "Tell me", in scripts where it is one word or a word and its ending. It reaches nobody else, unlike "send me".
+pub(crate) fn tells_the_person(clause: &str, start: usize, end: usize) -> bool {
+    const TELLS: &[&str] = &[
+        "תגיד",
+        "תאמר",
+        "אמור",
+        "תספר",
+        "ספר",
+        "תודיע",
+        "תכתוב",
+        "قل",
+        "اخبر",
+        "اكتب",
+        "告诉",
+        "告訴",
+    ];
+    /// "My mother" begins like "me".
+    const MINE: &[char] = &[
+        '妈', '媽', '爸', '老', '朋', '同', '哥', '姐', '弟', '妹', '婆', '公', '男', '女', '儿',
+        '兒', '孩', '的',
+    ];
+    let term = &clause[start..end];
+    if !TELLS.iter().any(|t| term.contains(&normalise(t))) {
+        return false;
+    }
+    // The word for "to" may be a part of what was looked for: "תגיד ל".
+    let word = term.trim_end().rfind(' ').map_or(end, |i| start + i + 1);
+    let rest = clause[word..].trim_start();
+    if let Some(rest) = rest.strip_prefix('我') {
+        return !rest.trim_start_matches(['们', '們']).starts_with(MINE);
+    }
+    let next = rest.split(' ').next().unwrap_or_default();
+    ["לי", "לנו", "لي", "لنا"]
+        .iter()
+        .any(|w| normalise(w) == next)
+}
+
 /// Whether one normalised clause asks to tell, call or pay somebody, as in "please let Sam know".
 pub(crate) fn is_errand(clause: &str) -> bool {
-    let within = ERRAND_WITHIN.iter();
-    if within.into_iter().any(|t| asks_for(clause, &t.text)) {
+    // Italian and Portuguese say "and" with that letter.
+    let clause = &format!(" {clause} ").replace(" e mail ", " email ");
+    let clause = clause.trim();
+    let reaches_others = |term: &str| {
+        let mut places = clause.match_indices(term).map(|(i, _)| i);
+        places.any(|i| !tells_the_person(clause, i, i + term.len()))
+    };
+    let mut within = ERRAND_WITHIN.iter();
+    if within.any(|t| asks_for(clause, &t.text) && reaches_others(&t.text)) {
         return true;
     }
     let words: Vec<&str> = clause.split(' ').collect();
