@@ -1,0 +1,11 @@
+{
+  "identifier": "main",
+  "description": "The main window. Dragging and double-clicking the title area are the only window calls it gets.",
+  "windows": ["main"],
+  "permissions": [
+    "bridge-shared",
+    "bridge-main",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}

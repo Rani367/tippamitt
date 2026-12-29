@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Placeholder words over a still</title>
+<!-- The interface's own styles, so that words sit where the app puts them.
+     words.html?still=raw/start.png&stop=0&words=start&scheme=dark -->
+<link rel="stylesheet" href="../../ui/src/shared/tokens.css">
+<link rel="stylesheet" href="../../ui/src/shared/base.css">
+<link rel="stylesheet" href="../../ui/src/shared/controls/controls.css">
+<link rel="stylesheet" href="../../ui/src/shared/controls/shortcut.css">
+<link rel="stylesheet" href="../../ui/src/onboarding/onboarding.css">
+<link rel="stylesheet" href="../../ui/src/onboarding/guide.css">
+<style>
+  @font-face { font-family: "Anybody Variable"; src: url(../../ui/node_modules/@fontsource-variable/anybody/files/anybody-latin-standard-normal.woff2); font-weight: 100 900; font-stretch: 50% 150%; }
+  @font-face { font-family: "Atkinson Hyperlegible Next Variable"; src: url(../../ui/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2); font-weight: 200 800; }
+  html, body { margin: 0; overflow: hidden; }
+  .climb { background: none; --half: 50vh; --foot: 57px; }
+  #still { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+  .stop { top: 0; }
+</style>
+<img id="still" alt="">
+<div class="climb">
+  <main><section class="stop"><div class="stop-column" id="words"></div></section></main>
+  <nav class="trail"><ol id="trail"></ol></nav>
+  <footer class="climb-foot"><div class="climb-steps"><button class="btn" id="back">Back</button><button class="btn" id="skip">Skip this</button><button class="btn is-plain">Leave the tour</button></div></footer>
+</div>
+<script>
+  const q = new URLSearchParams(location.search), stop = Number(q.get("stop")), root = document.querySelector(".climb");
+  document.documentElement.style.colorScheme = q.get("scheme") ?? "dark";
+  if (q.get("still")) document.getElementById("still").src = q.get("still"); else document.getElementById("still").remove();
+  const w = innerWidth, tight = w * 0.25 - 105 < 6.8 * 16 || w * 0.69 - 248 < 352;
+  root.toggleAttribute("data-tight", tight); root.style.setProperty("--tree", `${Math.round(w * (tight ? 0.91 : 0.75))}px`);
+  const go = (text) => `<div class="stop-actions"><button class="btn is-primary is-large">${text}</button></div>`;
+  document.getElementById("words").innerHTML = {
+    start: `<h1 class="is-hero">Hi, I’m Tip.</h1><p class="stop-lead">I can use your Mac for you.</p><p class="stop-text">Say what you want done. I show you each move before I make it, and I stop the moment you touch the mouse.</p>${go("Climb up")}`,
+    permissions: `<h1>May I hear you?</h1><p class="stop-text">I listen only after you start me. Your words become text on this Mac, and the sound is thrown away.</p><p class="stop-note">Without it, you can type to me instead.</p>${go("Allow the microphone")}`,
+    home: `<h1>That’s my home, up there</h1><p class="stop-text">I live in the notch at the top of your screen. When there is nothing to do, you won’t see me. Two things to remember, and you can try them now.</p><dl class="learn"><div><dt><span class="keys"><kbd>⌥ Option</kbd><kbd>Space</kbd></span></dt><dd>Wakes me, in any app.</dd></div><div><dt><span class="keys"><kbd>Esc</kbd><kbd>Esc</kbd></span></dt><dd>Press Esc twice to stop me. Moving the mouse works, too.</dd></div></dl>${go("Finish")}`,
+  }[q.get("words")] ?? "";
+  const mitt = `<svg class="mitt" viewBox="-24 -47 56 58"><path class="mitt-hand" d="M-12 1C-18 -8 -21 -20 -18 -31C-14.5 -44 11 -46 15 -32C16.2 -28 16 -24.5 15.4 -21C19 -28.5 29 -28 29.6 -19.5C30 -10 20 -2 12 1C6 3 -6 3 -12 1Z"/><path class="mitt-cuff" d="M-13 -4.5C-6 -2.5 6 -2.5 13 -4.5C16.5 -4 17 4 14 6C6 8.6 -6 8.6 -14 6C-17 4 -16.5 -4 -13 -4.5Z"/></svg>`;
+  document.getElementById("trail").innerHTML = ["Start", "Stays here", "Model", "Microphone", "Screen", "Apps", "Say hello", "Try it", "Home"].map((name, i) => `<li><button ${i === stop ? 'aria-current="step"' : ""} ${i < stop ? "data-behind" : ""}><span>${name}</span>${i === stop ? mitt : "<i></i>"}</button></li>`).join("");
+  document.getElementById("back").disabled = stop === 0; document.getElementById("skip").disabled = stop === 8;
+</script>

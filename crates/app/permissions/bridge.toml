@@ -1,0 +1,52 @@
+# Every command the web pages may call. A command that is not listed here is refused by Tauri.
+# src/commands.rs has a test that keeps this file complete.
+
+[[permission]]
+identifier = "bridge-shared"
+description = "What the companion and the main window both need"
+commands.allow = [
+  "on_event",
+  "on_signal",
+  "on_download",
+  "on_permissions",
+  "on_engine",
+  "on_notch",
+  "on_settings",
+  "on_page",
+  "off",
+  "send",
+  "permissions",
+  "open_permission_settings",
+  "allow_app",
+  "engine",
+  "settings",
+  "notch",
+  "show_main_window",
+]
+
+[[permission]]
+identifier = "bridge-companion"
+description = "Only the companion may size its own window"
+commands.allow = ["resize_companion", "companion_visible"]
+
+[[permission]]
+identifier = "bridge-main"
+description = "Setup, models, app rules, history, settings and removal"
+commands.allow = [
+  "request_permission",
+  "hardware",
+  "models",
+  "download_model",
+  "pause_download",
+  "cancel_download",
+  "activate_model",
+  "remove_model",
+  "add_local_model",
+  "apps",
+  "set_app_rule",
+  "history",
+  "clear_history",
+  "save_settings",
+  "finish_onboarding",
+  "uninstall",
+]

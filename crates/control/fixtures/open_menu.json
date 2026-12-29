@@ -1,0 +1,6 @@
+{"role":"AXWindow","subrole":"AXStandardWindow","title":"Untitled","frame":[100,100,300,200],"children":[
+  {"role":"AXPopUpButton","description":"Format","value":"Plain Text","expanded":true,"frame":[110,270,120,24],"children":[
+    {"role":"AXMenu","frame":[110,294,160,80],"children":[
+      {"role":"AXMenuItem","title":"Plain Text","enabled":true,"frame":[110,300,160,20]},
+      {"role":"AXMenuItem","title":"","enabled":false,"frame":[110,320,160,10]},
+      {"role":"AXMenuItem","title":"Rich Text","enabled":true,"frame":[110,330,160,20]}]}]}]}

@@ -1,0 +1,136 @@
+/* The hollow is black so that it joins the notch, in light and in dark. */
+.companion {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 0;
+  height: 0;
+  color-scheme: dark;
+  color: var(--fog);
+  --ground-high: #1b2130; /* fields on black: text 12.6 */
+  --text: var(--fog);
+  --text-quiet: #a9b5d0; /* 10.2 on black */
+  --text-fern: #7fd3c0;
+  --line: #7f8db3; /* 6.4 on black */
+  --focus: #ffffff;
+  font-size: var(--size-body);
+  line-height: 1.42;
+}
+
+.hollow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  filter: drop-shadow(0 4px 7px rgb(12 16 28 / 0.3));
+}
+.hollow-dark { fill: #000; }
+.hollow-amber { fill: var(--amber); opacity: 0; transition: opacity var(--fast) linear; }
+.companion[data-view="hidden"] .hollow { filter: none; }
+
+/* Waiting for the person: the one time the whole panel is amber. */
+.companion:is([data-view="approval"], [data-view="question"]) {
+  color-scheme: light;
+  color: var(--dusk);
+  --ground-high: #fff6e2;
+  --text: var(--dusk);
+  --text-quiet: #4a3f2e; /* 5.8 on amber */
+  --line: #6b531f; /* 4.1 on amber */
+  --primary: var(--dusk);
+  --on-primary: var(--fog);
+  --primary-hover: #1c2233;
+  --focus: var(--dusk);
+}
+.companion:is([data-view="approval"], [data-view="question"]) .hollow-amber { opacity: 1; }
+/* Gone once the amber covers it, or it would show as a dark thread around the edge. */
+.companion:is([data-view="approval"], [data-view="question"]) .hollow-dark { opacity: 0; transition: opacity 0s linear var(--fast); }
+
+.stage { position: absolute; top: var(--notch); left: 0; }
+.view {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  align-content: center;
+  min-height: 7.625rem;
+  padding: 1rem 1.75rem 1.375rem 9rem;
+}
+.view h1 { font-size: 1.5rem; line-height: 1.16; text-wrap: pretty; overflow-wrap: anywhere; }
+.view .quiet { color: var(--text-quiet); }
+.view p { overflow-wrap: anywhere; }
+
+.seat, .acorn { position: absolute; top: 0; left: 0; pointer-events: none; }
+.seat { width: 7.375rem; height: 7.375rem; transition: opacity 90ms linear; }
+.companion[data-view="hidden"] .seat { opacity: 0; }
+.seat.is-out { opacity: 0; transition: opacity 140ms linear; }
+.acorn { width: 2rem; height: 2.5rem; opacity: 0; }
+.companion[data-view="driving"] .acorn { opacity: 1; transition: opacity 120ms linear 60ms; }
+
+.row { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; }
+.row > p { flex: 1; min-width: 0; font-size: var(--size-ui); }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.companion .btn { flex: none; }
+.btn[hidden] { display: none; }
+
+.icon { flex: none; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Listening */
+.heard { font-size: 1.5rem; }
+.heard.is-aside:not(.is-empty) { opacity: 0.72; }
+.composer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 0.5rem; }
+.composer-input { flex: 1 1 13rem; width: auto; max-height: 7rem; resize: none; }
+
+/* Driving: the mitt marks the step in progress */
+.view-driving { padding-left: 6.25rem; }
+.now { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem; }
+.icon-mitt { width: 1em; height: 1em; margin-top: 0.02em; fill: var(--tangerine); stroke: none; overflow: visible; }
+.icon-cuff { fill: #fff1dc; }
+.before { display: flex; align-items: center; gap: 0.4rem; }
+.before span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.before .icon-check, .checked .icon { color: var(--text-fern); }
+
+/* Asking */
+.view-approval { display: flex; flex-direction: column; align-items: stretch; gap: 0; max-height: var(--room); padding: 0.5rem 1.25rem 1.5rem; }
+.view-approval > * { flex: none; }
+.view-approval header { display: grid; align-content: center; gap: 0.125rem; min-height: 7.25rem; padding: 0 0.5rem 0.25rem 8.25rem; }
+.view-approval h1 { font-size: var(--size-head); }
+.subject { font-weight: 600; }
+/* On a small display with large text the details give way first. They scroll, and say so. */
+.view-approval > .sheet { flex: 0 1 auto; min-height: 0; overflow: auto; }
+.sheet > * { flex: none; }
+.sheet { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 1rem; border-radius: var(--radius-sheet); background: var(--ground-high); }
+.sheet > .details { flex: 0 1 auto; min-height: 1.42rem; }
+.sheet > .details:has(> :nth-child(3)) { min-height: 4rem; }
+.details { display: grid; gap: 0.375rem; max-height: 15rem; overflow: auto; overscroll-behavior: contain; border-radius: 2px; }
+.more { margin-top: -0.375rem; font-size: var(--size-ui); font-weight: 600; }
+.more.is-read { visibility: hidden; }
+.details div { display: grid; grid-template-columns: 4.5rem 1fr; gap: 0.5rem; }
+.details dt { color: #5b5142; } /* 7.2 on the sheet */
+.details dd { font-weight: 550; white-space: pre-wrap; overflow-wrap: anywhere; }
+.from-screen { display: flex; gap: 0.625rem; padding: 0.625rem 0.75rem; border-radius: var(--radius-control); background: var(--dusk); color: var(--fog); }
+.from-screen .icon { width: 1.25rem; height: 1.25rem; margin-top: 0.1rem; stroke-width: 1.8; }
+.from-screen strong { display: block; }
+.from-screen q { display: block; font-size: var(--size-ui); overflow-wrap: anywhere; max-height: 6rem; overflow: auto; }
+.reason { font-size: var(--size-ui); color: #5b5142; }
+.answers { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.625rem; margin-top: 0.875rem; }
+/* Two answers of equal weight: the panel does not lean either way. */
+.answers .btn { border-width: 2px; border-color: var(--dusk); background: transparent; }
+.answers .btn:hover { background: var(--dusk); color: var(--fog); }
+.answers .btn:focus { outline: 4px solid var(--focus); } /* always shown, also after a click elsewhere */
+.answers .btn:focus-visible { outline-width: 4px; outline-offset: 3px; }
+.lost { margin-top: 0.625rem; font-size: var(--size-ui); font-weight: 600; }
+.lost:empty { display: none; }
+
+/* Done */
+.checked, .unchecked { display: flex; gap: 0.45rem; align-items: baseline; }
+.checked { color: var(--text-fern); }
+.checked .icon, .unchecked .icon { transform: translateY(0.12em); }
+
+@media (prefers-reduced-motion: reduce) {
+  .seat, .seat.is-out, .companion[data-view="driving"] .acorn { transition-duration: 120ms; transition-delay: 0s; }
+}

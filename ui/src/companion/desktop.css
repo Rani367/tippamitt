@@ -1,0 +1,5 @@
+.desktop { display: contents; }
+.desktop::before { content: ""; position: fixed; inset: 0; z-index: -1; background: light-dark(#b9c8da, #161d30); }
+.desktop-bar { position: fixed; inset: 0 0 auto; height: 32px; z-index: -1; background: light-dark(#e6edf5, #0f1524); }
+.desktop-notch { position: absolute; top: 0; left: 50%; transform: translateX(-50%); border-radius: 0 0 9px 9px; background: #000; z-index: 2; pointer-events: none; }
+.desktop-note { position: absolute; left: 1.5rem; bottom: 1.5rem; }

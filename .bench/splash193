@@ -1,0 +1,4 @@
+#!/bin/sh
+D="$(cd "$(dirname "$0")" && pwd)/engines/splash-1.9.3/splash-1.9.3-arm64-macos26"
+export PYTHONDONTWRITEBYTECODE=1
+exec "$D/python/bin/python3" -s -u "$D/install/launcher.py" "$@"

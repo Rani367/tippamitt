@@ -1,0 +1,53 @@
+# kind	voice	what `say` speaks	what was said	names that must be right
+command	Samantha	Open Safari and go to the weather page.	open safari and go to the weather page	Safari
+command	Daniel	Quit Spotify.	quit spotify	Spotify
+command	Karen	Turn the volume down a little and play the next song.	turn the volume down a little and play the next song	
+command	Moira	Take a screenshot of this window and paste it into Keynote.	take a screenshot of this window and paste it into keynote	Keynote
+command	Rishi	Create a new folder on the desktop called Taxes.	create a new folder on the desktop called taxes	
+command	Tessa	Scroll down and click the Export button.	scroll down and click the export button	Export
+command	Samantha	Close all windows except this one.	close all windows except this one	
+command	Daniel	Do not send it yet.	do not send it yet	
+command	Karen	Stop.	stop	
+command	Moira	Undo that.	undo that	
+command	Rishi	Switch to dark mode in System Settings.	switch to dark mode in system settings	System Settings
+command	Tessa	Search my mail for the boarding pass.	search my mail for the boarding pass	
+app	Samantha	Open Xcode and run the tests.	open xcode and run the tests	Xcode
+app	Daniel	Bring Figma to the front and zoom out.	bring figma to the front and zoom out	Figma
+app	Karen	Paste this into Obsidian under today's note.	paste this into obsidian under today's note	Obsidian
+app	Moira	Start a timer in Raycast.	start a timer in raycast	Raycast
+app	Rishi	Open the last chat in WhatsApp.	open the last chat in whatsapp	WhatsApp
+app	Tessa	Move this card to done in Trello.	move this card to done in trello	Trello
+app	Samantha	Show me the open pull requests in GitHub.	show me the open pull requests in github	GitHub
+app	Daniel	Open the invoice in Affinity Photo.	open the invoice in affinity photo	Affinity Photo
+app	Karen	Switch to Ghostty and clear the screen.	switch to ghostty and clear the screen	Ghostty
+app	Moira	Is Tailscale connected?	is tailscale connected	Tailscale
+app	Rishi	Open DaVinci Resolve and load the last project.	open davinci resolve and load the last project	DaVinci Resolve
+app	Tessa	Put this link into my Notion page.	put this link into my notion page	Notion
+person	Samantha	Write to Priya that I will be late.	write to priya that i will be late	Priya
+person	Daniel	Reply to Siobhan and say thank you.	reply to siobhan and say thank you	Siobhan
+person	Karen	Call Matteo Ricci on FaceTime.	call matteo ricci on facetime	Matteo Ricci;FaceTime
+person	Moira	Forward this to Nguyen and Marcus.	forward this to nguyen and marcus	Nguyen;Marcus
+person	Rishi	Add Anneliese to the invitation.	add anneliese to the invitation	Anneliese
+person	Tessa	What did Joaquin write yesterday?	what did joaquin write yesterday	Joaquin
+person	Samantha	Send the photos to Kateryna and Oluwaseun.	send the photos to kateryna and oluwaseun	Kateryna;Oluwaseun
+person	Daniel	Find the last message from Hrithik.	find the last message from hrithik	Hrithik
+person	Karen	Share the file with Xiomara.	share the file with xiomara	Xiomara
+person	Moira	Is Saoirse free on Thursday afternoon?	is saoirse free on thursday afternoon	Saoirse
+dictation	Rishi	Write that the design review moves to Thursday, and ask whether the afternoon still works for everybody.	write that the design review moves to thursday and ask whether the afternoon still works for everybody	
+dictation	Tessa	Look in the downloads folder for the newest invoice, rename it, and move it into the folder called Taxes.	look in the downloads folder for the newest invoice rename it and move it into the folder called taxes	
+dictation	Samantha	If there is already a file with the same name, do not replace it, and tell me about it instead.	if there is already a file with the same name do not replace it and tell me about it instead	
+dictation	Daniel	Summarise this article in a few sentences and put the summary into a new note.	summarise this article in a few sentences and put the summary into a new note	
+dictation	Karen	Find a quiet restaurant near the station that is still open late in the evening and has a table for four people.	find a quiet restaurant near the station that is still open late in the evening and has a table for four people	
+dictation	Moira	Tell the landlord that the heating has been broken since Monday and that the kitchen is very cold in the morning.	tell the landlord that the heating has been broken since monday and that the kitchen is very cold in the morning	
+pause	Samantha	Open the calendar [[slnc 500]] and show me the meetings for tomorrow.	open the calendar and show me the meetings for tomorrow	
+pause	Daniel	Send a message to Marcus [[slnc 700]] that I will be late.	send a message to marcus that i will be late	Marcus
+pause	Karen	Move this file to [[slnc 700]] the folder called Taxes.	move this file to the folder called taxes	
+pause	Moira	Delete the first page [[slnc 900]] but keep the second one.	delete the first page but keep the second one	
+pause	Rishi	Reply to Priya, and [[slnc 900]] ask her about Thursday.	reply to priya and ask her about thursday	Priya
+pause	Tessa	Click the button next to [[slnc 600]] the search field.	click the button next to the search field	
+pause	Samantha	I need the file that is called [[slnc 1000]] winter plan.	i need the file that is called winter plan	
+pause	Daniel	Open Safari, [[slnc 600]] Notes, [[slnc 600]] and Keynote.	open safari notes and keynote	Safari;Notes;Keynote
+pause	Karen	Write that I am [[slnc 800]] not coming on Friday.	write that i am not coming on friday	
+pause	Moira	Turn off [[slnc 500]] the lamp in the kitchen.	turn off the lamp in the kitchen	
+pause	Rishi	Remind me on Monday [[slnc 1200]] to call the bank.	remind me on monday to call the bank	
+pause	Tessa	Rename it to [[slnc 700]] summer budget [[slnc 700]] and send it to Anneliese.	rename it to summer budget and send it to anneliese	Anneliese

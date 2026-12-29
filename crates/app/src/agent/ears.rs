@@ -1,0 +1,93 @@
+//! Where the three voice files are: two come with the app, and one can be downloaded.
+
+use super::{library::Library, notes::Places, shipped_voice};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+use voice::{SpeechFile, SpeechModels};
+
+/// The names of [`SpeechModels::FILES`] in the engine's catalogue.
+fn id_of(file: &SpeechFile) -> &'static str {
+    let [recognizer, activity, _] = SpeechModels::FILES;
+    if file.path == recognizer.path {
+        "parakeet-unified-en-0.6b"
+    } else if file.path == activity.path {
+        "silero-vad-v6.2"
+    } else {
+        "smart-turn-v3.2"
+    }
+}
+
+pub fn files(library: &Library, places: &Places) -> SpeechModels {
+    SpeechModels::at(|file| {
+        let home = places.voice.join(file.path);
+        if let Some(downloaded) = library.voice_file(id_of(file)) {
+            return downloaded;
+        }
+        // Loading leaves a note beside the file, and inside the app that would break its signature.
+        if let Some(shipped) = shipped_voice().map(|dir| dir.join(file.path))
+            && let Err(e) = bring(&shipped, &home, file.bytes)
+        {
+            tracing::warn!("{} is not used: {e}", file.path);
+        }
+        home
+    })
+}
+
+/// Copies the file unless it is there already. On the same disk that takes no space.
+fn bring(from: &Path, to: &PathBuf, bytes: u64) -> io::Result<()> {
+    if fs::metadata(to).is_ok_and(|m| m.len() == bytes) || !from.is_file() {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::copy(from, to).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalogue_and_the_voice_crate_mean_the_same_files() {
+        let catalogue = engine::Catalogue::built_in().unwrap();
+        assert_eq!(catalogue.voice.len(), SpeechModels::FILES.len());
+        for file in SpeechModels::FILES {
+            let entry = catalogue.voice(id_of(&file)).unwrap();
+            assert_eq!(
+                (
+                    entry.file.repo.as_str(),
+                    entry.file.revision.as_str(),
+                    entry.file.path.as_str(),
+                    entry.file.bytes,
+                    entry.file.sha256.as_str(),
+                    entry.licence.as_str()
+                ),
+                (
+                    file.repo,
+                    file.revision,
+                    file.path,
+                    file.bytes,
+                    file.sha256,
+                    file.licence
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_shipped_file_is_copied_once_and_replaced_when_it_is_not_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("a"), dir.path().join("deep/b"));
+        bring(&from, &to, 3).unwrap();
+        assert!(!to.exists(), "nothing to copy is no error");
+        fs::write(&from, "new").unwrap();
+        bring(&from, &to, 3).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "new");
+        fs::write(&to, "x").unwrap();
+        bring(&from, &to, 3).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "new");
+    }
+}

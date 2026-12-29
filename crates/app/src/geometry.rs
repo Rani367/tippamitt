@@ -1,0 +1,312 @@
+//! Where the hollow hangs. Pure arithmetic on AppKit screen coordinates: points, origin at the bottom left of
+//! the primary display, y upwards.
+
+use crate::types::Notch;
+use contract::Point;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Area {
+    pub fn right(&self) -> f64 {
+        self.x + self.w
+    }
+
+    pub fn top(&self) -> f64 {
+        self.y + self.h
+    }
+
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        (self.x..self.right()).contains(&x) && (self.y..self.top()).contains(&y)
+    }
+}
+
+/// What AppKit says about one display.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Display {
+    pub id: u32,
+    pub frame: Area,
+    /// Pixels per point.
+    pub scale: f64,
+    /// `safeAreaInsets.top`: the height of the notch, or 0.
+    pub inset_top: f64,
+    /// The parts of the menu bar beside the notch.
+    pub beside_left: Option<Area>,
+    pub beside_right: Option<Area>,
+    /// The display of the window that has the keyboard.
+    pub has_keyboard: bool,
+}
+
+impl Display {
+    /// The gap between the two usable parts of the menu bar, as (left edge, width).
+    fn gap(&self) -> Option<(f64, f64)> {
+        let (left, right) = (self.beside_left?, self.beside_right?);
+        let width = right.x - left.right();
+        (self.inset_top > 0.0 && width > 0.0).then_some((left.right(), width))
+    }
+
+    pub fn notch(&self) -> Option<Notch> {
+        self.gap().map(|(_, width)| Notch {
+            width,
+            height: self.inset_top,
+        })
+    }
+
+    /// The hollow hangs from the middle of the notch, or from the middle of the top edge.
+    fn middle(&self) -> f64 {
+        self.gap()
+            .map_or(self.frame.x + self.frame.w / 2.0, |(x, width)| {
+                x + width / 2.0
+            })
+    }
+
+    fn whole_pixels(&self, value: f64) -> f64 {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        (value * scale).round() / scale
+    }
+
+    /// The window for a hollow of this size. `None` means there is nothing to show.
+    pub fn hang(&self, width: f64, height: f64) -> Option<Area> {
+        if !(width.is_finite() && height.is_finite() && width >= 1.0 && height >= 1.0) {
+            return None;
+        }
+        let w = self.whole_pixels(width).min(self.frame.w);
+        let h = self.whole_pixels(height).min(self.frame.h);
+        let x = self
+            .whole_pixels(self.middle() - w / 2.0)
+            .clamp(self.frame.x, self.frame.right() - w);
+        Some(Area {
+            x,
+            y: self.frame.top() - h,
+            w,
+            h,
+        })
+    }
+}
+
+/// The display where the person is working, or else the one with the notch, or else the first.
+pub fn choose(displays: &[Display]) -> Option<&Display> {
+    displays
+        .iter()
+        .find(|d| d.has_keyboard)
+        .or_else(|| displays.iter().find(|d| d.notch().is_some()))
+        .or(displays.first())
+}
+
+/// Whether a point about to be clicked lies under the window. Agent points have their origin at the top left
+/// of the primary display, y downwards.
+pub fn covers(window: &Area, primary_height: f64, at: Point) -> bool {
+    window.contains(at.x, primary_height - at.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 14-inch MacBook Pro at its default scale. The menu bar parts are as AppKit reports them.
+    fn built_in() -> Display {
+        Display {
+            id: 1,
+            frame: Area {
+                x: 0.0,
+                y: 0.0,
+                w: 1512.0,
+                h: 982.0,
+            },
+            scale: 2.0,
+            inset_top: 32.0,
+            beside_left: Some(Area {
+                x: 0.0,
+                y: 950.0,
+                w: 663.5,
+                h: 32.0,
+            }),
+            beside_right: Some(Area {
+                x: 848.5,
+                y: 950.0,
+                w: 663.5,
+                h: 32.0,
+            }),
+            has_keyboard: false,
+        }
+    }
+
+    /// A display to the left and higher up, without a notch.
+    fn external() -> Display {
+        Display {
+            id: 2,
+            frame: Area {
+                x: -2560.0,
+                y: 300.0,
+                w: 2560.0,
+                h: 1440.0,
+            },
+            scale: 1.0,
+            ..Display::default()
+        }
+    }
+
+    #[test]
+    fn the_hollow_is_centred_on_the_notch_and_touches_the_top_edge() {
+        let screen = built_in();
+        assert_eq!(
+            screen.notch(),
+            Some(Notch {
+                width: 185.0,
+                height: 32.0
+            })
+        );
+        let area = screen.hang(420.0, 160.0).unwrap();
+        assert_eq!(
+            area,
+            Area {
+                x: 546.0,
+                y: 822.0,
+                w: 420.0,
+                h: 160.0
+            }
+        );
+        assert_eq!(area.top(), screen.frame.top());
+        assert_eq!(area.x + area.w / 2.0, 663.5 + 185.0 / 2.0);
+    }
+
+    #[test]
+    fn a_notch_that_is_not_in_the_middle_is_still_followed() {
+        let mut screen = built_in();
+        screen.beside_left = Some(Area {
+            x: 0.0,
+            y: 950.0,
+            w: 600.0,
+            h: 32.0,
+        });
+        screen.beside_right = Some(Area {
+            x: 780.0,
+            y: 950.0,
+            w: 732.0,
+            h: 32.0,
+        });
+        let area = screen.hang(300.0, 100.0).unwrap();
+        assert_eq!(area.x + area.w / 2.0, 690.0);
+    }
+
+    #[test]
+    fn without_a_notch_it_hangs_from_the_top_edge() {
+        let screen = external();
+        assert_eq!(screen.notch(), None);
+        assert_eq!(
+            screen.hang(400.0, 120.0),
+            Some(Area {
+                x: -1480.0,
+                y: 1620.0,
+                w: 400.0,
+                h: 120.0
+            })
+        );
+    }
+
+    #[test]
+    fn half_known_notches_count_as_none() {
+        let inset_only = Display {
+            beside_left: None,
+            beside_right: None,
+            ..built_in()
+        };
+        assert_eq!(inset_only.notch(), None);
+        assert!(inset_only.hang(200.0, 50.0).is_some());
+        let no_inset = Display {
+            inset_top: 0.0,
+            ..built_in()
+        };
+        assert_eq!(no_inset.notch(), None);
+    }
+
+    #[test]
+    fn it_never_leaves_its_display() {
+        for screen in [built_in(), external()] {
+            let area = screen.hang(9_000.0, 9_000.0).unwrap();
+            assert_eq!(area, screen.frame);
+        }
+        let mut edge = built_in();
+        edge.beside_left = Some(Area {
+            x: 0.0,
+            y: 950.0,
+            w: 10.0,
+            h: 32.0,
+        });
+        edge.beside_right = Some(Area {
+            x: 100.0,
+            y: 950.0,
+            w: 1412.0,
+            h: 32.0,
+        });
+        assert_eq!(edge.hang(400.0, 100.0).unwrap().x, 0.0);
+    }
+
+    #[test]
+    fn edges_land_on_whole_pixels() {
+        let one = external().hang(401.4, 99.6).unwrap();
+        assert_eq!((one.x.fract(), one.w, one.h), (0.0, 401.0, 100.0));
+        let two = built_in().hang(301.3, 99.75).unwrap();
+        assert_eq!(
+            (
+                (two.x * 2.0).fract(),
+                (two.w * 2.0).fract(),
+                (two.y * 2.0).fract()
+            ),
+            (0.0, 0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn nonsense_sizes_show_nothing() {
+        for (w, h) in [
+            (0.0, 0.0),
+            (0.0, 40.0),
+            (-5.0, 40.0),
+            (f64::NAN, 40.0),
+            (40.0, f64::INFINITY),
+        ] {
+            assert_eq!(built_in().hang(w, h), None);
+        }
+    }
+
+    #[test]
+    fn it_opens_where_the_person_is_working() {
+        let on = |id: u32, displays: &[Display]| assert_eq!(choose(displays).unwrap().id, id);
+        on(
+            2,
+            &[
+                built_in(),
+                Display {
+                    has_keyboard: true,
+                    ..external()
+                },
+            ],
+        );
+        on(1, &[external(), built_in()]);
+        on(2, &[external()]);
+        assert_eq!(choose(&[]), None);
+    }
+
+    #[test]
+    fn clicks_under_the_window_are_noticed() {
+        let window = built_in().hang(400.0, 100.0).unwrap();
+        assert!(covers(&window, 982.0, Point { x: 756.0, y: 50.0 }));
+        assert!(!covers(&window, 982.0, Point { x: 756.0, y: 140.0 }));
+        assert!(!covers(&window, 982.0, Point { x: 100.0, y: 50.0 }));
+        let far = external().hang(400.0, 100.0).unwrap();
+        assert!(covers(
+            &far,
+            982.0,
+            Point {
+                x: -1280.0,
+                y: -750.0
+            }
+        ));
+    }
+}

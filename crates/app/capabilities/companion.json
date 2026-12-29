@@ -1,0 +1,6 @@
+{
+  "identifier": "companion",
+  "description": "The hollow in the notch. It has no access to models, history or settings changes.",
+  "windows": ["companion"],
+  "permissions": ["bridge-shared", "bridge-companion"]
+}

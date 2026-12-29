@@ -1,0 +1,84 @@
+/*
+ * Tippamitt design tokens, from docs/DESIGN.md. Contrast ratios are measured against the ground
+ * named beside them. Light and dark follow the system through light-dark(), so any part of a page
+ * can be forced with `color-scheme: dark`.
+ */
+@import "@fontsource-variable/anybody/standard.css";
+@import "@fontsource-variable/atkinson-hyperlegible-next/index.css";
+
+:root {
+  color-scheme: light dark;
+
+  /* The six colours */
+  --dusk: #27324e;
+  --fog: #dce5ef;
+  --fur: #5b6a92;
+  --tangerine: #ff8a5c;
+  --amber: #f6b73c;
+  --fern: #2f8f7a;
+
+  /* Grounds */
+  --ground: light-dark(var(--fog), var(--dusk));
+  --ground-low: light-dark(#cfdae7, #1f2840); /* sidebar, wells: text 9.0 / 11.5 */
+  --ground-high: light-dark(#f6f9fc, #344061); /* fields, sheets: text 12.0 / 8.0 */
+
+  /* Text */
+  --text: light-dark(var(--dusk), var(--fog)); /* 10.0 / 10.0 on ground */
+  --text-quiet: light-dark(#4a5880, #b3bfd8); /* 5.5 / 6.9 on ground */
+  --text-fern: light-dark(#1c6a59, #7fd3c0); /* 5.1 / 7.3 on ground */
+  --text-tangerine: light-dark(#9c3d16, #ff9a71); /* 5.2 / 6.1. Only for what a mitt touches */
+
+  /* Lines. --line marks a control and keeps 3:1, --hairline only separates */
+  --line: light-dark(#7381a6, #8391b8);
+  --hairline: light-dark(#bccadb, #435072);
+
+  /* Primary control: dusk on fog, fog on dusk */
+  --primary: light-dark(var(--dusk), var(--fog));
+  --on-primary: light-dark(var(--fog), var(--dusk));
+  --primary-hover: light-dark(#3a4768, #ffffff);
+
+  /* Text on the two warm fills is always dusk: 7.1 on amber, 5.5 on tangerine */
+  --on-warm: var(--dusk);
+  --focus: light-dark(var(--dusk), var(--fog));
+
+  /* Type */
+  --font-head: "Anybody Variable", "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --font-text: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --size-min: 0.75rem; /* 12 */
+  --size-ui: 0.875rem; /* 14 */
+  --size-body: 1rem; /* 16 */
+  --size-head: 1.75rem; /* 28 */
+  --size-title: 2.5rem; /* 40 */
+  --size-hero: 3.5rem; /* 56 */
+  --weight-head: 640;
+  --leading-head: 1.12;
+  --leading-body: 1.5;
+
+  /* Space, in steps of 4 */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+  --s8: 4.5rem;
+
+  /* Radius follows size */
+  --radius-control: 6px;
+  --radius-sheet: 14px;
+
+  /* Only under what floats above the desktop or a dimmed window */
+  --shadow-float: 0 6px 16px rgb(12 16 28 / 0.28);
+
+  --fast: 120ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --text-quiet: light-dark(#33405f, #dce5ef);
+    --line: light-dark(#27324e, #dce5ef);
+    --hairline: light-dark(#7381a6, #8391b8);
+  }
+}

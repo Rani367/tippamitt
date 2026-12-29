@@ -1,0 +1,192 @@
+/* The climb. Dusk in both schemes: early dusk in light, late dusk in dark. */
+.climb {
+  --sky-0: light-dark(#c3d0e0, #1a2238);
+  --sky-1: light-dark(#cbd7e5, #1f2942);
+  --sky-2: light-dark(#d4deea, #232e48);
+  --sky-3: light-dark(#dce5ef, #27324e);
+  --sky-4: light-dark(#e5ecf4, #2c3857);
+  --sky-5: light-dark(#eef3f8, #323f60);
+  --far-0: light-dark(#b9c7da, #212b45);
+  --far-1: light-dark(#c3d0e0, #263150);
+  --far-2: light-dark(#cdd9e6, #2b3757);
+  --mid: light-dark(#b8c6da, #1c2540);
+  --hill: light-dark(#aebed4, #1d2640);
+  --moon: light-dark(#fbfcfe, #4d5b83);
+  --trunk: light-dark(#33405f, #111727);
+  --lit: light-dark(#42517a, #1b2338);
+  --bark: light-dark(#27324e, #232d49);
+  --leaf-low: light-dark(#7f90b5, #182036);
+  --leaf: light-dark(#95a5c6, #2a3656);
+  --leaf-top: light-dark(#afbdd6, #3a4870);
+  /* Quiet words cross every step of the sky, so they are a step darker here: 4.9 at worst */
+  --text-quiet: light-dark(#3a4668, #b9c4dc);
+  --text-fern: light-dark(#125245, #7fd3c0);
+  --edge: max(3rem, 6vw);
+  position: fixed;
+  inset: 0;
+  overflow: clip;
+  background: var(--sky-5);
+}
+.climb-layer, .climb-words, .climb-tip { position: absolute; top: 0; will-change: transform; }
+.climb-layer { left: var(--tree, 75%); width: 1px; height: 1px; pointer-events: none; }
+.climb-layer svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.climb-words { left: 0; right: 0; height: 0; }
+.climb-tip { left: 0; width: 230px; height: 230px; transform-origin: 0 0; pointer-events: none; transition: opacity 60ms linear; }
+.climb-tip.is-front { z-index: 2; }
+.climb-tip.is-out { opacity: 0; transition-duration: 100ms; }
+.climb-over { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.climb-drag { position: absolute; inset: 0 0 auto; height: 2.25rem; }
+
+.sky-0 { fill: var(--sky-0); } .sky-1 { fill: var(--sky-1); } .sky-2 { fill: var(--sky-2); } .sky-3 { fill: var(--sky-3); } .sky-4 { fill: var(--sky-4); }
+.far-0 { fill: var(--far-0); } .far-1 { fill: var(--far-1); } .far-2 { fill: var(--far-2); }
+.mid { fill: var(--mid); } .hill { fill: var(--hill); } .moon { fill: var(--moon); }
+.trunk { fill: var(--trunk); } .lit { fill: var(--lit); } .bark { fill: var(--bark); } .lip { fill: var(--lit); } .hole { fill: #000; }
+.leaf-low { fill: var(--leaf-low); } .leaf { fill: var(--leaf); } .leaf-top { fill: var(--leaf-top); }
+.acorn-store { opacity: 0; transition: opacity 120ms linear; }
+.acorn-store.is-in { opacity: 1; }
+
+/* One stop: words on the left, straight on the sky */
+.stop { position: absolute; left: 0; width: 100%; height: 100vh; display: grid; align-items: center; padding: 3.25rem 0 calc(var(--foot, 4rem) + 0.75rem); pointer-events: none; }
+/* Words that are left behind go at once, so that they never cross the buttons at the bottom. */
+.stop { transition: opacity 120ms linear; }
+.stop[data-gone] { opacity: 0; }
+.stop[data-coming="below"] { animation: come 160ms linear 420ms backwards; }
+@keyframes come { from { opacity: 0; } }
+.stop-column { scroll-padding: 0.75rem; container: words / inline-size; width: min(33rem, var(--tree, 75vw) - 15.5rem); max-height: 100%; margin-left: var(--edge); padding: 0.5rem 0.375rem; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; pointer-events: auto; display: flex; flex-direction: column; gap: var(--s4); }
+.stop-column > * { flex: none; }
+.stop h1 { font-size: clamp(2rem, 3.8vw, var(--size-title)); outline: none; }
+.stop h1.is-hero { font-size: clamp(2.75rem, 5.6vw, 4rem); }
+.stop-lead { font-size: 1.375rem; font-weight: 600; line-height: 1.3; }
+.stop-text { text-wrap: pretty; max-width: 31rem; }
+.stop-note { color: var(--text-quiet); font-size: var(--size-ui); text-wrap: pretty; }
+.stop-note:empty { display: none; }
+.stop-error { max-width: 29rem; font-weight: 600; font-size: var(--size-ui); text-wrap: pretty; }
+.stop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-top: var(--s1); }
+.stop-actions:empty { display: none; }
+/* With large text the words scroll. What to press stays in view, on a ground of its own. */
+.stop-column[data-more] > .stop-actions { position: sticky; bottom: 0; z-index: 1; margin: calc(var(--s1) - 0.5rem) -0.375rem -0.5rem; padding: calc(0.5rem - 1.5px) calc(0.375rem - 1.5px); border: 1.5px solid var(--hairline); border-radius: var(--radius-control); background: var(--ground-high); }
+.stop-column[data-more] { scroll-padding-bottom: 8rem; }
+.link { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-align: left; }
+.link:hover { text-decoration-thickness: 2px; }
+.mark { flex: none; display: inline-block; width: 1em; height: 1em; margin-right: 0.45em; vertical-align: -0.12em; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.stays { display: inline-block; padding-left: 1.45em; color: var(--text-fern); font-weight: 600; }
+.stays .mark { margin-left: -1.45em; }
+
+.facts { display: grid; gap: var(--s3); }
+.facts > div { display: grid; grid-template-columns: 8.5rem 1fr; gap: var(--s3); }
+.facts dt { font-weight: 700; }
+.source { overflow-wrap: anywhere; }
+
+.models { display: grid; gap: var(--s2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.models label { display: grid; grid-template-columns: 1.25rem 1fr; gap: var(--s3); padding: 0.375rem 0; }
+/* Drawn here, because the native one is fainter when it is chosen than when it is not. */
+.models input { appearance: none; width: 1.125rem; height: 1.125rem; margin: 0.2rem 0 0; border: 1.5px solid var(--text-quiet); border-radius: 50%; background: var(--ground-high); }
+.models input:checked { border: 0.3125rem solid var(--primary); }
+.models-pick { margin-left: 0.6rem; font-size: var(--size-ui); font-weight: 600; color: var(--text-quiet); }
+.models-note { display: block; font-size: var(--size-ui); line-height: 1.45; }
+.bar { height: 0.375rem; border-radius: 0.1875rem; overflow: hidden; background: color-mix(in srgb, var(--text) 24%, transparent); }
+.bar i { display: block; height: 100%; background: var(--text); transform-origin: 0 0; }
+.stop-progress { display: grid; gap: var(--s2); font-size: var(--size-ui); font-variant-numeric: tabular-nums; }
+
+.hello { font-size: clamp(2.25rem, 5vw, var(--size-hero)); max-width: 100%; }
+.hello-answer { min-height: 1.5em; font-weight: 600; }
+.hello-form { display: flex; align-items: end; gap: var(--s2); max-width: 26rem; }
+.hello-form .field { flex: 1; position: relative; }
+.hello-form [role="alert"] { position: absolute; }
+.hello-form .input { min-height: 2.75rem; }
+
+.learn { display: grid; grid-template-columns: max-content minmax(10rem, 1fr); align-items: center; gap: var(--s4); max-width: 30rem; }
+.learn > div { display: contents; }
+.left { display: grid; gap: var(--s1); font-size: var(--size-ui); }
+
+.stop-5 .stop-column { gap: 0.625rem; }
+
+/* The way up, bottom to top like the tree */
+.trail { position: absolute; right: 1.25rem; top: 50%; transform: translateY(-50%); }
+.trail ol { display: flex; flex-direction: column-reverse; }
+.trail li { position: relative; }
+.trail li + li::after { content: ""; position: absolute; right: 0.6875rem; bottom: -0.4375rem; width: 2px; height: 0.875rem; background: var(--text); opacity: 0.45; }
+.trail button { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; width: 100%; min-height: 2.125rem; padding: 0 0 0 0.75rem; border: 0; border-radius: var(--radius-control); background: none; color: var(--text-quiet); font-size: var(--size-ui); }
+.trail button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
+.trail [aria-current] { color: var(--text); font-weight: 700; }
+.trail i { flex: none; width: 0.625rem; height: 0.625rem; margin: 0 0.4375rem; border: 2px solid currentColor; border-radius: 50%; }
+.trail [data-behind] i { background: currentColor; }
+.trail svg { flex: none; width: 1.5rem; height: 1.5rem; }
+
+/* No room for the names: they come up beside a knot when it is pointed at or focused. */
+.climb[data-tight] .trail span { position: absolute; right: 2rem; padding: 0.2rem 0.6rem; border-radius: var(--radius-control); background: var(--ground-high); color: var(--text); white-space: nowrap; opacity: 0; pointer-events: none; }
+.climb[data-tight] .trail button:is(:hover, :focus-visible) span { opacity: 1; }
+/* The knots now hang in front of the trunk, so they get a ground of their own. */
+.climb[data-tight] .trail { right: 0.75rem; padding: 0.375rem 0.25rem; border-radius: var(--radius-control); background: var(--ground-high); }
+.climb[data-tight] .trail button { min-height: min(2.125rem, 8.5vh); padding-left: 0; }
+.climb[data-tight] .trail li + li::after { height: 0.625rem; bottom: -0.3125rem; }
+.climb[data-tight] { --edge: max(1.5rem, 4vw); }
+.climb[data-tight] .play-slot { min-height: 4rem; }
+.climb[data-tight] .stop-column { width: min(38rem, var(--tree) - var(--edge) - 245px); }
+.climb[data-tight] .climb-download { order: -1; flex-basis: 100%; width: auto; max-width: min(33rem, var(--tree) - var(--edge) - 245px); }
+.climb[data-tight] .climb-download p { display: flex; flex-wrap: wrap; gap: 0 0.5rem; }
+
+.climb-foot { position: absolute; left: var(--edge); right: 1.5rem; bottom: 1.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s5); padding-left: 0.375rem; }
+.climb-download p span { display: block; }
+.climb-steps { display: flex; gap: var(--s2); }
+.climb-download { display: grid; gap: var(--s1); width: clamp(8.5rem, var(--tree, 75vw) - max(3rem, 6vw) - 26.5rem, 17rem); font-size: var(--size-ui); font-variant-numeric: tabular-nums; }
+
+/* Going home: the words make room */
+.climb[data-leaving] :is(.climb-words, .trail, .climb-foot) { opacity: 0; transition: opacity 120ms linear; }
+
+/* Practice */
+.play { border: 1.5px solid var(--text); border-radius: 10px; background: var(--ground-high); color: var(--text); font-size: var(--size-ui); }
+.play-words ~ .stop-actions { display: flex; min-height: 2.75rem; }
+.play-words { min-height: 3em; text-wrap: pretty; }
+.play-bar { display: flex; gap: 0.35rem; padding: 0.55rem 0.7rem; border-bottom: 1.5px solid var(--hairline); }
+.play-bar i { width: 0.625rem; height: 0.625rem; border: 1.5px solid var(--text); border-radius: 50%; opacity: 0.6; }
+.play-body { display: grid; grid-template-columns: 1.7fr 1fr; gap: 0.75rem 1.25rem; padding: 0.75rem 1rem 1rem; }
+.play h3 { font-size: var(--size-ui); font-weight: 700; }
+.play-days { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.play-days > div { display: grid; grid-template-rows: auto 1fr; gap: 0.375rem; }
+.play-slot { min-height: 6.25rem; padding: 0.375rem; border-radius: var(--radius-control); background: light-dark(#e3eaf2, #29344f); }
+.play-event { position: relative; z-index: 1; padding: 0.375rem 0.5rem 1.1rem; border-radius: 4px; background: var(--text); color: var(--ground-high); font-weight: 600; line-height: 1.3; }
+.play-pack ul { display: grid; gap: 0.15rem; margin-top: 0.25rem; }
+.play-pack li { display: flex; align-items: center; gap: 0.5rem; padding: 0.1rem 0.25rem; }
+.play-pack svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.play-note { grid-column: 1 / -1; display: flex; align-items: end; justify-content: space-between; gap: 1rem; padding-top: 0.625rem; border-top: 1.5px solid var(--hairline); }
+.play-send { padding: 0.25rem 0.9rem; border: 1.5px solid var(--line); border-radius: var(--radius-control); font-weight: 600; }
+
+/* Tip's mitt as the pointer, and what it touches */
+.point { position: absolute; inset: 0; pointer-events: none; }
+.point > div { position: absolute; left: 0; top: 0; opacity: 0; }
+.point > .is-on { opacity: 1; }
+.point-outline { border: 3px solid var(--tangerine); border-radius: 8px; }
+.point-label { padding: 0.2rem 0.6rem 0.25rem; border-radius: var(--radius-control); background: var(--tangerine); color: var(--on-warm); font-size: var(--size-ui); font-weight: 600; white-space: nowrap; }
+.point-mitt { width: 0; height: 0; transition: opacity 80ms linear; }
+/* The hot spot is the one in pointer.json: 25.6 and 13.8 of 64. */
+.point-mitt img { position: absolute; left: -25.6px; top: -13.8px; width: 64px; height: 64px; max-width: none; }
+.point-mitt:not(.is-down) img + img, .point-mitt.is-down img:first-child { visibility: hidden; }
+.practice-card { pointer-events: auto; }
+
+/* The words decide by their own width, so larger text reflows as a smaller window does. */
+@container words (max-width: 29rem) {
+  .facts > div { grid-template-columns: 7rem 1fr; }
+  .learn { grid-template-columns: 1fr; gap: var(--s1); }
+  .learn > div:not(:last-child) dd { margin-bottom: var(--s3); }
+}
+@container words (max-width: 25rem) {
+  .facts > div { grid-template-columns: 1fr; gap: 0; }
+  .play-body { grid-template-columns: 1fr; }
+  .play-slot { min-height: 0; }
+  .play-pack ul { display: flex; flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .point-mitt { transition: none; }
+}
+@media (forced-colors: active) {
+  .models input:checked { border-color: Highlight; }
+}
+
+@media (max-height: 41rem) {
+  .stop { padding-top: 2.5rem; }
+  .stop-column { gap: 0.625rem; }
+  .stop h1 { font-size: 1.875rem; }
+  .play-slot { min-height: 4.5rem; }
+  .play-pack ul { gap: 0; }
+}

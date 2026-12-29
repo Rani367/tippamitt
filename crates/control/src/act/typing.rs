@@ -1,0 +1,277 @@
+use super::{Env, app_route, click_with_events, failed, prepare, refuse_secret_focus};
+use crate::{
+    ax::{Fault, element::Element, session::Session},
+    hand::{Chord, Hand},
+    text,
+};
+use contract::{Button, ControlError, Effect, Target, TypeMode};
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Method {
+    /// Set the text through accessibility.
+    Write,
+    /// Same, but the page may never notice, so reading it back proves nothing.
+    WriteUnproven,
+    Keys,
+}
+
+/// Longer text takes too long as single key presses.
+const MAX_KEYS: usize = 400;
+
+/// Web pages react to key presses. Text set through accessibility can show up in the field while
+/// the page's own state stays empty.
+fn method(web: bool, text: &str) -> Method {
+    match web {
+        false => Method::Write,
+        // A tab would move to the next field and type the rest there.
+        true if text.contains('\t') || text.chars().count() > MAX_KEYS => Method::WriteUnproven,
+        true => Method::Keys,
+    }
+}
+
+pub(crate) fn type_text(
+    s: &mut Session,
+    hand: &Hand,
+    env: &Env,
+    target: &Target,
+    text: &str,
+    mode: TypeMode,
+) -> Result<Effect, ControlError> {
+    if target.secure {
+        return Err(ControlError::SecureInput);
+    }
+    let live = prepare(s, hand, target)?;
+    if live.item.secure {
+        return Err(ControlError::SecureInput);
+    }
+    if !matches!(live.item.role, "field" | "combobox") {
+        return Err(failed(format!(
+            "\"{}\" is not a text field",
+            live.item.name
+        )));
+    }
+    let field = live.element.clone();
+    if text.contains('\n') && field.text("AXRole").as_deref() != Some("AXTextArea") {
+        return Err(failed(
+            "this field holds one line, and a line break would submit it",
+        ));
+    }
+    if !focus(s, hand, &field)? {
+        click_with_events(s, hand, &live, None, Button::Left, 1)?;
+        if !wait_for_focus(s, &field) {
+            return Err(failed(format!(
+                "\"{}\" did not accept the keyboard focus",
+                live.item.name
+            )));
+        }
+    }
+    refuse_secret_focus(Some(&field))?;
+
+    let before = field.text("AXValue").unwrap_or_default();
+    let method = method(is_web(s, &field), text);
+    if method != Method::Keys {
+        match write(hand, &field, text, mode)? {
+            // Some apps report an error and write anyway, so the field decides and not the answer.
+            Ok(()) | Err(Fault::Other(_)) => match read_back(&field, &before, text, mode) {
+                Reading::AsWanted if method == Method::Write => return Ok(confirmed(&field)),
+                Reading::AsWanted | Reading::Different => return Ok(Effect::Unknown),
+                // The value proves that nothing happened, so keys are safe.
+                Reading::Unchanged => {}
+            },
+            Err(Fault::Unsupported) => {}
+            Err(Fault::NoAnswer) => return Ok(Effect::Unknown),
+            Err(fault) => return Err(fault.into_error(&s.app)),
+        }
+        if text.contains('\t') {
+            return Err(failed("this field does not accept text with tabs"));
+        }
+    }
+    type_with_keys(s, hand, env, &field, &before, text, mode)?;
+    Ok(match read_back(&field, &before, text, mode) {
+        Reading::AsWanted => confirmed(&field),
+        Reading::Unchanged => Effect::NoVisibleChange,
+        Reading::Different => Effect::Unknown,
+    })
+}
+
+fn confirmed(field: &Element) -> Effect {
+    let shown = field.text("AXValue").unwrap_or_default();
+    Effect::Confirmed {
+        detail: format!("the field now reads \"{}\"", text::line(&shown, 80)),
+    }
+}
+
+fn focus(s: &Session, hand: &Hand, field: &Element) -> Result<bool, ControlError> {
+    if s.focused().as_ref() == Some(field) {
+        return Ok(true);
+    }
+    Ok(hand.set_flag(field, "AXFocused", true)?.is_ok() && wait_for_focus(s, field))
+}
+
+fn wait_for_focus(s: &Session, field: &Element) -> bool {
+    (0..8).any(|_| {
+        std::thread::sleep(Duration::from_millis(25));
+        s.focused().as_ref() == Some(field)
+    })
+}
+
+/// WebKit draws pages in another process. Chromium uses its own, so look for the page as well.
+fn is_web(s: &Session, field: &Element) -> bool {
+    const MAX_PARENTS: usize = 60;
+    if field.pid().is_some_and(|pid| pid != s.app.pid) {
+        return true;
+    }
+    let parents = std::iter::successors(field.element("AXParent").ok(), |e| {
+        e.element("AXParent").ok()
+    });
+    parents
+        .take(MAX_PARENTS)
+        .any(|e| e.text("AXRole").as_deref() == Some("AXWebArea"))
+}
+
+fn write(
+    hand: &Hand,
+    field: &Element,
+    text: &str,
+    mode: TypeMode,
+) -> Result<Result<(), Fault>, ControlError> {
+    let attribute = match mode {
+        TypeMode::Insert => "AXSelectedText",
+        TypeMode::Replace => "AXValue",
+    };
+    if !field.is_settable(attribute) {
+        return Ok(Err(Fault::Unsupported));
+    }
+    hand.set_text(field, attribute, text)
+}
+
+fn type_with_keys(
+    s: &Session,
+    hand: &Hand,
+    env: &Env,
+    field: &Element,
+    before: &str,
+    text: &str,
+    mode: TypeMode,
+) -> Result<(), ControlError> {
+    let route = app_route(s, None);
+    let still_focused = || {
+        refuse_secret_focus(None)?;
+        if s.focused().as_ref() == Some(field) {
+            Ok(())
+        } else {
+            Err(failed("the keyboard focus moved to something else"))
+        }
+    };
+    if mode == TypeMode::Replace && !before.is_empty() {
+        let length = before.encode_utf16().count();
+        // Trust only a selection that reads back, or the old text would stay in front of the new.
+        let selected = hand
+            .set_range(field, "AXSelectedTextRange", 0, length)?
+            .is_ok()
+            && field.range("AXSelectedTextRange") == Some((0, length));
+        if !selected {
+            still_focused()?;
+            let (code, mods) = Chord::parse("cmd+a")?.resolve(&env.keys)?;
+            hand.key(code, mods, route)?;
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        if text.is_empty() {
+            still_focused()?;
+            let (code, mods) = Chord::parse("delete")?.resolve(&env.keys)?;
+            return hand.key(code, mods, route);
+        }
+    }
+    hand.type_text(text, route, &still_focused)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    AsWanted,
+    Unchanged,
+    /// Changed into something else, for example by autocorrect or a length limit.
+    Different,
+}
+
+fn read_back(field: &Element, before: &str, text: &str, mode: TypeMode) -> Reading {
+    let mut last = Reading::Unchanged;
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(30));
+        last = compare(
+            before,
+            &field.text("AXValue").unwrap_or_default(),
+            text,
+            mode,
+        );
+        if last == Reading::AsWanted {
+            break;
+        }
+    }
+    last
+}
+
+fn compare(before: &str, after: &str, text: &str, mode: TypeMode) -> Reading {
+    let plain = |s: &str| {
+        s.replace("\r\n", "\n")
+            .replace(['\r', '\u{2028}', '\u{2029}'], "\n")
+            .replace('\u{A0}', " ")
+    };
+    let (before, after, text) = (plain(before), plain(after), plain(text));
+    let as_wanted = match mode {
+        TypeMode::Replace => after == text,
+        TypeMode::Insert => {
+            text.is_empty()
+                || after.matches(&text).count() > before.matches(&text).count()
+                    && after.len() >= text.len()
+        }
+    };
+    if as_wanted {
+        Reading::AsWanted
+    } else if after == before {
+        Reading::Unchanged
+    } else {
+        Reading::Different
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use TypeMode::{Insert, Replace};
+
+    #[test]
+    fn web_fields_get_keys_and_native_fields_a_write() {
+        assert_eq!(method(false, "a\tb"), Method::Write);
+        assert_eq!(method(true, "hello"), Method::Keys);
+        assert_eq!(method(true, "a\tb"), Method::WriteUnproven);
+        assert_eq!(method(true, &"é".repeat(MAX_KEYS)), Method::Keys);
+        assert_eq!(
+            method(true, &"é".repeat(MAX_KEYS + 1)),
+            Method::WriteUnproven
+        );
+    }
+
+    #[test]
+    fn reading_back_tells_wanted_unchanged_and_altered_apart() {
+        assert_eq!(compare("old", "new", "new", Replace), Reading::AsWanted);
+        assert_eq!(compare("old", "old", "new", Replace), Reading::Unchanged);
+        assert_eq!(compare("old", "oldnew", "new", Replace), Reading::Different);
+        assert_eq!(
+            compare("", "New", "new", Replace),
+            Reading::Different,
+            "autocorrect"
+        );
+        assert_eq!(compare("ab", "aXb", "X", Insert), Reading::AsWanted);
+        // The word was there before, so finding it proves nothing.
+        assert_eq!(
+            compare("hi there", "hi there!", "hi", Insert),
+            Reading::Different
+        );
+        assert_eq!(compare("hi", "hi", "hi", Insert), Reading::Unchanged);
+        assert_eq!(
+            compare("", "a\u{2028}b\u{A0}c", "a\nb c", Insert),
+            Reading::AsWanted
+        );
+    }
+}

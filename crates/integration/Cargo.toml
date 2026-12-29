@@ -1,0 +1,25 @@
+[package]
+name = "integration"
+description = "Runs the crates together, with only the screen, the microphone and the model faked"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+app = { path = "../app" }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+contract.workspace = true
+control = { path = "../control" }
+engine = { path = "../engine" }
+harness = { path = "../harness" }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+policy.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio.workspace = true
+voice = { path = "../voice" }
+
+[lints]
+workspace = true

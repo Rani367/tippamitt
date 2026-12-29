@@ -1,0 +1,36 @@
+body { background: #fff; color: #27324e; color-scheme: light; }
+#gallery { max-width: 1240px; padding: 2rem; }
+.part { margin-bottom: 4rem; }
+.part > h2 { font-size: var(--size-title); }
+.note { max-width: 44rem; margin: 0.25rem 0 1rem; }
+.ground { padding: 1.25rem; margin-bottom: 0.5rem; background: var(--ground); color: var(--text); }
+.ground-light { color-scheme: light; }
+.ground-dark { color-scheme: dark; }
+.ground-hollow { color-scheme: dark; background: #000; }
+.ground-amber { color-scheme: light; background: var(--amber); }
+.run { display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; margin-top: 1rem; align-items: end; }
+.still { flex: none; }
+figure { margin: 0; }
+figcaption { font-size: var(--size-ui); margin-top: 0.25rem; }
+.strip { display: flex; }
+.part-strips figure { margin-bottom: 1rem; }
+.stage-ground { display: grid; place-items: center; overflow: hidden; }
+.stage-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+.stage-row strong { width: 5rem; }
+.desks { display: grid; grid-template-columns: repeat(auto-fill, minmax(570px, 1fr)); gap: 1.5rem 1rem; align-items: start; margin-bottom: 2rem; }
+.desk { position: relative; overflow: hidden; min-height: 230px; }
+.desk-light { background: #b9c8da; }
+.desk-dark { background: #161d30; }
+.desk-bar { height: 32px; }
+.desk-light .desk-bar { background: #e6edf5; }
+.desk-dark .desk-bar { background: #0f1524; }
+.desk-notch { position: absolute; z-index: 2; top: 0; left: 50%; width: 185px; height: 32px; transform: translateX(-50%); border-radius: 0 0 9px 9px; background: #000; pointer-events: none; }
+.controls { display: grid; gap: 1rem; max-width: 40rem; }
+.controls-row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1.25rem; }
+.size-title, .size-hero { font-family: var(--font-head); font-weight: var(--weight-head); line-height: var(--leading-head); }
+.size-title { font-size: var(--size-title); }
+.size-hero { font-size: var(--size-hero); }
+.swatches { display: flex; flex-wrap: wrap; margin-bottom: 1rem; }
+.swatch { min-width: 9rem; padding: 2.5rem 0.75rem 0.5rem; font-weight: 600; }
+.quiet-text { color: var(--text-quiet); }
+.fern-text { color: var(--text-fern); }

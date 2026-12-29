@@ -1,0 +1,33 @@
+{"role":"AXWindow","subrole":"AXStandardWindow","title":"","frame":[0,0,1000,700],"children":[
+  {"role":"AXToolbar","frame":[0,0,1000,50],"children":[
+    {"role":"AXButton","description":"New Message","identifier":"compose","enabled":true,"frame":[10,10,30,30]},
+    {"role":"AXButton","description":"Delete","identifier":"delete","enabled":false,"frame":[50,10,30,30]},
+    {"role":"AXTextField","subrole":"AXSearchField","placeholder":"Search","value":"","frame":[700,10,200,30]}]},
+  {"role":"AXSplitGroup","frame":[0,50,1000,650],"children":[
+    {"role":"AXScrollArea","frame":[0,50,200,650],"children":[
+      {"role":"AXOutline","description":"Mailboxes","frame":[0,50,200,650],"children":[
+        {"role":"AXRow","subrole":"AXOutlineRow","selected":true,"frame":[0,60,200,24],"children":[
+          {"role":"AXCell","frame":[0,60,200,24],"children":[
+            {"role":"AXImage","frame":[4,62,16,16]},
+            {"role":"AXStaticText","value":"Inbox","frame":[24,60,100,24]},
+            {"role":"AXStaticText","value":"3","frame":[170,60,20,24]}]}]},
+        {"role":"AXRow","subrole":"AXOutlineRow","frame":[0,84,200,24],"children":[
+          {"role":"AXCell","frame":[0,84,200,24],"children":[{"role":"AXStaticText","value":"Sent","frame":[24,84,100,24]}]}]},
+        {"role":"AXColumn","frame":[0,60,200,48]}]},
+      {"role":"AXScrollBar","frame":[190,50,10,650],"children":[{"role":"AXValueIndicator","frame":[190,50,10,90]}]}]},
+    {"role":"AXSplitter","frame":[200,50,1,650]},
+    {"role":"AXTable","description":"Messages","frame":[201,50,300,650],"children":[
+      {"role":"AXRow","subrole":"AXTableRow","frame":[201,50,300,60],"children":[
+        {"role":"AXCell","frame":[201,50,300,60],"children":[
+          {"role":"AXStaticText","value":"Dana Levi","frame":[210,52,100,20]},
+          {"role":"AXStaticText","value":"Lunch on Friday?","identifier":"subject-1","frame":[210,72,200,20]},
+          {"role":"AXStaticText","value":"09:41","frame":[450,52,40,20]},
+          {"role":"AXButton","description":"Flag","identifier":"flag-1","frame":[470,80,20,20]}]}]},
+      {"role":"AXRow","subrole":"AXTableRow","frame":[201,110,300,60],"children":[
+        {"role":"AXCell","frame":[201,110,300,60],"children":[
+          {"role":"AXStaticText","value":"Build bot","frame":[210,112,100,20]},
+          {"role":"AXStaticText","value":"Nightly passed","identifier":"subject-2","frame":[210,132,200,20]},
+          {"role":"AXStaticText","value":"08:00","frame":[450,112,40,20]},
+          {"role":"AXButton","description":"Flag","identifier":"flag-2","frame":[470,140,20,20]}]}]}]},
+    {"role":"AXGroup","frame":[502,50,498,650],"children":[
+      {"role":"AXStaticText","value":"Are you free at one?","frame":[510,60,300,20]}]}]}]}

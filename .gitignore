@@ -1,0 +1,30 @@
+# Build output
+target/
+node_modules/
+dist/
+
+# Models and engines are downloaded, never committed
+*.gguf
+*.safetensors
+crates/app/bundle/vendor/
+
+# Benchmarks: keep the scripts, not the 78 GB of models and results
+.bench/*
+!.bench/*.py
+!.bench/*.sh
+!.bench/splash193
+
+# Exam results written by `evals`
+eval-results/
+
+# Blender backups and macOS files
+*.blend1
+*.blend2
+__pycache__/
+.DS_Store
+
+# Never commit secrets
+.env*
+*.pem
+*.p12
+*.key

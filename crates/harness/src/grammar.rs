@@ -1,0 +1,237 @@
+//! The form of the next answer. The contract says what a turn can look like at all. This adds a few words of thought
+//! before the steps when they are worth their time, and after a thought it leaves out every action that is known to lead
+//! nowhere. The engine enforces it, so the model cannot even begin to write such a step.
+//!
+//! References are limited only after a thought. A model that is held back in the middle of a step it has already decided
+//! on writes the next best number instead, and presses something else.
+
+use crate::codec::ON;
+use crate::snapshot::prune;
+use contract::{Element, Ref, Snapshot, Turn};
+use serde_json::{Map, Value, json};
+
+/// Longer lists of references would slow the engine down more than they help.
+const MOST_REFS: usize = 500;
+
+/// Left to itself, a model in a hurry writes nothing.
+const SHORTEST: u32 = 12;
+
+/// What the model writes down before its steps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Thought {
+    /// Nothing. For a single command, speed is everything.
+    #[default]
+    None,
+    /// The parts of the task, before the first step of a longer one.
+    Plan,
+    /// What is still to be done, carried from turn to turn.
+    Left,
+    /// What went wrong and what else could work, after a surprise.
+    Think,
+}
+
+impl Thought {
+    /// The name of the field and its form. The length is the budget for thinking.
+    fn field(self) -> Option<(&'static str, Value)> {
+        match self {
+            Thought::None => None,
+            Thought::Plan => Some((
+                "plan",
+                json!({"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string", "maxLength": 140}}),
+            )),
+            Thought::Left => Some((
+                "left",
+                json!({"type": "string", "minLength": SHORTEST, "maxLength": 200}),
+            )),
+            Thought::Think => Some((
+                "think",
+                json!({"type": "string", "minLength": SHORTEST, "maxLength": 700}),
+            )),
+        }
+    }
+}
+
+/// What can be pointed at now.
+#[derive(Default)]
+pub struct Choices<'a> {
+    pub screen: Option<&'a Snapshot>,
+    /// Found by a search or by sight, and whether it takes text.
+    pub found: &'a [(Ref, bool)],
+}
+
+pub fn takes_text(e: &Element) -> bool {
+    matches!(
+        e.role.as_str(),
+        "field" | "combobox" | "textarea" | "searchfield" | "editor"
+    )
+}
+
+/// The schema for the next turn. `is_useless` is asked with an operation and a reference, such as `click r5`, and only
+/// for a turn that begins with a thought.
+pub fn shape(thought: Thought, choices: &Choices<'_>, is_useless: impl Fn(&str) -> bool) -> Value {
+    let mut schema = Turn::schema();
+    let steps = &mut schema["properties"]["steps"]["items"]["anyOf"];
+    steps
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .for_each(name_target);
+    if let Some(screen) = choices.screen.filter(|_| thought == Thought::Think) {
+        let steps = &mut schema["properties"]["steps"]["items"]["anyOf"];
+        if let Some(steps) = steps.as_array_mut() {
+            narrow(steps, screen, choices.found, is_useless);
+        }
+    }
+    if let Some((name, form)) = thought.field() {
+        let before = schema["properties"].as_object().cloned();
+        let mut properties = Map::new();
+        for (key, value) in before.unwrap_or_default() {
+            if key == "steps" {
+                properties.insert(name.into(), form.clone());
+            }
+            properties.insert(key, value);
+        }
+        schema["required"] = properties.keys().cloned().collect();
+        schema["properties"] = Value::Object(properties);
+    }
+    schema
+}
+
+/// Every step with a reference also says what it is meant for, and says it first.
+fn name_target(step: &mut Value) {
+    if step["properties"].get("r").is_none() {
+        return;
+    }
+    let before = step["properties"].as_object().cloned();
+    let mut properties = Map::new();
+    for (key, value) in before.unwrap_or_default() {
+        if key == "r" {
+            properties.insert(ON.into(), json!({"type": "string", "maxLength": 50}));
+        }
+        properties.insert(key, value);
+    }
+    step["required"] = properties.keys().cloned().collect();
+    step["properties"] = Value::Object(properties);
+}
+
+fn narrow(
+    steps: &mut Vec<Value>,
+    screen: &Snapshot,
+    found: &[(Ref, bool)],
+    is_useless: impl Fn(&str) -> bool,
+) {
+    let shown = prune(screen.elements.iter());
+    let shown = shown.iter().map(|s| s.element);
+    let mut all: Vec<(Ref, bool)> = shown.map(|e| (e.r, takes_text(e))).collect();
+    let is_new = |f: &&(Ref, bool)| !screen.elements.iter().any(|e| e.r == f.0);
+    all.extend(found.iter().filter(is_new));
+    if all.is_empty() || all.len() > MOST_REFS {
+        return;
+    }
+    steps.retain_mut(|step| {
+        let op = step["properties"]["op"]["const"].as_str();
+        let op = op.unwrap_or_default().to_string();
+        let Some(form) = step["properties"].get_mut("r") else {
+            return true;
+        };
+        let fits = |(r, text): &&(Ref, bool)| match op.as_str() {
+            "type" => *text,
+            "click" | "double_click" | "right_click" => !is_useless(&format!("{op} {r}")),
+            _ => true,
+        };
+        let refs: Vec<String> = all
+            .iter()
+            .filter(fits)
+            .map(|(r, _)| r.to_string())
+            .collect();
+        let is_possible = !refs.is_empty();
+        *form = json!({ "enum": refs });
+        is_possible
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::{el, snapshot, valued};
+
+    fn screen() -> Snapshot {
+        let elements = vec![el(1, "button", "Go"), valued(2, "field", "Name", "")];
+        snapshot("App", "Form", elements)
+    }
+
+    fn refs(schema: &Value, op: &str) -> Option<Vec<String>> {
+        let steps = schema["properties"]["steps"]["items"]["anyOf"]
+            .as_array()
+            .unwrap();
+        let step = steps
+            .iter()
+            .find(|s| s["properties"]["op"]["const"] == op)?;
+        serde_json::from_value(step["properties"]["r"]["enum"].clone()).ok()
+    }
+
+    #[test]
+    fn only_what_is_there_and_not_known_to_be_useless_can_be_pointed_at() {
+        let screen = screen();
+        let choices = Choices {
+            screen: Some(&screen),
+            found: &[(Ref(9), true)],
+        };
+        let schema = shape(Thought::Think, &choices, |a| a == "click r1");
+        assert_eq!(refs(&schema, "click").unwrap(), ["r2", "r9"]);
+        assert_eq!(refs(&schema, "double_click").unwrap(), ["r1", "r2", "r9"]);
+        assert_eq!(refs(&schema, "type").unwrap(), ["r2", "r9"]);
+        for thought in [Thought::None, Thought::Plan, Thought::Left] {
+            let schema = shape(thought, &choices, |_| true);
+            assert_eq!(refs(&schema, "click"), None, "nothing is limited");
+            assert!(schema.to_string().contains("double_click"));
+        }
+    }
+
+    #[test]
+    fn an_operation_without_a_target_is_not_offered() {
+        let bare = snapshot("App", "", vec![el(1, "button", "Go")]);
+        let choices = Choices {
+            screen: Some(&bare),
+            found: &[],
+        };
+        let schema = shape(Thought::Think, &choices, |_| false);
+        assert_eq!(refs(&schema, "type"), None);
+        assert!(refs(&schema, "click").is_some());
+    }
+
+    #[test]
+    fn a_window_that_cannot_be_read_leaves_everything_open() {
+        let schema = shape(Thought::Think, &Choices::default(), |_| true);
+        assert!(schema.to_string().contains("^r[0-9]{1,6}$"));
+    }
+
+    #[test]
+    fn a_target_is_named_before_its_reference() {
+        let schema = shape(Thought::None, &Choices::default(), |_| false);
+        let steps = schema["properties"]["steps"]["items"]["anyOf"]
+            .as_array()
+            .unwrap();
+        for step in steps {
+            let keys: Vec<&String> = step["properties"].as_object().unwrap().keys().collect();
+            assert_eq!(step["required"], json!(keys));
+            let at = |k: &str| keys.iter().position(|x| *x == k);
+            assert_eq!(at("r").map(|i| i - 1), at(ON), "{step}");
+            assert_eq!(keys[0], "op");
+        }
+    }
+
+    #[test]
+    fn a_thought_comes_before_the_steps() {
+        for (thought, name) in [
+            (Thought::Plan, "plan"),
+            (Thought::Left, "left"),
+            (Thought::Think, "think"),
+        ] {
+            let schema = shape(thought, &Choices::default(), |_| false);
+            let keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["say", name, "steps"]);
+            assert_eq!(schema["required"], json!(["say", name, "steps"]));
+        }
+    }
+}

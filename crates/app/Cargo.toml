@@ -1,0 +1,63 @@
+[package]
+name = "app"
+description = "Tippamitt's native shell: windows, menu bar, shortcut, storage and the bridge to the web interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "tippamitt"
+
+[lib]
+name = "tippamitt_shell"
+
+[[bin]]
+name = "tippamitt"
+path = "src/main.rs"
+
+[build-dependencies]
+resvg = { version = "0.49.0", default-features = false }
+serde_json.workspace = true
+tauri-build = { version = "2.8.1", features = [] }
+
+[features]
+default = ["parakeet"]
+# Voice activity, end of turn and speech recognition with models of our own. Building needs CMake. Without it, speech
+# runs on what macOS brings along.
+parakeet = ["voice/parakeet"]
+
+[dependencies]
+contract.workspace = true
+control = { path = "../control" }
+engine = { path = "../engine" }
+harness = { path = "../harness" }
+policy.workspace = true
+voice = { path = "../voice" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+base64 = "0.23"
+libc = "0.2"
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = { version = "0.6.5", features = ["exception"] }
+objc2-app-kit = "0.3.2"
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "AVAudioPlayer"] }
+objc2-foundation = "0.3.2"
+objc2-service-management = "0.3.2"
+objc2-web-kit = "0.3.2"
+tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon", "image-png"] }
+tauri-nspanel = "2.1.1"
+tauri-plugin-global-shortcut = "2.4.1"
+tauri-plugin-single-instance = "2.5.5"
+
+[dev-dependencies]
+resvg = { version = "0.49.0", default-features = false }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+toml = "0.9"
+
+[lints]
+workspace = true

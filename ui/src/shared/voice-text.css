@@ -1,0 +1,20 @@
+.voice-text {
+  display: block;
+  position: relative;
+  overflow: clip;
+  overflow-clip-margin: 2px;
+  height: calc(var(--rows, 1) * 1lh);
+  font-family: var(--font-head);
+  font-size: var(--size-head);
+  font-weight: var(--weight-head);
+  line-height: 1.22;
+  letter-spacing: -0.01em;
+}
+.voice-text-flow { display: block; transition: transform 180ms var(--ease); }
+.voice-row { display: block; white-space: pre; contain: layout; }
+.voice-row.is-past { visibility: hidden; }
+.voice-text.is-empty { color: var(--text-quiet); font-stretch: 88%; }
+.voice-word.is-tentative { opacity: 0.78; }
+@media (prefers-reduced-motion: reduce) {
+  .voice-text-flow { transition: none; }
+}

@@ -1,0 +1,325 @@
+//! Everything that can arrive while work is going on, and what it does to that work.
+
+use super::{Session, hear::Hearing};
+use crate::fastpath::{Control, control};
+use crate::journal::Event;
+use contract::{
+    ControlError,
+    ui::{Approval, Phase, UiCommand, UiEvent},
+    voice::VoiceEvent,
+};
+use policy::AppRule;
+use std::{future::Future, pin::pin, time::Instant};
+use tokio::time::{MissedTickBehavior, interval};
+
+#[derive(Debug)]
+pub(super) enum Inbound {
+    Ui(UiCommand),
+    Voice(VoiceEvent),
+    Rule(String, AppRule),
+}
+
+/// Why work was cut short. The epoch has already moved on by the time one of these exists.
+#[derive(Debug)]
+pub(super) enum Interrupt {
+    Stop,
+    /// The person began to speak. The words are still to come.
+    Speech,
+    Words(String),
+    /// The person took over the Mac, or said "wait".
+    Held,
+    /// The interface is gone.
+    Closed,
+}
+
+pub(super) enum Decision {
+    Approved,
+    Declined,
+}
+
+impl Session {
+    pub(super) async fn next_input(&mut self) -> Option<Inbound> {
+        match self.deferred.pop_front() {
+            Some(i) => Some(i),
+            None => self.inputs.recv().await,
+        }
+    }
+
+    /// Await `work`, but give way at once to a stop, a takeover or new words.
+    pub(super) async fn during<T>(
+        &mut self,
+        work: impl Future<Output = T>,
+    ) -> Result<T, Interrupt> {
+        let mut work = pin!(work);
+        let mut watch = interval(self.config.pace.watch);
+        watch.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                input = self.inputs.recv() => {
+                    if let Some(i) = self.sort(input) {
+                        return Err(i);
+                    }
+                }
+                _ = watch.tick() => self.check_guard()?,
+                out = &mut work => return Ok(out),
+            }
+        }
+    }
+
+    /// `Guard::check` only reads shared state, so it is called directly.
+    pub(super) fn check_guard(&mut self) -> Result<(), Interrupt> {
+        match self.world.guard.check(self.epoch) {
+            Ok(()) => Ok(()),
+            Err(ControlError::UserTakeover) => Err(self.hold("the person took over")),
+            Err(_) => Err(self.halt()),
+        }
+    }
+
+    pub(super) fn halt(&mut self) -> Interrupt {
+        // Words from before the stop must not start the next task.
+        self.deferred.clear();
+        self.forget_ahead();
+        self.epoch = self.world.guard.stop();
+        self.gate.advance(self.epoch);
+        self.release(None);
+        self.note(Event::Interrupted, "stopped");
+        Interrupt::Stop
+    }
+
+    /// Voids approvals and queued steps, but starts nothing new until the person is ready.
+    pub(super) fn hold(&mut self, why: &str) -> Interrupt {
+        self.forget_ahead();
+        self.epoch = self.world.guard.stop();
+        self.gate.advance(self.epoch);
+        self.release(None);
+        self.note(Event::Interrupted, why);
+        Interrupt::Held
+    }
+
+    /// What an input means for work in progress. `None` if it does not affect it.
+    pub(super) fn sort(&mut self, input: Option<Inbound>) -> Option<Interrupt> {
+        let Some(input) = input else {
+            self.halt();
+            return Some(Interrupt::Closed);
+        };
+        self.hearing.heard(&input);
+        match input {
+            Inbound::Rule(id, rule) => {
+                self.gate.set_rule(&id, rule);
+                None
+            }
+            Inbound::Ui(UiCommand::Stop) => Some(self.halt()),
+            Inbound::Ui(UiCommand::Submit { text }) if self.partial.running => {
+                self.defer(Inbound::Ui(UiCommand::Submit { text }))
+            }
+            Inbound::Ui(UiCommand::Submit { text }) => self.words(text),
+            // Before a single word is known, because the old request may be exactly what they want to stop.
+            Inbound::Ui(UiCommand::StartListening)
+            | Inbound::Voice(VoiceEvent::Mic { open: true } | VoiceEvent::Resumed)
+                if !self.partial.running =>
+            {
+                Some(self.speech())
+            }
+            // Answers to a card or question that is no longer open.
+            Inbound::Ui(_) => None,
+            Inbound::Voice(VoiceEvent::Partial {
+                committed,
+                tentative,
+            }) => {
+                self.transcript(&committed, &tentative, false);
+                let so_far = format!("{committed} {tentative}");
+                match control(&so_far) {
+                    Some(Control::Stop) => Some(self.halt()),
+                    Some(Control::Pause) => Some(self.hold("the person said wait")),
+                    _ if self.partial.running || so_far.trim().is_empty() => None,
+                    _ => Some(self.speech()),
+                }
+            }
+            Inbound::Voice(VoiceEvent::Final { text }) if self.partial.running => {
+                self.defer(Inbound::Voice(VoiceEvent::Final { text }))
+            }
+            Inbound::Voice(VoiceEvent::Final { text }) => {
+                self.transcript(&text, "", true);
+                self.words(text)
+            }
+            Inbound::Voice(VoiceEvent::BargeIn) if !self.partial.running => Some(self.speech()),
+            Inbound::Voice(VoiceEvent::Paused { text })
+                if !self.partial.running && !text.trim().is_empty() =>
+            {
+                Some(self.speech())
+            }
+            Inbound::Voice(VoiceEvent::Failed { kind, message }) => {
+                self.note(Event::Problem, &format!("could not hear: {message}"));
+                self.send(UiEvent::Say { text: message });
+                let lost = kind.loses_words() && !self.partial.running;
+                lost.then(|| self.hold("the person's words were lost"))
+            }
+            Inbound::Voice(
+                VoiceEvent::Mic { .. }
+                | VoiceEvent::BargeIn
+                | VoiceEvent::Paused { .. }
+                | VoiceEvent::Resumed
+                | VoiceEvent::Talking { .. }
+                | VoiceEvent::Ended { .. },
+            ) => None,
+        }
+    }
+
+    fn defer(&mut self, input: Inbound) -> Option<Interrupt> {
+        self.deferred.push_back(input);
+        None
+    }
+
+    /// New speech makes everything planned so far stale, before the words are even known.
+    fn speech(&mut self) -> Interrupt {
+        // Only their words or Resume end a takeover. A noise does not.
+        if let Err(ControlError::UserTakeover) = self.world.guard.check(self.epoch) {
+            return self.hold("the person took over");
+        }
+        if let Err(stopped) = self.renew() {
+            return stopped;
+        }
+        self.note(Event::Interrupted, "the person began to speak");
+        Interrupt::Speech
+    }
+
+    fn words(&mut self, text: String) -> Option<Interrupt> {
+        match control(&text) {
+            Some(Control::Stop) => Some(self.halt()),
+            Some(Control::Pause) => Some(self.hold("the person said wait")),
+            Some(Control::Resume) => None,
+            None if text.trim().is_empty() => None,
+            None => Some(self.renew().err().unwrap_or(Interrupt::Words(text))),
+        }
+    }
+
+    /// Nothing moves until the person says so.
+    pub(super) async fn wait_for_resume(&mut self) -> Result<(), Interrupt> {
+        let began = Instant::now();
+        let result = loop {
+            let input = self.inputs.recv().await;
+            match &input {
+                Some(Inbound::Ui(UiCommand::Resume)) => break Ok(()),
+                Some(
+                    Inbound::Ui(UiCommand::Submit { text })
+                    | Inbound::Voice(VoiceEvent::Final { text }),
+                ) if control(text) == Some(Control::Resume) => {
+                    break Ok(());
+                }
+                _ => {}
+            }
+            let shown = match &input {
+                Some(
+                    Inbound::Ui(UiCommand::StartListening)
+                    | Inbound::Voice(VoiceEvent::Mic { open: true }),
+                ) => Some(Phase::Listening),
+                Some(Inbound::Voice(
+                    VoiceEvent::Mic { open: false }
+                    | VoiceEvent::Failed { .. }
+                    | VoiceEvent::Ended { .. },
+                )) => Some(Phase::Yielded),
+                _ => None,
+            };
+            match self.sort(input) {
+                Some(Interrupt::Speech | Interrupt::Held) | None => {}
+                Some(other) => break Err(other),
+            }
+            if let Some(phase) = shown.filter(|p| *p != self.phase) {
+                self.phase(phase);
+            }
+        };
+        self.hearing = Hearing::default();
+        self.task.waited += began.elapsed();
+        result
+    }
+
+    /// Show a card and wait for as long as it takes. Only the buttons count: a spoken "yes" could
+    /// come from the speakers, and any speech voids the card.
+    pub(super) async fn decide(&mut self, card: Approval) -> Result<Decision, Interrupt> {
+        let id = card.id.clone();
+        self.note(
+            Event::Approval,
+            &format!("asked: {} {} in {}", card.verb, card.target, card.app),
+        );
+        self.phase(Phase::Asking);
+        self.send(UiEvent::ApprovalNeeded { approval: card });
+        let result = self
+            .wait_for_person(|command| match command {
+                UiCommand::Approve { id: i } if *i == id => Some(Decision::Approved),
+                UiCommand::Decline { id: i } if *i == id => Some(Decision::Declined),
+                _ => None,
+            })
+            .await;
+        self.send(UiEvent::ApprovalClosed { id: id.clone() });
+        let word = match &result {
+            Ok(Decision::Approved) => "approved",
+            Ok(Decision::Declined) => {
+                self.gate.decline(&id);
+                "declined"
+            }
+            Err(_) => "closed without an answer",
+        };
+        self.note(Event::Approval, word);
+        result
+    }
+
+    /// Ask in words. The answer is the person speaking, so it can widen the task.
+    pub(super) async fn question(&mut self, text: &str) -> Result<String, Interrupt> {
+        let id = self.next_id("q");
+        self.phase(Phase::Asking);
+        self.send(UiEvent::Question {
+            id: id.clone(),
+            text: text.into(),
+        });
+        let answer = self
+            .wait_for_person(|command| match command {
+                UiCommand::Answer { id: i, text } if *i == id && !text.trim().is_empty() => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .await?;
+        if control(&answer) == Some(Control::Stop) {
+            return Err(self.halt());
+        }
+        self.renew()?;
+        self.gate.add_words(&answer, self.epoch);
+        self.context.answer(&answer);
+        self.note(Event::Words, &answer);
+        self.task.words.push(answer.clone());
+        Ok(answer)
+    }
+
+    async fn wait_for_person<T>(
+        &mut self,
+        mut pick: impl FnMut(&UiCommand) -> Option<T>,
+    ) -> Result<T, Interrupt> {
+        let began = Instant::now();
+        let mut watch = interval(self.config.pace.watch);
+        watch.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let result = loop {
+            let input = tokio::select! {
+                biased;
+                input = self.inputs.recv() => input,
+                _ = watch.tick() => {
+                    // The person needs the mouse to answer, so only a stop counts here.
+                    match self.world.guard.check(self.epoch) {
+                        Ok(()) | Err(ControlError::UserTakeover) => continue,
+                        Err(_) => break Err(self.halt()),
+                    }
+                }
+            };
+            if let Some(Inbound::Ui(command)) = &input
+                && let Some(t) = pick(command)
+            {
+                break Ok(t);
+            }
+            if let Some(i) = self.sort(input) {
+                break Err(i);
+            }
+        };
+        self.task.waited += began.elapsed();
+        result
+    }
+}

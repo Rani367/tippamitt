@@ -1,0 +1,16 @@
+[package]
+name = "contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+# Both engines make the model write keys in the order of `Turn::schema`, and the prompt teaches `op` first. Cargo applies
+# this feature to every crate built together with this one.
+serde_json = { workspace = true, features = ["preserve_order"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true

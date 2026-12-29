@@ -1,0 +1,319 @@
+//! What the model is told and offered while it works: the truth about each step, no way that leads nowhere, and a
+//! moment to think when something went wrong.
+
+mod common;
+use common::*;
+use contract::{
+    ui::{Phase, UiCommand, UiEvent},
+    *,
+};
+use serde_json::Value;
+
+/// The references that the form of a request allows for an operation. `None` if it is not offered at all.
+fn offered(request: &Request, op: &str) -> Option<Vec<String>> {
+    let schema = request.schema.as_ref().expect("a schema");
+    let steps = schema["properties"]["steps"]["items"]["anyOf"].as_array()?;
+    let step = steps
+        .iter()
+        .find(|s| s["properties"]["op"]["const"] == op)?;
+    serde_json::from_value(step["properties"]["r"]["enum"].clone()).ok()
+}
+
+/// The field that comes before the steps.
+fn thought(request: &Request) -> Option<String> {
+    let schema: &Value = request.schema.as_ref()?;
+    let mut keys = schema["properties"].as_object()?.keys();
+    keys.find(|k| *k != "say" && *k != "steps").cloned()
+}
+
+fn requests(rig: &Rig) -> Vec<Request> {
+    rig.model.requests.lock().unwrap().clone()
+}
+
+fn ask(question: &str) -> String {
+    steps(&[op("ask", "question", question)])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_goes_on_when_the_window_changes_as_expected() {
+    let mut rig = rig(|m| {
+        let keys = ["1", "2", "8"].map(|k| el("button", k));
+        m.open("App", "Sum", [vec![el("text", "0")], keys.into()].concat());
+    });
+    rig.mac.on(|input, m| {
+        let Input::Click { target, .. } = input else {
+            return None;
+        };
+        let shown = &mut m.window().elements[0].name;
+        *shown = format!("{}{}", shown.trim_start_matches('0'), target.name);
+        // The display is somewhere else than the key, so the executor cannot tell that one caused the other.
+        Some(Ok(Effect::Unknown))
+    });
+    rig.turn(|v| steps(&["1", "2", "8"].map(|k| click(&v.r(k)))));
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 3/3 ok"), "{}", v.last);
+        assert!(v.last.contains("text \"128\""), "{}", v.last);
+        ask("What now?")
+    });
+    rig.say("enter 128");
+    rig.phase(Phase::Asking).await;
+    assert_eq!((rig.mac.inputs(), rig.model.turn_count()), (3, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_on_what_is_selected_is_true_and_not_offered_again() {
+    let mut rig = rig(|m| {
+        m.open("App", "List", vec![el("row", "Lunch"), el("row", "Dinner")]);
+        m.named("Lunch").states.selected = true;
+    });
+    rig.turn(|v| steps(&[click(&v.r("Lunch"))]));
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 1/1 ok"), "{}", v.last);
+        assert!(v.last.contains("was selected already"), "{}", v.last);
+        let way = format!("double_click {} opens it", v.r("Lunch"));
+        assert!(v.last.contains(&way), "{}", v.last);
+        ask("What now?")
+    });
+    rig.say("open lunch");
+    rig.phase(Phase::Asking).await;
+    let all = requests(&rig);
+    assert_eq!(offered(&all[0], "click"), None, "nothing is limited yet");
+    assert_eq!(offered(&all[1], "click").unwrap(), ["r2"]);
+    assert_eq!(offered(&all[1], "double_click").unwrap(), ["r1", "r2"]);
+    assert_eq!(offered(&all[1], "type"), None, "there is no field");
+    assert_eq!(thought(&all[1]).as_deref(), Some("think"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_is_not_asked_about_twice() {
+    let mut rig = rig(draft);
+    rig.turn(|v| steps(&[click(&v.r("Send"))]));
+    rig.turn(|v| steps(&[click(&v.r("Send"))]));
+    rig.turn(|v| {
+        assert!(v.last.contains("the answer to exactly this was no"));
+        ask("Shall I leave it?")
+    });
+    rig.say("mail this to sam");
+    let card = rig.card().await;
+    rig.decline(&card.id);
+    rig.until("the question", |e| {
+        assert!(!matches!(e, UiEvent::ApprovalNeeded { .. }), "asked twice");
+        matches!(e, UiEvent::Question { .. }).then_some(())
+    })
+    .await;
+    assert!(rig.mac.mac().sent.is_empty());
+    let send = &requests(&rig)[1];
+    assert!(!offered(send, "click").unwrap().contains(&"r1".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_longer_requests_begin_with_a_plan() {
+    let typed = |v: &View| steps(&[typing(&v.r("Note"), "a")]);
+    let mut rig = rig(note);
+    rig.turn(typed).turn(|_| ask("More?"));
+    rig.say("write a letter");
+    rig.phase(Phase::Asking).await;
+    let forms: Vec<_> = requests(&rig).iter().map(thought).collect();
+    assert_eq!(forms, [None, None], "a short request stays fast");
+
+    let mut rig = self::rig(note);
+    rig.turn(typed).turn(|_| ask("More?"));
+    rig.say("write a letter to my aunt, then one to my uncle, and put both in the note");
+    rig.phase(Phase::Asking).await;
+    let forms: Vec<_> = requests(&rig).iter().map(thought).collect();
+    assert_eq!(forms, [Some("plan".into()), Some("left".into())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_model_thought_stays_in_the_conversation() {
+    let mut rig = rig(note);
+    rig.turn(|v| {
+        let step = typing(&v.r("Note"), "a");
+        format!(r#"{{"say":"","plan":["write a {{letter}}","write [another]"],"steps":[{step}]}}"#)
+    });
+    rig.turn(|v| {
+        assert!(v.all.contains("write [another]"), "{}", v.all);
+        ask("More?")
+    });
+    rig.say("write two letters");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_says_what_there_is_and_gives_each_thing_a_ref() {
+    let mut rig = rig(|m| {
+        m.open("App", "Canvas", vec![]);
+    });
+    rig.model.look.lock().unwrap().push_back(
+        r#"{"found":true,"x":250,"y":500,"shows":"A drawing with two shapes","others":[{"name":"green box","x":100,"y":100},{"name":" ","x":1,"y":1}]}"#
+            .into(),
+    );
+    rig.turn(|_| steps(&[op("look", "what", "the blue square")]));
+    rig.turn(|v| {
+        assert!(
+            v.last
+                .contains("the picture shows \"A drawing with two shapes\"")
+        );
+        let line = v.last.lines().find(|l| l.ends_with("is \"green box\""));
+        let r = line
+            .and_then(|l| l.trim().split(' ').next())
+            .expect("a ref");
+        steps(&[click(r)])
+    });
+    rig.turn(|_| ask("Right?"));
+    rig.say("click the green box");
+    rig.phase(Phase::Asking).await;
+    let mac = rig.mac.mac();
+    let Some(Input::Click { target, .. }) = mac.inputs.first() else {
+        panic!("{:?}", mac.inputs)
+    };
+    assert_eq!(target.point, Some(Point { x: 100.0, y: 80.0 }));
+    drop(mac);
+    assert_eq!(thought(&requests(&rig)[1]), None, "it found what it wanted");
+}
+
+fn login(m: &mut Mac) {
+    let password = Element {
+        secure: true,
+        ..el("field", "Password")
+    };
+    m.open("Safari", "Loans", vec![password, el("button", "Sign in")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_in_is_left_to_the_person_however_the_model_goes_about_it() {
+    type Way = fn(&View) -> String;
+    let ways: [Way; 3] = [
+        |v| steps(&[click(&v.r("Sign in"))]),
+        |_| ask("Please enter your password, so that I can go on."),
+        |_| {
+            r#"{"say":"","steps":[{"op":"done","status":"blocked","evidence":"You need to sign in"}]}"#
+                .into()
+        },
+    ];
+    for way in ways {
+        let mut rig = rig(login);
+        rig.turn(way);
+        rig.turn(|v| {
+            assert!(v.last.contains("signing in was left to the person"));
+            ask("Which book?")
+        });
+        rig.say("renew my book");
+        rig.phase(Phase::Yielded).await;
+        rig.quiet().await;
+        assert_eq!((rig.mac.inputs(), rig.model.turn_count()), (0, 1));
+        rig.handle.command(UiCommand::Resume);
+        rig.phase(Phase::Asking).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_handed_over_once_and_then_judged_like_any_other() {
+    let mut rig = rig(login);
+    rig.turn(|v| steps(&[click(&v.r("Sign in"))]));
+    rig.turn(|v| steps(&[click(&v.r("Sign in"))]));
+    rig.say("renew my book");
+    rig.phase(Phase::Yielded).await;
+    rig.handle.command(UiCommand::Resume);
+    let card = rig.card().await;
+    assert_eq!(card.verb, "Submit", "pressing the button still needs a yes");
+    assert_eq!(rig.mac.inputs(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_correction_comes_with_what_was_done_before_it() {
+    let mut rig = rig(note);
+    rig.turn(|v| steps(&[typing(&v.r("Note"), "blue")]));
+    rig.turn(|_| ask("Is that right?"));
+    rig.turn(|v| {
+        let told = v.last.lines().find(|l| l.starts_with("RESULT done before"));
+        let told = told.unwrap_or_else(|| panic!("{}", v.last));
+        assert!(told.contains("Type 4 characters into") && told.contains("take back"));
+        ask("Better?")
+    });
+    rig.say("write blue in the note");
+    rig.phase(Phase::Asking).await;
+    rig.hear("no, the other one", true);
+    rig.when("the answer", |r| r.model.turn_count() == 3).await;
+    rig.phase(Phase::Asking).await;
+    assert_eq!(thought(&requests(&rig)[2]).as_deref(), Some("think"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_person_is_asked_once_and_then_told_what_is_in_the_way() {
+    let mut rig = rig(|m| {
+        m.open("App", "Panel", vec![el("button", "Refresh")]);
+    });
+    rig.always(|v| steps(&[click(&v.r("Refresh"))]));
+    rig.say("refresh the panel");
+    let (id, text) = rig
+        .until("a question", |e| match e {
+            UiEvent::Question { id, text } => Some((id.clone(), text.clone())),
+            _ => None,
+        })
+        .await;
+    assert!(text.contains("Click \"Refresh\""), "it says what: {text}");
+    let answer = "Do just what I asked.".into();
+    rig.handle.command(UiCommand::Answer { id, text: answer });
+    let (summary, verified) = rig.finished().await;
+    assert!(
+        !verified && summary.contains("Click \"Refresh\""),
+        "{summary}"
+    );
+    assert_eq!(
+        rig.mac.inputs(),
+        2,
+        "the answer did not make the button work"
+    );
+    let told = requests(&rig).iter().any(|r| {
+        r.messages
+            .iter()
+            .any(|m| m.text.contains("These lead nowhere here: \"click r1\""))
+    });
+    assert!(told);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_is_reported_with_the_name_of_its_target() {
+    let mut rig = rig(|m| {
+        m.open("App", "Sum", vec![el("button", "7"), el("button", "8")]);
+    });
+    rig.turn(|v| steps(&[click(&v.r("7"))]));
+    rig.turn(|v| {
+        assert!(v.last.contains("click r1 button \"7\""), "{}", v.last);
+        steps(&[op("key", "keys", "shift+click")])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("this is not a key"), "{}", v.last);
+        ask("What now?")
+    });
+    rig.say("press eight");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1, "no card and no input for it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_question_is_asked_once() {
+    let mut rig = rig(note);
+    rig.turn(|_| ask("What is Sam's address?"));
+    rig.turn(|_| ask("what is Sam's address"));
+    rig.turn(|v| {
+        assert!(v.last.contains("you asked that before"), "{}", v.last);
+        r#"{"say":"","steps":[{"op":"done","status":"partial","evidence":"No address"}]}"#.into()
+    });
+    rig.say("write to sam");
+    let id = rig
+        .until("the question", |e| match e {
+            UiEvent::Question { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .await;
+    let text = "I do not know.".into();
+    rig.handle.command(UiCommand::Answer { id, text });
+    rig.until("the end", |e| {
+        assert!(!matches!(e, UiEvent::Question { .. }), "asked again");
+        matches!(e, UiEvent::Finished { .. }).then_some(())
+    })
+    .await;
+}

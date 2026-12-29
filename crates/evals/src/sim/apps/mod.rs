@@ -1,0 +1,10 @@
+pub mod browser;
+pub mod calculator;
+pub mod calendar;
+pub mod finder;
+pub mod mail;
+pub mod notes;
+pub mod plain;
+pub mod settings;
+pub mod sites;
+pub mod sketchpad;

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 420">
+  <!-- The app sits on one side, Applications on the other, and the path is the glide between them. -->
+  <path fill="#DCE5EF" d="M0 0H660V420H0Z"/>
+  <path fill="#C6D2E1" d="M0 326C120 318 214 330 330 324C446 318 548 330 660 320V420H0Z"/>
+  <path fill="none" stroke="#5B6A92" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.100 15" d="M262 196C300 158 362 158 398 192"/>
+</svg>

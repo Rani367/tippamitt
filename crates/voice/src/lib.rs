@@ -1,0 +1,68 @@
+//! Microphone, voice activity, speech recognition, end of turn and speech output.
+//!
+//! [`VoiceSession`] is the front door. Audio stays in memory inside this crate: nothing is written
+//! to disk, and only text leaves, as [`contract::voice::VoiceEvent`].
+//!
+//! Every stage sits behind a trait ([`AudioInput`], [`VoiceActivity`], [`TurnModel`],
+//! [`Recognizer`], [`Synthesizer`], [`AudioOutput`]), so a stage can be replaced on its own.
+
+mod capture;
+mod echo;
+mod endpoint;
+mod error;
+mod levels;
+#[cfg(feature = "parakeet")]
+mod models;
+mod permission;
+mod recognizer;
+mod resample;
+mod session;
+mod speaker;
+mod vad;
+
+pub use capture::{AudioInput, InputFormat, Microphone};
+pub use endpoint::{Decision, EndReason, Endpoint, EndpointConfig, TextTurn, TurnModel};
+pub use error::VoiceError;
+pub use levels::LevelMeter;
+#[cfg(feature = "parakeet")]
+pub use models::{ParakeetRecognizer, SileroVad, SmartTurn, SpeechFile, SpeechModels};
+pub use permission::{
+    Access, microphone_access, request_microphone, request_speech, speech_access,
+};
+pub use recognizer::{AppleRecognizer, Recognizer, Transcript, Update, Utterance};
+pub use session::{EventSink, FINAL_LIMIT, Mode, Parts, SessionConfig, VoiceSession};
+pub use speaker::{
+    AppleSynthesizer, AudioOutput, Mixer, Pcm, PlayerSpeaker, Speaker, Speakers, Synthesizer,
+};
+pub use vad::{EnergyVad, Hysteresis, VoiceActivity};
+
+/// A stage that a downloaded model can take over.
+#[cfg(feature = "parakeet")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Recognizer,
+    Activity,
+    Turn,
+}
+
+#[cfg(feature = "parakeet")]
+impl Stage {
+    pub const ALL: [Self; 3] = [Self::Recognizer, Self::Activity, Self::Turn];
+}
+
+/// Everything after capture runs on 16 kHz mono samples in -1..=1.
+pub const RATE: u32 = 16_000;
+/// Samples per voice-activity decision: 32 ms, the size Silero expects.
+pub const FRAME: usize = 512;
+/// Samples per echo-cancellation and level step: 10 ms.
+pub(crate) const BLOCK: usize = 160;
+
+/// Length of `samples` at [`RATE`].
+pub(crate) fn duration(samples: usize) -> std::time::Duration {
+    std::time::Duration::from_micros(samples as u64 * 1_000_000 / u64::from(RATE))
+}
+
+/// Number of samples in `time` at [`RATE`].
+pub(crate) fn samples(time: std::time::Duration) -> usize {
+    (time.as_micros() as u64 * u64::from(RATE) / 1_000_000) as usize
+}

@@ -1,0 +1,10 @@
+{"role":"AXWindow","subrole":"AXStandardWindow","title":"Sign up","frame":[-1400,-100,800,600],"children":[
+  {"role":"AXGroup","frame":[-1400,-100,800,600],"children":[
+    {"role":"AXWebArea","title":"Sign up","frame":[-1400,-50,800,1500],"children":[
+      {"role":"AXHeading","title":"Create your account","value":1,"frame":[-1380,-40,300,30],"children":[{"role":"AXStaticText","value":"Create your account","frame":[-1380,-40,300,30]}]},
+      {"role":"AXTextField","label":"Email","identifier":"email","value":"me@example.com","focused":true,"frame":[-1380,0,300,30]},
+      {"role":"AXTextField","subrole":"AXSecureTextField","label":"Password","identifier":"pw","value":"hunter2","frame":[-1380,40,300,30]},
+      {"role":"AXTextField","placeholder":"Repeat password","identifier":"again","value":"hunter2","frame":[-1380,80,300,30]},
+      {"role":"AXCheckBox","title":"Send me news","value":1,"frame":[-1380,120,200,20]},
+      {"role":"AXButton","frame":[-1380,160,200,40],"children":[{"role":"AXGroup","children":[{"role":"AXStaticText","value":"Create account","frame":[-1360,170,150,20]}]}]},
+      {"role":"AXLink","title":"Below the fold","frame":[-1380,900,200,20],"children":[{"role":"AXStaticText","value":"Below the fold","frame":[-1380,900,200,20]}]}]}]}]}

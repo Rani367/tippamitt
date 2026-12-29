@@ -1,0 +1,3 @@
+.app-icon { flex: none; }
+.app-icon path { fill: var(--fur); }
+.app-icon text { fill: #fff; font: 600 20px var(--font-text); }

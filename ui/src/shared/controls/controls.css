@@ -1,0 +1,127 @@
+/* Controls for both the React window and the plain companion. Heights: 36 normal, 44 large. */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: 2.25rem;
+  padding: 0.375rem 0.875rem;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--size-ui);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  cursor: default;
+  transition: background-color var(--fast), border-color var(--fast);
+}
+.btn:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+.btn:active { background: color-mix(in srgb, currentColor 18%, transparent); }
+.btn.is-primary { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
+.btn.is-primary:hover { border-color: var(--primary-hover); background: var(--primary-hover); }
+.btn.is-primary:active { opacity: 0.86; }
+.btn.is-plain { border-color: transparent; padding-inline: 0.5rem; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.btn.is-large { min-height: 2.75rem; padding: 0.5rem 1.25rem; font-size: var(--size-body); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; }
+
+.field { display: grid; gap: var(--s1); }
+.field-label { font-size: var(--size-ui); font-weight: 600; }
+.field-hint { color: var(--text-quiet); font-size: var(--size-ui); }
+.field-error { font-size: var(--size-ui); font-weight: 600; }
+.field-error::before { content: "!"; display: inline-grid; place-items: center; width: 1.25em; height: 1.25em; margin-right: 0.4em; border-radius: 50%; background: var(--text); color: var(--ground); font-size: 0.85em; }
+
+.input, .select {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.625rem;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--ground-high);
+  color: var(--text);
+  font-size: var(--size-body);
+  line-height: 1.35;
+}
+.input::placeholder { color: var(--text-quiet); opacity: 1; }
+.input:focus-visible, .select:focus-visible { outline-offset: 0; }
+.input[aria-invalid="true"] { border-color: var(--text); border-width: 2px; }
+
+.select-box { position: relative; display: inline-block; min-width: 9rem; }
+.select { appearance: none; padding-right: 2rem; font-size: var(--size-ui); }
+.select-box::after {
+  content: "";
+  position: absolute;
+  right: 0.75rem;
+  top: 50%;
+  width: 0.5rem;
+  height: 0.5rem;
+  border: solid var(--text);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.switch { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
+.switch-words { display: grid; gap: 0.125rem; }
+.switch input {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 2.625rem;
+  height: 1.5rem;
+  margin: 0;
+  border: 1.5px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--ground-low);
+  transition: background-color var(--fast), border-color var(--fast);
+}
+.switch input::after {
+  content: "";
+  position: absolute;
+  inset: 0.1875rem auto auto 0.1875rem;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  border-radius: 50%;
+  background: var(--text-quiet);
+  transition: transform 160ms var(--ease), background-color var(--fast);
+}
+.switch input:checked { border-color: var(--primary); background: var(--primary); }
+.switch input:checked::after { background: var(--on-primary); transform: translateX(1.125rem); }
+.switch input:disabled { opacity: 0.5; }
+
+.segmented { min-width: 0; margin: 0; padding: 0; border: 0; }
+.segmented legend { padding: 0; margin-bottom: var(--s1); font-size: var(--size-ui); font-weight: 600; }
+.segmented-row { display: inline-flex; flex-wrap: wrap; border: 1.5px solid var(--line); border-radius: var(--radius-control); background: var(--ground-high); }
+.segmented label { position: relative; display: grid; place-items: center; min-height: 2.0625rem; padding: 0.25rem 0.875rem; font-size: var(--size-ui); font-weight: 600; }
+.segmented label + label { border-left: 1.5px solid var(--hairline); }
+.segmented input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+.segmented label:has(input:checked) { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.segmented label:has(input:checked) + label { border-color: transparent; }
+.segmented label:first-child { border-radius: 4px 0 0 4px; }
+.segmented label:last-child { border-radius: 0 4px 4px 0; }
+.segmented label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; z-index: 1; }
+
+.dialog {
+  width: min(28rem, calc(100vw - 3rem));
+  max-height: calc(100vh - 3rem);
+  padding: var(--s5);
+  border: 0;
+  border-radius: var(--radius-sheet);
+  background: var(--ground-high);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+.dialog::backdrop { background: rgb(28 34 51 / 0.55); }
+.dialog h2 { outline: none; }
+.dialog-body { display: grid; gap: var(--s3); margin-top: var(--s3); }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); margin-top: var(--s5); }
+
+@media (prefers-reduced-motion: reduce) {
+  .switch input::after { transition: none; }
+}
+@media (forced-colors: active) {
+  .switch input:checked { background: Highlight; }
+  .segmented label:has(input:checked) { outline: 2px solid Highlight; }
+}

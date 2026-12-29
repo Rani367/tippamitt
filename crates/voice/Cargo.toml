@@ -1,0 +1,44 @@
+[package]
+name = "voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Microphone, voice activity, speech recognition, end of turn and speech output"
+
+[dependencies]
+contract.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+cpal = "0.18.2"
+rtrb = "0.4.1"
+rubato = "5.2.0"
+realfft = "3.5.1"
+sonora = "0.3.0"
+# Pinned exactly, because it is young and changes its interface often.
+transcribe-cpp = { version = "=0.6.0", optional = true }
+
+[features]
+# Speech recognition, voice activity and end of turn with downloaded models. Building needs CMake.
+parakeet = ["dep:transcribe-cpp"]
+
+[lints]
+workspace = true
+
+[[test]]
+name = "system_voice"
+harness = false
+
+[[test]]
+name = "exit"
+harness = false
+required-features = ["parakeet"]
+
+[[test]]
+name = "models"
+required-features = ["parakeet"]
+
+[[example]]
+name = "compare"
+path = "examples/compare/main.rs"
+required-features = ["parakeet"]

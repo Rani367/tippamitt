@@ -1,0 +1,8 @@
+# What fetch.sh downloads. SHA-256, file name, address. Every address names one release or one commit.
+d6af21edb269290b286c270b1e5f9e866561f49c56eb65f7e15e3ed6d1b19756  splash-1.9.3-arm64-macos26.tar.gz  https://github.com/incoai/splash/releases/download/1.9.3/splash-1.9.3-arm64-macos26.tar.gz
+615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c  llama-b13368-bin-macos-arm64.tar.gz  https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-macos-arm64.tar.gz
+0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6  silero-vad-v6.2-F32.gguf  https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf
+23ff4cde7f41b2466cfe39ef273ef67d84c00fe203a732b808eafceecdb25982  smart-turn-v3.2-Q8_0.gguf  https://huggingface.co/handy-computer/smart-turn-v3.2-gguf/resolve/c298dfe77553dc2f15a2b2ffee6d256abf96e82a/smart-turn-v3.2-Q8_0.gguf
+2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b  silero-vad-LICENSE.txt  https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/LICENSE
+f1ea43096a23b40d4b14fcf131586710035444e69e35051c5d83c60725b50555  silero-vad-NOTICE.txt  https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/NOTICE
+0d66364067f678c08586ebb60a16a2aed4fa081ec11057df35585759ce0e774f  smart-turn-LICENSE.txt  https://raw.githubusercontent.com/pipecat-ai/smart-turn/4e12f2bbef04e47c348836f57100885f6973a5ae/LICENSE

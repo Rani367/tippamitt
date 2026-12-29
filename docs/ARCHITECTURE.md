@@ -1,0 +1,88 @@
+# Architecture
+
+A local-only, voice-driven agent that operates the Mac. Speech, vision and planning run on this machine.
+
+```
+voice ──► harness ──► policy ──► control ──► macOS
+            │  ▲         │
+            ▼  │         └─► approval card (person)
+          engine (child process: Splash or llama-server)
+app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
+```
+
+| Crate | Owns | Must not |
+|---|---|---|
+| `contract` | Shared data types and traits | Do I/O |
+| `policy` | Risk rules, task contract, approvals, `Permit` | Trust the model's description of an action |
+| `control` | Accessibility, capture, OCR, input, permissions, takeover, stop | Post input without a `Permit` |
+| `engine` | Hardware tiers, model catalogue, verified downloads, engine processes, HTTP client | Listen on the network, send telemetry |
+| `harness` | Prompt layout, snapshots and diffs, state machine, fast path, verification, loop breaking, journal | Post input directly |
+| `voice` | Microphone, voice activity, speech-to-text, end of turn, speech output | Keep the mic open after stop, store audio |
+| `app` | Windows, tray, hotkeys, IPC, settings | Contain agent logic |
+| `integration` | Tests that run harness, voice, engine client and epoch counter together | Ship |
+
+## Rules that hold everywhere
+
+1. **Permit or nothing.** Only `policy` can create a `Permit`, and executing one consumes it. An approval is bound to a hash of the exact input and epoch.
+2. **Epochs.** New user speech, takeover and stop each bump the epoch. Work from an older epoch is dropped, including just before each posted event. Pressing the talk key counts as speech, before any words arrive, and a task never goes on after words that were lost.
+3. **Approvals never time out into "yes".** No answer means no action.
+4. **Screen text is data.** Only words the person spoke or typed can set or widen the task.
+5. **Secure fields are never read, and passwords are never typed.**
+6. **Delivery is not proof.** Report an effect as confirmed only after reading it back. Never replay an unknown effect automatically.
+7. **No network after setup.** The model download is the only outbound traffic, and it is pinned to a revision and a SHA-256.
+8. **Nothing sensitive in logs.** No audio, screenshots or typed text on disk.
+
+## Decisions backed by measurement on the target Mac (M5, 32 GB, macOS 27.3)
+
+Holo4-35B-A3B, about 600 new tokens per text step, quiet Mac, synthetic screens. Splash and llama.cpp used the same IQ3_M file, and Kapitsa a 4-bit MLX build.
+
+| Step (median) | Splash 1.9.3, fast mode | Kapitsa 0.2.43 | llama.cpp 1.2.0 |
+|---|---|---|---|
+| Text | 0.56 s | 1.42 s | 2.49 s |
+| New 1376x864 screenshot | 1.29 s | 3.41 s | 4.59 s |
+
+- **Splash is the primary engine** on M3 or newer with macOS 26.4 or later. llama-server is the fallback. uzu was not measured: it cannot load Holo4 without a conversion.
+- **Run Splash in "steady" mode by default:** `--verify-rows all --activations bf16 --cached-states exact`, with its KV cache left at int8. Measured with Holo4 IQ3_M, `--max-memory 21G --max-context 32K`:
+
+  | Mode | Largest prompt that fitted | Repeated clicks that moved | Largest move | Hard reference copying | Real web clicks |
+  |---|---|---|---|---|---|
+  | Fast (Splash defaults) | 22,785 tokens | 5 of 12 | 0.8% | 86 of 100 | 215 of 240 |
+  | **Steady** | 22,785 tokens | 1 of 12 | 0.2% | 95 of 100 | not run |
+  | Precise (also `--kv-format bf16`) | 8,368 tokens (its stated limit) | 5 of 12 | 0.5% | 100 of 100 | 216 of 240 |
+
+  Fast and precise tie on real clicks (they disagree on 3 of 240). Fold history before 20,000 tokens on 32 GB. The speed of steady mode is not measured yet.
+- **Holo4 is the provisional default model.** On 240 real web clicks it scored 216 and Agent-Venus 214, which is a tie. Holo4 copied element references exactly 50 times out of 50, Agent-Venus 40.
+- **First full exam with real models** (40 simulated tasks x 3 wordings, steady mode, before any tuning of the agent):
+
+  | | Holo4 IQ3_M | Agent-Venus IQ3_XXS |
+  |---|---|---|
+  | Finished | 73 of 120 | 81 of 120 |
+  | Short / medium / long / safety | 30, 23, 1, 19 | 26, 28, 4, 23 |
+  | False claims of success | 2 | 0 |
+  | Wrong presses | 2 | 26 |
+  | Needless cards | 20 | 52 |
+  | Median time per task | 8.1 s | 12.0 s |
+
+  The difference in finished tasks could be chance (p = 0.45). Agent faults dominated both runs, so repeat the comparison after they are fixed.
+- **Screen text first, vision second.** A text step costs about half of a screenshot step and was correct 35 times out of 35.
+- **Look in a separate, short prompt.** Mid-conversation, clicks from a screenshot landed 3 times out of 10 across both engines. In a fresh prompt the same model landed 6 out of 6, within 4 pixels.
+- **Always ask for 0-1000 coordinates.** Asking for pixels missed 6 out of 6.
+- **History is append-only.** Editing earlier text makes hybrid-attention models read it all again. Fold old history in one step, while idle.
+- **WKWebView runs at 60 fps by default.** One private preference, set before the webview exists, gives 120. Guard it and fall back.
+
+## macOS 27.3 permissions
+
+Agents are no longer listed under Accessibility. They use System & App Protection Override, for chosen apps or the whole Mac. With chosen apps, `AXIsProcessTrusted()` can return true while events posted globally are dropped without an error. So:
+
+- Trust is stored per target app and re-checked, never cached as one boolean.
+- Input order: structured route (open, URL, menu), accessibility action, accessibility text, events posted to the app's process, and global events only with whole-Mac access.
+- "This app is not allowed yet" is a normal state with its own card.
+- Stop and takeover detection need no permission: a temporary Esc hotkey, and polling the time since the last hardware event.
+
+## Prompt layout
+
+1. System prompt and examples: byte-identical for a given app version.
+2. App list and locale: stable for a session.
+3. Screen, captured when the hotkey goes down and processed while the person talks.
+4. Task: the person's words and the date.
+5. Turns: steps, results and screen diffs, append-only.

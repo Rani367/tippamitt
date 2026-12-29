@@ -1,0 +1,698 @@
+//! The app's backend on a pretended Mac, with a person who speaks and presses, and pages that listen.
+
+use crate::rig::{
+    Person, Script, Shared,
+    mac::{FakeMac, Mac},
+    server::{Act, Fake, Seen, response},
+    voice_of, wait,
+};
+use contract::{BoxFuture, ControlError, ModelError, Planner, Reply, Request, ui::*};
+use control::Liveness;
+use engine::{
+    Catalogue, Client, Downloader, EngineError, EngineKind, Hardware, Status,
+    client::Timeouts,
+    download::Options,
+    exchange::Exchange,
+    hardware::{GIB, HardwareError},
+    net::{Transport, range_request},
+};
+use harness::Pace;
+use hyper::Uri;
+use hyper_util::rt::TokioIo;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+use tippamitt_shell::{
+    agent::{self, Agent, Engines, Order, Parts, Running, Watch},
+    backend::{Backend, Origin},
+    hub::Hub,
+    settings::{EngineMode, Settings},
+    sounds::{Chime, Tap},
+    types::{DownloadProgress, Fault, ModelState, PermissionKind, PermissionState, Permissions},
+};
+use tokio::{
+    net::UnixStream,
+    sync::{mpsc, watch},
+};
+
+/// Longer than anything here may take, apart from a result that waits to be put away.
+const PATIENCE: Duration = Duration::from_secs(15);
+
+/// The newest ref printed for an element with this name.
+pub fn r(all: &str, name: &str) -> String {
+    let wanted = format!(" \"{name}\"");
+    let line = all
+        .lines()
+        .rev()
+        .map(|l| l.trim_start_matches(['+', '~', ' ']))
+        .find(|l| l.starts_with('r') && l.contains(&wanted));
+    let line = line.unwrap_or_else(|| panic!("{name} is not on screen:\n{all}"));
+    line.split(' ').next().unwrap().to_string()
+}
+
+/// Permissions, and who is being watched.
+pub struct System {
+    pub permissions: Mutex<Permissions>,
+    pub allowed: Arc<Mutex<Vec<String>>>,
+    watching: Arc<AtomicUsize>,
+}
+
+struct Watching(Arc<AtomicUsize>);
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, SeqCst);
+    }
+}
+
+impl System {
+    fn new() -> Self {
+        Self {
+            permissions: Mutex::new(Permissions {
+                microphone: PermissionState::Granted,
+                screen: PermissionState::Granted,
+                control: PermissionState::SomeApps,
+                control_name: "System & App Protection Override".into(),
+                per_app_control: true,
+            }),
+            allowed: Arc::default(),
+            watching: Arc::default(),
+        }
+    }
+
+    pub fn watching(&self) -> usize {
+        self.watching.load(SeqCst)
+    }
+}
+
+impl agent::Mac for System {
+    fn permissions(&self) -> Permissions {
+        self.permissions.lock().unwrap().clone()
+    }
+    fn request(&self, _: PermissionKind) -> Result<(), Fault> {
+        Ok(())
+    }
+    fn allow_app(&self, bundle_id: &str) {
+        self.allowed.lock().unwrap().push(bundle_id.into());
+    }
+    fn can_control(&self, bundle_id: &str) -> bool {
+        self.allowed.lock().unwrap().iter().any(|a| a == bundle_id)
+    }
+    fn open_settings(&self, _: PermissionKind) -> bool {
+        true
+    }
+    fn icon(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn hardware(&self, _: &Path) -> Result<Hardware, HardwareError> {
+        Ok(Hardware {
+            chip: "Apple M5".into(),
+            generation: Some(5),
+            memory_bytes: 32 * GIB,
+            gpu_budget_bytes: 24 * GIB,
+            macos: (27, 3),
+            free_disk_bytes: 500 * GIB,
+        })
+    }
+    fn watch(&self, _: Arc<Liveness>) -> Result<Watch, ControlError> {
+        self.watching.fetch_add(1, SeqCst);
+        Ok(Box::new(Watching(self.watching.clone())))
+    }
+}
+
+/// Counts engines, all of which answer from the same script.
+#[derive(Default)]
+pub struct Garage {
+    refuse: AtomicBool,
+    /// Of each engine that was started.
+    modes: Mutex<Vec<EngineMode>>,
+    running: Arc<AtomicUsize>,
+    most: Arc<AtomicUsize>,
+    server: Mutex<Option<PathBuf>>,
+    /// Of the engine that runs now.
+    status: Mutex<Option<watch::Sender<Status>>>,
+}
+
+impl Garage {
+    /// What the supervisor of a real engine reports.
+    pub fn report(&self, status: Status) {
+        let engine = self.status.lock().unwrap();
+        engine.as_ref().unwrap().send_replace(status);
+    }
+    pub fn refuse(&self, refuse: bool) {
+        self.refuse.store(refuse, SeqCst);
+    }
+    pub fn started(&self) -> usize {
+        self.modes().len()
+    }
+    pub fn modes(&self) -> Vec<EngineMode> {
+        self.modes.lock().unwrap().clone()
+    }
+    pub fn running(&self) -> usize {
+        self.running.load(SeqCst)
+    }
+    pub fn most(&self) -> usize {
+        self.most.load(SeqCst)
+    }
+}
+
+impl Engines for Garage {
+    fn start(&self, order: Order) -> BoxFuture<'static, Result<Arc<dyn Running>, EngineError>> {
+        let refuse = self.refuse.load(SeqCst);
+        let place = (!refuse).then(|| {
+            self.modes.lock().unwrap().push(order.mode);
+            Place::take(&self.running, &self.most)
+        });
+        let socket = self.server.lock().unwrap().clone().unwrap();
+        let status = watch::channel(Status::Ready).0;
+        *self.status.lock().unwrap() = Some(status.clone());
+        Box::pin(async move {
+            wait(30).await;
+            if place.is_none() {
+                return Err(EngineError::AllFailed("it said no".into()));
+            }
+            let client = Client::new(
+                EngineKind::Splash,
+                socket,
+                "key".into(),
+                "model".into(),
+                Timeouts::default(),
+            );
+            Ok(Arc::new(Car {
+                client,
+                status,
+                place: Mutex::new(place),
+            }) as Arc<dyn Running>)
+        })
+    }
+}
+
+/// The memory of one engine. A start that is given up leaves it, too, as the guard of a real engine sees to.
+struct Place(Arc<AtomicUsize>);
+
+impl Place {
+    fn take(running: &Arc<AtomicUsize>, most: &AtomicUsize) -> Self {
+        most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+        Self(running.clone())
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, SeqCst);
+    }
+}
+
+struct Car {
+    client: Client,
+    status: watch::Sender<Status>,
+    place: Mutex<Option<Place>>,
+}
+
+impl Planner for Car {
+    fn run<'a>(
+        &'a self,
+        request: Request,
+        on_text: &'a (dyn Fn(&str) + Send + Sync),
+    ) -> BoxFuture<'a, Result<Reply, ModelError>> {
+        self.client.run(request, on_text)
+    }
+}
+
+impl Running for Car {
+    fn name(&self) -> String {
+        "Splash".into()
+    }
+    fn status(&self) -> watch::Receiver<Status> {
+        self.status.subscribe()
+    }
+    fn release_memory(&self) -> BoxFuture<'_, Result<bool, ModelError>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn stop(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            // Real ones take a moment, too.
+            wait(50).await;
+            self.place.lock().unwrap().take();
+        })
+    }
+}
+
+/// Writes down each tap, and whether the microphone was open.
+pub struct Ear {
+    taps: Mutex<Vec<Tap>>,
+    disturbed: Arc<AtomicBool>,
+    person: Shared,
+}
+
+impl Ear {
+    pub fn disturbed(&self) -> bool {
+        self.disturbed.load(SeqCst)
+    }
+}
+
+impl Chime for Ear {
+    fn play(&self, tap: Tap) -> Duration {
+        const LENGTH: Duration = Duration::from_millis(100);
+        self.taps.lock().unwrap().push(tap);
+        let (person, disturbed) = (self.person.clone(), self.disturbed.clone());
+        // For as long as the tap sounds.
+        std::thread::spawn(move || {
+            let end = Instant::now() + LENGTH;
+            while Instant::now() < end {
+                if person.lock().unwrap().recording {
+                    disturbed.store(true, SeqCst);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        LENGTH
+    }
+}
+
+/// Every address leads to the same small server.
+struct ToFake(PathBuf);
+
+impl Transport for ToFake {
+    fn get(&self, uri: Uri, offset: u64) -> BoxFuture<'_, Result<Exchange, String>> {
+        Box::pin(async move {
+            let stream = UnixStream::connect(&self.0)
+                .await
+                .map_err(|e| e.to_string())?;
+            let request = range_request(&uri, offset).map_err(|e| e.to_string())?;
+            Exchange::start(TokioIo::new(stream), request)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+}
+
+/// The published file: a real GGUF header and some noise.
+fn tiny() -> Vec<u8> {
+    let noise = (0..3_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8);
+    b"GGUF".iter().copied().chain(noise).collect()
+}
+
+fn catalogue(data: &[u8]) -> Catalogue {
+    let sha: String = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let profile = serde_json::json!({
+        "name": "32 GB", "tier": 32, "conversation_tokens": 24_000,
+        "splash": {"max_memory": "21G", "context_tokens": 32_768, "flags": {"steady": [], "fast": []}},
+        "llama": {"context_tokens": 32_768, "cache_type": "q8_0", "micro_batch": 512, "prompt_cache_mib": 0}});
+    let model = serde_json::json!({
+        "id": "tiny", "name": "Tiny", "tier": 32, "recommended": true, "licence": "MIT", "coordinate_max": 1000,
+        "engines": ["llama"], "resident_bytes": 1_000_000_000, "note": "", "files": [{
+            "role": "weights", "repo": "a/b", "revision": "0123456789012345678901234567890123456789",
+            "path": "tiny.gguf", "bytes": data.len(), "sha256": sha}]});
+    let list = serde_json::json!({"checked": "today", "profiles": [profile], "models": [model]});
+    Catalogue::parse(&list.to_string()).unwrap()
+}
+
+/// Sends a file from the wanted offset, in small pieces when it should take a while.
+fn serve(data: &[u8], seen: &Seen, slow: bool) -> Vec<Act> {
+    let from = seen.offset();
+    let mut headers = vec![("content-length", (data.len() - from).to_string())];
+    let status = if from == 0 {
+        "200 OK"
+    } else {
+        let range = format!("bytes {from}-{}/{}", data.len() - 1, data.len());
+        headers.push(("content-range", range));
+        "206 Partial Content"
+    };
+    let mut acts = vec![Act::Send(response(status, &headers, b""))];
+    for piece in data[from..].chunks(if slow { 1 << 20 } else { data.len() }) {
+        acts.push(Act::Send(piece.to_vec()));
+        if slow {
+            acts.push(Act::Sleep(Duration::from_millis(900)));
+        }
+    }
+    acts
+}
+
+/// Where the voice session reports to, so that a test can send a word that was already on its way.
+type Heard = Arc<Mutex<Option<voice::EventSink>>>;
+
+pub struct Stage {
+    pub mac: Arc<FakeMac<Liveness>>,
+    pub live: Arc<Liveness>,
+    pub person: Shared,
+    pub system: Arc<System>,
+    pub engines: Arc<Garage>,
+    pub chime: Arc<Ear>,
+    script: Script,
+    agent: Arc<Agent>,
+    events: mpsc::UnboundedReceiver<UiEvent>,
+    downloads: mpsc::UnboundedReceiver<DownloadProgress>,
+    permissions: mpsc::UnboundedReceiver<Permissions>,
+    phase: Arc<Mutex<Phase>>,
+    slow: Arc<AtomicBool>,
+    voice: Heard,
+    hub_server: Fake,
+    _model_server: Fake,
+    dir: Arc<TempDir>,
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let agent = self.agent.clone();
+        // Its own thread, because this one belongs to the test's runtime.
+        let _ = std::thread::spawn(move || agent.shutdown(Duration::from_secs(2))).join();
+    }
+}
+
+impl Stage {
+    /// With a model of the person's own, which is chosen already.
+    pub fn new(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        let file = own_model(dir.path(), "mine");
+        let paths = engine::ModelPaths::local(&file, None, None, 1000).unwrap();
+        let notes = serde_json::json!({"active": paths.id, "local": [{"name": "mine", "bytes": 1, "paths": paths}]});
+        fs::create_dir_all(data(dir.path())).unwrap();
+        fs::write(data(dir.path()).join("agent.json"), notes.to_string()).unwrap();
+        Self::open(dir, setup, settings)
+    }
+
+    pub fn without_model(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
+        Self::open(Arc::new(tempfile::tempdir().unwrap()), setup, settings)
+    }
+
+    fn open(dir: Arc<TempDir>, setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
+        let live = Arc::new(Liveness::new());
+        let mac = Arc::new(FakeMac::new(setup, live.clone()));
+        let person = Shared::new(Mutex::new(Person {
+            thinking: Some(Duration::from_millis(50)),
+            ..Person::default()
+        }));
+        let (script, file, slow) = (Script::default(), tiny(), Arc::new(AtomicBool::new(false)));
+        let folder = |name: &str| {
+            let folder = dir.path().join(name);
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).unwrap();
+            folder
+        };
+        let model_server = crate::rig::start_engine(&folder("m"), &script);
+        let catalogue = catalogue(&file);
+        let is_slow = slow.clone();
+        let hub_server = Fake::start(&folder("h"), move |_, seen| {
+            serve(&file, seen, is_slow.load(SeqCst))
+        });
+        let engines = Arc::new(Garage::default());
+        *engines.server.lock().unwrap() = Some(model_server.socket.clone());
+        let system = Arc::new(System::new());
+        let chime = Arc::new(Ear {
+            taps: Mutex::default(),
+            disturbed: Arc::default(),
+            person: person.clone(),
+        });
+        let mut harness = harness::Config {
+            pace: Pace {
+                settle: Duration::from_millis(30),
+                poll: Duration::from_millis(5),
+                engine_poll: Duration::from_millis(30),
+                ..Pace::default()
+            },
+            ..harness::Config::default()
+        };
+        harness.limits.turns = 10_000;
+        let (speaker, socket) = (person.clone(), hub_server.socket.clone());
+        let heard = Heard::default();
+        let ears = heard.clone();
+        let agent = Arc::new(Agent::with(Parts {
+            live: live.clone(),
+            perceive: mac.clone(),
+            execute: mac.clone(),
+            mac: system.clone(),
+            voice: Box::new(move |events| {
+                *ears.lock().unwrap() = Some(events);
+                let ears = ears.clone();
+                let pass_on = move |e| ears.lock().unwrap().as_ref().unwrap()(e);
+                voice_of(&speaker, Box::new(pass_on))
+            }),
+            engines: engines.clone(),
+            catalogue,
+            downloader: Box::new(move |root| {
+                Ok(Downloader::with(
+                    root,
+                    Box::new(ToFake(socket.clone())),
+                    Box::new(|_| Ok(u64::MAX)),
+                    Options::default(),
+                ))
+            }),
+            chime: chime.clone(),
+            harness,
+        }));
+        let hub = Arc::new(Hub::default());
+        let phase = Arc::new(Mutex::new(Phase::Resting));
+        let (tell, events) = mpsc::unbounded_channel();
+        let now = phase.clone();
+        hub.on_event(
+            "test",
+            1,
+            Box::new(move |e: &UiEvent| {
+                if let UiEvent::Phase { phase, .. } = e {
+                    *now.lock().unwrap() = *phase;
+                }
+                tell.send(e.clone()).is_ok()
+            }),
+        );
+        let (tell, downloads) = mpsc::unbounded_channel();
+        hub.on_download("test", 2, Box::new(move |d| tell.send(d.clone()).is_ok()));
+        let (tell, permissions) = mpsc::unbounded_channel();
+        hub.on_permissions("test", 3, Box::new(move |p| tell.send(p.clone()).is_ok()));
+        agent.start(hub, settings, &data(dir.path())).unwrap();
+        Self {
+            mac,
+            live,
+            person,
+            system,
+            engines,
+            chime,
+            script,
+            agent,
+            events,
+            downloads,
+            permissions,
+            phase,
+            slow,
+            voice: heard,
+            hub_server,
+            _model_server: model_server,
+            dir,
+        }
+    }
+
+    /// The app quits and is opened again, with the same files and windows.
+    pub async fn restart(&self) -> Self {
+        self.with(|b| b.shutdown(Duration::from_secs(2))).await;
+        Self::open(
+            self.dir.clone(),
+            |m| {
+                crate::rig::mac::note(m);
+            },
+            Settings::default(),
+        )
+    }
+
+    // What the person does.
+
+    pub fn send(&self, command: UiCommand) {
+        self.agent.send(command, Origin::Page).unwrap();
+    }
+    /// The talk key.
+    pub fn press(&self) {
+        self.agent
+            .send(UiCommand::StartListening, Origin::Shortcut)
+            .unwrap();
+    }
+    pub fn let_go(&self) {
+        self.agent
+            .send(UiCommand::StopListening, Origin::Shortcut)
+            .unwrap();
+    }
+
+    /// What the voice session had already begun to report.
+    pub fn hear(&self, event: contract::voice::VoiceEvent) {
+        self.voice.lock().unwrap().as_ref().unwrap()(event);
+    }
+
+    /// Calls that may block, on a thread where they may.
+    pub async fn with<T: Send + 'static>(
+        &self,
+        act: impl FnOnce(&Agent) -> T + Send + 'static,
+    ) -> T {
+        let agent = self.agent.clone();
+        tokio::task::spawn_blocking(move || act(&agent))
+            .await
+            .unwrap()
+    }
+    pub async fn settings(&self, settings: Settings) {
+        self.with(move |b| b.settings_changed(settings)).await;
+    }
+
+    // What the model answers.
+
+    pub fn turn(&self, f: impl Fn(&str) -> String + Send + 'static) {
+        self.script.turn(f);
+    }
+    pub fn always(&self, f: impl Fn(&str) -> String + Send + 'static) {
+        *self.script.always.lock().unwrap() = Some(Box::new(f));
+    }
+    pub fn asked(&self) -> usize {
+        self.script.asked.lock().unwrap().len()
+    }
+
+    // What can be seen.
+
+    pub fn phase(&self) -> Phase {
+        *self.phase.lock().unwrap()
+    }
+    pub fn taps(&self) -> Vec<Tap> {
+        self.chime.taps.lock().unwrap().clone()
+    }
+
+    /// Everything up to and including the first event that matches.
+    pub async fn until(&mut self, what: &str, stop: impl Fn(&UiEvent) -> bool) -> Vec<UiEvent> {
+        let mut seen = Vec::new();
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            match tokio::time::timeout_at(deadline, self.events.recv()).await {
+                Ok(Some(event)) => {
+                    let last = stop(&event);
+                    seen.push(event);
+                    if last {
+                        return seen;
+                    }
+                }
+                _ => panic!(
+                    "never happened: {what}\n{seen:#?}\n{}",
+                    self.agent.journal()
+                ),
+            }
+        }
+    }
+    pub async fn download(&mut self, id: &str, state: ModelState) {
+        loop {
+            match tokio::time::timeout(PATIENCE, self.downloads.recv()).await {
+                Ok(Some(d)) if d.id == id && d.state == state => return,
+                Ok(Some(d)) => assert_ne!(d.state, ModelState::Failed, "{d:?}"),
+                _ => panic!("the download was never {state:?}"),
+            }
+        }
+    }
+    pub async fn failed_download(&mut self, id: &str) {
+        loop {
+            match tokio::time::timeout(PATIENCE, self.downloads.recv()).await {
+                Ok(Some(d)) if d.id == id && d.state == ModelState::Failed => return,
+                Ok(Some(d)) => assert_ne!(d.state, ModelState::Ready, "{d:?}"),
+                _ => panic!("the failure was never reported"),
+            }
+        }
+    }
+    pub async fn permission(&mut self, test: impl Fn(&Permissions) -> bool) {
+        loop {
+            let next = tokio::time::timeout(PATIENCE, self.permissions.recv()).await;
+            if test(&next.expect("a change of permissions").unwrap()) {
+                return;
+            }
+        }
+    }
+    pub async fn when(&self, what: &str, test: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + PATIENCE;
+        while !test(self) {
+            assert!(
+                Instant::now() < deadline,
+                "never happened: {what}\n{}",
+                self.agent.journal()
+            );
+            wait(5).await;
+        }
+    }
+    pub async fn recording(&self, wanted: bool) {
+        self.when(
+            if wanted {
+                "an open microphone"
+            } else {
+                "a closed microphone"
+            },
+            |s| s.person.lock().unwrap().recording == wanted,
+        )
+        .await;
+    }
+    /// How many inputs land in this time. Leaves a moment for what was already under way.
+    pub async fn landed(&self, ms: u64) -> usize {
+        wait(60).await;
+        let before = self.mac.inputs();
+        wait(ms).await;
+        self.mac.inputs() - before
+    }
+
+    // Files.
+
+    pub fn hub_is_slow(&self, slow: bool) {
+        self.slow.store(slow, SeqCst);
+    }
+    /// Requests that reached the server for model files.
+    pub fn downloads(&self) -> usize {
+        self.hub_server.requests().len()
+    }
+    pub fn own_model(&self, name: &str) -> PathBuf {
+        own_model(self.dir.path(), name)
+    }
+    /// The published model, as another program left it.
+    pub fn copy_of_tiny(&self) -> PathBuf {
+        let folder = self.dir.path().join("another program");
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("tiny.gguf");
+        fs::write(&file, tiny()).unwrap();
+        file
+    }
+    /// Writes the downloaded model again, as a backup that is played back does, and wrongly if wanted.
+    pub fn rewrite_tiny(&self, damage: bool) {
+        let files = files_below(&data(self.dir.path()).join("models"));
+        let file = files.iter().find(|f| f.ends_with("tiny.gguf")).unwrap();
+        let mut bytes = fs::read(file).unwrap();
+        bytes[1_000] ^= u8::from(damage);
+        fs::write(file, bytes).unwrap();
+    }
+    pub fn files_of_models(&self) -> usize {
+        files_below(&data(self.dir.path()).join("models")).len()
+    }
+    pub fn files_left(&self) -> Vec<String> {
+        files_below(&data(self.dir.path()))
+    }
+}
+
+fn data(dir: &Path) -> PathBuf {
+    dir.join("data")
+}
+
+fn own_model(dir: &Path, name: &str) -> PathBuf {
+    let folder = dir.join("own").join(name);
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(format!("{name}.gguf"));
+    fs::write(&file, b"GGUF\x03\0\0\0").unwrap();
+    file
+}
+
+fn files_below(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            found.extend(files_below(&entry.path()));
+        } else {
+            found.push(entry.path().display().to_string());
+        }
+    }
+    found
+}

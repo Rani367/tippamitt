@@ -1,0 +1,16 @@
+{
+  "size": [
+    64,
+    64
+  ],
+  "hotSpot": [
+    25.6,
+    13.8
+  ],
+  "unit": "points from the top left",
+  "files": {
+    "point": "mitt",
+    "pat": "mitt-pat"
+  },
+  "note": "Both pictures share the hot spot. Show mitt-pat for the moment of the click."
+}

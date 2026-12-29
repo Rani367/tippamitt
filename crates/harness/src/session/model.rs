@@ -1,0 +1,220 @@
+//! Requests to the model: starting one early while the person pauses, and waiting while the engine is being restarted.
+
+use super::{
+    Session,
+    input::Interrupt,
+    turn::{has_parts, hints},
+};
+use crate::ask::AskError;
+use crate::context::Context;
+use crate::fastpath::{self, same_words};
+use crate::grammar::Thought;
+use crate::journal::Event;
+use contract::{ModelError, Reply, Request, Snapshot, WindowRef, ui::UiEvent};
+use std::{future::Future, sync::Arc, time::Instant};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+
+/// One answer being written. Dropping it tells the engine to stop.
+pub(super) struct Generation {
+    pub text: UnboundedReceiver<String>,
+    pub reply: JoinSet<Result<Reply, ModelError>>,
+}
+
+/// An answer to words that may still change. Nothing in it is read before the final words are known to be the same.
+pub(super) struct Ahead {
+    words: String,
+    /// The conversation as the model saw it, with those words in it.
+    context: Context,
+    shown: Option<Arc<Snapshot>>,
+    told: Vec<WindowRef>,
+    generation: Generation,
+}
+
+/// The time the person said something, as the model sees it. Counting days is easy to get wrong, so the next one is
+/// written out.
+pub(super) fn now() -> String {
+    let now = chrono::Local::now();
+    let next = now.date_naive() + chrono::Days::new(1);
+    format!(
+        "{}, tomorrow is {}",
+        now.format("%A %Y-%m-%d %H:%M"),
+        next.format("%A %Y-%m-%d")
+    )
+}
+
+impl Session {
+    pub(super) fn generate(&mut self, request: Request) -> Generation {
+        let planner = self.world.planner.clone();
+        let (deltas, text) = unbounded_channel::<String>();
+        // The same text is perhaps being read already. Reading it twice would take longer than waiting.
+        let (prefill, limit) = (self.prefill.take(), self.config.pace.prefill);
+        let mut reply = JoinSet::new();
+        reply.spawn(async move {
+            if let Some(mut prefill) = prefill
+                && timeout(limit, prefill.join_next()).await.is_err()
+            {
+                tracing::debug!("the prefill took too long");
+            }
+            let on_text = move |t: &str| {
+                // The receiver goes away when a batch ends early.
+                _ = deltas.send(t.to_string());
+            };
+            planner.run(request, &on_text).await
+        });
+        Generation { text, reply }
+    }
+
+    // ---- Ahead of the final words ----
+
+    /// The person paused while no task runs. If their words need the model, let it begin.
+    pub(super) async fn think_ahead(&mut self, words: &str) {
+        let known = |a: &Ahead| same_words(&a.words, words);
+        if self.ahead.as_ref().is_some_and(known) {
+            return;
+        }
+        self.ahead = None;
+        let quick = fastpath::parse(words, &self.apps, &self.config.search_url).is_some();
+        if quick || words.trim().is_empty() || fastpath::control(words).is_some() {
+            return;
+        }
+        let Ok(screen) = self.look_around().await else {
+            return;
+        };
+        let mut context = self.context.clone();
+        context.screen(self.describe_screen(&screen));
+        let open = self.open_windows().await;
+        let told = match self.describe_windows(open) {
+            Some((text, refs)) => {
+                context.screen(text);
+                refs
+            }
+            None => self.told.clone(),
+        };
+        context.task(words, &now());
+        context.screen(hints(&[words.to_string()], &screen));
+        let thought = if has_parts(words) {
+            Thought::Plan
+        } else {
+            Thought::None
+        };
+        self.begin_ahead(words, context, thought, Some(screen), told);
+    }
+
+    /// The person paused while correcting a running task.
+    pub(super) fn think_ahead_of_correction(&mut self, words: &str) {
+        let known = |a: &Ahead| same_words(&a.words, words);
+        if self.ahead.as_ref().is_some_and(known) {
+            return;
+        }
+        self.ahead = None;
+        if words.trim().is_empty() || fastpath::control(words).is_some() {
+            return;
+        }
+        let mut context = self.context.clone();
+        context.correction(words, &self.done_so_far());
+        let (shown, told) = (self.shown.clone(), self.told.clone());
+        self.begin_ahead(words, context, Thought::Think, shown, told);
+    }
+
+    fn begin_ahead(
+        &mut self,
+        words: &str,
+        mut context: Context,
+        thought: Thought,
+        shown: Option<Arc<Snapshot>>,
+        told: Vec<WindowRef>,
+    ) {
+        let mut request = context.request();
+        request.schema = Some(self.form(thought, shown.as_deref()));
+        self.ahead = Some(Ahead {
+            words: words.to_string(),
+            generation: self.generate(request),
+            context,
+            shown,
+            told,
+        });
+    }
+
+    /// More was said, or something else than the model heard.
+    pub(super) fn drop_ahead_unless(&mut self, words: &str) {
+        if self
+            .ahead
+            .as_ref()
+            .is_some_and(|a| !same_words(&a.words, words))
+        {
+            self.ahead = None;
+        }
+    }
+
+    /// The final words are known. Use the answer that is on its way if it is an answer to them.
+    pub(super) fn adopt_ahead(&mut self, words: &str) -> bool {
+        let Some(ahead) = self.ahead.take().filter(|a| same_words(&a.words, words)) else {
+            return false;
+        };
+        self.context = ahead.context;
+        let refs = ahead.shown.iter().flat_map(|s| &s.elements).map(|e| e.r);
+        self.known.extend(refs);
+        self.shown = ahead.shown;
+        self.told = ahead.told;
+        self.next = Some(ahead.generation);
+        true
+    }
+
+    pub(super) fn forget_ahead(&mut self) {
+        self.ahead = None;
+        self.next = None;
+    }
+
+    // ---- While the engine is away ----
+
+    /// The engine is not running. Wait a moment before trying again. `false` once that has gone on for too long.
+    pub(super) async fn engine_may_return(
+        &mut self,
+        since: &mut Option<Instant>,
+    ) -> Result<bool, Interrupt> {
+        let pause = self.config.pace.engine_poll;
+        match since {
+            Some(since) if since.elapsed() >= self.config.pace.engine => return Ok(false),
+            Some(_) => {}
+            None => {
+                *since = Some(Instant::now());
+                self.note(Event::Model, "waiting for the engine");
+                self.send(UiEvent::Say {
+                    text: "The model is starting again. I will go on as soon as it is ready."
+                        .into(),
+                });
+            }
+        }
+        self.during(sleep(pause)).await?;
+        // Not work, so it does not count towards the limit of the task.
+        self.task.waited += pause;
+        Ok(true)
+    }
+
+    /// Ask a side question, again if the engine goes away meanwhile. Such questions change nothing.
+    pub(super) async fn side_question<T, F>(
+        &mut self,
+        mut ask: impl FnMut() -> F,
+    ) -> Result<Result<T, AskError>, Interrupt>
+    where
+        F: Future<Output = Result<T, AskError>>,
+    {
+        let mut since = None;
+        loop {
+            let answer = self.during(ask()).await?;
+            let away = matches!(
+                answer,
+                Err(AskError::Model(
+                    ModelError::NotReady | ModelError::Crashed(_)
+                ))
+            );
+            if !away || !self.engine_may_return(&mut since).await? {
+                return Ok(answer);
+            }
+        }
+    }
+}

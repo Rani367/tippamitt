@@ -1,0 +1,284 @@
+//! What this Mac allows and has, apart from what the harness itself needs.
+
+use super::{
+    lock,
+    notes::{Kept, Notes},
+};
+use crate::types::{Fault, PermissionKind, PermissionState, Permissions};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use contract::{ControlError, Epoch};
+use control::{
+    Control, Liveness, TakeoverWatch,
+    permissions::{self, ControlScope, Grant, Pane},
+};
+use dispatch2::DispatchQueue;
+use engine::{Hardware, hardware::HardwareError};
+use objc2::{AnyThread, rc::autoreleasepool};
+use objc2_app_kit::{
+    NSBitmapImageFileType, NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace,
+    NSGraphicsContext, NSWorkspace,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSDictionary, NSLocale, NSPoint, NSRect, NSSize, NSString,
+};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+/// Kept until the watch is to end.
+pub type Watch = Box<dyn Send>;
+
+/// Tests have a Mac of their own.
+pub trait Mac: Send + Sync {
+    /// Silent, so that it can be polled.
+    fn permissions(&self) -> Permissions;
+    /// May show the macOS prompt. Does not wait for the answer.
+    fn request(&self, kind: PermissionKind) -> Result<(), Fault>;
+    fn allow_app(&self, bundle_id: &str);
+    fn can_control(&self, bundle_id: &str) -> bool;
+    fn open_settings(&self, kind: PermissionKind) -> bool;
+    fn icon(&self, bundle_id: &str) -> Option<String>;
+    fn hardware(&self, models: &Path) -> Result<Hardware, HardwareError>;
+    /// Holds all work as soon as the person uses the mouse or the keyboard.
+    fn watch(&self, live: Arc<Liveness>) -> Result<Watch, ControlError>;
+    /// A task is about to begin.
+    fn prepare(&self) {}
+}
+
+pub struct System {
+    control: Arc<Control>,
+    notes: Mutex<Option<Arc<Kept<Notes>>>>,
+    icons: Mutex<HashMap<String, Option<String>>>,
+}
+
+impl System {
+    pub fn new(control: Arc<Control>) -> Self {
+        Self {
+            control,
+            notes: Mutex::default(),
+            icons: Mutex::default(),
+        }
+    }
+
+    /// Known once the app's folder is.
+    pub fn remember_in(&self, notes: Arc<Kept<Notes>>) {
+        *lock(&self.notes) = Some(notes);
+    }
+
+    fn notes(&self) -> Notes {
+        lock(&self.notes)
+            .as_ref()
+            .map(|n| n.get())
+            .unwrap_or_default()
+    }
+
+    fn note(&self, change: impl FnOnce(&mut Notes)) {
+        if let Some(notes) = lock(&self.notes).as_ref()
+            && let Err(fault) = notes.change(change)
+        {
+            tracing::warn!("{fault}");
+        }
+    }
+}
+
+/// macOS does not tell "no" from "never asked" for these two, so we remember whether we asked.
+fn unless_granted(asked: bool) -> PermissionState {
+    if asked {
+        PermissionState::Denied
+    } else {
+        PermissionState::Unknown
+    }
+}
+
+fn microphone_state(grant: Grant) -> PermissionState {
+    match grant {
+        Grant::Granted => PermissionState::Granted,
+        Grant::Denied => PermissionState::Denied,
+        Grant::NotAsked | Grant::Unknown => PermissionState::Unknown,
+    }
+}
+
+fn control_state(scope: ControlScope, asked: bool) -> PermissionState {
+    match scope {
+        ControlScope::WholeMac => PermissionState::Granted,
+        ControlScope::ChosenApps => PermissionState::SomeApps,
+        ControlScope::None => unless_granted(asked),
+    }
+}
+
+/// Since macOS 27.3, apps are chosen one by one.
+fn per_app(version: (isize, isize)) -> bool {
+    version >= (27, 3)
+}
+
+impl Mac for System {
+    fn permissions(&self) -> Permissions {
+        let notes = self.notes();
+        Permissions {
+            microphone: microphone_state(permissions::microphone()),
+            screen: if permissions::can_record_screen() {
+                PermissionState::Granted
+            } else {
+                unless_granted(notes.asked_for_screen)
+            },
+            control: control_state(permissions::control_scope(), notes.asked_for_control),
+            control_name: permissions::control_pane_name().into(),
+            per_app_control: per_app(permissions::os_version()),
+        }
+    }
+
+    fn request(&self, kind: PermissionKind) -> Result<(), Fault> {
+        match kind {
+            PermissionKind::Microphone => permissions::request_microphone(|granted| {
+                tracing::info!(
+                    "the microphone was {}",
+                    if granted { "allowed" } else { "refused" }
+                );
+            }),
+            PermissionKind::Screen => {
+                self.note(|n| n.asked_for_screen = true);
+                permissions::request_screen_recording();
+            }
+            PermissionKind::Control => {
+                self.note(|n| n.asked_for_control = true);
+                // Where apps are chosen one by one, asking without naming one would ask for the whole Mac. The person
+                // chooses in System Settings instead, or through `allow_app`.
+                if !per_app(permissions::os_version()) {
+                    permissions::request_control(None);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn allow_app(&self, bundle_id: &str) {
+        self.note(|n| n.asked_for_control = true);
+        permissions::request_control(Some(bundle_id));
+    }
+
+    fn can_control(&self, bundle_id: &str) -> bool {
+        permissions::can_control(bundle_id)
+    }
+
+    fn open_settings(&self, kind: PermissionKind) -> bool {
+        permissions::open_settings(match kind {
+            PermissionKind::Microphone => Pane::Microphone,
+            PermissionKind::Screen => Pane::ScreenRecording,
+            PermissionKind::Control => Pane::Control,
+        })
+    }
+
+    fn icon(&self, bundle_id: &str) -> Option<String> {
+        if let Some(icon) = lock(&self.icons).get(bundle_id) {
+            return icon.clone();
+        }
+        let icon = autoreleasepool(|_| draw_icon(bundle_id));
+        lock(&self.icons).insert(bundle_id.to_owned(), icon.clone());
+        icon
+    }
+
+    fn hardware(&self, models: &Path) -> Result<Hardware, HardwareError> {
+        Hardware::probe(models)
+    }
+
+    fn watch(&self, live: Arc<Liveness>) -> Result<Watch, ControlError> {
+        // The harness hears of it from `live`, and reports the new phase itself.
+        let told = |epoch: Epoch| tracing::debug!(epoch = epoch.0, "the person took over");
+        Ok(Box::new(TakeoverWatch::start(&self.control, live, told)?))
+    }
+
+    fn prepare(&self) {
+        let control = self.control.clone();
+        DispatchQueue::main().exec_async(move || {
+            if let Some(main) = MainThreadMarker::new() {
+                control.refresh_keyboard_layout(main);
+            }
+        });
+    }
+}
+
+/// The app's icon as a small PNG.
+fn draw_icon(bundle_id: &str) -> Option<String> {
+    const SIDE: isize = 72;
+    let workspace = NSWorkspace::sharedWorkspace();
+    let place = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?;
+    let icon = workspace.iconForFile(&*place.path()?);
+    // SAFETY: null planes ask for memory of its own, and the numbers describe plain 8-bit RGBA.
+    let picture = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(), std::ptr::null_mut(), SIDE, SIDE, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0,
+        )
+    }?;
+    let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&picture)?;
+    // The current context belongs to this thread alone.
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&context));
+    let side = SIDE as f64;
+    icon.drawInRect_fromRect_operation_fraction(
+        NSRect::new(NSPoint::ZERO, NSSize::new(side, side)),
+        NSRect::ZERO,
+        NSCompositingOperation::Copy,
+        1.0,
+    );
+    context.flushGraphics();
+    NSGraphicsContext::restoreGraphicsState_class();
+    // SAFETY: no properties, so there are none of the wrong type.
+    let png = unsafe {
+        picture.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    Some(STANDARD.encode(png.to_vec()))
+}
+
+/// The language the person speaks to their Mac, for example `en-GB`.
+pub fn locale() -> String {
+    let first = NSLocale::preferredLanguages().firstObject();
+    first.map_or_else(|| "en-US".into(), |l| l.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_answer_is_not_a_no_until_we_have_asked() {
+        assert_eq!(
+            control_state(ControlScope::None, false),
+            PermissionState::Unknown
+        );
+        assert_eq!(
+            control_state(ControlScope::None, true),
+            PermissionState::Denied
+        );
+        assert_eq!(
+            control_state(ControlScope::ChosenApps, true),
+            PermissionState::SomeApps
+        );
+        assert_eq!(
+            control_state(ControlScope::WholeMac, false),
+            PermissionState::Granted
+        );
+        assert_eq!(microphone_state(Grant::NotAsked), PermissionState::Unknown);
+        assert_eq!(microphone_state(Grant::Denied), PermissionState::Denied);
+    }
+
+    #[test]
+    fn apps_are_chosen_one_by_one_from_27_3_on() {
+        assert!(per_app((27, 3)) && per_app((28, 0)));
+        assert!(!per_app((27, 2)) && !per_app((26, 4)) && !per_app((15, 7)));
+    }
+
+    #[test]
+    fn finder_has_an_icon_and_a_missing_app_has_none() {
+        let icon = draw_icon("com.apple.finder").unwrap();
+        let png = STANDARD.decode(icon).unwrap();
+        assert!(png.starts_with(b"\x89PNG") && png.len() > 500);
+        assert_eq!(draw_icon("com.example.missing"), None);
+    }
+
+    #[test]
+    fn the_language_is_an_identifier() {
+        assert!(locale().len() >= 2);
+    }
+}

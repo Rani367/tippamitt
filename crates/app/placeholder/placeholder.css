@@ -1,0 +1,19 @@
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#dce5ef, #27324e);
+  --ink: light-dark(#27324e, #dce5ef);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+.window { background: var(--ground); color: var(--ink); padding: 72px 48px 48px; min-height: 100vh; }
+.window h1 { font-size: 28px; line-height: 1.2; margin-bottom: 8px; }
+.window p { max-width: 60ch; }
+.window dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin-top: 32px; }
+.window dt { font-weight: 600; }
+.bar { position: fixed; inset: 0 0 auto; height: 52px; }
+.hollow { background: transparent; overflow: hidden; }
+.hollow main { height: 100vh; background: #000; color: #dce5ef; border-radius: 0 0 26px 26px; padding: 44px 24px 16px; font-size: 14px; }
+.hollow[data-phase="asking"] main { background: #f6b73c; color: #27324e; }
+.hollow button { font: inherit; padding: 6px 14px; border: 0; border-radius: 6px; background: #dce5ef; color: #27324e; margin: 8px 8px 0 0; }
+.hollow[data-phase="asking"] button { background: #27324e; color: #fff; }
+.hollow button:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }

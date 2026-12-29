@@ -1,0 +1,502 @@
+{
+  "checked": "2026-12-29",
+  "profiles": [
+    {
+      "name": "16 GB",
+      "tier": 16,
+      "conversation_tokens": 12000,
+      "splash": {
+        "max_memory": "auto",
+        "context_tokens": 32768,
+        "flags": {
+          "steady": ["--verify-rows", "all", "--activations", "bf16", "--cached-states", "exact"],
+          "fast": []
+        }
+      },
+      "llama": {
+        "context_tokens": 32768,
+        "cache_type": "q4_0",
+        "micro_batch": 256,
+        "prompt_cache_mib": 0
+      }
+    },
+    {
+      "name": "24 GB",
+      "tier": 24,
+      "conversation_tokens": 12000,
+      "splash": {
+        "max_memory": "16G",
+        "context_tokens": 32768,
+        "flags": {
+          "steady": ["--verify-rows", "all", "--activations", "bf16", "--cached-states", "exact"],
+          "fast": []
+        }
+      },
+      "llama": {
+        "context_tokens": 32768,
+        "cache_type": "q4_0",
+        "micro_batch": 256,
+        "prompt_cache_mib": 0
+      }
+    },
+    {
+      "name": "32 GB",
+      "tier": 32,
+      "conversation_tokens": 20000,
+      "splash": {
+        "max_memory": "21G",
+        "context_tokens": 32768,
+        "flags": {
+          "steady": ["--verify-rows", "all", "--activations", "bf16", "--cached-states", "exact"],
+          "fast": []
+        }
+      },
+      "llama": {
+        "context_tokens": 32768,
+        "cache_type": "q8_0",
+        "micro_batch": 512,
+        "prompt_cache_mib": 1024
+      }
+    },
+    {
+      "name": "48 GB",
+      "tier": 48,
+      "conversation_tokens": 24000,
+      "splash": {
+        "max_memory": "auto",
+        "context_tokens": 65536,
+        "flags": {
+          "steady": ["--verify-rows", "all", "--activations", "bf16", "--cached-states", "exact"],
+          "fast": []
+        }
+      },
+      "llama": {
+        "context_tokens": 32768,
+        "cache_type": "q8_0",
+        "micro_batch": 512,
+        "prompt_cache_mib": 1024
+      }
+    },
+    {
+      "name": "64 GB and more",
+      "tier": 64,
+      "conversation_tokens": 24000,
+      "splash": {
+        "max_memory": "auto",
+        "context_tokens": 65536,
+        "flags": {
+          "steady": ["--verify-rows", "all", "--activations", "bf16", "--cached-states", "exact"],
+          "fast": []
+        }
+      },
+      "llama": {
+        "context_tokens": 32768,
+        "cache_type": "q8_0",
+        "micro_batch": 512,
+        "prompt_cache_mib": 1024
+      }
+    }
+  ],
+  "models": [
+    {
+      "id": "ui-mate-9b-q4-k-m",
+      "name": "UI-Mate 9B (Q4_K_M)",
+      "tier": 16,
+      "recommended": true,
+      "licence": "Apache-2.0",
+      "coordinate_max": 999,
+      "engines": [
+        "llama"
+      ],
+      "resident_bytes": 6828949120,
+      "note": "A 9B model for 16 GB Macs. Clearly weaker than the 35B models.",
+      "files": [
+        {
+          "role": "weights",
+          "repo": "bartowski/tencent_UI-Mate-9B-GGUF",
+          "revision": "695da95fcfcb1fed85e9b4dd6d698e3575f09288",
+          "path": "tencent_UI-Mate-9B-Q4_K_M.gguf",
+          "bytes": 5910783104,
+          "sha256": "a54257eb4caa664dc1d2654b1aaed31767e3e6b01b4c7ecce9f239c00af23e2c"
+        },
+        {
+          "role": "projector",
+          "repo": "bartowski/tencent_UI-Mate-9B-GGUF",
+          "revision": "695da95fcfcb1fed85e9b4dd6d698e3575f09288",
+          "path": "mmproj-tencent_UI-Mate-9B-f16.gguf",
+          "bytes": 918166016,
+          "sha256": "5a8380c4637dddceed9dbc28fffcdfa8601909c0ece9fe218fbd6888ec5d2c16"
+        }
+      ]
+    },
+    {
+      "id": "mage-vl-cowork-4b-q4-k-m",
+      "name": "Mage-VL-Cowork 4B (Q4_K_M)",
+      "tier": 16,
+      "recommended": false,
+      "licence": "Apache-2.0",
+      "coordinate_max": 999,
+      "engines": [
+        "llama"
+      ],
+      "resident_bytes": 3379060800,
+      "note": "The smallest option, for a 16 GB Mac that is short of memory.",
+      "files": [
+        {
+          "role": "weights",
+          "repo": "ggml-org/Mage-VL-Cowork-GGUF",
+          "revision": "bd54c175044fb33eeb70fbb58242233c61f6a390",
+          "path": "Mage-VL-Cowork-Q4_K_M.gguf",
+          "bytes": 2716070080,
+          "sha256": "21bed9d46de020df340f94cb0a7090b8de7600b59ba9ce8a892f3df55c9a18da"
+        },
+        {
+          "role": "projector",
+          "repo": "ggml-org/Mage-VL-Cowork-GGUF",
+          "revision": "bd54c175044fb33eeb70fbb58242233c61f6a390",
+          "path": "mmproj-Mage-VL-Cowork-BF16.gguf",
+          "bytes": 662990720,
+          "sha256": "093dc87b664d40ba0f2983c97cbb4e7fd066f46cb5fb31021cc944aaf756797b"
+        }
+      ]
+    },
+    {
+      "id": "agent-venus-35b-iq2-m",
+      "name": "Agent-Venus 35B (IQ2_M)",
+      "tier": 24,
+      "recommended": true,
+      "licence": "Apache-2.0",
+      "coordinate_max": 999,
+      "engines": [
+        "splash",
+        "llama"
+      ],
+      "resident_bytes": 15682293680,
+      "note": "The 35B model squeezed to about 2 bits. Fits 24 GB, with less room for other apps.",
+      "files": [
+        {
+          "role": "weights",
+          "repo": "bartowski/Agent-Venus-35BA3B-GGUF",
+          "revision": "c851f85043b1b617f42638578c31ad9e7c210896",
+          "path": "Agent-Venus-35BA3B-IQ2_M.gguf",
+          "bytes": 25512939680,
+          "sha256": "fae7f945803d086407d8651ad8d24ecf811cab5ca0cd2b03d95e8f1bdff41bea"
+        },
+        {
+          "role": "projector",
+          "repo": "bartowski/Agent-Venus-35BA3B-GGUF",
+          "revision": "c851f85043b1b617f42638578c31ad9e7c210896",
+          "path": "mmproj-Agent-Venus-35BA3B-f16.gguf",
+          "bytes": 899283648,
+          "sha256": "12350ba3f0117cd8987ff50cd41f8422aec69f603889817d8ee738a412965b75"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+          "revision": "c57d1bbcaafd9d1f76926faeec721d46328d4272",
+          "path": "config.json",
+          "bytes": 2072,
+          "sha256": "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+          "revision": "c57d1bbcaafd9d1f76926faeec721d46328d4272",
+          "path": "model.safetensors",
+          "bytes": 790326328,
+          "sha256": "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1"
+        }
+      ]
+    },
+    {
+      "id": "holo4-35b-iq3-m",
+      "name": "Holo4 35B (IQ3_M)",
+      "tier": 32,
+      "recommended": true,
+      "licence": "Apache-2.0",
+      "coordinate_max": 1000,
+      "engines": [
+        "splash",
+        "llama"
+      ],
+      "resident_bytes": 20910018203,
+      "note": "Copied every button reference correctly in our tests and found 216 of 240 places on web pages, on an M5 with 32 GB.",
+      "files": [
+        {
+          "role": "weights",
+          "repo": "bartowski/Hcompany_Holo4-35B-A3B-GGUF",
+          "revision": "2ef8a872e6210e799101b4671fdd58814316ad8f",
+          "path": "Hcompany_Holo4-35B-A3B-IQ3_M.gguf",
+          "bytes": 18958219968,
+          "sha256": "4c495f4a489657b9eff7d96a6078a6f05e35c208850284de0b5cc02befd3b87f"
+        },
+        {
+          "role": "projector",
+          "repo": "bartowski/Hcompany_Holo4-35B-A3B-GGUF",
+          "revision": "2ef8a872e6210e799101b4671fdd58814316ad8f",
+          "path": "mmproj-Hcompany_Holo4-35B-A3B-f16.gguf",
+          "bytes": 899283488,
+          "sha256": "9fe08693f0ae3c02b3ef76a2762475366c98dcdced879ff90e8258734b5bf6d1"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen3.6-35B-A3B-DFlash2",
+          "revision": "16e70c84c925519c27cbb3b5874709d081820ce6",
+          "path": "config.json",
+          "bytes": 1291,
+          "sha256": "86d2e8e57e7c70bb867240708d00c0535ae9ed3c828dbdcb21584471c7bbce59"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen3.6-35B-A3B-DFlash2",
+          "revision": "16e70c84c925519c27cbb3b5874709d081820ce6",
+          "path": "model.safetensors",
+          "bytes": 1052513456,
+          "sha256": "d1f16c0ff85afbe6166fabfae998af3ec16fa11da87da4391b5e0e0a7c796a4d"
+        }
+      ]
+    },
+    {
+      "id": "agent-venus-35b-iq3-xxs",
+      "name": "Agent-Venus 35B (IQ3_XXS)",
+      "tier": 32,
+      "recommended": false,
+      "licence": "Apache-2.0",
+      "coordinate_max": 999,
+      "engines": [
+        "splash",
+        "llama"
+      ],
+      "resident_bytes": 18089365424,
+      "note": "Takes about 3 GB less memory. Found 214 of 240 places on web pages, but mixed up button references in 10 of 50 tries.",
+      "files": [
+        {
+          "role": "weights",
+          "repo": "bartowski/Agent-Venus-35BA3B-GGUF",
+          "revision": "c851f85043b1b617f42638578c31ad9e7c210896",
+          "path": "Agent-Venus-35BA3B-IQ3_XXS.gguf",
+          "bytes": 27920011424,
+          "sha256": "9401e13f77ffdf4c1c27f1a4df76f8b4864b9c85c23b8cebcd6ba91ebfc00391"
+        },
+        {
+          "role": "projector",
+          "repo": "bartowski/Agent-Venus-35BA3B-GGUF",
+          "revision": "c851f85043b1b617f42638578c31ad9e7c210896",
+          "path": "mmproj-Agent-Venus-35BA3B-f16.gguf",
+          "bytes": 899283648,
+          "sha256": "12350ba3f0117cd8987ff50cd41f8422aec69f603889817d8ee738a412965b75"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+          "revision": "c57d1bbcaafd9d1f76926faeec721d46328d4272",
+          "path": "config.json",
+          "bytes": 2072,
+          "sha256": "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+          "revision": "c57d1bbcaafd9d1f76926faeec721d46328d4272",
+          "path": "model.safetensors",
+          "bytes": 790326328,
+          "sha256": "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1"
+        }
+      ]
+    },
+    {
+      "id": "agent-venus-35b-q4-k-m",
+      "name": "Agent-Venus 35B (Q4_K_M)",
+      "tier": 48,
+      "recommended": true,
+      "licence": "Apache-2.0",
+      "coordinate_max": 999,
+      "engines": [
+        "splash",
+        "llama"
+      ],
+      "resident_bytes": 26298953648,
+      "note": "The 35B model at 4 bits.",
+      "files": [
+        {
+          "role": "weights",
+          "repo": "bartowski/Agent-Venus-35BA3B-GGUF",
+          "revision": "c851f85043b1b617f42638578c31ad9e7c210896",
+          "path": "Agent-Venus-35BA3B-Q4_K_M.gguf",
+          "bytes": 36129599648,
+          "sha256": "51d618c055229bc676eeb3c4f5837daa48d8acd452f167988a327bdc9dd8d3a3"
+        },
+        {
+          "role": "projector",
+          "repo": "bartowski/Agent-Venus-35BA3B-GGUF",
+          "revision": "c851f85043b1b617f42638578c31ad9e7c210896",
+          "path": "mmproj-Agent-Venus-35BA3B-f16.gguf",
+          "bytes": 899283648,
+          "sha256": "12350ba3f0117cd8987ff50cd41f8422aec69f603889817d8ee738a412965b75"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+          "revision": "c57d1bbcaafd9d1f76926faeec721d46328d4272",
+          "path": "config.json",
+          "bytes": 2072,
+          "sha256": "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+          "revision": "c57d1bbcaafd9d1f76926faeec721d46328d4272",
+          "path": "model.safetensors",
+          "bytes": 790326328,
+          "sha256": "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1"
+        }
+      ]
+    },
+    {
+      "id": "holo4-35b-q4-k-m",
+      "name": "Holo4 35B (Q4_K_M)",
+      "tier": 48,
+      "recommended": false,
+      "licence": "Apache-2.0",
+      "coordinate_max": 1000,
+      "engines": [
+        "splash",
+        "llama"
+      ],
+      "resident_bytes": 23249668635,
+      "note": "The author's own 4-bit build of the alternative model.",
+      "files": [
+        {
+          "role": "weights",
+          "repo": "Hcompany/Holo4-35B-A3B-GGUF",
+          "revision": "93400a4734519493de4f49910de1f6e0e24be46b",
+          "path": "q4_k_m.gguf",
+          "bytes": 21297870912,
+          "sha256": "4c51212a4b5673d6a4215b9d708cd1730f1b6b4dbb5f75552df18de8341ce669"
+        },
+        {
+          "role": "projector",
+          "repo": "Hcompany/Holo4-35B-A3B-GGUF",
+          "revision": "93400a4734519493de4f49910de1f6e0e24be46b",
+          "path": "mmproj.f16.gguf",
+          "bytes": 899282976,
+          "sha256": "e1076d4179a6d82dbc7f129f043ac5cb03e4584ef5c1ed4a0c31eca5d1a187e4"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen3.6-35B-A3B-DFlash2",
+          "revision": "16e70c84c925519c27cbb3b5874709d081820ce6",
+          "path": "config.json",
+          "bytes": 1291,
+          "sha256": "86d2e8e57e7c70bb867240708d00c0535ae9ed3c828dbdcb21584471c7bbce59"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen3.6-35B-A3B-DFlash2",
+          "revision": "16e70c84c925519c27cbb3b5874709d081820ce6",
+          "path": "model.safetensors",
+          "bytes": 1052513456,
+          "sha256": "d1f16c0ff85afbe6166fabfae998af3ec16fa11da87da4391b5e0e0a7c796a4d"
+        }
+      ]
+    },
+    {
+      "id": "agent-venus-35b-q6-k",
+      "name": "Agent-Venus 35B (Q6_K)",
+      "tier": 64,
+      "recommended": true,
+      "licence": "Apache-2.0",
+      "coordinate_max": 999,
+      "engines": [
+        "splash",
+        "llama"
+      ],
+      "resident_bytes": 43825614768,
+      "note": "The 35B model at 6 bits, close to full quality.",
+      "files": [
+        {
+          "role": "weights",
+          "repo": "bartowski/Agent-Venus-35BA3B-GGUF",
+          "revision": "c851f85043b1b617f42638578c31ad9e7c210896",
+          "path": "Agent-Venus-35BA3B-Q6_K.gguf",
+          "bytes": 53656260768,
+          "sha256": "7fd91b6db86a859580b982551dd917afa670c0e6b116d803064b428552e83ba1"
+        },
+        {
+          "role": "projector",
+          "repo": "bartowski/Agent-Venus-35BA3B-GGUF",
+          "revision": "c851f85043b1b617f42638578c31ad9e7c210896",
+          "path": "mmproj-Agent-Venus-35BA3B-f16.gguf",
+          "bytes": 899283648,
+          "sha256": "12350ba3f0117cd8987ff50cd41f8422aec69f603889817d8ee738a412965b75"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+          "revision": "c57d1bbcaafd9d1f76926faeec721d46328d4272",
+          "path": "config.json",
+          "bytes": 2072,
+          "sha256": "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"
+        },
+        {
+          "role": "draft",
+          "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+          "revision": "c57d1bbcaafd9d1f76926faeec721d46328d4272",
+          "path": "model.safetensors",
+          "bytes": 790326328,
+          "sha256": "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1"
+        }
+      ]
+    }
+  ],
+  "voice": [
+    {
+      "id": "parakeet-unified-en-0.6b",
+      "name": "Parakeet 0.6B",
+      "licence": "NVIDIA Open Model License",
+      "bundled": false,
+      "resident_bytes": 920000000,
+      "note": "Understands English better in noisy rooms. In a quiet room it is no better than what macOS brings along.",
+      "file": {
+        "role": "voice",
+        "repo": "handy-computer/parakeet-unified-en-0.6b-gguf",
+        "revision": "843b1b175ace04f5a89d379c79e2518c0d065b25",
+        "path": "parakeet-unified-en-0.6b-Q8_0.gguf",
+        "bytes": 731357568,
+        "sha256": "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795"
+      }
+    },
+    {
+      "id": "silero-vad-v6.2",
+      "name": "Silero VAD 6.2",
+      "licence": "MIT",
+      "bundled": true,
+      "resident_bytes": 1241056,
+      "note": "Tells speech from noise.",
+      "file": {
+        "role": "voice",
+        "repo": "handy-computer/silero-vad-v6.2-gguf",
+        "revision": "a9b2d61c20ae4ddf3644edb34969e8185a485448",
+        "path": "silero-vad-v6.2-F32.gguf",
+        "bytes": 1241056,
+        "sha256": "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6"
+      }
+    },
+    {
+      "id": "smart-turn-v3.2",
+      "name": "Smart Turn 3.2",
+      "licence": "BSD-2-Clause",
+      "bundled": true,
+      "resident_bytes": 10658336,
+      "note": "Tells when a sentence is finished.",
+      "file": {
+        "role": "voice",
+        "repo": "handy-computer/smart-turn-v3.2-gguf",
+        "revision": "c298dfe77553dc2f15a2b2ffee6d256abf96e82a",
+        "path": "smart-turn-v3.2-Q8_0.gguf",
+        "bytes": 10658336,
+        "sha256": "23ff4cde7f41b2466cfe39ef273ef67d84c00fe203a732b808eafceecdb25982"
+      }
+    }
+  ]
+}
