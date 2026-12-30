@@ -26,6 +26,8 @@ export interface State {
   handOff: { id: string; reason: string } | null;
   /** Why Tip stopped although nobody took over: their words were lost. */
   lost: string;
+  /** They spoke up or began to write while there was work, which rests for that. */
+  amid: boolean;
   /** The microphone is really open. */
   microphone: boolean;
   /** Only for Tip's name. Nobody is listened to beyond that. */
@@ -42,9 +44,12 @@ export interface State {
 
 export const START: State = {
   phase: "resting", epoch: 0, committed: "", tentative: "", doing: "", said: "", steps: [],
-  headsUp: null, approval: null, question: null, finished: null, problem: null, blocked: null, handOff: null, lost: "", microphone: false, forName: false,
+  headsUp: null, approval: null, question: null, finished: null, problem: null, blocked: null, handOff: null, lost: "", amid: false, microphone: false, forName: false,
   waits: [], armed: null, drawing: false, lesson: false, yourTurn: null, learning: null, offer: null,
 };
+
+/** Phases in which there is something that can rest or go on. */
+const WORK: ReadonlySet<Phase> = new Set(["thinking", "driving", "asking", "yielded"]);
 
 /** Folds one event into the state. An event from an older epoch changes nothing. */
 export function reduce(state: State, event: UiEvent): State {
@@ -56,8 +61,9 @@ export function reduce(state: State, event: UiEvent): State {
       // Facts of their own, whatever Tip is doing.
       const { microphone, forName, waits, drawing } = state;
       const facts = { microphone, forName, waits, drawing };
+      const amid = WORK.has(state.phase);
       if (event.phase === "resting") return { ...START, epoch: event.epoch, ...facts };
-      if (event.phase === "listening" && fresh) return { ...START, phase: "listening", epoch: event.epoch, ...facts };
+      if (event.phase === "listening" && fresh) return { ...START, phase: "listening", epoch: event.epoch, ...facts, amid: amid || (state.phase === "listening" && state.amid) };
       if (event.phase !== "driving" || event.epoch !== state.epoch) next.headsUp = null;
       if (event.phase !== "asking") next.approval = next.question = null;
       if (event.phase !== "done" && event.phase !== "stuck") next.finished = null;
@@ -128,20 +134,21 @@ export function reduce(state: State, event: UiEvent): State {
   }
 }
 
-export type View = "hidden" | "listening" | "thinking" | "driving" | "heads-up" | "approval" | "question"
+export type View = "hidden" | "listening" | "writing" | "thinking" | "driving" | "heads-up" | "approval" | "question"
   | "yielded" | "lesson" | "learning" | "waiting" | "done" | "stuck";
 
 /**
- * What the panel shows. An approval always wins, so it can never be hidden behind another phase.
+ * What the panel shows. An approval always wins, so it can never be hidden behind another phase. Somebody who only types
+ * gets a field where others are listened to, and it goes when he does.
  * Null means the words for this phase have not arrived yet: keep showing what is there.
  */
-export function viewOf(state: State, typing: boolean): View | null {
+export function viewOf(state: State, typing: boolean, typesOnly = false): View | null {
   if (state.approval) return "approval";
   if (state.question) return "question";
   if (state.headsUp) return "heads-up";
   switch (state.phase) {
-    case "resting": return typing ? "listening" : "hidden";
-    case "listening": return "listening";
+    case "resting": return typing && !typesOnly ? "listening" : "hidden";
+    case "listening": return typesOnly ? "writing" : "listening";
     // Between two steps of a lesson the last one stays, for 1.2 s at most. Then the panel clears `yourTurn`.
     case "thinking": return state.lesson && state.yourTurn ? "lesson" : "thinking";
     case "driving": return "driving";

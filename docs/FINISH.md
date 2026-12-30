@@ -46,6 +46,9 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] Understands **more languages** than English.
   - Shown: quick commands and what was asked for in ten languages, and Hebrew and English by turns. Open: Hebrew speech was never recognised yet, and no native speaker has read the Hebrew pages, so they are not offered.
 
+- [ ] **Works without a microphone**, for whoever would rather type.
+  - Shown on a pretend Mac: no way in opens the microphone, also not a question, a wait, a lesson, a routine or the tour. Choosing it in the middle of a sentence or a task closes it, and nothing comes of half a sentence. Shown in a browser: the field, Return, several lines, the tour and the settings, light, dark, with larger text and in Hebrew. Input methods only with pretended keys. Open: all of it in the app on a real Mac, a real input method, above all that the first letters land in the field, that the keyboard goes back afterwards, that the field notices when they look elsewhere, that the orange dot of macOS stays away, how much memory comes free, and VoiceOver.
+
 ## 5. It is beautiful
 - [ ] The tour is one 3D world with live Tip in it. No flat leftovers beside 3D ones.
   - The tour is one 3D scene with live Tip in it, seen in a browser. Open: seen in the app, and the music.

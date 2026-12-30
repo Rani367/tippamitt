@@ -82,6 +82,18 @@ Main window, 1080 x 720, left aligned:
 
 Hands-free is on by default. One press of the shortcut opens the microphone. It stays open for the next request, and closes when Tip leaves the screen or after half a minute of silence. While it is open, Tip is on screen and the result says "I’m still listening." With "Keep listening" turned off, a second press ends the request. Whoever holds the shortcut is listened to for as long as they hold it, whatever the setting and however long they pause. Tip's name opens the microphone just like the shortcut.
 
+## Typing only
+
+Whoever would rather type never has an open microphone. In the tour it stands beside speaking as an equal choice, in Settings it is the first thing, and the menu bar can switch it. Whoever has never chosen gets both, as described above.
+
+- The shortcut brings Tip with a large field that has the keyboard: "What should I do?", or "What should I change?" while there is work, which rests meanwhile. Return sends, Shift and Return makes a new line, Escape or the shortcut sends him away. The arrow up brings back the last words, also those that were never sent.
+- If the shortcut finds the field open but the keyboard elsewhere, it leads back into the field. While Tip asks, it leads to the answer or the card.
+- Work goes on when the field is left empty. If there were words in it that were not sent, Tip waits, because one of them may have been "stop".
+- When a task is over, the keyboard goes back to the app where the person was. Tip never takes it by himself.
+- An empty field goes a second after they look elsewhere, or after a minute and a half. One with words in it stays for five minutes.
+- Tip holds a sheet and reads. His mitt is never behind his ear, nothing says "listen" or "say", and no sound says that he listens. At rest he sits there, ready. He is not asleep, because an open microphone is no longer what tells the two apart.
+- "Tip's voice" is about how he answers, and stays a choice of its own.
+
 ## The shortcut
 
 **Control, Shift and Space**, unless the person picks another one. It can be pressed and held with one hand, is easy to say, works on every keyboard and before any permission, and belongs to nobody.
@@ -98,7 +110,7 @@ At the start Tip looks whether macOS or another app has the shortcut. If so he t
 
 ## The menu bar
 
-"Open Tippamitt", "Ask something" with the shortcut, "Stop" while there is something to stop, what Tip waits for with "Stop waiting", "Settings…" and "Quit Tippamitt". What Tip is doing is in the picture, and in words when the pointer or VoiceOver rests on it. "About Tippamitt" is in the menu of the app and in Settings. With Option held it also shows the technical details.
+"Open Tippamitt", "Ask something" with the shortcut, "Stop" while there is something to stop, what Tip waits for with "Stop waiting", "Type only, microphone off" with a tick, "Settings…" and "Quit Tippamitt". What Tip is doing is in the picture, and in words when the pointer or VoiceOver rests on it. "About Tippamitt" is in the menu of the app and in Settings. With Option held it also shows the technical details.
 
 ## The panel
 
@@ -116,7 +128,7 @@ One continuous scene, never a slideshow. A tall tree at dusk, with the camera cl
 
 1. **Start, at the foot of the tree.** Tip notices the pointer and follows it with his eyes. "Hi, I’m Tip. I can use your Mac for you." One button: "Climb up".
 2. **Settling in.** How much room he needs, that everything stays on this Mac, and one button. No names, sizes of parts, sources or choices, see "For everyone" in AUTONOMY.md. Acorns fall into his store while it goes on, and the climb never waits for it. A lost connection, a damaged file and a full disk are dealt with without a question. On a phone's internet he waits for Wi-Fi, unless the person says that he need not.
-3. **Your yes.** Microphone, screen and control of the Mac together at a single stop, with one button that walks through them in order. Whole-Mac access is the main route, with an exact drawing of the macOS 27.3 screens and its warnings, so that nothing surprises the person. Choosing single apps is a small link. Detect each grant live and move on without a click. See AUTONOMY.md.
+3. **Your yes.** Microphone, screen and control of the Mac together at a single stop, with one button that walks through them in order. Whole-Mac access is the main route, with an exact drawing of the macOS 27.3 screens and its warnings, so that nothing surprises the person. Choosing single apps is a small link. Detect each grant live and move on without a click. Before that, "I’ll speak" and "I’d rather type" stand side by side. With typing, macOS is not asked for the microphone, and the stops that follow speak of typing. See AUTONOMY.md.
 4. **Say hello.** The headline widens with the person's voice. Typing works just as well.
 5. **Try it.** A practice window inside ours. Tip does one small job, then sends a pretend message with a two-second heads-up, then the person moves the mouse and Tip lets go at once.
 6. **Home.** The person learns the shortcut and Esc twice to stop. The words follow the setting for listening. What is still missing is the big button here. Tip leaps out of the top of the window and lands in the notch.
@@ -131,6 +143,7 @@ Springs, so that any state can interrupt any other without a jump.
 |---|---|
 | Hollow opens | Width first, then height. Stiffness 420, damping 34. Tip's eyes come over the rim, he leans out, and his feet and tail swing over last |
 | Listening | Ears and headline follow the live voice. Perfectly still in silence |
+| Reading | For somebody who only types. Both mitts on a sheet, eyes on the words as they are written |
 | Thinking | Tip rolls an acorn between its mitts. Never a fake progress bar |
 | Acting | Tip glides on a curved path, the outline snaps to the real control, a short label says what is next, then one pat of the mitt on the real click |
 | Asking | One change to amber, palms up, then **complete stillness**. Tip never points at "Send" |
@@ -139,7 +152,7 @@ Springs, so that any state can interrupt any other without a jump.
 | Teaching | The mitt draws a loop around the control and rests beside it. A fern tick shows that the person has done it |
 | Waiting for its name | One ear up, breathing. The microphone is on, so never asleep |
 | Stuck | Ears droop, holds up the dropped acorn, next to a plain fix |
-| Asleep | Curled up in its tail. Only when the microphone is truly off |
+| Asleep | Curled up in its tail. Only when the microphone is truly off, and never for somebody who only types |
 
 With Reduce Motion: cross-fades of 120 ms, still poses, and the target outline stays.
 

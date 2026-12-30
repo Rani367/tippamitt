@@ -2,13 +2,14 @@ use super::engine::Engine;
 use super::*;
 use crate::name::{NameTrial, Verdict};
 use crate::{
-    AudioInput, InputFormat, RATE, Recognizer, Speaker, Transcript, TurnModel, Update, Utterance,
-    VoiceActivity,
+    AudioInput, InputFormat, Leave, RATE, Recognizer, Speaker, Transcript, TurnModel, Update,
+    Utterance, VoiceActivity,
 };
 use contract::voice::{EndedReason, VoiceFailure};
 use std::sync::Mutex;
 
 mod own;
+mod typing;
 
 /// Everything the fakes share with a test.
 #[derive(Default)]
@@ -24,6 +25,7 @@ struct World {
     quiet: bool,
     audio: Vec<f32>,
     // Recogniser
+    is_loaded: bool,
     words: Vec<&'static str>,
     fed: Vec<f32>,
     utterances: usize,
@@ -63,7 +65,7 @@ type Shared = Arc<Mutex<World>>;
 struct FakeInput(Shared);
 
 impl AudioInput for FakeInput {
-    fn open(&mut self) -> Result<InputFormat, VoiceError> {
+    fn open(&mut self, _: Leave) -> Result<InputFormat, VoiceError> {
         let mut w = self.0.lock().unwrap();
         if w.unplugged {
             return Err(VoiceError::NoMicrophone);
@@ -81,8 +83,8 @@ impl AudioInput for FakeInput {
             channels: 1,
         })
     }
-    fn open_quietly(&mut self) -> Result<InputFormat, VoiceError> {
-        let format = self.open()?;
+    fn open_quietly(&mut self, leave: Leave) -> Result<InputFormat, VoiceError> {
+        let format = self.open(leave)?;
         self.0.lock().unwrap().quiet = true;
         Ok(format)
     }
@@ -115,7 +117,11 @@ struct FakeRecognizer(Shared);
 
 impl Recognizer for FakeRecognizer {
     fn prepare(&mut self) -> Result<(), VoiceError> {
+        self.0.lock().unwrap().is_loaded = true;
         Ok(())
+    }
+    fn let_go(&mut self) {
+        self.0.lock().unwrap().is_loaded = false;
     }
     fn begin(&mut self, vocabulary: &[String]) -> Result<Box<dyn Utterance>, VoiceError> {
         let mut w = self.0.lock().unwrap();
@@ -313,7 +319,8 @@ impl Rig {
 
     fn with_parts(parts: Parts, world: Shared, config: SessionConfig) -> Self {
         let meter = Arc::new(LevelMeter::default());
-        let engine = Engine::new(parts, config, sink(&world), meter.clone());
+        let hearing = Hearing::new(true);
+        let engine = Engine::new(parts, hearing, config, sink(&world), meter.clone());
         Self {
             engine,
             world,
@@ -1130,8 +1137,13 @@ fn wait_for(world: &Shared, ready: impl Fn(&World) -> bool) {
 #[test]
 fn dropping_the_session_closes_the_microphone_first() {
     let world = Shared::default();
-    let session =
-        VoiceSession::spawn(parts(&world), SessionConfig::default(), sink(&world)).unwrap();
+    let session = VoiceSession::spawn(
+        parts(&world),
+        Hearing::new(true),
+        SessionConfig::default(),
+        sink(&world),
+    )
+    .unwrap();
     session.start(Mode::HandsFree).unwrap();
     wait_for(&world, |w| w.open);
     drop(session);
@@ -1143,8 +1155,13 @@ fn dropping_the_session_closes_the_microphone_first() {
 #[test]
 fn a_crash_closes_the_microphone_and_is_reported() {
     let world = Shared::default();
-    let session =
-        VoiceSession::spawn(parts(&world), SessionConfig::default(), sink(&world)).unwrap();
+    let session = VoiceSession::spawn(
+        parts(&world),
+        Hearing::new(true),
+        SessionConfig::default(),
+        sink(&world),
+    )
+    .unwrap();
     session.start(Mode::PushToTalk).unwrap();
     wait_for(&world, |w| w.open);
     {

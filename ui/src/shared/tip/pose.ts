@@ -83,10 +83,10 @@ export const PARAMS = Object.keys(REST) as Param[];
 export const INDEX = Object.fromEntries(PARAMS.map((name, i) => [name, i])) as Record<Param, number>;
 
 /**
- * Phases from the app, and two more: sleep, which is only for when the microphone is truly off, and `ready`,
- * the mitt held out in the moment before something final.
+ * Phases from the app, and three more: sleep, which is only for when the microphone is truly off, `ready`, the mitt held
+ * out in the moment before something final, and `reading`, in place of listening for somebody who types.
  */
-export type TipPhase = Phase | "asleep" | "ready";
+export type TipPhase = Phase | "asleep" | "ready" | "reading";
 export type Prop = "acorn" | "card" | "microphone" | "screen" | "key";
 
 /** Arms out, legs out, the skin between them open. */
@@ -97,12 +97,26 @@ export const GLIDE: Partly = {
   ...tail([0.02, 0.36, -0.16], [0.03, 0.34, -0.50], [0, 0.22, -0.84], [-0.06, 0.04, -1.16], [0, -1, 0.2]),
 };
 
+/** Both mitts around whatever Tip was given to hold: closer together for something narrow. */
+const HOLD_WIDE: Partly = {
+  ...both(arm("L", [0.57, -0.12, 0.50], [0.42, -0.44, 0.42], [-0.18, -0.50, 0.86], [-0.80, 0.55, 0.1], 18, 14)), px: 0, py: -0.66, pz: 0.62, pt: -8, pa: 0, pw: 6, ps: 1.05,
+};
+const HOLD_NARROW: Partly = {
+  ...HOLD_WIDE, ...both(arm("L", [0.56, -0.12, 0.50], [0.33, -0.42, 0.42], [-0.12, -0.62, 0.70], [-1, 0.10, 0.1], 12, 6)), py: -0.74, ps: 1.15,
+};
+
 export const POSES: Record<TipPhase, Partly> = {
   resting: {},
   listening: {
     bow: 0, lean: -5, hx: -0.05, hy: -0.06, hz: 1.275, nod: 0, tilt: -12, look: 14, gazeX: 0.25, gazeY: 0.1, grin: 0.4, browL: 1.1, browR: 0.5, worryL: 0.2, worryR: 0.1, earL: 6, perk: 0.2,
     ...arm("L", [0.62, 0.04, 0.95], [0.69, 0.10, 1.34], [-0.20, 0.02, 1], [-0.70, -0.70, 0.05], 34, 6),
     ...arm("R", [-0.42, -0.12, 0.58], [-0.30, -0.37, 0.50], [0.80, -0.22, 0.30], [0.1, 1, 0.05], 16, 4),
+  },
+  // Eyes on the sheet, both ears at ease: nobody is listened to
+  reading: {
+    ...HOLD_WIDE,
+    bow: 5, lean: -2, hx: -0.02, hy: -0.10, hz: 1.265, nod: 8, tilt: 7, look: 8, gazeX: 0.15, gazeY: -0.55, eye: 0.35, grin: 0.6, browL: 1.15, browR: 0.95, worryL: 0.25, worryR: 0.2, earL: 4, earR: 4,
+    pt: -22,
   },
   thinking: {
     bow: 2, lean: 2, hx: 0, hy: -0.06, hz: 1.29, nod: -3, tilt: -6, look: 8, gazeX: 0.45, gazeY: 0.75, lidTop: 0.12, grin: 0, oh: 0.12, browL: 1.2, browR: 0.1, worryR: -0.3, earL: -4, earR: 5,
@@ -141,16 +155,8 @@ export const POSES: Record<TipPhase, Partly> = {
   },
 };
 
-/** Both mitts around whatever Tip was given to hold: closer together for something narrow. */
-const HOLD_WIDE: Partly = {
-  ...both(arm("L", [0.57, -0.12, 0.50], [0.42, -0.44, 0.42], [-0.18, -0.50, 0.86], [-0.80, 0.55, 0.1], 18, 14)), px: 0, py: -0.66, pz: 0.62, pt: -8, pa: 0, pw: 6, ps: 1.05,
-};
-const HOLD_NARROW: Partly = {
-  ...HOLD_WIDE, ...both(arm("L", [0.56, -0.12, 0.50], [0.33, -0.42, 0.42], [-0.12, -0.62, 0.70], [-1, 0.10, 0.1], 12, 6)), py: -0.74, ps: 1.15,
-};
-
 /** What Tip holds in a phase when it was not given anything else. */
-export const OWN_PROP: Partial<Record<TipPhase, Prop>> = { thinking: "acorn", stuck: "acorn" };
+export const OWN_PROP: Partial<Record<TipPhase, Prop>> = { thinking: "acorn", stuck: "acorn", reading: "card" };
 
 /** Phases where Tip's mitts are needed for something else, so a given prop is put away. */
 const BUSY: ReadonlySet<TipPhase> = new Set(["driving", "yielded", "asleep", "stuck", "done"]);

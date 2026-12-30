@@ -70,6 +70,8 @@ pub fn r(all: &str, name: &str) -> String {
 pub struct System {
     pub permissions: Mutex<Permissions>,
     pub allowed: Arc<Mutex<Vec<String>>>,
+    /// What macOS was asked for.
+    pub requested: Mutex<Vec<PermissionKind>>,
     /// Somebody watches a film.
     pub film: AtomicBool,
     watching: Arc<AtomicUsize>,
@@ -96,6 +98,7 @@ impl System {
                 per_app_control: true,
             }),
             allowed: Arc::default(),
+            requested: Mutex::default(),
             film: AtomicBool::new(false),
             watching: Arc::default(),
             awake: Arc::default(),
@@ -114,7 +117,8 @@ impl agent::Mac for System {
     fn permissions(&self) -> Permissions {
         self.permissions.lock().unwrap().clone()
     }
-    fn request(&self, _: PermissionKind) -> Result<(), Fault> {
+    fn request(&self, kind: PermissionKind) -> Result<(), Fault> {
+        self.requested.lock().unwrap().push(kind);
         Ok(())
     }
     fn allow_app(&self, bundle_id: &str) {
@@ -448,9 +452,9 @@ impl Stage {
     }
 
     /// The same with something to fetch that makes Tip hear better.
-    pub fn with_better_ears(setup: impl FnOnce(&mut Mac)) -> Self {
+    pub fn with_better_ears(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
-        Self::open(dir, setup, Settings::default(), Duration::ZERO, true)
+        Self::open(dir, setup, settings, Duration::ZERO, true)
     }
 
     fn open(
@@ -512,7 +516,7 @@ impl Stage {
             carry: Box::new(|_| {}),
             shown,
             mac: system.clone(),
-            voice: Box::new(move |events| {
+            voice: Box::new(move |events, hearing| {
                 *ears.lock().unwrap() = Some(events);
                 let (ears, late) = (ears.clone(), late.clone());
                 let pass_on = move |e| {
@@ -521,7 +525,7 @@ impl Stage {
                     }
                     ears.lock().unwrap().as_ref().unwrap()(e)
                 };
-                voice_of(&speaker, Box::new(pass_on))
+                voice_of(&speaker, hearing, Box::new(pass_on))
             }),
             hears_only_english: || true,
             network: connection,

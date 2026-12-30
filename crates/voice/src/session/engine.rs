@@ -5,9 +5,9 @@ use super::own::{Own, OwnSounds, Sounding};
 use super::waiting::Name;
 use super::{EventSink, Part, TICK};
 use crate::{
-    AudioInput, Decision, EndReason, Endpoint, EndpointConfig, FRAME, Hysteresis, LevelMeter,
-    Recognizer, Speaker, Transcript, TurnModel, Update, Utterance, VoiceActivity, VoiceError,
-    duration, samples,
+    AudioInput, Decision, EndReason, Endpoint, EndpointConfig, FRAME, Hearing, Hysteresis,
+    InputFormat, LevelMeter, Recognizer, Speaker, Transcript, TurnModel, Update, Utterance,
+    VoiceActivity, VoiceError, duration, samples,
 };
 use contract::voice::{EndedReason, Levels, VoiceEvent, VoiceFailure};
 use std::collections::VecDeque;
@@ -169,6 +169,8 @@ enum Expect {
 
 pub(super) struct Engine {
     pub(super) parts: Parts,
+    /// Gives leave to open the microphone, unless the person only types.
+    pub(super) hearing: Hearing,
     config: SessionConfig,
     events: EventSink,
     meter: Arc<LevelMeter>,
@@ -201,12 +203,14 @@ pub(super) struct Engine {
 impl Engine {
     pub fn new(
         parts: Parts,
+        hearing: Hearing,
         config: SessionConfig,
         events: EventSink,
         meter: Arc<LevelMeter>,
     ) -> Self {
         Self {
             parts,
+            hearing,
             config,
             events,
             meter,
@@ -265,11 +269,43 @@ impl Engine {
     }
 
     pub fn warm_up(&mut self) {
+        self.prepare_to_hear();
+        self.parts.speaker.warm_up();
+    }
+
+    /// Loads what understands speech, if anybody is going to speak.
+    pub fn prepare_to_hear(&mut self) {
         // `begin` reports the same problem when it matters.
-        if let Err(e) = self.parts.recognizer.prepare() {
+        if self.hearing.is_on()
+            && let Err(e) = self.parts.recognizer.prepare()
+        {
             tracing::warn!(error = %e, "speech recognition is not ready");
         }
-        self.parts.speaker.warm_up();
+    }
+
+    /// The person only types from now on. Closes the microphone, drops what was half said, and gives back the memory.
+    pub fn stop_hearing(&mut self, now: Instant) {
+        self.wait_for_name(None);
+        self.stop(now);
+        self.change_over();
+        self.parts.recognizer.let_go();
+    }
+
+    /// The only way to a microphone. `quietly` as in [`AudioInput::open_quietly`].
+    pub(super) fn open_input(&mut self, quietly: bool) -> Result<InputFormat, VoiceError> {
+        let leave = self.hearing.leave()?;
+        let input = &mut self.parts.input;
+        let format = if quietly {
+            input.open_quietly(leave)
+        } else {
+            input.open(leave)
+        }?;
+        // It takes a moment, and the person may have chosen otherwise meanwhile.
+        if self.hearing.is_on() {
+            return Ok(format);
+        }
+        self.parts.input.close()?;
+        Err(VoiceError::TypingOnly)
     }
 
     pub fn set_vocabulary(&mut self, words: Vec<String>) {
@@ -391,6 +427,10 @@ impl Engine {
 
     /// Call again after [`pace`](Self::pace).
     pub fn tick(&mut self, now: Instant) {
+        let is_heard = self.listening.is_some() || self.name.as_ref().is_some_and(Name::is_waiting);
+        if is_heard && !self.hearing.is_on() {
+            self.stop_hearing(now);
+        }
         if let Err(e) = self.parts.speaker.pump(now) {
             tracing::warn!(error = %e, "speech output stopped");
         }
@@ -787,7 +827,7 @@ impl Engine {
     }
 
     fn open(&mut self, mode: Mode, now: Instant) -> Result<(), VoiceError> {
-        let format = self.parts.input.open()?;
+        let format = self.open_input(false)?;
         if let Some(own) = &mut self.own {
             own.forget();
         }
@@ -859,6 +899,13 @@ impl Engine {
 
     /// Something broke. Never leave the microphone open behind an error.
     pub(super) fn fail(&mut self, error: &VoiceError) {
+        if *error == VoiceError::TypingOnly {
+            // That is what the person wants, and nothing went wrong.
+            self.turns.clear();
+            self.close_mic();
+            self.ending = Some(EndedReason::Stopped);
+            return;
+        }
         tracing::warn!(%error, "listening stopped");
         self.give_up(error.kind(), &error.in_plain_words());
     }

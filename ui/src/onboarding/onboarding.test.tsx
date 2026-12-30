@@ -49,15 +49,25 @@ describe("permissions", () => {
       vi.spyOn(bridge, "openPermissionSettings").mockImplementation(async (kind) => void opened.push(kind));
     });
     afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
-    const show = (first: Permissions) => {
+    const show = (first: Permissions, typing = false) => {
       const next = vi.fn();
+      let typesOnly = typing, last = first;
       const host = document.createElement("div");
       const root = createRoot(host);
-      const draw = (permissions: Permissions, current = true): void => act(() => root.render(<PermissionStop climb={null} permissions={permissions} current={current} onNext={next} />));
+      const draw = (permissions: Permissions, current = true): void => {
+        last = permissions;
+        act(() => root.render(<PermissionStop climb={null} permissions={permissions} typesOnly={typesOnly} onChoose={choose} current={current} onNext={next} />));
+      };
+      const choose = async (on: boolean): Promise<void> => {
+        typesOnly = on;
+        draw(last);
+      };
+      /** As the arrow keys and a click do. */
+      const pick = (words: string): Promise<void> => act(async () => [...host.querySelectorAll("label")].find((l) => l.textContent === words)!.querySelector("input")!.click());
       draw(first);
       const press = (words: string): void => act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === words)!.click());
       const wait = (ms: number): Promise<void> => act(async () => void await vi.advanceTimersByTimeAsync(ms));
-      return { host, next, draw, press, wait, end: () => act(() => root.unmount()) };
+      return { host, next, draw, press, pick, wait, end: () => act(() => root.unmount()) };
     };
 
     it("asks for all three, one after the other, and climbs on", async () => {
@@ -119,6 +129,37 @@ describe("permissions", () => {
       expect(next).not.toHaveBeenCalled();
       end();
     });
+    it("offers typing as an equal choice, and then never asks about the microphone", async () => {
+      const { host, draw, press, pick, wait, next, end } = show(none);
+      const ways = [...host.querySelectorAll<HTMLInputElement>("input[type=radio]")];
+      expect(ways.map((w) => [w.closest("label")!.textContent, w.checked])).toEqual([["I’ll speak", true], ["I’d rather type", false]]);
+      expect(host.textContent).toContain("so I can hear you");
+      await pick("I’d rather type");
+      expect(host.textContent).toContain("won’t even ask");
+      expect(host.textContent).toContain("about two things");
+      expect(host.textContent).not.toContain("so I can hear you");
+      press("Let’s do it");
+      await wait(1000);
+      expect(asked).toEqual(["screen"]);
+      draw({ ...none, screen: "granted" });
+      await wait(1000);
+      expect(asked).toEqual(["screen", "control"]);
+      draw({ ...none, screen: "granted", control: "granted" });
+      expect(host.querySelector("h1")!.textContent).toBe("Thank you");
+      await wait(5000);
+      expect(next).toHaveBeenCalledTimes(1);
+      end();
+    });
+    it("lets the person change their mind, and never leaves by itself for that", async () => {
+      const { host, pick, wait, next, end } = show({ ...all, microphone: "denied" });
+      await pick("I’d rather type");
+      expect(host.querySelector("h1")!.textContent).toBe("Thank you");
+      await wait(5000);
+      expect(next).not.toHaveBeenCalled();
+      await pick("I’ll speak");
+      expect(host.querySelector("h1")!.textContent).toBe("I need your yes");
+      end();
+    });
     it("stays when the person has gone on by themselves", async () => {
       const { next, draw, wait, end } = show(none);
       draw(all);
@@ -134,6 +175,8 @@ describe("what is still missing at the end", () => {
   it("names the permissions that are off, and nothing else", () => {
     expect(missing({ ...all, control: "some_apps" })).toBeNull();
     expect(missing(none)).toBe("I still need your yes for the microphone, the screen and your apps.");
+    expect(missing(none, true)).toBe("I still need your yes for the screen and your apps.");
+    expect(missing({ ...all, microphone: "denied" }, true)).toBeNull();
   });
 });
 
@@ -300,7 +343,7 @@ describe("saying hello", () => {
     const acts: string[] = [], tip = { play: async () => {}, setSignal: () => {}, lookAt: () => {} };
     const climb = { act: ({ phase }: Act) => void acts.push(phase), tip } as unknown as Climb;
     const root = createRoot(document.createElement("div"));
-    act(() => root.render(<Hello climb={climb} microphone current onNext={() => {}} />));
+    act(() => root.render(<Hello climb={climb} microphone typesOnly={false} current onNext={() => {}} />));
     const say = (committed: string, listening: boolean, done = false): void => act(() => send({ type: "practice", listening, committed, tentative: "", done }));
     say("", true);
     expect(acts).toEqual([]);
@@ -327,7 +370,7 @@ describe("saying hello without luck", () => {
     host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    act(() => root.render(<Hello climb={climb} microphone current onNext={() => {}} />));
+    act(() => root.render(<Hello climb={climb} microphone typesOnly={false} current onNext={() => {}} />));
     end = () => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); };
   });
   const press = (words: string): void => act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === words)!.click());
@@ -359,10 +402,64 @@ describe("saying hello without luck", () => {
   });
 });
 
+describe("writing hello", () => {
+  it("speaks of typing only, and opens nothing even where the microphone is allowed", () => {
+    let send!: (event: UiEvent) => void;
+    const sent: string[] = [], acts: string[] = [];
+    vi.spyOn(bridge, "onEvent").mockImplementation((handler) => { send = handler; return () => {}; });
+    vi.spyOn(bridge, "send").mockImplementation(async ({ type }) => void sent.push(type));
+    const climb = { act: ({ phase }: Act) => void acts.push(phase), tip: { play: async () => {}, setSignal: () => {}, lookAt: () => {} } } as unknown as Climb;
+    const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
+    act(() => root.render(<Hello climb={climb} microphone typesOnly current onNext={() => {}} />));
+    expect(host.textContent).not.toMatch(/listen|\bsay\b|speak|microphone|talk/i);
+    const input = host.querySelector("input")!;
+    expect(document.activeElement, "at once").toBe(input);
+    input.blur();
+    const shortcut = (listening: boolean): void => act(() => send({ type: "practice", listening, committed: "", tentative: "", done: false }));
+    shortcut(true);
+    shortcut(false);
+    expect(document.activeElement, "and with the shortcut").toBe(input);
+    act(() => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, "Hello Tip");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => host.querySelector("form")!.requestSubmit());
+    expect(host.textContent).toContain("Hello to you, too.");
+    expect([sent, acts.includes("listening")]).toEqual([[], false]);
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+  });
+});
+
+describe("a change of mind while saying hello", () => {
+  it("leaves no half sentence and no complaint behind", () => {
+    let send!: (event: UiEvent) => void;
+    const acts: string[] = [];
+    vi.spyOn(bridge, "onEvent").mockImplementation((handler) => { send = handler; return () => {}; });
+    vi.spyOn(bridge, "send").mockImplementation(async () => {});
+    const climb = { act: ({ phase }: Act) => void acts.push(phase), tip: { play: async () => {}, setSignal: () => {}, lookAt: () => {} } } as unknown as Climb;
+    const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
+    const draw = (typesOnly: boolean): void => act(() => root.render(<Hello climb={climb} microphone typesOnly={typesOnly} current onNext={() => {}} />));
+    const practice = (listening: boolean, committed = ""): UiEvent => ({ type: "practice", listening, committed, tentative: "", done: false });
+    draw(false);
+    act(() => { send({ type: "microphone", open: true }); send(practice(true, "Hel")); });
+    expect(acts.at(-1)).toBe("listening");
+    draw(true);
+    act(() => { send(practice(false)); send({ type: "microphone", open: false }); });
+    expect(host.textContent).not.toMatch(/listen|hear|One moment|microphone/i);
+    expect(acts.at(-1)).toBe("resting");
+    expect(document.activeElement).toBe(host.querySelector("input"));
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+  });
+});
+
 describe("the last stop", () => {
-  const show = (now: Settling["now"], keys: string | null, handsFree = false, before: string | null = null) => {
+  const show = (now: Settling["now"], keys: string | null, handsFree = false, before: string | null = null, typesOnly = false) => {
     const host = document.createElement("div"), root = createRoot(host), went: string[] = [];
-    act(() => root.render(<Home shortcut="ctrl+shift+space" before={before} handsFree={handsFree} notch settling={{ ...quiet, now, begin: () => went.push("begin") }} keys={keys} current onGo={(stop) => went.push(stop)} onFinish={() => went.push("finish")} />));
+    act(() => root.render(<Home shortcut="ctrl+shift+space" before={before} handsFree={handsFree} typesOnly={typesOnly} notch settling={{ ...quiet, now, begin: () => went.push("begin") }} keys={keys} current onGo={(stop) => went.push(stop)} onFinish={() => went.push("finish")} />));
     return { host, went, buttons: () => [...host.querySelectorAll<HTMLButtonElement>(".stop-actions button")], end: () => act(() => root.unmount()) };
   };
   const main = (buttons: HTMLButtonElement[]): string[] => buttons.filter((b) => b.classList.contains("is-primary")).map((b) => b.textContent!);
@@ -401,6 +498,14 @@ describe("the last stop", () => {
       expect(host.textContent!.includes("Something else on this Mac uses Control Option Space")).toBe(before !== null);
       end();
     }
+  });
+  it("speaks of typing to somebody who types", () => {
+    const { host, end } = show({ state: "here" }, null, true, null, true);
+    expect(host.textContent).toContain("type “Open Photos”, and press Return");
+    expect(host.textContent).not.toMatch(/\bsay\b|listen/i);
+    act(() => void dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", ctrlKey: true, shiftKey: true })));
+    expect(host.textContent).toContain("Now you would type.");
+    end();
   });
   it("says when to press the shortcut again", () => {
     for (const free of [true, false]) {

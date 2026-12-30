@@ -71,10 +71,15 @@ export type UiEvent =
   | { type: "name_watch"; on: boolean; off: NameOff | null };
 
 export type UiCommand =
-  /** During work this is the person speaking up. While a question is open, what they say is the answer. */
+  /**
+   * During work this is the person speaking up. While a question is open, what they say is the answer. If they only type,
+   * no microphone opens, and the work rests until they have written.
+   */
   | { type: "start_listening" }
-  /** Closes the microphone. What was said until now counts, as if the person had let go of the key. */
+  /** Closes the microphone. What was said until now counts, as if the person had let go of the key. If they only type, they have left the field. */
   | { type: "stop_listening" }
+  /** The person only types, and there are words in the field that were not sent, or no longer. */
+  | { type: "draft"; on: boolean }
   /** Typed words. They replace anything that is being said. */
   | { type: "submit"; text: string }
   | { type: "approve"; id: string }
@@ -85,7 +90,10 @@ export type UiCommand =
   | { type: "stop" }
   /** The person has read the result or the problem. Changes nothing else. */
   | { type: "dismiss" }
-  /** While on, listening only shows words as `practice` events, and nothing said becomes a request. */
+  /**
+   * While on, listening only shows words as `practice` events, and nothing said becomes a request. If the person only types,
+   * the shortcut shows as a `practice` that listens and is over at once.
+   */
   | { type: "practice"; on: boolean }
   /** Gives up one of the things in the last `waits`. */
   | { type: "stop_waiting"; id: string }
@@ -209,7 +217,9 @@ export interface Settings {
   shortcut: string;
   /** What woke Tip until something else on this Mac turned out to use it. Null once the person has picked one. */
   shortcut_before: string | null;
-  /** The microphone stays open between requests, and the end of each one is detected. It closes after half a minute of silence. */
+  /** The person never speaks to Tip, and no microphone is ever opened. */
+  typing_only: boolean;
+  /** Counts while they speak. The microphone stays open between requests, and the end of each one is detected. It closes after half a minute of silence. */
   hands_free: boolean;
   spoken_replies: boolean;
   sounds: boolean;

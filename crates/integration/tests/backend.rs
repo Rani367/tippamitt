@@ -724,7 +724,7 @@ async fn a_download_is_checked_used_and_removed_again() {
 /// Nobody has to find it in a list, and it does not hold up what Tip thinks with.
 #[tokio::test(flavor = "multi_thread")]
 async fn better_ears_come_by_themselves_once_tip_has_settled_in() {
-    let mut stage = Stage::with_better_ears(note);
+    let mut stage = Stage::with_better_ears(note, Settings::default());
     stage
         .with(|b| b.download_model("tiny", false).unwrap())
         .await;
@@ -741,7 +741,7 @@ const PHONE: Network = Network {
 /// 20 GB through a phone can cost somebody a month of internet.
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_fetched_through_a_phone_without_a_yes() {
-    let mut stage = Stage::with_better_ears(note);
+    let mut stage = Stage::with_better_ears(note, Settings::default());
     stage.network.send_replace(PHONE);
     wait(50).await;
     stage

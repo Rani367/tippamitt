@@ -5,7 +5,9 @@ use std::io::{BufRead, Write, stdin, stdout};
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::time::Duration;
-use voice::{Access, AudioInput, Microphone, RATE, Take, microphone_access, request_microphone};
+use voice::{
+    Access, AudioInput, Hearing, Microphone, RATE, Take, microphone_access, request_microphone,
+};
 
 /// Git ignores everything in `.bench` apart from scripts.
 const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.bench/my-voice");
@@ -75,8 +77,9 @@ fn allow_microphone() {
 
 /// Records until Return is pressed.
 fn listen() -> Vec<f32> {
+    let leave = Hearing::new(true).leave().expect("somebody who speaks");
     let mut microphone = Microphone::default();
-    let format = microphone.open().expect("the microphone");
+    let format = microphone.open(leave).expect("the microphone");
     let mut take = Take::new(format).expect("a format that can be converted");
     let (sender, ended) = channel();
     std::thread::spawn(move || {

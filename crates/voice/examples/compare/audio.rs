@@ -2,7 +2,7 @@
 
 use std::process::Command;
 use std::time::{Duration, Instant};
-use voice::{AudioInput, InputFormat, RATE, VoiceError};
+use voice::{AudioInput, InputFormat, Leave, RATE, VoiceError};
 
 /// Silence before the first word and after the last one.
 const LEAD: usize = RATE as usize * 6 / 10;
@@ -182,7 +182,7 @@ pub struct Tape {
 }
 
 impl AudioInput for Tape {
-    fn open(&mut self) -> Result<InputFormat, VoiceError> {
+    fn open(&mut self, _: Leave) -> Result<InputFormat, VoiceError> {
         (self.started, self.sent) = (Some(std::time::Instant::now()), 0);
         Ok(InputFormat {
             rate: RATE,

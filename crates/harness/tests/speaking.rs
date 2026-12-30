@@ -68,6 +68,27 @@ fn gave_up_listening(rig: &mut Rig) -> bool {
         .any(|e| matches!(e, UiEvent::Say { text } if text.contains("did not get")))
 }
 
+/// Somebody was about to say something, and nobody knows what.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ending_that_failed_holds_the_task_and_an_empty_one_does_not() {
+    for (reason, goes_on) in [(EndedReason::Failed, false), (EndedReason::Finished, true)] {
+        let mut rig = busy().await;
+        rig.handle.command(UiCommand::StartListening);
+        rig.handle.voice(OPEN);
+        rig.phase(Phase::Listening).await;
+        assert_eq!(landed(&rig, 100).await, 0);
+        rig.handle.voice(CLOSED);
+        rig.handle.voice(ended(reason));
+        if goes_on {
+            rig.phase(Phase::Thinking).await;
+        } else {
+            rig.phase(Phase::Yielded).await;
+        }
+        assert_eq!(gave_up_listening(&mut rig), !goes_on);
+        assert_eq!(landed(&rig, 100).await > 0, goes_on);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_talk_key_and_the_microphone_pause_a_task_before_any_words() {
     let signs: [fn(&Rig); 2] = [

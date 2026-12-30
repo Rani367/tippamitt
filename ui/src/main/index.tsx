@@ -64,7 +64,8 @@ export default function Main({ onRestart }: MainProps) {
             ))}
           </ul>
         </nav>
-        <Resident agent={agent} shortcut={shortcut} />
+        {/* Not before it is known whether somebody only types, or he would be asleep for them and wake up each time. */}
+        {(settings.settings || settings.failed) && <Resident agent={agent} shortcut={shortcut} typesOnly={settings.settings?.typing_only ?? false} />}
       </aside>
       <main ref={content} className="page" key={page} tabIndex={-1}>
         <div className="page-column">
@@ -87,33 +88,38 @@ async function turnOn(kind: PermissionKind, isNew: boolean): Promise<void> {
 }
 
 /** What Tip is doing, in two short lines. */
-function status(agent: State, shortcut: string): [string, string] {
+function status(agent: State, shortcut: string, typesOnly: boolean): [string, string] {
   switch (agent.phase) {
-    case "listening": return [t("Listening"), agent.microphone ? t("The microphone is on.") : t("One moment")];
+    case "listening": if (typesOnly) return [t("Reading along"), t("Write at the top of the screen.")];
+      return [t("Listening"), agent.microphone ? t("The microphone is on.") : t("One moment")];
     case "thinking": return [t("Thinking"), t("Working out the next step.")];
     case "driving": return [t("Out working"), t("Press Esc twice to stop.")];
     case "asking": return [t("Waiting for you"), t("Look at the top of the screen.")];
     case "yielded":
-      if (agent.learning) return [t("Watching you"), t("Say “that’s it” when you’re done.")];
+      if (agent.learning) return [t("Watching you"), t("Tell Tip “that’s it” when you’re done.")];
       if (agent.yourTurn) return [t("Showing you how"), t("Do the step, and Tip goes on.")];
-      return [t("You have the mouse"), t("Tip carries on when you say so.")];
+      return [t("You have the mouse"), t("Tip carries on when you want.")];
     case "done": return [t("Done"), t("Look at the top of the screen.")];
     case "stuck": return [t("Stuck"), t("Look at the top of the screen.")];
     case "resting": {
       const waits = agent.waits.at(-1);
       if (waits) return [t("On the lookout"), waits.words];
+      if (typesOnly) return [t("Ready"), shortcut ? t("Press {keys}, and type.", { keys: spoken(shortcut) }) : t("Tip is there when you need him.")];
       if (agent.microphone) return [t("Awake"), t("The microphone is on.")];
       return [t("Asleep"), shortcut ? t("Press {keys} to wake Tip.", { keys: spoken(shortcut) }) : t("The microphone is off.")];
     }
   }
 }
 
-/** Tip at the foot of the sidebar. Asleep only when the microphone is truly off. */
-function Resident({ agent, shortcut }: { agent: State; shortcut: string }) {
+/**
+ * Tip at the foot of the sidebar. Asleep only when the microphone is truly off. For somebody who only types it always is,
+ * so that would say nothing, and he sits there ready.
+ */
+function Resident({ agent, shortcut, typesOnly }: { agent: State; shortcut: string; typesOnly: boolean }) {
   const settle = useSettle(), engine = useEngine(), permissions = usePermissions();
   const { phase } = agent;
   const resting = phase === "resting";
-  const asleep = resting && !agent.microphone && agent.waits.length === 0;
+  const asleep = resting && !typesOnly && !agent.microphone && agent.waits.length === 0;
   const slept = useRef(asleep);
   useEffect(() => {
     // Only once he curls up, and not for whoever opens the window while he sleeps.
@@ -123,7 +129,7 @@ function Resident({ agent, shortcut }: { agent: State; shortcut: string }) {
     const timer = setTimeout(() => { if (!document.hidden) void bridge.moment({ type: "asleep" }).catch(() => {}); }, 1000);
     return () => clearTimeout(timer);
   }, [asleep]);
-  const pose: TipPhase = asleep ? "asleep" : phase === "done" && !agent.finished?.verified ? "resting" : phase;
+  const pose: TipPhase = asleep ? "asleep" : typesOnly && phase === "listening" ? "reading" : phase === "done" && !agent.finished?.verified ? "resting" : phase;
   // What Tip lacks only shows while there is nothing else to say.
   const needs = resting && !agent.microphone ? (locked(permissions) ?? settling(settle.now, engine)) : null;
   const help = ({ does }: NonNullable<Settling["action"]>): void => {
@@ -131,7 +137,7 @@ function Resident({ agent, shortcut }: { agent: State; shortcut: string }) {
     else if (does === "control" || does === "screen" || does === "microphone") void turnOn(does, permissions?.[does] === "unknown").catch(() => {});
     else settle[does]();
   };
-  const [title, words] = needs ? [needs.title, needs.words] : status(agent, shortcut);
+  const [title, words] = needs ? [needs.title, needs.words] : status(agent, shortcut, typesOnly);
   return (
     <div className="resident">
       {/* While Tip is out on the desktop its place stays empty. */}

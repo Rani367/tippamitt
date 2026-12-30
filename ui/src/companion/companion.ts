@@ -1,4 +1,4 @@
-import type { Bridge, Notch, Signal, UiEvent } from "../shared/bridge.ts";
+import type { Bridge, Notch, Settings, Signal, UiEvent } from "../shared/bridge.ts";
 import acornUrl from "../shared/tip/stills/acorn.webp?url";
 import { openStage } from "../shared/tip/figure.ts";
 import { Tip, type TipPhase } from "../shared/tip/index.ts";
@@ -24,10 +24,21 @@ const FONTS = ['640 24px "Anybody Variable"', '400 16px "Atkinson Hyperlegible N
 /** These need everything that Tip can hold or cast in here. */
 const REHEARSED: TipPhase[] = ["thinking", "driving", "asking"];
 
+/** Who only types leaves the field without a word. How long after the last key he goes home by himself. */
+const LEAVES = {
+  /** They are in another app, and the field is empty. */
+  elsewhere: 1_000,
+  empty: 90_000,
+  /** There are words in the field. The arrow brings them back later. */
+  draft: 5 * 60_000,
+};
+/** Letters that are typed so shortly before the field is there are meant for it. */
+const EARLY_MS = 1_000;
+
 const clamp = (n: number): number => Math.min(1, Math.max(0, n));
 
 const POSE: Record<View, TipPhase> = {
-  hidden: "resting", listening: "listening", thinking: "thinking", driving: "driving", "heads-up": "ready", approval: "asking", question: "asking", yielded: "yielded", lesson: "driving", learning: "yielded", waiting: "ready", done: "done", stuck: "stuck",
+  hidden: "resting", listening: "listening", writing: "reading", thinking: "thinking", driving: "driving", "heads-up": "ready", approval: "asking", question: "asking", yielded: "yielded", lesson: "driving", learning: "yielded", waiting: "ready", done: "done", stuck: "stuck",
 };
 
 /** Tip is out on the desktop, and the acorn keeps his place. */
@@ -70,6 +81,16 @@ export class Companion {
   #fading: Animation | null = null;
   #queued = false;
   #askId = "";
+  #typesOnly = false;
+  /** What stands in the field of somebody who only types. */
+  #draft = "";
+  #last = "";
+  /** The field has done its work, even if the next one is wanted before anything was drawn. */
+  #isOver = false;
+  #early = { text: "", at: -Infinity };
+  /** Their keys arrive here, as far as anybody has said. */
+  #hasKeyboard = true;
+  #leaving = 0;
   /** How high the hollow is going to be. */
   #height = 0;
   #between = 0;
@@ -130,9 +151,17 @@ export class Companion {
     };
     this.#hollow.close(true);
 
-    this.#off.push(bridge.onEvent(this.#receive), bridge.onSignal(this.#hear));
+    this.#off.push(bridge.onEvent(this.#receive), bridge.onSignal(this.#hear), bridge.onSettings(this.#choose));
     const { signal } = this.#abort;
-    if (!this.#passive) document.addEventListener("keydown", this.#key, { signal });
+    if (!this.#passive) {
+      document.addEventListener("keydown", this.#key, { signal });
+      for (const [type, has] of [["focus", true], ["blur", false]] as const) {
+        addEventListener(type, () => {
+          this.#hasKeyboard = has;
+          this.#leaveLater();
+        }, { signal });
+      }
+    }
     // Nobody sees the page now, so a movement that has not ended may as well have.
     document.addEventListener("visibilitychange", () => { if (document.hidden && this.#view === "hidden") this.#hollow.close(true); }, { signal });
     void this.#rehearse();
@@ -178,6 +207,7 @@ export class Companion {
     for (const off of this.#off) off();
     this.#abort.abort();
     clearTimeout(this.#between);
+    clearTimeout(this.#leaving);
     this.#made?.destroy?.();
     this.#hollow.destroy();
     this.#tip.destroy();
@@ -187,6 +217,8 @@ export class Companion {
   readonly #panel: Panel = {
     send: (command) => {
       if (command.type === "submit" || command.type === "stop") this.#typing = false;
+      // It is on its way, and nobody has to be told that the field is empty now.
+      if (command.type === "submit" && this.#view === "writing") [this.#last, this.#draft] = [command.text, ""];
       const sent = this.#bridge.send(command);
       // A card keeps its question open when the answer is lost. Everything else says so in its own panel.
       if (command.type !== "approve" && command.type !== "decline") sent.catch(this.#lost);
@@ -204,12 +236,37 @@ export class Companion {
     openSettings: (kind) => void this.#bridge.openPermissionSettings(kind).catch(this.#lost),
     typed: (text, caretX) => {
       this.#typing = text.length > 0;
+      if (this.#view === "writing") this.#write(text);
       const box = this.element.getBoundingClientRect();
       this.#tip.lookAt(caretX === null ? null : { x: caretX, y: box.top + this.#hollow.size.h - 20 });
     },
+    typesOnly: () => this.#typesOnly,
+    lastWords: () => this.#last,
     resized: () => this.#layout(),
     reduced: () => this.#reduced(),
   };
+
+  #choose = ({ typing_only }: Settings): void => {
+    if (typing_only === this.#typesOnly) return;
+    this.#typesOnly = typing_only;
+    this.#draw();
+  };
+
+  /** Rust has to know whether there are words that were not sent: a task does not go on after them. */
+  #write(text: string): void {
+    const had = this.#draft.trim() !== "", has = text.trim() !== "";
+    this.#draft = text;
+    if (had !== has) this.#panel.send({ type: "draft", on: has }).catch(() => {});
+    this.#leaveLater();
+  }
+
+  /** Nobody stands at the field any more, and an open one keeps everything else waiting. */
+  #leaveLater(): void {
+    clearTimeout(this.#leaving);
+    if (this.#view !== "writing" || this.#passive) return;
+    const after = this.#draft.trim() ? LEAVES.draft : this.#hasKeyboard ? LEAVES.empty : LEAVES.elsewhere;
+    this.#leaving = window.setTimeout(() => void this.#panel.send({ type: "stop_listening" }).catch(() => {}), after);
+  }
 
   /** Several events often arrive together. They are folded at once and drawn once. */
   #receive = (event: UiEvent): void => {
@@ -217,6 +274,7 @@ export class Companion {
     this.#state = reduce(before, event);
     this.#pauseBetweenSteps();
     if (event.type === "phase" && event.phase !== before.phase) this.#dismissed = false;
+    if (event.type === "phase" && event.phase !== "listening") this.#isOver = this.#view === "writing";
     if (this.#queued) return;
     this.#queued = true;
     queueMicrotask(() => {
@@ -251,16 +309,21 @@ export class Companion {
 
   #draw(): void {
     const state = this.#state;
-    const view = this.#dismissed ? "hidden" : viewOf(state, this.#typing);
+    const view = this.#dismissed ? "hidden" : viewOf(state, this.#typing, this.#typesOnly);
     if (view === null) return;
     // A second question, approval or heads-up is a new card, even when one is already open.
     const ask = view === "approval" ? state.approval!.id : view === "question" ? state.question!.id : view === "heads-up" ? state.headsUp!.id : "";
     // So is the result of something that was waited for, when it comes on top of another one.
-    const fresh = view !== this.#view || ask !== this.#askId || (view === "done" && state.finished !== this.#finished);
+    const fresh = view !== this.#view || ask !== this.#askId || (view === "done" && state.finished !== this.#finished) || this.#isOver;
+    this.#isOver = false;
     this.#askId = ask;
     this.#finished = state.finished;
     if (fresh) this.#show(view);
     this.#made?.update?.(state);
+    if (fresh && view === "writing") {
+      if (performance.now() - this.#early.at < EARLY_MS) this.#made?.begin?.(this.#early.text);
+      this.#early = { text: "", at: -Infinity };
+    }
     this.#announce(view);
     this.#layout();
     if (fresh && !this.#passive) this.#made?.focus?.focus({ preventScroll: true });
@@ -268,7 +331,15 @@ export class Companion {
 
   #show(view: View): void {
     const from = this.#view;
+    if (from === "writing") {
+      // Sent away with words in the field. Nobody has to write them again.
+      if (this.#draft.trim()) this.#last = this.#draft.trim();
+      this.#draft = "";
+      this.#typing = false;
+    }
     this.#view = view;
+    if (view === "writing") this.#hasKeyboard = true;
+    this.#leaveLater();
     this.element.dataset.view = view;
     const old = this.#made;
     this.#made = view === "hidden" ? null : VIEWS[view](this.#state, this.#panel);
@@ -375,13 +446,24 @@ export class Companion {
 
   #announce(view: View): void {
     const urgent = view === "approval" || view === "question" || view === "heads-up";
-    const words = announce(this.#state, view);
+    const words = announce(this.#state, view, this.#typesOnly);
     const [say, hush] = urgent ? [this.#urgent, this.#polite] : [this.#polite, this.#urgent];
     if (say.textContent !== words) say.textContent = words;
     if (hush.textContent) hush.textContent = "";
   }
 
+  /** A letter that no field and no button takes. If the shortcut was pressed just now, it is meant for the field to come. */
+  #isEarly(e: KeyboardEvent): boolean {
+    const { target } = e;
+    if (e.key.length !== 1 || e.metaKey || e.ctrlKey || target instanceof HTMLTextAreaElement) return false;
+    return !(e.key === " " && target instanceof HTMLButtonElement);
+  }
+
   #key = (e: KeyboardEvent): void => {
+    if (this.#typesOnly && this.#isEarly(e)) {
+      const now = performance.now();
+      this.#early = { text: (now - this.#early.at < EARLY_MS ? this.#early.text : "") + e.key, at: now };
+    }
     if (e.key !== "Escape" || e.isComposing) return;
     e.preventDefault();
     switch (this.#view) {

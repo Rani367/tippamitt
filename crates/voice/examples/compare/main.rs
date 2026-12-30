@@ -39,7 +39,7 @@ use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use voice::{
-    AppleRecognizer, EnergyVad, Mode, Pair, ParakeetRecognizer, Parts, RATE, Recognizer,
+    AppleRecognizer, EnergyVad, Hearing, Mode, Pair, ParakeetRecognizer, Parts, RATE, Recognizer,
     SessionConfig, SileroVad, SmartTurn, Speaker, SpeechModels, TextTurn, Update, VoiceError,
     VoiceSession,
 };
@@ -342,7 +342,8 @@ fn session(
     let (sender, events) = channel();
     let parts = stack.parts(models, clip.samples.clone());
     let sink = Box::new(move |e| drop(sender.send(e)));
-    let session = VoiceSession::spawn(parts, SessionConfig::default(), sink).unwrap();
+    let session =
+        VoiceSession::spawn(parts, Hearing::new(true), SessionConfig::default(), sink).unwrap();
     session.set_vocabulary(vocabulary.to_vec()).unwrap();
     (session, events)
 }

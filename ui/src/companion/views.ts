@@ -14,6 +14,10 @@ export interface Panel {
   allow(bundleId: string): void;
   openSettings(kind: PermissionKind): void;
   typed(text: string, caretX: number | null): void;
+  /** The person never speaks, so nothing here offers it. */
+  typesOnly(): boolean;
+  /** What they asked last, or wrote and did not send. */
+  lastWords(): string;
   resized(): void;
   reduced(): boolean;
 }
@@ -29,6 +33,8 @@ export interface Made {
   ledge?: HTMLElement;
   /** Moves down with the lip of the hollow when the panel grows. */
   rides?: HTMLElement;
+  /** Letters that were typed before the field was there. */
+  begin?(text: string): void;
   /** Where the focus starts. Always the safe choice. */
   focus?: HTMLElement;
   destroy?(): void;
@@ -103,12 +109,20 @@ function field(label: string, action: string, onSubmit: (text: string) => void, 
   input.addEventListener("input", () => {
     turn();
     input.style.height = "auto";
-    input.style.height = `${input.scrollHeight + 3}px`;
+    // The border, and one more, because the height is told without its fraction. A scroll bar would come for that.
+    input.style.height = `${input.scrollHeight + 4}px`;
     const box = input.getBoundingClientRect();
     const along = Math.min(box.width - 20, 12 + input.value.length * 8);
     onInput?.(input.value, getComputedStyle(input).direction === "rtl" ? box.right - along : box.left + along);
   });
   return { form, input, go };
+}
+
+/** Puts words into a field as if somebody had typed them, with the caret behind them. */
+function fill(input: HTMLTextAreaElement, text: string): void {
+  input.value = text;
+  input.setSelectionRange(text.length, text.length);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 const section = (name: View, ...children: Child[]): HTMLElement => h("section", { class: `view view-${name}` }, ...children);
@@ -169,6 +183,54 @@ function listening(state: State, panel: Panel): Made {
     destroy: () => live.destroy(),
   };
 }
+
+/** In place of listening, for somebody who only types. The field has the keyboard from the start. */
+function writing(state: State, panel: Panel): Made {
+  const { form, input, go } = field(writingWords(state), t("Do it"), (text) => panel.send({ type: "submit", text }), (text, x) => {
+    show();
+    panel.typed(text, x);
+    panel.resized();
+  });
+  // The question stands above the field, in large letters, and stays there while they write.
+  const label = form.querySelector("label")!;
+  label.className = "asks";
+  input.placeholder = "";
+  input.setAttribute("aria-describedby", `${input.id}h`);
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowUp" || input.value || e.isComposing || e.shiftKey || e.metaKey || e.altKey || e.ctrlKey) return;
+    const last = panel.lastWords();
+    if (!last) return;
+    e.preventDefault();
+    fill(input, last);
+  });
+  const hint = h("p", { id: `${input.id}h`, class: "quiet" });
+  const end = button("", "is-stop", () => panel.send({ type: "stop" }));
+  end.setAttribute("aria-keyshortcuts", "Escape");
+  const on = button(t("Carry on"), "", () => panel.send({ type: "resume" }));
+  const row = h("div", { class: "row" }, hint, end, on, go);
+  form.append(row);
+  let amid = state.amid;
+  const show = (): void => {
+    const has = input.value.trim().length > 0;
+    go.hidden = !has;
+    on.hidden = !amid || has;
+    hint.textContent = has ? t("Return sends it") : panel.lastWords() ? t("↑ brings back your last words") : "";
+  };
+  const waiting = waits(panel);
+  return {
+    element: section("writing", form, waiting.element), width: 540, focus: input,
+    begin: (text) => fill(input, text),
+    update(next) {
+      amid = next.amid;
+      label.textContent = writingWords(next);
+      end.textContent = amid ? t("Stop") : t("Close");
+      show();
+      waiting.update(next);
+    },
+  };
+}
+
+const writingWords = (state: State): string => (state.amid ? t("What should I change?") : t("What should I do?"));
 
 function thinking(_: State, panel: Panel): Made {
   const title = h("h1", {});
@@ -284,27 +346,31 @@ function question(state: State, panel: Panel): Made {
   const asked = state.question!;
   const id = `ask${++ids}`;
   const { form, input } = field(t("Your answer"), t("Answer"), (text) => panel.send({ type: "answer", id: asked.id, text }), () => panel.resized());
+  const say = button(t("Say it"), "is-plain", () => panel.send({ type: "start_listening" }));
   return {
     element: h("section", { class: "view view-question", role: "dialog", "aria-labelledby": id },
       h("h1", { id }, theirs(plain(asked.text))), form,
-      h("div", { class: "row" }, button(t("Say it"), "is-plain", () => panel.send({ type: "start_listening" })), stop(panel))),
+      h("div", { class: "row" }, say, stop(panel))),
     width: 500, focus: input,
+    update: () => void (say.hidden = panel.typesOnly()),
   };
 }
 
 function yielded(_: State, panel: Panel): Made {
   const title = h("h1", {});
   const words = theirs();
-  const again = button(t("Say it again"), "", () => panel.send({ type: "start_listening" }));
+  const again = button("", "", () => panel.send({ type: "start_listening" }));
   const go = button("", "is-primary", () => panel.send({ type: "resume" }));
   return {
     element: section("yielded", title, h("p", { class: "quiet" }, words), h("div", { class: "row" }, stop(panel), again, go)),
     width: 440,
     update(state) {
       const at = state.steps.find((s) => s.ok === null)?.label ?? state.doing;
-      const reason = yieldedWords(state);
+      const types = panel.typesOnly();
+      const reason = yieldedWords(state, types);
       title.textContent = reason.title;
-      words.textContent = reason.text ?? (at ? t("Next up: {step}", { step: at }) : t("Say the word and I’ll carry on."));
+      words.textContent = reason.text ?? (at ? t("Next up: {step}", { step: at }) : types ? t("Press “Carry on” when I may go on.") : t("Say the word and I’ll carry on."));
+      again.textContent = types ? t("Write to me") : t("Say it again");
       again.hidden = !state.lost || state.handOff !== null;
       go.textContent = state.handOff ? t("I’ve done it") : t("Carry on");
     },
@@ -312,9 +378,9 @@ function yielded(_: State, panel: Panel): Made {
 }
 
 /** The three reasons why nothing moves. */
-function yieldedWords(state: State): { title: string; text: string | null } {
+function yieldedWords(state: State, typesOnly: boolean): { title: string; text: string | null } {
   if (state.handOff) return { title: t("Your turn"), text: plain(state.handOff.reason) };
-  if (state.lost) return { title: t("I missed that"), text: plain(state.lost) };
+  if (state.lost) return { title: typesOnly ? t("I’m waiting for you") : t("I missed that"), text: plain(state.lost) };
   return { title: t("You have the mouse"), text: null };
 }
 
@@ -448,11 +514,13 @@ function stuck(_: State, panel: Panel): Made {
   };
 }
 
-export const VIEWS: Record<Exclude<View, "hidden">, (state: State, panel: Panel) => Made> = { listening, thinking, driving, "heads-up": headsUp, approval, question, yielded, lesson, learning, waiting, done, stuck };
+export const VIEWS: Record<Exclude<View, "hidden">, (state: State, panel: Panel) => Made> = { listening, writing, thinking, driving, "heads-up": headsUp, approval, question, yielded, lesson, learning, waiting, done, stuck };
 
 /** What VoiceOver says when the panel changes, whether or not it has the focus. */
-export function announce(state: State, view: View): string {
+export function announce(state: State, view: View, typesOnly = false): string {
   switch (view) {
+    // The field gets the focus, and VoiceOver reads its name.
+    case "writing": return "";
     case "listening": return state.phase === "listening" ? t("Listening") : "";
     case "thinking": return state.said || thinkingWords(state);
     case "driving": return state.doing;
@@ -463,7 +531,7 @@ export function announce(state: State, view: View): string {
     }
     case "question": return t("Tip has a question. {question}", { question: state.question!.text });
     case "yielded": {
-      const { title, text } = yieldedWords(state);
+      const { title, text } = yieldedWords(state, typesOnly);
       return `${title}. ${text ?? t("Tip let go.")}`;
     }
     case "lesson": return state.yourTurn ? t("Step {n}. {step}", { n: state.yourTurn.number, step: plain(state.yourTurn.text) }) : "";

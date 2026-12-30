@@ -627,6 +627,7 @@ mod tests {
         let commands = [
             UiCommand::StartListening,
             UiCommand::StopListening,
+            UiCommand::Draft { on: true },
             UiCommand::Submit { text: s() },
             UiCommand::Approve { id: s() },
             UiCommand::Decline { id: s() },

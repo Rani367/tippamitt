@@ -24,13 +24,15 @@ export function stillFor(phase: TipPhase, given: Prop | null, act?: { gesture: G
     case "peek": return "peek";
     case "let_go": return "yielded";
     case "hold_up": return act.options.prop ? `up-${act.options.prop}-${side}` : `wave-${side}`;
-    default: return given && !BUSY.has(phase) && !(given === "acorn" && phase === "thinking") ? `hold-${given}` : phase;
+    default:
+      if (phase === "reading") return `hold-${given ?? "card"}`;
+      return given && !BUSY.has(phase) && !(given === "acorn" && phase === "thinking") ? `hold-${given}` : phase;
   }
 }
 
-/** The address of a picture. Small ones exist for the phases only: nothing else can be told apart there. */
+/** The address of a picture. Small ones exist for the phases only: nothing else can be told apart there, and nor can a sheet. */
 export function stillUrl(name: StillName, phase: TipPhase, size: number): string {
-  const url = size < SMALL ? SMALL_URLS[`./stills/small/${phase}.webp`] : LARGE_URLS[`./stills/large/${name}.webp`];
+  const url = size < SMALL ? SMALL_URLS[`./stills/small/${phase === "reading" ? "resting" : phase}.webp`] : LARGE_URLS[`./stills/large/${name}.webp`];
   if (!url) throw new Error(`there is no still "${name}"`);
   return url;
 }

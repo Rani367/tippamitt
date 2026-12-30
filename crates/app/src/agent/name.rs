@@ -91,7 +91,7 @@ fn others(users: &[String]) -> bool {
 }
 
 fn is_wanted(settings: &Settings, test: Option<&str>) -> bool {
-    test == Some("1") || (HAS_PASSED && settings.wake_word)
+    !settings.typing_only && (test == Some("1") || (HAS_PASSED && settings.wake_word))
 }
 
 impl Core {
@@ -205,6 +205,11 @@ mod tests {
         assert!(!is_wanted(&Settings::default(), None));
         assert!(!is_wanted(&settings, Some("0")) || HAS_PASSED);
         assert!(is_wanted(&Settings::default(), Some("1")));
+        let types = Settings {
+            typing_only: true,
+            ..settings
+        };
+        assert!(!is_wanted(&types, Some("1")), "no microphone, no name");
     }
 
     #[test]

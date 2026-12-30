@@ -5,8 +5,8 @@ use contract::voice::VoiceEvent;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 use voice::{
-    AppleRecognizer, AudioInput, EnergyVad, InputFormat, Parts, RATE, Recognizer, SessionConfig,
-    Speaker, TextTurn, VoiceError, VoiceSession,
+    AppleRecognizer, AudioInput, EnergyVad, Hearing, InputFormat, Leave, Parts, RATE, Recognizer,
+    SessionConfig, Speaker, TextTurn, VoiceError, VoiceSession,
 };
 
 /// Delivers a recording at the speed of a real microphone, and silence after it.
@@ -17,7 +17,7 @@ struct Recording {
 }
 
 impl AudioInput for Recording {
-    fn open(&mut self) -> Result<InputFormat, VoiceError> {
+    fn open(&mut self, _: Leave) -> Result<InputFormat, VoiceError> {
         self.opened = Some(Instant::now());
         Ok(InputFormat {
             rate: RATE,
@@ -90,6 +90,7 @@ fn the_name_and_a_request_in_one_breath() {
     let (sender, events) = channel();
     let session = VoiceSession::spawn(
         parts,
+        Hearing::new(true),
         SessionConfig::default(),
         Box::new(move |e| drop(sender.send(e))),
     )

@@ -32,7 +32,7 @@ export function settling(now: Settle, engine: EngineStatus | null): Settling | n
   switch (now.state) {
     case "unknown": return null;
     case "here": return engine?.state === "failed" ? { title: t("Out of action"), words: t("Tip can’t think right now. This usually helps:"), share: null, action: { label: t("Wake him up"), does: "wake" } } : null;
-    case "unfit": return { title: t("Small jobs only"), words: t("On this Mac Tip can open apps, tidy your windows, change the volume and write down what you say."), share: null, action: null };
+    case "unfit": return { title: t("Small jobs only"), words: t("On this Mac Tip can open apps, tidy your windows, change the volume and write down what you tell him."), share: null, action: null };
     case "new": return { title: t("New here"), words: t("Tip needs about {size} of room, and a while to settle in.", { size: now.room }), share: null, action: { label: t("Settle in"), does: "begin" } };
     case "full": return { title: t("Not enough room"), words: t("Make {size} of room, and Tip carries on.", { size: now.missing }), share: null, action: { label: t("See what takes up room"), does: "storage" } };
     case "costly": return { title: t("Waiting for Wi-Fi"), words: t("{size} are still to come, and your phone’s internet may cost you.", { size: now.rest }), share: null, action: { label: t("Use it anyway"), does: "anyway" } };
