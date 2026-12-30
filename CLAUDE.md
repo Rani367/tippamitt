@@ -1,0 +1,29 @@
+# Tippamitt
+
+A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notch, does the work. Rust, Tauri and React. Commands and layout are in [README](README.md).
+
+## Where the truth is
+- [docs/AUTONOMY.md](docs/AUTONOMY.md): the owner's decisions. It wins over every other file. Read it first.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works, and the rules that always hold.
+- [docs/DESIGN.md](docs/DESIGN.md): looks and words.
+- [docs/FINISH.md](docs/FINISH.md): what is proven and what is still open. Keep it current and honest.
+
+## What the owner wants
+- Made for everyone. No model names or technical words on screen, and no needless questions or permissions.
+- Tip controls the whole Mac by default.
+- Nobody is told that something works on a real Mac until it was seen there. Tests here use a simulated one.
+- No AI attribution or session links in commits or anywhere else.
+
+## Traps
+- One model at a time: it needs about 20 GB. Start test models only through `.bench/arm.sh`, which also refuses while the app runs. Its process is `tippamitt`, in lower case.
+- `evals --tasks fresh` is the sealed exam: never read its tasks or failures, never tune on it. `heldout` was opened on 30 December 2026 and is for practice now.
+- Limit tuning with the real model to two hours. Longer runs only taught it the exam.
+- `.bench/` is outside Git except its scripts. It holds models, results and the worktrees.
+- `tip-sounds/` and `tip-music/` belong to the owner's Codex. Leave them alone.
+- Build the app with `crates/app/bundle/build.sh`. The certificate "Tippamitt Dev" keeps the macOS permissions across updates.
+- Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
+
+## Now
+30 December 2026: `.bench/final` (branch `final`) joins `release`, the tour music (`next`) and text-only mode (`typing`). Still to join: `rest` (gives memory back when idle) and `honest` (fewer false "done"s). After that: all tests, the sealed exam once, install, merge into `main`.
+
+Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.
