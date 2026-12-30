@@ -20,9 +20,9 @@ const SOLO = {
   grin: 0.15, open: 0, oh: 0, sad: 0,
   // Ears up, and the tuft with them
   perk: 0,
-  // Tail: four points after its root, the way its flat side faces, and its width
+  // Tail: four points after its root, the way its flat side faces, and its width. A tail that swings free, from 0 to 1, has no way to face and rolls
   t1x: 0.36, t1y: 0.60, t1z: 0.09, t2x: 0.71, t2y: 0.62, t2z: 0.58, t3x: 0.70, t3y: 0.47, t3z: 1.10, t4x: 0.93, t4y: 0.70, t4z: 1.55,
-  tnx: -0.2, tny: -1, tnz: 0.15, tw: 1,
+  tnx: -0.2, tny: -1, tnz: 0.15, tw: 1, tfree: 0, troll: 0,
   // What Tip holds: place, turns, size
   px: 0, py: -0.6, pz: 0.56, pa: 0, pt: 0, pw: 0, ps: 0,
 };
@@ -55,7 +55,7 @@ export const tail = (a: V3, b: V3, c: V3, d: V3, flat: V3): Partly => ({
 });
 
 const TURNS_OVER: ReadonlySet<string> = new Set([
-  "x", "turn", "yaw", "lean", "twist", "hx", "tilt", "look", "gazeX", "t1x", "t2x", "t3x", "t4x", "tnx", "px", "pa", "pw",
+  "x", "turn", "yaw", "lean", "twist", "hx", "tilt", "look", "gazeX", "t1x", "t2x", "t3x", "t4x", "tnx", "troll", "px", "pa", "pw",
   ...["ex", "wx", "fx", "nx", "kx", "ry", "rz"].flatMap((name) => [`${name}L`, `${name}R`]),
 ]);
 

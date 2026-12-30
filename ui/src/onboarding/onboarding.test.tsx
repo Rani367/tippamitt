@@ -1,7 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PLACES, project, view } from "../shared/forest/index.ts";
 import { bridge, type DownloadProgress, type Hardware, type Model, type PermissionKind, type Permissions, type UiEvent } from "../shared/index.ts";
 import { type Act, clampStop, type Climb } from "./climb.ts";
 import { type Moment, onMoment, tell } from "./moments.ts";
@@ -10,7 +9,6 @@ import { curve, Interrupted, Pointer } from "./pointer.ts";
 import { Practice } from "./practice.tsx";
 import { ACORNS, acornsOf, type Facts, type Known, settle, type Settle, type Settling, useSettle } from "./settle.ts";
 import { Hello, Home, missing, PermissionStop, SettlingIn } from "./stops.tsx";
-import { Travel } from "./travel.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const none: Permissions = { microphone: "unknown", screen: "unknown", control: "unknown", control_name: "System & App Protection Override", per_app_control: true };
@@ -537,37 +535,6 @@ describe("the last stop", () => {
 });
 
 describe("the climb", () => {
-  it("keeps Tip inside the window on every way, in every window", () => {
-    for (const [w, h] of [[860, 600], [1080, 720], [1720, 1080]] as const) for (const from of PLACES) for (const to of PLACES) {
-      if (from === to) continue;
-      const travel = new Travel(from);
-      travel.aspect = w / h;
-      travel.to(to);
-      for (let n = 0; travel.step(1 / 60) && n < 900; n++) {
-        const { at, grip } = travel.way, p = project(view(travel.camera, travel.aspect), at);
-        expect(p.y - 2.15 * p.unit).toBeGreaterThan(0);
-        expect(p.y + 0.4 * grip * p.unit).toBeLessThan(1);
-        expect(p.x - 0.9 * p.unit).toBeGreaterThan(0);
-        expect(p.x + 0.9 * p.unit).toBeLessThan(travel.aspect * 1.005);
-      }
-      expect([travel.camera, travel.tip]).toEqual([to, to]);
-    }
-  });
-  it("can change its mind anywhere without a jump", () => {
-    for (let after = 5; after < 150; after += 12) {
-      const travel = new Travel(0);
-      travel.to(5);
-      for (let n = 0; n < after; n++) travel.step(1 / 60);
-      let last = travel.way.at;
-      travel.to(2);
-      for (let n = 0; travel.step(1 / 60) && n < 900; n++) {
-        const { at } = travel.way;
-        expect(Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2])).toBeLessThan(2);
-        last = at;
-      }
-      expect(travel.tip).toBe(2);
-    }
-  });
   it("tells what it is doing, and a late listener where it is", () => {
     const heard: Moment[] = [];
     tell({ type: "stop", stop: "hello" });

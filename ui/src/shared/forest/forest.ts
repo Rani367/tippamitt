@@ -2,6 +2,7 @@ import {
   BufferAttribute, BufferGeometry, ClampToEdgeWrapping, CustomBlending, DataTexture, DataUtils, DoubleSide, FrontSide, GLSL3, HalfFloatType, InstancedBufferGeometry, LinearFilter, LinearMipmapLinearFilter,
   Matrix4, Mesh, NoColorSpace, OneFactor, PerspectiveCamera, RawShaderMaterial, RepeatWrapping, RGBAFormat, Scene, Texture, Vector2, Vector3, Vector4, ZeroFactor,
 } from "three";
+import { type Bark, barkOf } from "./bark.ts";
 import { Body, type Shot, type Uniforms } from "../tip/body.ts";
 import type { Stage } from "../tip/stage.ts";
 import { between, blend, type Hour, type Lamp, lampAt, NUMBERS, RAD, type Scheme, toward, type V3, view, type View } from "./numbers.ts";
@@ -21,6 +22,8 @@ export interface Look {
   t: number;
   /** The eye, moved to the right and up, in units. */
   sway: readonly [number, number];
+  /** How far the trunk moves to the right, as a share of the width. */
+  aside: number;
   scheme: Scheme;
   /** Size of the picture in CSS pixels, and pixels of the forest for each of them. It is soft, and needs fewer than the screen has. */
   width: number; height: number; density: number;
@@ -84,6 +87,8 @@ const MIDDLE = new Vector3(0, 0, 1);
 /** The forest on the graphics card, and Tip in it. It draws what it is told to and keeps no time of its own. */
 export class Forest {
   readonly stage: Stage;
+  /** Where somebody can hold on to the trunk. */
+  readonly bark: Bark;
   readonly #scene = new Scene();
   readonly #tips = new Scene();
   readonly #camera = new PerspectiveCamera(NUMBERS.camera.fov, 1, NEAR, NUMBERS.camera.far);
@@ -116,6 +121,7 @@ export class Forest {
 
   private constructor(stage: Stage, pieces: Piece[], t: Record<"bark" | "tint" | "rosette" | "moss" | "tree" | "ground", Texture>) {
     this.stage = stage;
+    this.bark = barkOf(pieces);
     const { light, bark, moss } = NUMBERS;
     const hours = [...NUMBERS.dusk, ...NUMBERS.morning], colours = new Uint16Array(64 * hours.length * 4);
     hours.forEach((h, y) => h.sky.forEach((c, x) => colours.set([...c, 1].map((n) => DataUtils.toHalfFloat(n)), (y * 64 + x) * 4)));
@@ -254,7 +260,7 @@ export class Forest {
 
   /** Camera, air and light for a place and an hour. */
   #aim(look: Look): void {
-    const aspect = look.width / look.height, v = view(look.t, aspect, look.sway), { camera, light } = NUMBERS, u = this.#set, cam = this.#camera;
+    const aspect = look.width / look.height, v = view(look.t, aspect, look.sway, look.aside), { camera, light } = NUMBERS, u = this.#set, cam = this.#camera;
     this.#view = v;
     const [i, f] = between(look.t), hours = AIRS[look.scheme], h = blend(hours[i]!, hours[i + 1]!, f);
     cam.aspect = aspect;

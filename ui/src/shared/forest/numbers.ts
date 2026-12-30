@@ -31,8 +31,8 @@ interface Numbers {
   dusk: Hour[]; morning: Hour[];
 }
 export const NUMBERS = file as unknown as Numbers;
-// Nobody stops at the burrow any more. The camera swings out on the way past it, so that Tip has room to run round the trunk.
-NUMBERS.stops[1]!.tree = 0.56;
+// Nobody stops at the burrow any more. The camera swings out on the way past it, so that Tip has room on the right flank of the trunk.
+NUMBERS.stops[1]!.tree = 0.52;
 export const STOPS = NUMBERS.stops.length;
 export const LAST = STOPS - 1;
 
@@ -81,14 +81,15 @@ export interface View {
 
 /**
  * The camera at a place of the climb, 0 to 6, in a window of any shape. `sway` moves the eye to the right
- * and up, in units, while the trunk keeps its place: near things and far things then move against each other.
+ * and up, in units, while the trunk keeps its place: near things and far things then move against each other. `aside`
+ * moves the trunk to the right, as a share of the width.
  */
-export function view(t: number, aspect: number, sway: V2 = [0, 0]): View {
+export function view(t: number, aspect: number, sway: V2 = [0, 0], aside = 0): View {
   const { camera, stops } = NUMBERS;
   const [i, f] = between(t), stop = blend(stops[i]!, stops[i + 1]!, f), narrow = aspect < camera.narrow.below;
   const right: V3 = [Math.cos(stop.around * RAD), Math.sin(stop.around * RAD), 0], back: V3 = [-right[1], right[0], 0];
   const { x, y } = trunkAt(stop.z), axis: V3 = [x, y, stop.z];
-  const tree = stop.tree + (narrow ? camera.narrow.shift : 0), { tall } = stop, far = tall / 2 / Math.tan(camera.fov * RAD / 2);
+  const tree = stop.tree + (narrow ? camera.narrow.shift : 0) + aside, { tall } = stop, far = tall / 2 / Math.tan(camera.fov * RAD / 2);
   const middle = add([x, y, stop.z + (stop.feet - 0.5) * tall], right, -(tree - 0.5) * tall * aspect);
   const level = add([back[0] * Math.cos(stop.pitch * RAD), back[1] * Math.cos(stop.pitch * RAD), 0], UP, Math.sin(stop.pitch * RAD));
   // It turns about the trunk and not about the middle of the picture, so that the trunk stands still.

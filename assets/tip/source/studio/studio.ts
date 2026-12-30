@@ -112,7 +112,7 @@ async function stills(): Promise<Record<string, number>> {
   const large: Record<string, Look> = {
     ...Object.fromEntries(phases.map((name) => [name, phase(name)])),
     ...Object.fromEntries(props.flatMap((prop) => [[`hold-${prop}`, phase("resting", prop)], [`up-${prop}-right`, gesture("hold_up", { prop, side: "right" })], [`up-${prop}-left`, gesture("hold_up", { prop, side: "left" })]])),
-    "wave-right": gesture("wave", { side: "right" }), "wave-left": gesture("wave", { side: "left" }), climb: gesture("climb"), peek: gesture("peek"),
+    "wave-right": gesture("wave", { side: "right" }), "wave-left": gesture("wave", { side: "left" }), peek: gesture("peek"),
   };
   const sizes: Record<string, number> = {};
   for (const [name, look] of Object.entries(large)) sizes[name] = await save(`large/${name}.webp`, draw(look, 230, 2), "image/webp", 0.9);

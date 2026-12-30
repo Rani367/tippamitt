@@ -1,6 +1,6 @@
 # Tip's forest
 
-The tree of the tour, built by script. `export/` is what the app draws. The app draws it from `ui/src/shared/forest`, and those shaders are the reference. `studio/` is the first version of the same scene without Tip. It still explains every formula below, but the app has moved on: Tip's shadow, lamps that carry over between stops, softer moss, moss grain on the bark, and a warmer sun on the forest floor. The scene has seven places and the tour six stops: nobody stops at the burrow, place 1, and the camera swings out there because Tip goes round the trunk.
+The tree of the tour, built by script. `export/` is what the app draws. The app draws it from `ui/src/shared/forest`, and those shaders are the reference. `studio/` is the first version of the same scene without Tip. It still explains every formula below, but the app has moved on: Tip's shadow, lamps that carry over between stops, softer moss, moss grain on the bark, and a warmer sun on the forest floor. The scene has seven places and the tour six stops: nobody stops at the burrow, place 1, and the camera swings out there because Tip passes on the right flank of the trunk.
 
 | File | What it does |
 |---|---|

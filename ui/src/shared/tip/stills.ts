@@ -10,7 +10,7 @@ export const SMALL = 48;
 const LARGE_URLS = import.meta.glob<string>("./stills/large/*.webp", { eager: true, query: "?url", import: "default" });
 const SMALL_URLS = import.meta.glob<string>("./stills/small/*.webp", { eager: true, query: "?url", import: "default" });
 
-export type StillName = TipPhase | `hold-${Prop}` | `up-${Prop}-${Side}` | `wave-${Side}` | "climb" | "peek";
+export type StillName = TipPhase | `hold-${Prop}` | `up-${Prop}-${Side}` | `wave-${Side}` | "peek";
 
 const BUSY: ReadonlySet<TipPhase> = new Set(["driving", "yielded", "asleep", "stuck", "done"]);
 
@@ -20,7 +20,6 @@ export function stillFor(phase: TipPhase, given: Prop | null, act?: { gesture: G
   switch (act?.gesture) {
     case "clap": return "done";
     case "wave": return `wave-${side}`;
-    case "climb": return "climb";
     case "peek": return "peek";
     case "let_go": return "yielded";
     case "hold_up": return act.options.prop ? `up-${act.options.prop}-${side}` : `wave-${side}`;

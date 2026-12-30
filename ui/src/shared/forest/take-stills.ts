@@ -13,7 +13,7 @@ export async function takeStills(width = 1620, height = 1080): Promise<Record<st
   if (!forest) throw new Error("this browser has no WebGL 2");
   for (const scheme of ["dusk", "morning"] satisfies Scheme[]) {
     for (const t of PLACES) {
-      forest.draw({ t, sway: [0, 0], scheme, width, height, density: 1, time: 0, stir: 0, acorns: 0 }, null);
+      forest.draw({ t, sway: [0, 0], aside: 0, scheme, width, height, density: 1, time: 0, stir: 0, acorns: 0 }, null);
       made[`${scheme}-${t}.png`] = forest.canvas.toDataURL();
     }
   }

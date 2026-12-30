@@ -46,6 +46,8 @@ const wrapAngle = (now: number, period: number): number => Math.sin((now / perio
 const BREATHS = 4;
 /** Breathing is slow enough for a picture every so many milliseconds. Below this speed nothing but his breath moves. */
 const EASY = 30, SLOW = 0.05;
+/** A limb that lets go keeps its speed up to this, in its own units a second. */
+const FASTEST = 12;
 
 /**
  * Tip, the flying squirrel. One bank of springs drives every shape, so any phase or gesture can
@@ -70,6 +72,9 @@ export class Tip {
   #breathes = false;
   #calm = false;
   #act: { gesture: Gesture; options: PlayOptions; score: Score; start: number; next: number; done: () => void; frame: Partly; prop: Prop | null; leap: Flight | null } | null = null;
+  /** The pose that somebody else gives him, step by step, and where everything was before the last step. */
+  #led: Partly | null = null;
+  readonly #before: Float64Array;
   #offset = { x: 0, y: 0, scale: 1 };
   #raf = 0;
   #last = 0;
@@ -93,6 +98,7 @@ export class Tip {
     }, options.drawer);
     this.#base = this.#compile();
     this.#springs = new Springs(this.#base);
+    this.#before = this.#base.slice();
     for (let i = 0; i < PARAMS.length; i++) this.#springs.tune(i, 280, 30);
     for (const [names, stiffness, damping] of TUNING) for (const name of names) this.#springs.tune(INDEX[name], stiffness, damping);
 
@@ -204,6 +210,42 @@ export class Tip {
       if (plan.haste) this.#hurry(plan.haste);
       this.#wake();
     });
+  }
+
+  /**
+   * Moves him on by one step for somebody who knows the place where he moves, instead of his own time. The springs
+   * strive for `pose`, and then `hold` puts his limbs where they really are. Everything goes on from there without a
+   * jump when he is let go. It is seen with `show`.
+   */
+  lead(dt: number, pose: Partly, hold: (pose: Float64Array) => void): void {
+    if (this.#dead) return;
+    cancelAnimationFrame(this.#raf);
+    this.#raf = 0;
+    this.#led = pose;
+    this.#calm = false;
+    this.#aim(performance.now(), false);
+    const { value, velocity } = this.#springs, before = this.#before;
+    before.set(value);
+    this.#springs.step(dt);
+    const free = value.slice();
+    hold(value);
+    for (let i = 0; i < value.length; i++) if (value[i] !== free[i]) velocity[i] = Math.max(-FASTEST, Math.min(FASTEST, (value[i]! - before[i]!) / dt));
+  }
+
+  /** Draws whoever is led, `share` of the way from the step before the last one to the last one. `hold` puts his limbs where they are at that moment. */
+  show(share: number, hold: (pose: Float64Array) => void): void {
+    if (this.#dead) return;
+    const pose = this.#springs.value.map((n, i) => this.#before[i]! + (n - this.#before[i]!) * share);
+    hold(pose);
+    this.#figure.write(pose, this.#shown);
+  }
+
+  /** He moves by himself again. */
+  release(): void {
+    if (!this.#led) return;
+    this.#led = null;
+    this.#since = performance.now();
+    this.#wake();
   }
 
   /** Tells Tip that it is out of sight, so that it does no work until it is back. */
@@ -333,7 +375,7 @@ export class Tip {
 
   #wake(): void {
     this.#calm = false;
-    if (this.#raf || this.#dead || this.#hidden || document.hidden || !this.#onScreen) return;
+    if (this.#raf || this.#dead || this.#led || this.#hidden || document.hidden || !this.#onScreen) return;
     if (this.#reduced) {
       this.settle();
       return;
@@ -404,9 +446,11 @@ export class Tip {
       }
     }
 
+    if (this.#led) for (const name in this.#led) target[INDEX[name as Param]] = this.#led[name as Param]!;
+
     // Asking is complete stillness, facing the person.
     const facing = this.#phase === "asking" || this.#phase === "asleep";
-    if (this.#look && !facing && !this.#reduced && !act?.leap) {
+    if (this.#look && !this.#led && !facing && !this.#reduced && !act?.leap) {
       const box = this.#host.getBoundingClientRect();
       const reach = Math.max(160, this.#size * 1.6);
       const dx = this.#look.x - (box.left + this.#size * 0.5 + this.#offset.x);
@@ -468,7 +512,8 @@ export class Tip {
       busy = true;
     }
 
-    const period = this.#phase === "asleep" ? 5000 : this.#phase === "resting" ? 3500 : 0;
+    // Whoever is led is out of breath in his own way, and the same way every time.
+    const period = this.#led ? 0 : this.#phase === "asleep" ? 5000 : this.#phase === "resting" ? 3500 : 0;
     if (period && !act && age < period * BREATHS) {
       const ease = Math.min(1, (period * BREATHS - age) / period);
       const breath = (0.5 - 0.5 * Math.cos((age / period) * Math.PI * 2)) * ease;
@@ -480,7 +525,8 @@ export class Tip {
       if (this.#phase === "resting" && now > this.#blinkUntil + 3800) this.#blinkUntil = now + 90;
     }
 
-    if (now < this.#blinkUntil && !facing) {
+    // Whoever is led has his eyes on where he goes.
+    if (now < this.#blinkUntil && !facing && !this.#led) {
       target[INDEX.lidTop] = Math.max(target[INDEX.lidTop]!, 1);
       busy = true;
       this.#breathes = false;

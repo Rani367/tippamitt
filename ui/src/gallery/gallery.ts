@@ -108,7 +108,7 @@ await section("stage", "Tip, live", "Move the pointer: Tip follows it, except wh
   };
   const gestures: [string, Gesture, () => PlayOptions][] = [
     ["clap", "clap", () => ({})], ["wave", "wave", () => ({})], ["leap right", "leap", () => at(330, 60)], ["leap home", "leap", () => ({ to: null })],
-    ["peek", "peek", () => ({})], ["climb", "climb", () => ({})], ["let go", "let_go", () => ({})], ["hold up", "hold_up", () => ({ prop: "microphone" })],
+    ["peek", "peek", () => ({})], ["let go", "let_go", () => ({})], ["hold up", "hold_up", () => ({ prop: "microphone" })],
   ];
   row("Gesture", gestures.map(([label, name, options]) => [label, () => void tip.play(name, options())]));
   row("Holds", (["acorn", "card", "microphone", "screen", "key", null] as (Prop | null)[]).map((prop) => [prop ?? "nothing", () => tip.setProp(prop)]));
@@ -147,7 +147,6 @@ await section("strips", "Movement", "Frames at a fixed interval, left to right. 
     ["stuck", 60, "driving", (tip) => tip.setPhase("stuck")],
     ["wave", 75, "resting", (tip) => void tip.play("wave")],
     ["peek", 160, "resting", (tip) => void tip.play("peek")],
-    ["climb", 100, "resting", (tip) => void tip.play("climb")],
     ["leap", 75, "resting", (tip, host) => {
       const box = host.getBoundingClientRect();
       void tip.play("leap", { to: { x: box.left + 100, y: box.top + 30 }, scale: 0.6 });

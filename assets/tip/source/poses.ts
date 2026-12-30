@@ -39,7 +39,7 @@ const props: Prop[] = ["acorn", "card", "microphone", "screen", "key"];
 writeFileSync(out, JSON.stringify({
   ...Object.fromEntries(phases.map((name) => [name, phase(name)])),
   ...Object.fromEntries(props.flatMap((prop, i) => [[`hold-${prop}`, phase("resting", prop)], [`up-${prop}`, gesture("hold_up", { prop, side: i % 2 ? "left" : "right" })]])),
-  wave: gesture("wave"), climb: gesture("climb"), peek: gesture("peek"), clap: gesture("clap"),
+  wave: gesture("wave"), peek: gesture("peek"), clap: gesture("clap"),
   hero: take({ yaw: -13, look: 5, tilt: 6, gazeX: 0.6 }), side: take({ yaw: -76 }), back: take({ yaw: 180 }), blink: take({ lidTop: 1 }), half: take({ lidTop: 0.4 }), happy: take({ lidLow: 1 }),
   // For pictures outside the app's pages: the icon and the menu bar
   icon: take({ ...POSES_OUT.lean, y: 0 }), perched: take({ ...POSES_OUT.lean, look: 14, tilt: 0, turn: 0 }), gliding: take({ ...poseOf("driving"), turn: 0, tilt: 0, open: 0 }),

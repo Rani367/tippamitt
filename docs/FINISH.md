@@ -56,7 +56,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 
 ## 5. It is beautiful
 - [ ] The tour is one 3D world with live Tip in it. No flat leftovers beside 3D ones.
-  - The tour is one 3D scene with live Tip in it, seen in a browser. Open: seen in the app, and the music.
+  - The tour is one 3D scene with live Tip in it, seen in a browser. Shown in tests: the climb takes the same holds in the same places at 30, 60, 75, 120 and 240 pictures a second and with uneven ones, and his head and mitts stay in the window after two quick clicks. Open: seen in the app, and the music.
 - [ ] 120 frames per second on this Mac, watched on a real display. No work at rest.
   - Open.
 - [ ] Sounds heard and judged. Reduce Motion, larger text, keyboard and VoiceOver tried by hand.

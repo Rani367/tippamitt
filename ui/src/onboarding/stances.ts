@@ -1,8 +1,10 @@
+import { PLACES } from "../shared/forest/index.ts";
 import type { Partly, Prop } from "../shared/tip/index.ts";
 import { arm, both, leg } from "../shared/tip/pose.ts";
 
+interface Stance { pose?: Partly; prop?: Prop }
 /** How Tip sits at a stop while there is nothing to do, as in assets/forest/poses.ts. */
-export const STANCES: Partial<Record<number, { pose?: Partly; prop?: Prop }>> = {
+export const STANCES: Partial<Record<number, Stance>> = {
   // Foot of the tree: at rest, eyes on the person
   0: { pose: { look: 8, tilt: 6, nod: 1, grin: 0.35, browL: 0.7, browR: 0.5 } },
   // Beside the store, with the next acorn
@@ -15,3 +17,6 @@ export const STANCES: Partial<Record<number, { pose?: Partly; prop?: Prop }>> = 
     },
   },
 };
+
+/** The same for a place of the forest. */
+export const stanceAt = (place: number): Stance | undefined => STANCES[PLACES.indexOf(place as (typeof PLACES)[number])];
