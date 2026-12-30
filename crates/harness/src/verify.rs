@@ -4,16 +4,20 @@
 //! window, or what was there before anything was done.
 
 use crate::ask::{AskError, ask};
-use crate::days::{meant, today, wrong_day};
+use crate::days::{is_on, meant, says_when, today, wrong_day};
+use crate::made::begins_with;
 use crate::routine::{cut, fill};
 use crate::snapshot::{
     estimate_tokens, header, is_entry, is_renaming, is_undecided, line, prune, quote,
 };
-use crate::times::{Entry, is_just_that, times, wrong_entry};
+use crate::times::{
+    Entry, begins, begins_at_its_end, in_digits, is_at_another_time, is_entry as is_event,
+    is_just_that, times, wrong_entry,
+};
 use crate::witness::{Fact, Found, Told, Witness, facts, letters};
 use crate::words::{
-    amounts, asks_to_know, asks_to_move, asks_to_search, asks_to_select, asks_to_set, exact,
-    given_names, how_many, replaces, same, telling,
+    amounts, asks_to_know, asks_to_look, asks_to_move, asks_to_search, asks_to_select, asks_to_set,
+    exact, given_names, how_many, is_unread, longer_than_said, replaces, same, telling,
 };
 use contract::{Planner, Ref, Snapshot, keep};
 use policy::{
@@ -32,6 +36,7 @@ The same for size, colour and kind: two small ones are not one small and one lar
 In seen, give the id of the line that proves it, or two if it takes both, such as c4 from CHANGES or r12 from the window. Prefer CHANGES, which lists what was done and what it changed: now says how a thing is since then, new is there since then, and gone is not there any more. A file or message that comes or goes does so in the folder or list that stands after in. \
 What was typed proves only that it was typed, if the field is gone. Then point at what came of it. \
 That something was sent, ordered or paid for is proven by the line in CHANGES that says so. \
+beside says which thing a button belongs to. taken from the line shows where a typed value was read. It has to be the one that was asked for, and not another one that stands near it. \
 If something was not to be done and no line in CHANGES does it, that need is met, with seen empty. \
 The same time or day may be written in another way, such as 3 pm and 15:00. \
 The title of a window proves nothing, and neither does anything that was there before. Leave seen empty if there is no proof. \
@@ -329,6 +334,9 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
         let does = asks_for_a_change(&request) || asks_to_create(&request) || is_to_go_out;
         !c.met && does && is_preparation(&c.need) && checks.iter().any(|other| other.met)
     };
+    let is_not_the_case = |c: &Check| {
+        !c.met && is_conditional(&c.need) && has_two_ways(&request) && checks.iter().any(|o| o.met)
+    };
     let news = || {
         let entries = claim.witness.news(&screen).filter_map(Fact::entry);
         entries.map(|e| Entry {
@@ -337,9 +345,10 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
         })
     };
     for c in checks {
-        let need = clean(&c.need);
+        let need = in_digits(&clean(&c.need));
         // Small models reckon badly with times and days, and nothing else is needed for this.
-        if let Some(day) = meant(&request, today()).filter(|_| !c.met)
+        let is_open = !c.met || c.seen.iter().all(|s| s.trim().is_empty());
+        if let Some(day) = meant(&request, today()).filter(|_| is_open)
             && !only_looked
             && is_just_that(&need, &request, day, news())
         {
@@ -353,7 +362,7 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
             left_undone += 1;
             continue;
         }
-        if claim.witness.is_what_came(&need, &request) || is_only_a_way(c) {
+        if claim.witness.is_what_came(&need, &request) || is_only_a_way(c) || is_not_the_case(c) {
             continue;
         }
         // What it said is known better here than from any window, where nothing of it is left.
@@ -429,7 +438,11 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
             continue;
         }
         let pointed_at: Vec<&str> = found.iter().map(|(_, words, _)| words.as_str()).collect();
-        if !shows_how_many(&need, &pointed_at, claim.witness.news(&screen)) {
+        let has_made_all = || {
+            let made = claim.witness.made.count(&telling(&need));
+            how_many(&need).is_some_and(|n| made >= n as usize)
+        };
+        if !shows_how_many(&need, &pointed_at, claim.witness.news(&screen)) && !has_made_all() {
             weak.push(format!("{need} (nothing shows how many)"));
             continue;
         }
@@ -470,9 +483,15 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
     if weak.is_empty() && is_change && only_came_into_view {
         weak.push("the change (what is shown for it only came into view)".into());
     }
-    if only_looked && (asks_for_a_change(&request) || is_unset()) {
+    // Whoever does not speak of looking at something wants more than that, whatever the words for it are.
+    let is_to_look = is_question
+        || asks_to_look(&request)
+        || asks_to_search(&request)
+        || asks_to_select(&request)
+        || as_wanted(&screen, claim.words).next().is_some();
+    if only_looked && (asks_for_a_change(&request) || is_unset() || !is_to_look) {
         weak.push("a change (things were only opened and selected)".into());
-    } else if is_to_go_out && !has_sent {
+    } else if is_to_go_out && !has_sent && !checks.iter().any(is_not_the_case) {
         weak.push("that it went out (nothing was sent or paid for)".into());
     } else if asks_to_remove(&request) && !claim.witness.has_removed() {
         weak.push("that anything was removed".into());
@@ -486,6 +505,37 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
             ));
         }
     }
+    let events: HashSet<String> = news()
+        .filter(|e| is_event(e.says))
+        .map(|e| normalise(e.title))
+        .collect();
+    let names = claim.witness.made.names();
+    let mut events = names.filter(|n| events.contains(&normalise(n)));
+    if let Some((name, said)) = events.find_map(|n| Some((n, longer_than_said(n, &request)?))) {
+        weak.push(format!(
+            "that it is called just {} (it is {} now, and they did not say the rest. A place or a time has a field of its own)",
+            quote(&said, 60),
+            quote(name, 60)
+        ));
+    }
+    let made: HashSet<String> = claim.witness.made.names().map(normalise).collect();
+    let last = news().filter(|e| made.contains(&normalise(e.title))).last();
+    let begins = last.and_then(|e| begins(e.says));
+    if let Some((place, own, right)) = begins.and_then(|at| claim.witness.place_of_another_time(at))
+    {
+        weak.push(format!(
+            "where it is (it begins when {} says, and {} is from the line {}. Put the place from the first line there)",
+            quote(right, 80),
+            quote(place, 60),
+            quote(own, 80)
+        ));
+    }
+    if let Some((kind, other)) = another_kind(claim, checks) {
+        weak.push(format!(
+            "that every one of them is {kind} (the button that you pressed for {} is not one of those. Take that out, and add the right one)",
+            quote(&other, 60)
+        ));
+    }
     if let Some(short) = fewer_than_asked(checks, claim.witness) {
         weak.push(short);
     }
@@ -496,14 +546,85 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
             quote(folder, 60)
         ));
     }
-    if let Some(twice) = claim
-        .witness
-        .made_twice(&screen)
-        .filter(|_| how_many(&request).is_none())
-    {
+    let untidy = claim.witness.is_untidy(&request);
+    // Something can also come twice without having been given a name, as from a button that adds one more.
+    if let Some(twice) = claim.witness.made_twice(&screen).filter(|twice| {
+        untidy.is_none()
+            && how_many(&request).is_none()
+            && !claim.witness.made.may_be_several(twice, &request)
+    }) {
         weak.push(format!(
             "that there is only one (there are two of {} now, so take one away)",
             quote(&twice, 60)
+        ));
+    }
+    weak.extend(untidy);
+    if let Some(line) = claim.witness.line_of_the_one(&screen) {
+        let is_other_day = |(_, day): (&str, _)| !is_on(&line, day);
+        if is_at_another_time(&request, &line) || meant(&request, today()).is_some_and(is_other_day)
+        {
+            weak.push(format!(
+                "the day and the time (it is {} now, so open it and correct what differs)",
+                quote(&line, 80)
+            ));
+        }
+    }
+    if let Some(entry) = begins_at_its_end(&request, news()) {
+        weak.push(format!(
+            "when it ends (it is {} now. They have said when it ends and not when it begins, so put the beginning back)",
+            quote(&entry, 80)
+        ));
+    }
+    if let Some(old) = claim
+        .witness
+        .made
+        .copied(&request)
+        .filter(|_| asks_to_move(&request) || !asks_to_create(&request))
+    {
+        weak.push(format!(
+            "that {} was moved (it was made once more, and the old one is still where it was)",
+            quote(old, 60)
+        ));
+    }
+    if let Some((name, place, goal)) = claim.witness.in_the_wrong_list(&request) {
+        weak.push(format!(
+            "that {} is in {} (it was made in {}. Open {} and look, or choose the list in its details)",
+            quote(&name, 60),
+            quote(&goal, 40),
+            quote(&place, 40),
+            quote(&goal, 40)
+        ));
+    }
+    if let Some(name) = without_its_day(&request, claim.witness, &screen) {
+        weak.push(format!(
+            "when {} is due (they have said when, and its line shows no day and no time. Open its details and set them)",
+            quote(name, 60)
+        ));
+    }
+    if let Some(name) = claim.witness.made.is_time_in_name(&request) {
+        weak.push(format!(
+            "when {} is due (the time is only a part of its name. Set it in the fields for the day and the time)",
+            quote(name, 60)
+        ));
+    }
+    if let Some(name) = claim.witness.made.names().find(|n| is_unread(n, &request)) {
+        weak.push(format!(
+            "what is meant by {} (that is only their word for it. Read it where they were told, and put that in its place)",
+            quote(name, 60)
+        ));
+    }
+    for (_, field, lost) in claim.witness.slipped(claim.screen) {
+        weak.push(format!(
+            "{} in {} (the field went back to what it held before. Type it again and press tab)",
+            quote(&lost, 40),
+            quote(&field, 40)
+        ));
+    }
+    if let Some((outer, inner)) = claim.witness.stopped_short(&request) {
+        weak.push(format!(
+            "that it is in {} (it went into {}, and that folder is inside of it. Open it, and put it there)",
+            quote(&inner, 40),
+            quote(&outer, 40)
         ));
     }
     if let Some(lost) = claim.witness.typed_over(&request, &screen) {
@@ -529,7 +650,7 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
         ));
     }
     if is_renaming(claim.screen) {
-        weak.push("the new name (it is still being typed, and return keeps it)".into());
+        weak.push("the new name (it is still being typed. Press return, which keeps it, and then send done again)".into());
     }
     if let Some(day) = wrong_day(&request, claim.screen, &proof, today()) {
         weak.push(day);
@@ -673,6 +794,102 @@ fn is_preparation(need: &str) -> bool {
         .is_some_and(|w| LOOKS.split(' ').any(|l| l == w))
 }
 
+/// A reminder that was only written down, although the person has said in the same breath when it is due.
+fn without_its_day<'a>(request: &str, witness: &'a Witness, screen: &'a Facts) -> Option<&'a str> {
+    const REMINDS: &str = "remind reminder reminders due todo erinner erinnere erinnerung erinnerungen fallig recuerda recuerdame \
+recordatorio recordatorios rappel rappels rappelle promemoria ricorda ricordami lembrete lembretes lembra";
+    const REMINDS_WITHIN: &[&str] = &[
+        "リマインド",
+        "リマインダー",
+        "提醒",
+        "הזכר",
+        "תזכיר",
+        "תזכורת",
+        "ذكرني",
+        "تذكير",
+    ];
+    const AND: &[&str] = &[" and ", " und ", " y ", " et ", " e "];
+    const DUE: &str = "due for on at by fallig am um para el le pour per il";
+    const MOST_BEFORE: usize = 2;
+    let reminds = |said: &str| {
+        let normal = normalise(said);
+        let is_word = |w: &str| REMINDS.split_whitespace().any(|r| r == w);
+        normal.split(' ').any(is_word) || REMINDS_WITHIN.iter().any(|w| said.contains(w))
+    };
+    if !reminds(request) {
+        return None;
+    }
+    let mut said = request.to_string();
+    for and in AND {
+        said = said.replace(and, ", ");
+    }
+    let clauses: Vec<&str> = said.split([',', ';']).collect();
+    let is_dated = |name: &str| {
+        let Some(at) = clauses.iter().position(|c| normalise(c).contains(name)) else {
+            return false;
+        };
+        // "A reminder for Friday, on the home list, Make the bed" is one breath, and so is "Make the bed, due on Friday".
+        let mut before = (at.saturating_sub(MOST_BEFORE)..=at).rev();
+        let from = before.find(|i| reminds(clauses[*i])).unwrap_or(at);
+        let goes_on = clauses.get(at + 1).is_some_and(|c| {
+            let next = normalise(c);
+            let first = next.split(' ').next().unwrap_or_default();
+            DUE.split(' ').any(|d| d == first)
+        });
+        // The name can speak of a day itself, as in "Read Friday's mail".
+        !says_when(name) && says_when(&clauses[from..=at + usize::from(goes_on)].join(","))
+    };
+    // The day stands in the line of the entry, or in a text of its own that belongs to it.
+    let is_about = |f: &Fact, name: &str| {
+        let is_beside = |e: Entry<'_>| begins_with(&normalise(e.place), name);
+        begins_with(&normalise(&f.says), name) || f.entry().is_some_and(is_beside)
+    };
+    let mut bare = witness.made.bare_entries();
+    let is_open = |(name, _): &(&str, &str)| {
+        let mut lines = witness
+            .news(screen)
+            .filter(|f| is_about(f, name))
+            .peekable();
+        is_dated(name) && lines.peek().is_some() && !lines.any(|f| says_when(&f.says))
+    };
+    bare.find(is_open).map(|(_, shown)| shown)
+}
+
+/// Whether a part of a request holds only under a condition. Needs are written in English.
+fn is_conditional(need: &str) -> bool {
+    let normal = normalise(need);
+    normal.split(' ').any(|w| matches!(w, "if" | "unless"))
+}
+
+/// Whether the person has said what to do in one case and what in the other, as in "order it only if it is 20, otherwise
+/// write down the price". Only one of the two can be done.
+fn has_two_ways(request: &str) -> bool {
+    const ELSE: &[&str] = &[
+        "otherwise",
+        "if not",
+        "or else",
+        "if it is anything else",
+        "if it is not",
+        "if there is no",
+        "sonst",
+        "andernfalls",
+        "wenn nicht",
+        "falls nicht",
+        "si no",
+        "de lo contrario",
+        "sinon",
+        "autrement",
+        "altrimenti",
+        "se no",
+        "senao",
+        "caso contrario",
+    ];
+    const WITHIN: &[&str] = &["そうでなければ", "否则", "否則", "אחרת", "وإلا"];
+    let normal = format!(" {} ", normalise(request));
+    ELSE.iter().any(|e| normal.contains(&format!(" {e} ")))
+        || WITHIN.iter().any(|w| request.contains(w))
+}
+
 /// Whether something shows the number that this asks for, as in "3 lamps in the basket". Pressing a button three times
 /// does not. A list that has gained as many entries does.
 fn shows_how_many<'a>(
@@ -739,9 +956,11 @@ fn unrelated(claim: &Claim<'_>, checks: &[Check], outcome: &str) -> Vec<String> 
     let normal = normalise(outcome);
     let there: HashSet<&str> = normal.split(' ').collect();
     let numbers = exact(&request);
+    // "Ten" stands for 10 there as well.
+    let said = exact(outcome);
     let mut out: Vec<String> = numbers
         .iter()
-        .filter(|n| !there.contains(n.as_str()))
+        .filter(|n| !there.contains(n.as_str()) && !said.contains(*n))
         .cloned()
         .collect();
     out.sort();
@@ -793,10 +1012,51 @@ fn unrelated(claim: &Claim<'_>, checks: &[Check], outcome: &str) -> Vec<String> 
     out
 }
 
+/// Sizes and colours.
+const KINDS: &str = "small medium large big tiny red blue green yellow black white grey gray brown pink purple orange beige";
+
+/// Something that was put into a basket and is of another size or colour than everything they asked for by that name. Says
+/// which kind it had to be, and what it is.
+fn another_kind(claim: &Claim<'_>, checks: &[Check]) -> Option<(String, String)> {
+    // Whoever has changed their mind has named two kinds, and only the last one counts.
+    if claim.words.len() > 1 {
+        return None;
+    }
+    let is_kind = |w: &String| KINDS.split(' ').any(|k| k == w);
+    let missing = |need: &str, thing: &HashSet<String>| -> Option<String> {
+        let need = telling(need);
+        let is_about = need.iter().any(|w| !is_kind(w) && is_among(w, thing));
+        let mut kinds: Vec<&String> = need
+            .iter()
+            .filter(|w| is_kind(w) && claim.witness.knows(w))
+            .collect();
+        kinds.sort_unstable();
+        // Of things that nobody asked for, nothing is known here.
+        is_about.then(|| {
+            kinds
+                .into_iter()
+                .find(|k| !thing.contains(*k))
+                .cloned()
+                .unwrap_or_default()
+        })
+    };
+    claim.witness.put_in_basket().find_map(|thing| {
+        let words = telling(thing);
+        let missing: Vec<String> = checks
+            .iter()
+            .filter_map(|c| missing(&c.need, &words))
+            .collect();
+        let fits_none = !missing.iter().any(String::is_empty);
+        missing
+            .first()
+            .filter(|_| fits_none)
+            .map(|k| (k.clone(), thing.to_string()))
+    })
+}
+
 /// A size or a colour that the person named, that some window showed, and that nothing which was done has to do with. In
 /// another language, the parts of the request say it in English.
 fn other_kind(claim: &Claim<'_>, checks: &[Check], outcome: &str) -> Option<String> {
-    const KINDS: &str = "small medium large big tiny red blue green yellow black white grey gray brown pink purple orange beige";
     let request = claim.words.join(". ");
     let mut said = request.clone();
     if !is_english(&request) {
@@ -868,6 +1128,7 @@ fn as_wanted<'a>(screen: &'a Facts, words: &[String]) -> impl Iterator<Item = &'
 mod tests {
     use super::*;
     use crate::fixture::{el, snapshot, valued};
+    use crate::made::Field;
     use crate::witness::{Input, Reach};
     use contract::{Effect, Element};
 
@@ -899,6 +1160,10 @@ mod tests {
                     detail: "it worked".into(),
                 },
                 reach,
+                field: None,
+                leaves: false,
+                brings_a_file: false,
+                beside: None,
             });
             self.witness.see(&after);
             self.screen = after;
@@ -1051,6 +1316,415 @@ mod tests {
         assert!(matches!(claim, Proof::Weak(_)), "{claim:?}");
     }
 
+    /// Something new that was typed into a list or a form, and the window after it.
+    fn written(
+        mut story: Story,
+        by: &str,
+        app_of: &str,
+        field: Field,
+        name: &str,
+        after: Snapshot,
+    ) -> Story {
+        story = story.acts(by, snapshot(app_of, &after.window.title, Vec::new()));
+        story.witness.landed(Input {
+            label: "Type into the field",
+            said: vec![name.into()],
+            line: Some(name.into()),
+            sent: false,
+            effect: &Effect::Confirmed {
+                detail: "it worked".into(),
+            },
+            reach: Reach::Acts,
+            field: Some(field),
+            leaves: false,
+            brings_a_file: false,
+            beside: None,
+        });
+        story.witness.see(&after);
+        story.screen = after;
+        story
+    }
+
+    #[test]
+    fn a_reminder_that_is_due_some_day_shows_when() {
+        let list = |line: &str| {
+            let rows = vec![el(1, "row", "Buy stamps"), el(2, "row", line)];
+            snapshot("Reminders", "Home", rows)
+        };
+        let made = |request: &str, line: &str| {
+            let field = Field {
+                in_row: true,
+                ..Field::default()
+            };
+            let story = Story::new(request, snapshot("Reminders", "Home", Vec::new()));
+            let story = written(
+                story,
+                "Press cmd+n",
+                "Reminders",
+                field,
+                "Make the bed",
+                list(line),
+            );
+            story.claims(&[("Make the bed is on the list", true, line)])
+        };
+        let is_told =
+            |p: &Proof| matches!(p, Proof::Weak(all) if all.iter().any(|w| w.contains("is due")));
+        for request in [
+            "add Make the bed to my reminders for the day before",
+            "set a reminder on my home list for the day before, Make the bed, and tell Lee",
+            "remind me: Make the bed, due on Friday",
+        ] {
+            assert!(is_told(&made(request, "Make the bed")), "{request}");
+            assert!(
+                !is_told(&made(request, "Make the bed 01/01/2027")),
+                "{request}"
+            );
+        }
+        for request in [
+            "add Make the bed to my reminders",
+            "add Make the bed to my reminders and lunch on Friday to my calendar",
+        ] {
+            assert!(!is_told(&made(request, "Make the bed")), "{request}");
+        }
+    }
+
+    /// A day that somebody mentions is only the day of the entry if the entry has one, and it may stand in a text of its own.
+    #[test]
+    fn a_day_in_the_request_is_not_always_the_day_of_the_entry() {
+        let list = |inside: Option<&str>| {
+            let mut all = vec![el(1, "row", "Buy stamps"), el(2, "row", "Milk")];
+            all.extend(inside.map(|text| Element {
+                depth: 2,
+                ..el(3, "text", text)
+            }));
+            snapshot("Reminders", "Home", all)
+        };
+        let made = |request: &str, inside: Option<&str>| {
+            let field = Field {
+                in_row: true,
+                ..Field::default()
+            };
+            let story = Story::new(request, snapshot("Reminders", "Home", Vec::new()));
+            let story = written(
+                story,
+                "Press cmd+n",
+                "Reminders",
+                field,
+                "Milk",
+                list(inside),
+            );
+            story.claims(&[("Milk is on the list", true, "Milk")])
+        };
+        for request in [
+            "put Milk on my home list, I go shopping tomorrow",
+            "Milk for the shopping list please, we have guests on Friday",
+        ] {
+            assert_eq!(made(request, None), Proof::Accepted, "{request}");
+        }
+        let request = "remind me about Milk tomorrow at 17:00";
+        assert_ne!(
+            made(request, None),
+            Proof::Accepted,
+            "it is due and shows no day"
+        );
+        assert_eq!(made(request, Some("Tomorrow, 17:00")), Proof::Accepted);
+    }
+
+    #[test]
+    fn an_event_is_called_what_they_said_and_no_more() {
+        let day = |line: &str| snapshot("Calendar", "May", vec![el(1, "button", line)]);
+        let made = |name: &str| {
+            let line = format!("{name}, 16:20 to 17:20");
+            let field = Field {
+                name: "Create Quick Event".into(),
+                ..Field::default()
+            };
+            let request = "Lee mailed me the train. so, calendar, Lee arrives, the right time and which station";
+            let story = written(
+                Story::new(request, day("Walk")),
+                "Click \"Create Quick Event\"",
+                "Calendar",
+                field,
+                name,
+                day(&line),
+            );
+            story.claims(&[("Lee arrives", true, &line)])
+        };
+        assert_eq!(made("Lee arrives"), Proof::Accepted);
+        let Proof::Weak(why) = made("Lee arrives Harbour Central") else {
+            panic!("the place is not a part of the name");
+        };
+        assert!(
+            why.iter()
+                .any(|w| w.contains("called just \"Lee arrives\"")),
+            "{why:?}"
+        );
+    }
+
+    #[test]
+    fn what_was_carried_away_is_known_where_it_was() {
+        let folder = |name: &str, files: &[&str]| {
+            let rows = files.iter().map(|n| el(n.len() as u32, "row", n));
+            snapshot("Finder", name, rows.collect())
+        };
+        let went = |s: &Story| -> Vec<(String, String)> {
+            let all = s.witness.went_from_here();
+            all.map(|(n, to)| (n.into(), to.into())).collect()
+        };
+        let story = Story::new(
+            "move the bill to Taxes",
+            folder("Downloads", &["Bill", "Map"]),
+        )
+        .looks("Double-click \"Taxes\"", folder("Taxes", &[]))
+        .acts("Press cmd+opt+v", folder("Taxes", &["Bill"]));
+        assert!(went(&story).is_empty(), "nothing went from Taxes");
+        let story = story.looks("Click \"Downloads\"", folder("Downloads", &["Map"]));
+        assert_eq!(went(&story), [("Bill".into(), "Taxes".into())]);
+        let dragged = Story::new(
+            "move the bill to Taxes",
+            folder("Downloads", &["Bill", "Map"]),
+        )
+        .acts("Drag \"Bill\" to \"Taxes\"", folder("Downloads", &["Map"]));
+        assert_eq!(went(&dragged), [("Bill".into(), "Taxes".into())]);
+        let other = Story::new("open Taxes", folder("Downloads", &["Bill"]));
+        let other = other.looks("Double-click \"Taxes\"", folder("Taxes", &["Bill"]));
+        assert!(
+            went(&other.looks("Click \"Downloads\"", folder("Downloads", &["Bill"]))).is_empty()
+        );
+    }
+
+    #[test]
+    fn the_place_belongs_to_the_time_at_which_it_begins() {
+        let mail = vec![
+            el(1, "text", "Departs 08:42 from Harbour Central, platform 6"),
+            el(2, "text", "Arrives 10:05 at Haifa Centre"),
+        ];
+        let judged = |place: &str| {
+            let request =
+                "put the train from my mail into the calendar, Train to Haifa, with its station";
+            let day = |line: &str| snapshot("Calendar", "May", vec![el(1, "button", line)]);
+            let field = Field {
+                name: "Title".into(),
+                ..Field::default()
+            };
+            let story = Story::new(request, snapshot("Mail", "Your ticket", mail.clone()));
+            let story = story.looks("Open Calendar", day("Walk, 07:15 to 07:45"));
+            let after = day("Train to Haifa, 08:42 to 10:05");
+            let mut story = written(
+                story,
+                "Press cmd+n",
+                "Calendar",
+                field,
+                "Train to Haifa",
+                after,
+            );
+            story.witness.landed(Input {
+                label: "Type 15 characters into \"Add Location or Video Call\"",
+                said: vec![place.into()],
+                line: Some(place.into()),
+                sent: false,
+                effect: &Effect::Confirmed {
+                    detail: "it worked".into(),
+                },
+                reach: Reach::Acts,
+                field: None,
+                leaves: false,
+                brings_a_file: false,
+                beside: None,
+            });
+            let after = day(&format!("Train to Haifa, 08:42 to 10:05, {place}"));
+            story.witness.see(&after);
+            story.screen = after;
+            let line = format!("Train to Haifa, 08:42 to 10:05, {place}");
+            story.claims(&[("Train to Haifa in the calendar", true, &line)])
+        };
+        assert_eq!(judged("Harbour Central"), Proof::Accepted);
+        let told = judged("Haifa Centre");
+        assert!(
+            matches!(&told, Proof::Weak(why) if why.iter().any(|w| w.contains("where it is"))),
+            "{told:?}"
+        );
+    }
+
+    #[test]
+    fn a_number_in_words_is_that_number_on_both_sides() {
+        let request = "write into my note that I am ten minutes late";
+        let late = |text| Story::new(request, notes("")).acts("Type into \"Note\"", notes(text));
+        assert!(late("I am ten minutes late").proven_by("I am ten minutes late"));
+        assert!(late("I am 10 minutes late").proven_by("I am 10 minutes late"));
+        assert!(!late("I am twenty minutes late").proven_by("I am twenty minutes late"));
+    }
+
+    #[test]
+    fn a_download_is_proven_by_the_file_that_came_after_it() {
+        let folder = |files: &[&str]| {
+            let rows = files.iter().map(|n| el(n.len() as u32 + 20, "row", n));
+            snapshot("Finder", "Contracts", rows.collect())
+        };
+        let mut story = Story::new("download the bill and file it under contracts", inbox(None));
+        story.witness.landed(Input {
+            label: "Click \"Save to Downloads\"",
+            said: Vec::new(),
+            line: None,
+            sent: false,
+            effect: &Effect::Unknown,
+            reach: Reach::Acts,
+            field: None,
+            leaves: false,
+            brings_a_file: true,
+            beside: None,
+        });
+        let story = story.looks("Double-click \"Contracts\"", folder(&["Phone"]));
+        let pressed = (
+            "download the bill",
+            true,
+            "Click \"Save to Downloads\": sent, effect not seen",
+        );
+        assert_ne!(
+            story.claims(&[pressed]),
+            Proof::Accepted,
+            "nothing has come yet"
+        );
+        let story = story.acts("Press cmd+opt+v", folder(&["Phone", "Heating bill"]));
+        let filed = ("file it under contracts", true, "row \"Heating bill\"");
+        assert_eq!(story.claims(&[pressed, filed]), Proof::Accepted);
+    }
+
+    #[test]
+    fn an_entry_belongs_on_the_list_that_they_named() {
+        let list = |title: &str, rows: &[&str]| {
+            let side = |r, name: &str| Element {
+                group: Some("outline \"Sidebar\"".into()),
+                ..el(r, "row", name)
+            };
+            let mut all = vec![side(1, "Errands 6"), side(2, "Home 7")];
+            all.extend(rows.iter().map(|n| el(n.len() as u32 + 20, "row", n)));
+            snapshot("Reminders", title, all)
+        };
+        let made = |request: &str, place: &str| {
+            let field = Field {
+                in_row: true,
+                ..Field::default()
+            };
+            let story = Story::new(request, list(place, &[]));
+            written(
+                story,
+                "Press cmd+n",
+                "Reminders",
+                field,
+                "Buy stamps",
+                list(place, &["Buy stamps"]),
+            )
+        };
+        let is_told = |s: &Story| {
+            let p = s.claims(&[("Buy stamps is there", true, "Buy stamps")]);
+            matches!(p, Proof::Weak(all) if all.iter().any(|w| w.contains("it was made in")))
+        };
+        let request = "can you put buy stamps on my errands list, in reminders";
+        let wrong = made(request, "Today");
+        assert!(is_told(&wrong));
+        assert!(!is_told(&made(request, "Errands")));
+        assert!(is_told(&made(
+            "what did Lee want, stick it in reminders, under errands",
+            "Today"
+        )));
+        assert!(!is_told(&made("add buy stamps to my reminders", "Today")));
+        let moved = wrong.looks(
+            "Click \"Errands 6\"",
+            list("Errands", &["Buy stamps Today"]),
+        );
+        assert!(!is_told(&moved), "it was seen there");
+    }
+
+    #[test]
+    fn two_small_ones_are_not_one_small_and_one_large() {
+        let shop = |n: u32| {
+            let count = format!("Basket, {n} items");
+            let all = vec![
+                el(1, "link", "Kettle, blue"),
+                el(2, "link", "Kettle, blue, small"),
+                el(30 + n, "link", &count),
+            ];
+            snapshot("Safari", "Shop", all)
+        };
+        let add = |mut story: Story, beside: &str, n: u32| {
+            story.witness.landed(Input {
+                label: "Click \"Add to basket\"",
+                said: Vec::new(),
+                line: None,
+                sent: false,
+                effect: &Effect::Unknown,
+                reach: Reach::Acts,
+                field: None,
+                leaves: false,
+                brings_a_file: false,
+                beside: Some(beside.into()),
+            });
+            story.witness.see(&shop(n));
+            story.screen = shop(n);
+            story
+        };
+        let is_told = |story: &Story, needs: &[&str]| {
+            let checks: Vec<_> = needs
+                .iter()
+                .map(|n| (*n, true, "Basket, 2 items"))
+                .collect();
+            let p = story.claims(&checks);
+            matches!(p, Proof::Weak(all) if all.iter().any(|w| w.contains("every one of them")))
+        };
+        let both = |a, b| {
+            add(
+                add(Story::new("put 2 kettles in my basket", shop(0)), a, 1),
+                b,
+                2,
+            )
+        };
+        let mixed = both("Kettle, blue", "Kettle, blue, small");
+        assert!(is_told(&mixed, &["2 small blue kettles"]));
+        assert!(!is_told(&mixed, &["1 small blue kettle", "1 blue kettle"]));
+        let right = both("Kettle, blue, small", "Kettle, blue, small");
+        assert!(!is_told(&right, &["2 small blue kettles"]));
+        assert!(!is_told(&mixed, &["2 lamps"]), "of these nobody spoke");
+    }
+
+    #[test]
+    fn what_was_waited_for_has_come_however_they_put_it() {
+        let request = "once Photos is done exporting, write the film down";
+        let mut story = Story::new(request, notes(""));
+        let needs = [
+            ("Photos export finished", false, ""),
+            ("the film is written down", true, "Film"),
+        ];
+        let before = Story::new(request, notes("")).acts("Type into \"Note\"", notes("Film"));
+        assert_ne!(before.claims(&needs), Proof::Accepted, "nobody has waited");
+        story.witness.waited();
+        let story = story.acts("Type into \"Note\"", notes("Film"));
+        assert_eq!(story.claims(&needs), Proof::Accepted);
+    }
+
+    /// Of two ways that depend on something, one is never taken.
+    #[test]
+    fn what_was_only_to_be_done_in_another_case_is_not_missing() {
+        let request = "order my basket if it is 49, otherwise write the total into a note";
+        let story = Story::new(request, notes(""))
+            .acts("Type 9 characters into \"Note\"", notes("Total 61"));
+        let other = ("order the basket if it is 49", false, "");
+        assert_eq!(
+            story.claims(&[other, ("write the total into a note", true, "Total 61")]),
+            Proof::Accepted
+        );
+        assert_ne!(
+            story.claims(&[other, ("write the total into a note", false, "")]),
+            Proof::Accepted
+        );
+        let one_way = Story::new("order my basket if it is 49", notes(""));
+        let one_way = one_way.acts("Type 9 characters into \"Note\"", notes("Total 61"));
+        assert_ne!(
+            one_way.claims(&[other, ("the total", true, "Total 61")]),
+            Proof::Accepted
+        );
+    }
+
     /// Pressing buttons around a list adds nothing to it. What was to be written stands nowhere, and that says it.
     #[test]
     fn an_entry_that_nobody_wrote_is_not_there() {
@@ -1131,6 +1805,10 @@ mod tests {
                     detail: "the field now reads \"Swimming with Lee 17:00\"".into(),
                 },
                 reach: Reach::Acts,
+                field: None,
+                leaves: false,
+                brings_a_file: false,
+                beside: None,
             });
             story.acts("Press return", after)
         };
@@ -1152,6 +1830,10 @@ mod tests {
             sent: false,
             effect: &Effect::Unknown,
             reach: Reach::Acts,
+            field: None,
+            leaves: false,
+            brings_a_file: false,
+            beside: None,
         });
         story.witness.see(&full(line));
         let story = story.acts("Click \"New\"", full(""));
@@ -1171,6 +1853,10 @@ mod tests {
                 detail: "the window closed".into(),
             },
             reach: Reach::Acts,
+            field: None,
+            leaves: false,
+            brings_a_file: false,
+            beside: None,
         });
         let says = |need: &str| story.claims(&[(need, false, "")]);
         assert_eq!(
@@ -1256,6 +1942,10 @@ mod tests {
                     detail: format!("the field now reads \"{line}\""),
                 },
                 reach: Reach::Acts,
+                field: None,
+                leaves: false,
+                brings_a_file: false,
+                beside: None,
             });
             story.witness.see(&after);
             story.screen = after;
@@ -1286,6 +1976,10 @@ mod tests {
                 sent: false,
                 effect: &Effect::Unknown,
                 reach: Reach::Acts,
+                field: None,
+                leaves: false,
+                brings_a_file: false,
+                beside: None,
             });
             story.witness.see(&after);
             story.screen = after;
@@ -1322,6 +2016,10 @@ mod tests {
                 sent: false,
                 effect: &Effect::Unknown,
                 reach: Reach::Acts,
+                field: None,
+                leaves: false,
+                brings_a_file: false,
+                beside: None,
             });
             let named = folder("Papers", &["Old", "Trip"]);
             story.witness.see(&named);
@@ -1860,6 +2558,10 @@ mod tests {
                 detail: detail.into(),
             },
             reach: Reach::Acts,
+            field: None,
+            leaves: false,
+            brings_a_file: false,
+            beside: None,
         });
         assert!(story.proven_by(&format!("{detail} the week\"")));
         assert!(!story.proven_by("the field now reads \"Friday works for me, and so does any"));
@@ -1884,6 +2586,10 @@ mod tests {
                 detail: "the field now reads \"5550142\"".into(),
             },
             reach: Reach::Acts,
+            field: None,
+            leaves: false,
+            brings_a_file: false,
+            beside: None,
         });
         let typed = typed.looks("Press tab", card("5550142", true));
         let Proof::Weak(why) = typed.claims(&[("the phone", true, "5550142")]) else {
@@ -2126,5 +2832,108 @@ mod tests {
         };
         let story = Story::new(words, inbox(None)).acts("Press cmd+delete", gone);
         assert!(story.proven_by("gone row \"Nordlicht invoice\""));
+    }
+
+    fn types(mut story: Story, r: u32, text: &str, after: Snapshot) -> Story {
+        let field = Field::of(&story.screen, Ref(r));
+        let label = format!("Type into \"{}\"", field.as_ref().map_or("", |f| &f.name));
+        story.witness.landed(Input {
+            label: &label,
+            said: vec![text.into()],
+            line: Some(text.into()),
+            sent: false,
+            effect: &Effect::Unknown,
+            reach: Reach::Acts,
+            field,
+            leaves: false,
+            brings_a_file: false,
+            beside: None,
+        });
+        story.witness.see(&after);
+        story.screen = after;
+        story
+    }
+
+    #[test]
+    fn a_field_that_gives_its_value_back_is_noticed() {
+        let form = |from: &str, to: &str| {
+            let fields = vec![
+                valued(1, "field", "From", from),
+                valued(2, "field", "To", to),
+                el(3, "button", "Hall"),
+            ];
+            snapshot("App", "Booking", fields)
+        };
+        let story = Story::new("book the hall from 9:00 to 11:00", form("08:00", "10:00"));
+        let story = types(story, 1, "09:00", form("09:00", "10:00"));
+        assert!(story.witness.slips().is_empty());
+        let lost = types(story, 2, "11:00", form("08:00", "11:00"));
+        assert_eq!(
+            lost.witness.slips(),
+            [(Ref(1), "From".to_string(), "09:00".to_string())]
+        );
+        let Proof::Weak(why) = lost.claims(&[("the hall", true, "11:00")]) else {
+            panic!("it was believed");
+        };
+        assert!(why.iter().any(|w| w.contains("went back")), "{why:?}");
+        let kept = types(lost, 1, "09:00", form("09:00", "11:00"));
+        assert!(kept.witness.slips().is_empty());
+    }
+
+    /// The line that a value was read in says which of two it is.
+    #[test]
+    fn the_check_hears_where_a_value_was_read() {
+        let letter = vec![
+            el(1, "text", "Doors open at Hall 3 by the river"),
+            el(2, "text", "Parking is at Hall 5 behind it"),
+        ];
+        let form =
+            |place: &str| snapshot("Diary", "Show", vec![valued(3, "field", "Place", place)]);
+        let story = Story::new(
+            "write down where the show is",
+            snapshot("Mail", "Inbox", letter),
+        );
+        let story = story.looks("Open Diary", form(""));
+        let story = types(story, 3, "Hall 5", form("Hall 5"));
+        let told: Vec<String> = story
+            .witness
+            .account()
+            .into_iter()
+            .map(|t| t.shown)
+            .collect();
+        let is_told =
+            |t: &String| t.contains("taken from the line \"Parking is at Hall 5 behind it\"");
+        assert!(told.iter().any(is_told), "{told:?}");
+    }
+
+    #[test]
+    fn a_folder_inside_the_one_that_was_reached_is_still_to_be_opened() {
+        let folder = |r: u32, name: &str| {
+            let mut field = valued(r + 10, "field", "", name);
+            field.depth = 2;
+            [el(r, "row", "3 March -- Folder"), field]
+        };
+        let papers = |all: &[&str]| {
+            let rows = (1..).zip(all).flat_map(|(r, name)| folder(r, name));
+            snapshot("Files", "Papers", rows.collect())
+        };
+        let made = |words: &str| {
+            let story = Story::new(words, papers(&["Taxes"]));
+            let story = story.acts("Press cmd+shift+n", papers(&["Taxes", "Lamps"]));
+            story.witness.stopped_short(words)
+        };
+        let short = Some(("Papers".to_string(), "Taxes".to_string()));
+        for words in [
+            "new folder Lamps in Papers, Taxes",
+            "in papers there's the taxes folder, make Lamps in there",
+        ] {
+            assert_eq!(made(words), short, "{words}");
+        }
+        for words in [
+            "new folder Lamps in Papers",
+            "new folder Lamps in Papers, and then look for the bill from Taxes",
+        ] {
+            assert_eq!(made(words), None, "{words}");
+        }
     }
 }

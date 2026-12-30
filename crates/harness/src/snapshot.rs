@@ -1,7 +1,7 @@
 //! The compact text form of a window. One line per element, dialogs first, and nothing on screen
 //! can start a line of its own or hide characters from the person.
 
-use contract::{Element, Snapshot, Source};
+use contract::{Element, Ref, Snapshot, Source};
 use policy::{clean, normalise, shorten};
 use std::{
     collections::HashMap,
@@ -191,28 +191,43 @@ pub fn is_entry(role: &str) -> bool {
     matches!(role, "row" | "cell" | "listitem" | "treeitem")
 }
 
-/// The name of an entry that is kept in a field without a name inside it, as in lists of files.
-fn name_inside<'a>(entry: &Element, first_inside: Option<&&'a Element>) -> Option<&'a str> {
-    let field = first_inside.filter(|f| {
-        f.role == "field" && f.depth > entry.depth && !f.secure && clean(&f.name).is_empty()
-    })?;
+/// The field without a name of its own that holds the name of an entry, as in lists of files. Arrows, pictures and
+/// buttons may stand in front of it. `inside` is everything after the entry.
+fn name_inside<'a>(entry: &Element, inside: &[&'a Element]) -> Option<&'a Element> {
+    let is_decoration = |e: &&&Element| {
+        matches!(
+            e.role.as_str(),
+            "disclosure" | "image" | "checkbox" | "radio" | "button"
+        )
+    };
+    let mut own = inside
+        .iter()
+        .take_while(|e| e.depth > entry.depth)
+        .skip_while(is_decoration);
+    let field = own
+        .next()
+        .filter(|f| f.role == "field" && !f.secure && clean(&f.name).is_empty())?;
     let name = field.value.as_deref().filter(|v| !clean(v).is_empty())?;
-    (is_entry(&entry.role) && !entry.name.contains(name)).then_some(name)
+    (is_entry(&entry.role) && !entry.name.contains(name)).then_some(*field)
 }
 
 /// Drop noise, and fold a label into the unnamed control right after it. Whatever is printed or compared goes through
 /// here, so that the model can quote a line exactly as it saw it.
 pub fn prune<'a>(elements: impl Iterator<Item = &'a Element>) -> Vec<Shown<'a>> {
     let mut out: Vec<Shown<'a>> = Vec::new();
-    let mut elements = elements.filter(|e| !is_noise(e)).peekable();
-    while let Some(e) = elements.next() {
-        if let Some(name) = name_inside(e, elements.peek()) {
+    let elements: Vec<&Element> = elements.filter(|e| !is_noise(e)).collect();
+    let mut said: Option<Ref> = None;
+    for (at, &e) in elements.iter().enumerate() {
+        if said == Some(e.r) {
+            continue;
+        }
+        if let Some(field) = name_inside(e, &elements[at + 1..]) {
             out.push(Shown {
                 element: e,
-                label: Some(name),
+                label: field.value.as_deref(),
             });
             // Said once. While the name is being changed, the field is what matters.
-            elements.next_if(|field| !field.states.focused);
+            said = (!field.states.focused).then_some(field.r);
             continue;
         }
         let unnamed = clean(&e.name).is_empty()
@@ -682,6 +697,32 @@ mod tests {
         let field = "r2 field (no label) =\"a.pdf\" focused\n";
         let text = list(true);
         assert!(text.contains(&format!("{row}{field}")), "{text}");
+    }
+
+    /// In real lists an arrow and a picture stand in front of the name, and buttons too.
+    #[test]
+    fn the_name_of_a_row_is_found_behind_what_only_decorates_it() {
+        let inside = |mut e: Element| {
+            e.depth = 2;
+            e
+        };
+        let rows = vec![
+            el(1, "row", "3 March -- Folder"),
+            inside(el(2, "disclosure", "")),
+            inside(el(3, "image", "folder icon")),
+            inside(valued(4, "field", "", "Taxes")),
+            el(5, "row", "Lamp"),
+            inside(valued(6, "field", "Amount", "2")),
+        ];
+        let text = render(&snapshot("App", "Files", rows), Budget::default());
+        assert!(
+            text.contains("r1 row \"Taxes\" =\"3 March -- Folder\"\n"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("r4 ") && text.contains("r5 row \"Lamp\"\n"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -1,5 +1,8 @@
+use crate::lexicon::{INVITEE, RECIPIENT};
+use crate::text::normalise;
 use contract::{Epoch, Input};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 
 /// Proof that policy allowed one exact input. The executor accepts nothing else.
 ///
@@ -27,6 +30,8 @@ pub struct Note {
     /// The details tell it from others of its kind. Two photos can both be liked with nothing else on the page to tell
     /// them apart, and nobody wants the same order placed twice.
     pub(crate) is_one_of_a_kind: bool,
+    /// Words for somebody, which are the same letter even if a few of them differ.
+    pub(crate) is_letter: bool,
 }
 
 impl Note {
@@ -35,6 +40,37 @@ impl Note {
         let has_details = self.details.iter().any(|(_, v)| !v.trim().is_empty());
         self.goes_out && self.is_one_of_a_kind && has_details
     }
+
+    /// Whether this is the same thing once more, for the same people and in nearly the same words. A planner that has lost
+    /// the thread writes "10 minutes" where it wrote "ten minutes" before.
+    pub(crate) fn repeats(&self, other: &Self) -> bool {
+        let is_like = |((name, a), (other_name, b)): (&(String, String), &(String, String))| {
+            // Two groups that share most of their names are still not the same people.
+            let is_text = !RECIPIENT.is_in(name) && !INVITEE.is_in(name);
+            name == other_name && (a == b || (self.is_letter && is_text && is_reworded(a, b)))
+        };
+        self.goes_out == other.goes_out
+            && self.is_one_of_a_kind == other.is_one_of_a_kind
+            && self.details.len() == other.details.len()
+            && self.details.iter().zip(&other.details).all(is_like)
+    }
+}
+
+/// Two sentences that share most of their words. Names and short answers are only the same if they are equal, and another
+/// number, such as an hour or a room, makes it another message. A number that only one of them has may be written out in the other.
+fn is_reworded(a: &str, b: &str) -> bool {
+    const SHORTEST: usize = 4;
+    let (a, b) = (normalise(a), normalise(b));
+    let (a, b): (HashSet<&str>, HashSet<&str>) = (a.split(' ').collect(), b.split(' ').collect());
+    let has_number_of_its_own = |a: &HashSet<&str>, b: &HashSet<&str>| {
+        let is_number = |w: &&&str| w.chars().any(|c| c.is_ascii_digit());
+        a.difference(b).any(|w| is_number(&w))
+    };
+    if has_number_of_its_own(&a, &b) && has_number_of_its_own(&b, &a) {
+        return false;
+    }
+    let (shared, all) = (a.intersection(&b).count(), a.union(&b).count());
+    a.len().min(b.len()) >= SHORTEST && shared * 5 >= all * 3
 }
 
 impl Permit {

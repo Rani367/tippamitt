@@ -1016,10 +1016,185 @@ fn the_same_letter_goes_out_once() {
     g.went_out(&first.app, note);
     let again = judge(&mut g, &first, send(&first));
     assert!(matches!(again, Verdict::IsOut), "{again:?}");
+    let reworded = compose_mail("sam", "The numbers are in now");
+    let again = judge(&mut g, &reworded, send(&reworded));
+    assert!(
+        matches!(again, Verdict::IsOut),
+        "nearly the same: {again:?}"
+    );
+    let dana = compose_mail("dana", "The numbers are in");
+    heads_up(judge(&mut g, &dana, send(&dana)));
     let other = compose_mail("sam", "One more thing about the numbers");
     heads_up(judge(&mut g, &other, send(&other)));
     // A new request may well mean the same letter.
     g.begin_task("send that to sam again", Epoch(2));
     let again = g.judge(send(&first), &ctx(&first), Epoch(2));
     heads_up(again);
+}
+
+/// What Tip has made himself in this task he takes away again without a word. The same key on anything else is asked about,
+/// and so is every command that is about more than what is selected.
+#[test]
+fn only_what_is_from_this_task_is_taken_back_without_a_word() {
+    let app = app("com.apple.reminders", "Reminders");
+    let picked = |r: u32, name: &str| Element {
+        states: States {
+            selected: true,
+            ..States::default()
+        },
+        ..el(r, "row", name)
+    };
+    let list = |rows: Vec<Element>| window(&app, "Home", rows);
+    let press = || Input::Key {
+        app: app.clone(),
+        keys: "delete".into(),
+    };
+    let judge = |s: &Snapshot, ours: Option<u32>, input: Input| {
+        let mut gate = Gate::default();
+        gate.begin_task("add tape to my list", Epoch(1));
+        gate.is_from_us(ours.map(Ref));
+        let facts = Context {
+            app: &app,
+            rule: AppRule::Allow,
+            snapshot: s,
+            receiver: None,
+        };
+        matches!(gate.judge(input, &facts, Epoch(1)), Verdict::Allow(_))
+    };
+    let one = list(vec![picked(1, "Tape"), el(2, "row", "Glue")]);
+    assert!(judge(&one, Some(1), press()));
+    assert!(!judge(&one, None, press()));
+    assert!(!judge(&one, Some(2), press()), "something else is selected");
+    let two = list(vec![picked(1, "Tape"), picked(2, "Glue")]);
+    assert!(!judge(&two, Some(1), press()), "theirs would go as well");
+    let menu = |label: &str| Input::Menu {
+        app: app.clone(),
+        path: vec!["Edit".into(), label.into()],
+    };
+    assert!(judge(&one, Some(1), menu("Delete")));
+    assert!(!judge(&one, Some(1), menu("Delete List")));
+}
+
+/// The selected entry is Tip's own, and still what is pressed is about something else.
+#[test]
+fn what_takes_more_than_the_selected_entry_is_no_taking_back() {
+    let reminders = app("com.apple.reminders", "Reminders");
+    let finder = app("com.apple.finder", "Finder");
+    let selected = |e: Element| Element {
+        states: States {
+            selected: true,
+            ..States::default()
+        },
+        ..e
+    };
+    let side = |r: u32, name: &str| Element {
+        group: Some("outline \"Sidebar\"".into()),
+        ..el(r, "row", name)
+    };
+    let own = || selected(el(1, "row", "Tape"));
+    let is_silent = |s: &Snapshot, input: Input| {
+        let mut gate = Gate::default();
+        gate.begin_task("add tape to my list", Epoch(1));
+        gate.is_from_us(Some(Ref(1)));
+        let facts = Context {
+            app: &s.app,
+            rule: AppRule::Allow,
+            snapshot: s,
+            receiver: None,
+        };
+        matches!(gate.judge(input, &facts, Epoch(1)), Verdict::Allow(_))
+    };
+    let key = |app: &AppInfo, keys: &str| Input::Key {
+        app: app.clone(),
+        keys: keys.into(),
+    };
+    let press = |r: u32, role: &str| click(&el(r, role, "Delete"));
+    let list = |rows: Vec<Element>| window(&reminders, "Home", rows);
+
+    let folder = window(&finder, "Documents", vec![own(), el(2, "row", "Taxes")]);
+    for keys in [
+        "cmd+shift+delete",
+        "cmd+opt+shift+backspace",
+        "cmd+opt+delete",
+    ] {
+        assert!(!is_silent(&folder, key(&finder, keys)), "{keys}");
+    }
+
+    let plain = list(vec![side(5, "Home"), own(), el(2, "row", "Glue")]);
+    assert!(is_silent(&plain, key(&reminders, "delete")));
+    let mut beside = plain.clone();
+    beside.elements[0].states.selected = true;
+    assert!(
+        is_silent(&beside, key(&reminders, "delete")),
+        "the open list"
+    );
+    beside.focus = Some(Ref(5));
+    assert!(
+        !is_silent(&beside, key(&reminders, "delete")),
+        "the key goes to the list, with all that is on it"
+    );
+
+    let both = list(vec![own(), selected(el(2, "row", "Home"))]);
+    assert!(
+        !is_silent(&both, key(&reminders, "delete")),
+        "an entry with the name of its list is an entry"
+    );
+
+    let mut asks = list(vec![own(), el(8, "text", "Delete the list “Home”?")]);
+    asks.elements.push(el(9, "button", "Delete"));
+    assert!(
+        is_silent(&asks, press(9, "button")),
+        "a button of the window"
+    );
+    asks.window.modal = true;
+    assert!(!is_silent(&asks, press(9, "button")), "a dialog about more");
+
+    let inside = |r: u32| Element {
+        depth: 2,
+        ..el(r, "button", "Delete")
+    };
+    let rows = list(vec![own(), inside(6), el(2, "row", "Glue"), inside(7)]);
+    assert!(is_silent(&rows, press(6, "button")));
+    assert!(!is_silent(&rows, press(7, "button")), "the one of the glue");
+    let menu = list(vec![
+        own(),
+        el(2, "row", "Glue"),
+        el(9, "menuitem", "Delete"),
+    ]);
+    assert!(
+        !is_silent(&menu, press(9, "menuitem")),
+        "a menu can belong to another row than the selected one"
+    );
+}
+
+/// Nearly the same words about another hour or room are another message.
+#[test]
+fn a_letter_with_other_numbers_is_another_letter() {
+    let mut g = gate(
+        "mail sam when his lesson is, and mail dana levi, sam reed and sam okafor that it is off",
+    );
+    let send = |s: &Snapshot| click(&s.elements[0]);
+    let mail = |text: &str| compose_mail("sam", text);
+    let first = mail("Your lesson on Friday is at 15:00 in room 4");
+    let h = heads_up(judge(&mut g, &first, send(&first)));
+    let permit = g
+        .approve_live(&h.id, &send(&first), &ctx(&first), Epoch(1))
+        .unwrap();
+    let note = permit.note().clone();
+    g.went_out(&first.app, note);
+    let other = mail("Your lesson on Friday is at 17:00 in room 4");
+    heads_up(judge(&mut g, &other, send(&other)));
+    let two = |to: &str| compose_mail(to, "The lesson on Friday is off");
+    let first_two = two("Dana Levi, Sam Reed");
+    let h = heads_up(judge(&mut g, &first_two, send(&first_two)));
+    let permit = g
+        .approve_live(&h.id, &send(&first_two), &ctx(&first_two), Epoch(1))
+        .unwrap();
+    g.went_out(&first_two.app, permit.note().clone());
+    let other_two = two("Dana Levi, Sam Okafor");
+    let to_others = judge(&mut g, &other_two, send(&other_two));
+    assert!(!matches!(to_others, Verdict::IsOut), "to somebody else");
+    let same = mail("Your lesson on Friday is at 15:00, in room 4");
+    let again = judge(&mut g, &same, send(&same));
+    assert!(matches!(again, Verdict::IsOut), "{again:?}");
 }

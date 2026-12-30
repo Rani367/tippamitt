@@ -1,10 +1,14 @@
 //! What Rust itself saw happen during a task: how the Mac looked at the start, which inputs landed, and what was
 //! different afterwards. A claim that a task is done is checked against this and against the screen as it is now.
 
-use crate::days::dates;
+use crate::days::{dates, names_a_day, today};
+use crate::forms::{is_same, order};
 use crate::grammar::takes_text;
+use crate::made::{Again, Field, Ledger, Listed, Look as Window, begins_with};
 use crate::routine::awaited;
-use crate::snapshot::{is_clock, is_entry, line, prune, quote, unbroken};
+use crate::snapshot::{
+    fingerprint, is_clock, is_entry, is_renaming, is_static, line, prune, quote, unbroken,
+};
 use crate::times::{Entry, times};
 use crate::words::{joins_words, same, telling};
 use contract::{Effect, Element, Ref, Snapshot, WindowRef};
@@ -20,10 +24,13 @@ const MAX_CHANGES: usize = 24;
 const MAX_KEPT: usize = 10;
 /// Inputs that the check is told about.
 const MAX_TOLD: usize = 40;
+/// What the account says about a step of which nothing could be read back.
+const UNSEEN: &str = "sent, effect not seen";
 
 /// One element in the words that a model is shown.
 #[derive(Clone, Debug)]
 pub struct Fact {
+    r: Ref,
     /// Role, name, value and state, for comparing two looks.
     key: String,
     /// The same without what is selected or unfolded.
@@ -33,11 +40,15 @@ pub struct Fact {
     /// The line that the prompt shows, without the reference.
     pub shown: String,
     /// Its name and value.
-    says: String,
+    pub says: String,
     /// What it may be called: the first line of its name, its label and its value, up to a comma.
     titles: Vec<String>,
     /// The row or the words beside it.
     place: Option<String>,
+    /// The day that its list is about, as in the columns of a week.
+    day: Option<String>,
+    /// Part of the list of places beside the contents.
+    is_place: bool,
     /// It says how something is set, and not only what is there.
     is_setting: bool,
     /// It is selected or unfolded.
@@ -79,10 +90,23 @@ impl Fact {
     /// Its title and all it says, unless somebody typed it.
     pub fn entry(&self) -> Option<Entry<'_>> {
         let title = self.titles.first().filter(|_| !self.is_field)?;
+        let place = self.place.as_ref().filter(|p| names_a_day(p));
+        let place = place.or(self.day.as_ref()).or(self.place.as_ref());
         Some(Entry {
             title,
             says: &self.says,
-            place: self.place.as_deref().unwrap_or_default(),
+            place: place.map_or("", String::as_str),
+        })
+    }
+
+    /// The same for the account of what was made. Only what can stand for something that somebody keeps.
+    fn listed(&self) -> Option<Listed<'_>> {
+        let role = self.shown.split(' ').next().unwrap_or_default();
+        let is_thing = is_entry(role) || matches!(role, "button" | "image");
+        (is_thing && !self.is_field && !self.titles.is_empty()).then(|| Listed {
+            r: self.r,
+            titles: self.titles().collect(),
+            is_place: self.is_place,
         })
     }
 
@@ -162,7 +186,10 @@ struct Landed {
     has_effect: bool,
     /// The title of the window in which it landed.
     place: String,
+    app: String,
     window: Option<WindowRef>,
+    brings_a_file: bool,
+    beside: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -177,6 +204,8 @@ enum Outcome {
 struct Seen {
     name: String,
     place: String,
+    /// It can be opened and has something inside.
+    is_folder: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -199,10 +228,21 @@ pub struct Input<'a> {
     pub sent: bool,
     pub effect: &'a Effect,
     pub reach: Reach,
+    /// The field that it was typed into, as it was before.
+    pub field: Option<Field>,
+    /// It went to another entry, window or app.
+    pub leaves: bool,
+    /// What it brings goes into a folder and shows nothing here. That it did something is all that is known.
+    pub brings_a_file: bool,
+    /// What it belongs to, if several controls here have the same name, as each lamp in a shop has a button to add it.
+    pub beside: Option<String>,
 }
 
 struct Look {
     window: WindowRef,
+    app: String,
+    /// Its title without counters, see [`place_key`].
+    place: String,
     title: String,
     facts: HashMap<Ref, (Fact, Option<String>)>,
 }
@@ -253,17 +293,59 @@ pub struct Witness {
     vocabulary: HashSet<String>,
     /// The window in which an entry of a list was last seen, by its name.
     whereabouts: HashMap<String, Seen>,
+    /// What Tip has carried from one place to another: its name, where it was and where it is.
+    carried: Vec<[String; 3]>,
     /// Steps that the person said no to.
     declined: Vec<String>,
     /// Something was waited for, and it has come.
     has_waited: bool,
     /// How many inputs had landed when the person put something else in the place of what they had asked for.
     corrected_at: Option<usize>,
+    /// What Tip has made himself.
+    pub made: Ledger,
+    /// Values that a field has taken, to see whether it keeps them.
+    held: Vec<Held>,
+    /// The fields that have given back their value, in the window as it was seen last.
+    slips: Vec<(Ref, String, String)>,
+    /// What windows said that nobody has typed, line by line, each with its app. Values are mostly taken from there.
+    read: Vec<(String, String)>,
+    /// The window as it was when all this was last looked through, to leave out looks at which nothing is new.
+    print: Option<(u64, Option<Ref>, usize)>,
+}
+
+/// A value that a field has taken.
+#[derive(Clone, Debug)]
+struct Held {
+    window: Option<WindowRef>,
+    r: Ref,
+    name: String,
+    /// What it held before, and what it held right after.
+    was: String,
+    is: Option<String>,
 }
 
 fn title_of(s: &Snapshot) -> String {
     // Counters such as "98 messages" come and go in the same window.
     normalise(&s.window.title.replace(char::is_numeric, ""))
+}
+
+/// The title of a window without the numbers that only count what is in it, as in "Notes, 44 notes" and "Inbox (3)". A
+/// year or the number of a room belongs to the name.
+fn place_key(title: &str) -> String {
+    let is_number = |w: &str| w.chars().all(|c| c.is_ascii_digit());
+    let bare: Vec<&str> = title.split_whitespace().collect();
+    let counts = |i: usize| {
+        let word = bare[i];
+        let next = bare.get(i + 1).and_then(|n| n.chars().next());
+        let is_enclosed = word.starts_with('(') && word.ends_with(')');
+        let inside = word.trim_matches(['(', ')', ',']);
+        is_number(inside) && (is_enclosed || next.is_some_and(char::is_lowercase))
+    };
+    let kept: Vec<&str> = (0..bare.len())
+        .filter(|i| !counts(*i))
+        .map(|i| bare[i])
+        .collect();
+    normalise(&kept.join(" "))
 }
 
 /// What the elements of a window say. Values that must stay secret are not among them.
@@ -327,6 +409,7 @@ pub fn facts(s: &Snapshot) -> Vec<(Ref, Fact, Option<String>)> {
                 is_choice,
             });
             let place = place_of(&s.elements, e.r);
+            let day = e.group.clone().filter(|g| names_a_day(g));
             let is_in_row = place.as_ref().is_some_and(|p| p.row.is_some());
             let offers = match e.role.as_str() {
                 "menuitem" | "option" => Offers::Choice,
@@ -337,6 +420,7 @@ pub fn facts(s: &Snapshot) -> Vec<(Ref, Fact, Option<String>)> {
                 _ => Offers::Nothing,
             };
             let fact = Fact {
+                r: e.r,
                 offers,
                 switch,
                 key,
@@ -349,6 +433,8 @@ pub fn facts(s: &Snapshot) -> Vec<(Ref, Fact, Option<String>)> {
                     .filter_map(title_in)
                     .collect(),
                 place: place.map(|p| p.words),
+                day,
+                is_place: in_sidebar(e),
                 is_setting,
                 is_picked: e.states.selected || e.states.expanded == Some(true),
                 is_field: takes_text(e),
@@ -391,6 +477,17 @@ pub fn in_sidebar(e: &Element) -> bool {
         .is_some_and(|g| g.to_lowercase().contains("sidebar"))
 }
 
+/// Lists of files say what each of them is, and what has something inside can be unfolded.
+fn is_folder(row: &Element, all: &[Element]) -> bool {
+    const KIND: &str = "folder ordner dossier carpeta cartella pasta";
+    let is_said = normalise(&row.name)
+        .split(' ')
+        .any(|w| KIND.split(' ').any(|k| k == w));
+    let after = all.iter().skip_while(|e| e.r != row.r).skip(1);
+    let mut inside = after.take_while(|e| e.depth > row.depth);
+    is_said || row.states.expanded.is_some() || inside.any(|e| e.role == "disclosure")
+}
+
 fn makes_a_folder(l: &Landed) -> bool {
     let key = normalise(l.key());
     key == "cmd shift n" || key.contains("new folder")
@@ -414,6 +511,7 @@ impl Witness {
                 let seen = Seen {
                     name: clean(x.label.unwrap_or(&x.element.name)),
                     place: clean(&s.window.title),
+                    is_folder: is_folder(x.element, &s.elements),
                 };
                 if in_sidebar(x.element) {
                     // It leads there from every window, and is in none of them.
@@ -423,6 +521,7 @@ impl Witness {
                     };
                     self.whereabouts.entry(name).or_insert(nowhere);
                 } else {
+                    self.see_what_came(&name, &seen);
                     self.whereabouts.insert(name, seen);
                 }
             }
@@ -445,9 +544,18 @@ impl Witness {
         let facts: HashMap<_, _> = facts.into_iter().map(|(r, f, g)| (r, (f, g))).collect();
         let now = Look {
             window: s.window.window,
+            app: s.app.name.clone(),
+            place: place_key(&s.window.title),
             title,
             facts,
         };
+        let print = Some((fingerprint(s), s.focus, self.landed.len()));
+        if self.print != print {
+            self.print = print;
+            self.see_what_was_made(s, &now);
+            self.see_what_holds(s);
+            self.read_lines(s);
+        }
         if let Some(last) = &self.last
             && (last.window, &last.title) != (now.window, &now.title)
             && let Some(input) = self.landed.last_mut()
@@ -459,6 +567,15 @@ impl Witness {
             && let Some(input) = self.landed.last_mut().filter(|l| !l.scrolls())
         {
             let mut changes = changes(last, &now);
+            let gone = changes
+                .iter()
+                .filter(|c| c.how == "gone" && c.fact.shown.starts_with("row "));
+            let dropped: Vec<(String, String)> = dropped_on(&input.label)
+                .map(|goal| {
+                    gone.filter_map(|c| Some((c.fact.titles.last()?.clone(), goal.clone())))
+                        .collect()
+                })
+                .unwrap_or_default();
             input.has_effect |= changes.iter().any(|c| !c.is_look);
             if changes.len() <= MAX_CHANGES {
                 // When a form opens as well, what now says something else and what is selected matters most.
@@ -471,9 +588,182 @@ impl Witness {
                     }
                 }
             }
+            let from = self.place.clone();
+            for (name, goal) in dropped {
+                self.carry(&name, from.clone(), goal);
+            }
         }
         self.last = Some(now);
         self.place = clean(&s.window.title);
+    }
+
+    /// An entry that stood somewhere else until the last step, which was more than a look, was carried here by it.
+    fn see_what_came(&mut self, name: &str, seen: &Seen) {
+        let was = self.whereabouts.get(name).map(|s| s.place.clone());
+        let has_acted = self.landed.last().is_some_and(|l| l.reach == Reach::Acts);
+        if let Some(was) = was.filter(|p| has_acted && !p.is_empty() && *p != seen.place) {
+            self.carry(&seen.name, was, seen.place.clone());
+        }
+    }
+
+    fn carry(&mut self, name: &str, from: String, to: String) {
+        self.carried.retain(|[n, ..]| n != name);
+        self.carried.push([name.into(), from, to]);
+    }
+
+    /// What Tip has taken away from the place in front in this task, and where it is now. Whoever comes back for it would
+    /// look for it in vain.
+    pub fn went_from_here(&self) -> impl Iterator<Item = (&str, &str)> {
+        let gone = self
+            .carried
+            .iter()
+            .filter(|[_, from, _]| *from == self.place);
+        gone.map(|[name, _, to]| (name.as_str(), to.as_str()))
+    }
+
+    fn see_what_was_made(&mut self, s: &Snapshot, now: &Look) {
+        let same = self
+            .last
+            .as_ref()
+            .filter(|l| (l.window, &l.title) == (now.window, &now.title));
+        let gone = same
+            .filter(|_| self.made.has_any())
+            .map_or(Vec::new(), |last| changes(last, now));
+        let gone: Vec<Fact> = gone
+            .into_iter()
+            .filter(|c| c.how == "gone")
+            .map(|c| c.fact)
+            .collect();
+        self.made.see(&Window {
+            app: &now.app,
+            place: &now.place,
+            title: &clean(&s.window.title),
+            entries: now.listed(),
+            is_naming: is_renaming(s),
+            gone: gone.iter().filter_map(Fact::listed).collect(),
+        });
+    }
+
+    /// Whether the fields still hold what they took. Some give it back as soon as another field gets the keyboard.
+    fn see_what_holds(&mut self, s: &Snapshot) {
+        let here = self
+            .held
+            .iter_mut()
+            .filter(|h| h.window == Some(s.window.window));
+        for h in here {
+            let live = s.elements.iter().find(|e| e.r == h.r && !e.secure);
+            if let Some(e) = live {
+                h.is.get_or_insert_with(|| e.value.clone().unwrap_or_default());
+            }
+        }
+        self.slips = self.slipped(s);
+    }
+
+    /// The same as [`Self::slipped`] for the last look.
+    pub fn slips(&self) -> &[(Ref, String, String)] {
+        &self.slips
+    }
+
+    /// Fields that hold again what they held before, although they had taken something else: the reference and name of
+    /// each, and what it lost.
+    pub fn slipped(&self, s: &Snapshot) -> Vec<(Ref, String, String)> {
+        let here = self
+            .held
+            .iter()
+            .filter(|h| h.window == Some(s.window.window));
+        here.filter_map(|h| {
+            let e = s.elements.iter().find(|e| e.r == h.r)?;
+            let now = e.value.as_deref().unwrap_or_default();
+            let took = h.is.as_deref().filter(|is| *is != h.was)?;
+            // "9:00" that turns into "09:00" is still there, only written in the way of the field.
+            let is_kept =
+                is_same(took, now, order(s, today())) || normalise(took) == normalise(now);
+            (now == h.was && !is_kept).then(|| (h.r, h.name.clone(), took.to_string()))
+        })
+        .collect()
+    }
+
+    /// Words of a mail, a page or a chat, for telling later from which of its lines a value came.
+    fn read_lines(&mut self, s: &Snapshot) {
+        const MOST: usize = 600;
+        const LONGEST: usize = 160;
+        let is_text = |e: &&Element| !e.secure && (is_static(e) || e.multiline || e.role == "text");
+        let texts = s.elements.iter().filter(is_text);
+        let texts = texts.flat_map(|e| e.value.as_deref().unwrap_or(&e.name).lines());
+        for l in texts.map(clean) {
+            let is_own = || {
+                self.landed
+                    .iter()
+                    .flat_map(|w| &w.said)
+                    .any(|t| t.contains(&l))
+            };
+            let fits = l.contains(' ') && l.chars().count() <= LONGEST && self.read.len() < MOST;
+            if fits && !self.read.iter().any(|(_, known)| *known == l) && !is_own() {
+                self.read.push((s.app.name.clone(), l));
+            }
+        }
+    }
+
+    /// The one line of another app that a typed value was read in, for a value that is only a part of it. A model easily
+    /// takes the wrong one of two that stand close together.
+    fn source_of(&self, value: &str, app: &str) -> Option<&str> {
+        const LONGEST: usize = 60;
+        let own = normalise(value);
+        if own.is_empty() || value.contains('\n') || value.chars().count() > LONGEST {
+            return None;
+        }
+        let holds = |(from, l): &&(String, String)| {
+            let line = normalise(l);
+            from != app && line != own && format!(" {line} ").contains(&format!(" {own} "))
+        };
+        let mut lines = self.read.iter().filter(holds);
+        let (_, first) = lines.next()?;
+        lines.next().is_none().then_some(first.as_str())
+    }
+
+    /// A place that was read in a line with another time than the one at which the entry begins, while a line with that time
+    /// was read as well, as in "Departs 08:42 from Harbour" and "Arrives 10:05 at the Centre". Says the place, its line and
+    /// the other one.
+    pub fn place_of_another_time(&self, begins: u32) -> Option<(&str, &str, &str)> {
+        const PLACES: &str =
+            "location place where ort lugar ubicacion lieu luogo posizione localizacao";
+        let is_place = |l: &&Landed| {
+            let field = l.label.rsplit_once(" into ").map(|(_, f)| normalise(f));
+            field.is_some_and(|f| f.split(' ').any(|w| PLACES.split(' ').any(|p| p == w)))
+        };
+        let last = self.landed.iter().rfind(is_place)?;
+        let typed = last.line.as_deref()?;
+        let own = self.source_of(typed, &last.app)?;
+        let is_at = |l: &str| crate::times::times(l).as_slice() == [begins];
+        let (from, _) = self.read.iter().find(|(_, l)| l == own)?;
+        let mut others = self.read.iter().filter(|(app, l)| app == from && is_at(l));
+        let (_, right) = others.next().filter(|_| others.next().is_none())?;
+        let is_other = crate::times::times(own).len() == 1 && !is_at(own);
+        is_other.then_some((typed, own, right.as_str()))
+    }
+
+    /// What was put into a basket and not taken out of it again, by the words beside each button.
+    pub fn put_in_basket(&self) -> impl Iterator<Item = &str> {
+        const PUTS: &str = "add basket cart bag warenkorb panier cesta carrito carrello cestino";
+        let deeds = || {
+            self.landed
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.reach == Reach::Acts)
+        };
+        let puts = |l: &Landed| {
+            let key = normalise(l.key());
+            !policy::takes_away(l.key()) && key.split(' ').any(|w| PUTS.split(' ').any(|p| p == w))
+        };
+        deeds()
+            .filter(move |(_, l)| puts(l))
+            .filter_map(move |(at, l)| {
+                let beside = l.beside.as_deref()?;
+                let is_back = |(i, o): (usize, &Landed)| {
+                    i > at && o.beside == l.beside && policy::takes_away(o.key())
+                };
+                (!deeds().any(is_back)).then_some(beside)
+            })
     }
 
     pub fn landed(&mut self, input: Input<'_>) {
@@ -487,6 +777,7 @@ impl Witness {
             Effect::NoVisibleChange => return,
         };
         self.declined.retain(|d| d != input.label);
+        self.keep_account(&input);
         self.landed.push(Landed {
             label: input.label.to_string(),
             said: input.said,
@@ -495,10 +786,53 @@ impl Witness {
             outcome,
             reach: input.reach,
             changes: Vec::new(),
+            brings_a_file: input.brings_a_file,
+            beside: input.beside,
             has_effect: false,
             place: self.place.clone(),
+            app: self
+                .last
+                .as_ref()
+                .map(|l| l.app.clone())
+                .unwrap_or_default(),
             window: self.last.as_ref().map(|l| l.window),
         });
+    }
+
+    /// What this input means for what Tip has made, and for the values that fields hold.
+    fn keep_account(&mut self, input: &Input<'_>) {
+        let Some(last) = &self.last else {
+            return;
+        };
+        if input.sent {
+            self.held.clear();
+            return self.made.sent(&last.app);
+        }
+        let Some((field, text)) = input.field.as_ref().zip(input.said.first()) else {
+            let did = input.reach == Reach::Acts;
+            // Another entry may have a field of the same name. Only the way to the next field stays in this form.
+            if input.leaves || (did && input.label != "Press tab") {
+                self.held.clear();
+            }
+            return self
+                .made
+                .pressed(&last.app, key_of(input.label), did, input.leaves);
+        };
+        if input.reach != Reach::Acts {
+            return;
+        }
+        let place = (last.app.as_str(), last.place.as_str(), self.place.as_str());
+        self.made.typed(place, &last.listed(), field, text);
+        if let Some(r) = field.r.filter(|_| !field.multiline) {
+            self.held.retain(|h| h.r != r);
+            self.held.push(Held {
+                window: Some(last.window),
+                r,
+                name: field.name.clone(),
+                was: field.value.clone(),
+                is: None,
+            });
+        }
     }
 
     pub fn declined(&mut self, label: &str) {
@@ -515,7 +849,10 @@ impl Witness {
         let Some((clause, _)) = awaited(request).filter(|_| self.has_waited) else {
             return false;
         };
-        let (about, clause) = (telling(need), telling(&clause));
+        /// "Is done exporting" and "the export has finished" say the same.
+        const ENDED: &str = "finish finished done complete completed ended over ready through";
+        let (mut about, clause) = (telling(need), telling(&clause));
+        about.retain(|w| !ENDED.split(' ').any(|e| e == w));
         !about.is_empty() && about.iter().all(|w| clause.iter().any(|c| same(c, w)))
     }
 
@@ -674,6 +1011,172 @@ impl Witness {
         });
         let mut twice = made.filter(|(_, f, _)| !seen.insert(f.says.as_str()));
         twice.next().map(|(_, f, _)| clean(&f.says))
+    }
+
+    /// What Tip has to put in order before he is done.
+    pub fn is_untidy(&self, request: &str) -> Option<String> {
+        self.made.is_untidy(request, |outer, inner| {
+            let seen = self.whereabouts.get(&letters(inner));
+            seen.is_some_and(|s| letters(&s.place) == letters(outer))
+        })
+    }
+
+    /// An entry that was made in one list, while the person has named another one that is there, as in "on my errands list".
+    /// Says which entry, where it stands and where it belongs.
+    pub fn in_the_wrong_list(&self, request: &str) -> Option<(String, String, String)> {
+        const LISTS: &str = "list folder calendar album notebook liste ordner kalender lista carpeta calendario dossier calendrier cartella pasta";
+        const INTO: &str = "in under unter im en dans sotto em";
+        let said = format!(" {} ", normalise(request));
+        let is_named = |place: &str| {
+            let is_said = |words: String| said.contains(&format!(" {words} "));
+            let is_list =
+                |k: &str| is_said(format!("{place} {k}")) || is_said(format!("{k} {place}"));
+            !place.is_empty()
+                && (LISTS.split(' ').any(is_list)
+                    || INTO.split(' ').any(|i| is_said(format!("{i} {place}"))))
+        };
+        // What leads there from every window has no place of its own.
+        let ways = self.whereabouts.values().filter(|s| s.place.is_empty());
+        let mut goals: Vec<(String, &str)> = ways
+            .map(|s| (place_key(&s.name), s.name.as_str()))
+            .map(|(key, name)| {
+                (
+                    key.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ')
+                        .to_string(),
+                    name,
+                )
+            })
+            .filter(|(key, _)| is_named(key) && !self.apps.contains(&letters(key)))
+            .collect();
+        goals.sort_unstable();
+        goals.dedup_by(|a, b| a.0 == b.0);
+        let [(goal, shown)] = goals.as_slice() else {
+            return None;
+        };
+        let is_there = |name: &str| {
+            let mut seen = self.whereabouts.values();
+            let name = normalise(name);
+            let has_come = seen
+                .any(|s| begins_with(&normalise(&s.name), &name) && place_key(&s.place) == *goal);
+            // It may have been chosen in the form of the entry.
+            let is_chosen =
+                |l: &Landed| l.reach == Reach::Acts && begins_with(&normalise(l.key()), goal);
+            has_come || self.landed.iter().any(is_chosen)
+        };
+        let (name, place) = self.made.rows().find(|(name, _)| !is_there(name))?;
+        let is_goal = letters(name) == letters(goal) || place_key(place) == *goal;
+        (!is_goal).then(|| (name.to_string(), place.to_string(), (*shown).to_string()))
+    }
+
+    /// The person has named a folder and one inside of it, as in "in Papers, Taxes", and everything went into the outer
+    /// one. Says which two these are.
+    pub fn stopped_short(&self, request: &str) -> Option<(String, String)> {
+        const FILLERS: &str = "in into inside to the my folder folders of under and there s is a im den ordner \
+dans le dossier en la carpeta";
+        /// Between the two names are only words that say how they belong together.
+        const APART: usize = 4;
+        let normal = normalise(request);
+        let words: Vec<&str> = normal.split(' ').collect();
+        let places_of = |name: &str| -> Vec<(usize, usize)> {
+            let name = normalise(name);
+            let own: Vec<&str> = name.split(' ').filter(|w| !w.is_empty()).collect();
+            let at = words.windows(own.len().max(1)).enumerate();
+            at.filter(|(_, w)| *w == own)
+                .map(|(i, _)| (i, i + own.len()))
+                .collect()
+        };
+        let is_path = |a: &str, b: &str| {
+            let between = |from: usize, to: usize| {
+                to >= from
+                    && to - from <= APART
+                    && words[from..to]
+                        .iter()
+                        .all(|w| FILLERS.split(' ').any(|f| f == *w))
+            };
+            let (a, b) = (places_of(a), places_of(b));
+            a.iter()
+                .any(|x| b.iter().any(|y| between(x.1, y.0) || between(y.1, x.0)))
+        };
+        let mut arrived: Vec<(String, String)> = Vec::new();
+        for l in self.landed.iter().filter(|l| l.reach == Reach::Acts) {
+            let goal = dropped_on(&l.label);
+            let new = l
+                .changes
+                .iter()
+                .filter(|c| c.how == "new" && c.fact.shown.starts_with("row "));
+            let new = new.filter_map(|c| c.fact.titles.iter().last());
+            let place = goal.clone().unwrap_or_else(|| l.place.clone());
+            arrived.extend(new.map(|n| (letters(&place), letters(n))));
+            if goal.is_some() || makes_a_folder(l) {
+                arrived.push((letters(&place), String::new()));
+            }
+        }
+        let is_inner = |s: &&Seen| {
+            let (outer, own) = (letters(&s.place), letters(&s.name));
+            let has_come = arrived.iter().any(|(place, _)| *place == outer);
+            let is_reached = arrived
+                .iter()
+                .any(|(place, name)| *place == own || *name == own);
+            let is_ours = || self.made.names().any(|n| letters(n) == own);
+            s.is_folder
+                && has_come
+                && !is_reached
+                && outer != own
+                && !is_ours()
+                && is_path(&s.place, &s.name)
+        };
+        let inner = self
+            .whereabouts
+            .values()
+            .filter(is_inner)
+            .min_by_key(|s| &s.name)?;
+        Some((inner.place.clone(), inner.name.clone()))
+    }
+
+    /// What the window says about the only thing that was made in this task, if that is all there is of its name.
+    pub fn line_of_the_one(&self, screen: &[(Ref, Fact, Option<String>)]) -> Option<String> {
+        let name = self.made.only_one()?;
+        let is_line = |f: &&Fact| {
+            let listed = f.listed().filter(|l| !l.is_place);
+            listed.is_some() && begins_with(&normalise(&f.says), name)
+        };
+        let mut lines = screen.iter().map(|(_, f, _)| f).filter(is_line);
+        let line = lines.next()?;
+        lines.next().is_none().then(|| line.says.trim().to_string())
+    }
+
+    /// Whether the one entry that is selected in this window was made by Tip himself.
+    pub fn picked_own(&self, s: &Snapshot) -> Option<Ref> {
+        let facts = facts(s);
+        let listed: Vec<Listed<'_>> = facts.iter().filter_map(|(_, f, _)| f.listed()).collect();
+        let title = normalise(&s.window.title);
+        let picked = |r: Ref| {
+            let mut all = s.elements.iter();
+            // The place that is open stays selected beside its contents.
+            let is_place =
+                |e: &Element| !e.name.trim().is_empty() && title.starts_with(&normalise(&e.name));
+            all.any(|e| e.r == r && e.states.selected && !is_place(e))
+        };
+        let mut selected = facts
+            .iter()
+            .filter(|(r, f, _)| picked(*r) && !f.is_place && f.listed().is_some());
+        let (r, fact, _) = selected.next().filter(|_| selected.next().is_none())?;
+        let place = place_key(&s.window.title);
+        self.made
+            .is_own((&s.app.name, &place), &listed, &fact.listed()?)
+            .then_some(*r)
+    }
+
+    /// Whether text for this field would make something once more, see [`Ledger::again`].
+    pub fn would_repeat(
+        &self,
+        s: &Snapshot,
+        field: &Field,
+        text: &str,
+        request: &str,
+    ) -> Option<Again> {
+        let place = place_key(&s.window.title);
+        self.made.again((&s.app.name, &place), field, text, request)
     }
 
     /// Everything that landed, as the person saw it.
@@ -950,13 +1453,25 @@ impl Witness {
             let (outcome, proof) = match (&l.outcome, first) {
                 (Outcome::Confirmed(detail), _) => (quote(detail, 200), None),
                 (Outcome::Unseen, Some(change)) => ("done".into(), Some(change)),
-                (Outcome::Unseen, None) => ("sent, effect not seen".into(), None),
+                (Outcome::Unseen, None) => (UNSEEN.into(), None),
             };
             let dropped = dropped_on(&label);
+            let beside = l.beside.as_ref();
+            let beside = beside.map_or(String::new(), |b| format!(" beside {}", quote(b, 60)));
+            let source = l
+                .line
+                .as_deref()
+                .and_then(|line| self.source_of(line, &l.app));
+            let source = source.map_or(String::new(), |s| {
+                format!(", taken from the line {}", quote(s, 100))
+            });
             out.push(Told {
                 arrived_in: dropped.clone(),
                 proof: proof.unwrap_or_else(|| format!("{label}: {outcome}")),
-                shown: format!("{label} in {}: {outcome}", quote(&l.place, 60)),
+                shown: format!(
+                    "{label}{beside} in {}: {outcome}{source}",
+                    quote(&l.place, 60)
+                ),
             });
             out.extend(l.changes.iter().map(|c| {
                 let proof = c.line();
@@ -1024,7 +1539,21 @@ impl Witness {
                     ];
                     !titled && holds(&forms, &seen)
                 }
-                Outcome::Unseen => false,
+                // The button of a download shows nothing where it is. That something has come into a folder since then does.
+                Outcome::Unseen => {
+                    // What Tip has made himself did not come from there.
+                    let is_own = |c: &Change| {
+                        let mut own = self.made.names().map(letters);
+                        own.any(|n| c.fact.titles().any(|t| letters(t) == n))
+                    };
+                    let is_arrival = |c: &Change| {
+                        c.how == "new" && c.fact.shown.starts_with("row ") && !is_own(c)
+                    };
+                    let later = self.landed[i + 1..].iter().filter(|l| !makes_a_folder(l));
+                    let mut later = later.flat_map(|l| &l.changes);
+                    let own = normalise(&format!("{}: {UNSEEN}", l.label));
+                    l.brings_a_file && holds(&[own], &seen) && later.any(is_arrival)
+                }
             };
             let is_text = changed.is_none_or(|c| c.fact.is_field);
             let words = changed.map(|c| c.fact.told());
@@ -1253,7 +1782,7 @@ impl Landed {
     fn did_something(&self) -> bool {
         match self.reach {
             Reach::Scrolls | Reach::Looks | Reach::Finds => false,
-            _ if self.changes.iter().any(|c| !c.is_look) => true,
+            _ if self.brings_a_file || self.changes.iter().any(|c| !c.is_look) => true,
             Reach::Follows => false,
             Reach::Acts => self.changes.is_empty() && matches!(self.outcome, Outcome::Confirmed(_)),
         }
@@ -1261,9 +1790,28 @@ impl Landed {
 
     /// The bare name of what was pressed.
     fn key(&self) -> &str {
-        let name = self.label.split('"').nth(1);
-        name.or_else(|| self.label.strip_prefix("Press "))
-            .unwrap_or_default()
+        key_of(&self.label)
+    }
+}
+
+/// The name of a control, the keys or the last part of a menu, from the words for a step.
+fn key_of(label: &str) -> &str {
+    let name = label
+        .split('"')
+        .nth(1)
+        .or_else(|| label.strip_prefix("Press "));
+    let menu = || label.strip_prefix("Choose ")?.rsplit(" ▸ ").next();
+    name.or_else(menu).unwrap_or_default()
+}
+
+impl Look {
+    fn listed(&self) -> Vec<Listed<'_>> {
+        // In a fixed order, so that the same window always means the same.
+        let mut all: Vec<&Ref> = self.facts.keys().collect();
+        all.sort_unstable();
+        all.into_iter()
+            .filter_map(|r| self.facts[r].0.listed())
+            .collect()
     }
 }
 

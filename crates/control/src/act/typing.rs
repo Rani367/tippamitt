@@ -3,6 +3,7 @@ use crate::{
     ax::{
         Fault,
         element::Element,
+        moment::{Moment, Shows},
         session::{Resolved, Session},
     },
     hand::{Chord, Hand, LineBreak},
@@ -66,6 +67,9 @@ pub(crate) fn type_text(
         ));
     }
     let was_there = s.focused().as_ref() == Some(&field);
+    if let Some(held) = field.moment("AXValue") {
+        return type_moment(s, hand, env, &live, held, text);
+    }
     enter(s, hand, &live)?;
 
     let before = field.text("AXValue").unwrap_or_default();
@@ -96,6 +100,79 @@ pub(crate) fn type_text(
         Reading::AsWanted => confirmed(&field),
         Reading::Unchanged => Effect::NoVisibleChange,
         Reading::Different => Effect::Unknown,
+    })
+}
+
+/// Into a field that holds a moment and not a text. Such a field takes no text at once: it is given the moment itself, or
+/// each of its parts, or the keys that a person would press, with the tab key at the end, which makes it count.
+fn type_moment(
+    s: &Session,
+    hand: &Hand,
+    env: &Env,
+    live: &Resolved,
+    held: Moment,
+    text: &str,
+) -> Result<Effect, ControlError> {
+    let field = &live.element;
+    let role = field.text("AXRole").unwrap_or_default();
+    let shows = Shows::of(&role).unwrap_or(Shows::Both);
+    let Some(wanted) = held.with(text) else {
+        return Err(failed(format!(
+            "this field takes a day or a time in this form: {}",
+            held.shown(shows)
+        )));
+    };
+    let shown = wanted.shown(shows);
+    let has_it = || {
+        wait_until(|| {
+            field
+                .moment("AXValue")
+                .is_some_and(|m| m.shown(shows) == shown)
+        })
+    };
+    let done = || Effect::Confirmed {
+        detail: format!("the field now reads \"{shown}\""),
+    };
+    enter(s, hand, live)?;
+    if field.is_settable("AXValue") {
+        // Some apps report an error and write anyway, so the field decides and not the answer.
+        if let Err(Fault::NoAnswer) = hand.set_moment(field, "AXValue", wanted)? {
+            return Ok(Effect::Unknown);
+        }
+        if has_it() {
+            return Ok(done());
+        }
+    }
+    let has_halves = field.element("AXAMPMField").is_ok();
+    let parts: Option<Vec<(Element, String)>> = wanted
+        .segments(shows, has_halves)
+        .into_iter()
+        .map(|(name, value)| Some((field.element(name).ok()?, value)))
+        .collect();
+    if let Some(parts) = parts {
+        for (part, value) in &parts {
+            let _ = hand.set_text(part, "AXValue", value)?;
+        }
+        if has_it() {
+            return Ok(done());
+        }
+    }
+    type_with_keys(s, hand, env, field, "", text, TypeMode::Insert)?;
+    let (code, mods) = Chord::parse("tab")?.resolve(&env.keys)?;
+    hand.key(code, mods, app_route(s, None))?;
+    Ok(if has_it() {
+        done()
+    } else if field.moment("AXValue") == Some(held) {
+        Effect::NoVisibleChange
+    } else {
+        Effect::Unknown
+    })
+}
+
+fn wait_until(is_so: impl Fn() -> bool) -> bool {
+    (0..8).any(|_| {
+        std::thread::sleep(Duration::from_millis(30));
+        is_so()
     })
 }
 

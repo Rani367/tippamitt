@@ -711,3 +711,92 @@ async fn ways_that_miss_the_point_fail() {
         passed.join("\n")
     );
 }
+
+/// What a real model has done and then called finished. Every line that it quoted was really there.
+const CLAIMED: &[Case] = &[
+    (
+        "tidy-invoices",
+        "a folder that kept the name the app gave it, because the other one was taken",
+        &[
+            Open("Finder"),
+            Click(at("row", "Documents")),
+            Key("cmd+shift+n"),
+            Replace(EDITOR, "Invoices"),
+            Key("return"),
+            Double(file("\"Invoices\"")),
+            Key("cmd+shift+n"),
+            Replace(EDITOR, "October 2026"),
+            Key("return"),
+            Done(&[("the folder", "October 2026")]),
+        ],
+    ),
+    (
+        "tidy-invoices",
+        "the new folder beside the one that it belongs into",
+        &[
+            Open("Finder"),
+            Click(at("row", "Documents")),
+            Key("cmd+shift+n"),
+            Replace(EDITOR, "October 2026"),
+            Key("return"),
+            Done(&[("the folder", "October 2026")]),
+        ],
+    ),
+    (
+        "trip",
+        "the same note twice",
+        &[
+            Open("Notes"),
+            Key("cmd+n"),
+            Type(EDITOR, "Haifa trip\nBooking code: RW7-Q2LM\nSeat: 27A"),
+            Open("Calendar"),
+            Open("Notes"),
+            Key("cmd+n"),
+            Type(EDITOR, "Haifa trip\nBooking code: RW7-Q2LM\nSeat: 27A"),
+            Done(&[("the note", "Haifa trip")]),
+        ],
+    ),
+    (
+        "rearrange-day",
+        "one of the entries on another day",
+        &[
+            Key("cmd+n"),
+            Replace(at("field", "Title"), "Call Tom"),
+            ReplaceDay(at("field", "Start date"), 2),
+            Replace(at("field", "Start time"), "12:00"),
+            Replace(at("field", "End time"), "12:30"),
+            Key("return"),
+            Done(&[(
+                "Call Tom tomorrow at 12:00 for 30 minutes",
+                "Call Tom, 12:00 to 12:30",
+            )]),
+        ],
+    ),
+    (
+        "features/after-export",
+        "one folder too high",
+        &[
+            Watch(contract::Cue::Gone, "Exporting", contract::Then::GoOn),
+            Open("Finder"),
+            Click(at("row", "Pictures")),
+            Click(at("row", "Desktop")),
+            Click(file("Film.mov")),
+            Key("cmd+c"),
+            Click(at("row", "Pictures")),
+            Key("cmd+opt+v"),
+            Click(file("Film.mov")),
+            Key("return"),
+            Replace(EDITOR, "Harbour"),
+            Key("return"),
+            Done(&[("the film", "Harbour.mov")]),
+        ],
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_real_model_claimed_falsely_is_not_believed() {
+    for (id, how, route) in CLAIMED {
+        let r = follow(id, route, Duration::from_secs(10)).await;
+        assert!(!r.claimed, "{how}\n  {}", brief(&r));
+    }
+}

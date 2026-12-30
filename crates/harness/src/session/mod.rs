@@ -336,6 +336,8 @@ struct Task {
     dead_end: Option<String>,
     /// Places from searches and looks, and whether they take text.
     found: Vec<(Ref, bool)>,
+    /// What those are called that have no name of their own, such as the field with the name of a file.
+    found_names: HashMap<Ref, String>,
     /// What the last look has found, by name.
     seen: Vec<(Ref, String)>,
     /// The entry of a list that was clicked last.
@@ -368,6 +370,12 @@ struct Task {
     cut_off: Option<CutOff>,
     /// Changes of app since something was last done.
     hops: u32,
+    /// Files and folders that were opened one after the other without doing anything with them.
+    peeks: u32,
+    /// Everything that was opened that way.
+    peeked: HashSet<Ref>,
+    /// Fields that gave back what was typed, and need the tab key to keep it.
+    wants_tab: HashSet<Ref>,
 }
 
 /// A text that the person has interrupted.
@@ -1247,6 +1255,7 @@ impl Task {
             is_restarting: false,
             dead_end: None,
             found: Vec::new(),
+            found_names: HashMap::new(),
             seen: Vec::new(),
             picked: None,
             mistakes: HashSet::new(),
@@ -1264,6 +1273,9 @@ impl Task {
             has_written: false,
             cut_off: None,
             hops: 0,
+            peeks: 0,
+            peeked: HashSet::new(),
+            wants_tab: HashSet::new(),
         }
     }
 

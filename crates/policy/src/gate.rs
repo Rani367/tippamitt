@@ -1,6 +1,7 @@
 use crate::apps;
 use crate::finding::{Finding, Stance, Until};
 use crate::fit::{self, Theirs, Unfit};
+use crate::keys;
 use crate::lexicon::Kind;
 use crate::origin::Memory;
 use crate::permit::{Note, Permit, digest};
@@ -8,7 +9,7 @@ use crate::place::place_of;
 use crate::rules;
 use crate::scene::{self, Control, Scene, is_editable, is_static};
 use crate::task::Task;
-use crate::text::{clean, shorten};
+use crate::text::{clean, normalise, shorten};
 use crate::url;
 use contract::{
     AppInfo, Button, Element, Epoch, Input, Ref, Snapshot, Target, WindowInfo,
@@ -155,6 +156,8 @@ pub(crate) struct Work {
     choosing: Option<Ref>,
     /// What was open before the task began.
     pub theirs: Theirs,
+    /// The selected entry, if Tip has made it himself in this task.
+    ours: Option<Ref>,
 }
 
 /// A request that waits for something, with its words and what was done for it. Only [`Gate::take_up`] can use it.
@@ -298,6 +301,13 @@ impl Gate {
         self.work.theirs.observe(app, elements);
     }
 
+    /// The entry that is selected in the window to be judged next was made in this task, and nothing like it was there
+    /// before. Taking it away again undoes a step of Tip's own, so nobody is asked about it. `None` for everything else.
+    /// Only what was seen to come into the window counts, and never what a planner says about it.
+    pub fn is_from_us(&mut self, picked: Option<Ref>) {
+        self.work.ours = picked;
+    }
+
     pub fn judge(&mut self, input: Input, ctx: &Context<'_>, epoch: Epoch) -> Verdict {
         self.advance(epoch);
         if epoch < self.epoch {
@@ -421,7 +431,7 @@ impl Gate {
     }
 
     fn is_out(&self, app: &AppInfo, note: &Note) -> bool {
-        let same = |(a, n): &(String, Note)| *a == app.bundle_id && n == note;
+        let same = |(a, n): &(String, Note)| *a == app.bundle_id && n.repeats(note);
         note.is_recognisable() && self.work.out.iter().any(same)
     }
 
@@ -560,6 +570,9 @@ impl Gate {
             self.work.choosing,
         );
         let mut finding = rules::check_target(&scene, rules::assess(&scene, input));
+        if finding.kind == Kind::Delete && self.takes_back(input, &scene) {
+            finding = Finding::plain(&finding.target);
+        }
         if finding.is_final() {
             if finding.from_screen.is_none() {
                 finding.from_screen = rules::foreign_content(&scene);
@@ -595,6 +608,54 @@ impl Gate {
             needs_grant,
             line,
         })
+    }
+
+    /// Whether this only takes away what is selected, and the only thing that is selected in the contents of this window is
+    /// from this task. "Delete list" and "Delete account" are about more than that, and so is a shortcut that empties the
+    /// Trash, a dialog, or the button in the row of something else.
+    fn takes_back(&self, input: &Input, scene: &Scene<'_>) -> bool {
+        let Some(ours) = self.work.ours else {
+            return false;
+        };
+        let s = scene.snapshot;
+        let is_one_word = |label: &str| normalise(label).split(' ').count() == 1;
+        let is_plain = match input {
+            Input::Key { keys, .. } => keys::is_bare_delete(keys),
+            // A menu that came up over the window can belong to something that is not selected.
+            Input::Click { target, .. } => {
+                let row = place_of(&s.elements, target.r).and_then(|p| p.row);
+                target.confirmed_name
+                    && target.role == "button"
+                    && is_one_word(&target.name)
+                    && row.is_none_or(|row| row == ours)
+            }
+            Input::Menu { path, .. } => path.last().is_some_and(|l| is_one_word(l)),
+            _ => false,
+        };
+        let Some(own) = s
+            .elements
+            .iter()
+            .find(|e| e.r == ours && e.states.selected)
+            .filter(|_| is_plain && !scene.modal())
+        else {
+            return false;
+        };
+        // The place that is open stays selected beside its contents, in a list of its own. As long as the keyboard is not
+        // there, nothing happens to it.
+        let title = normalise(&s.window.title);
+        let has_keyboard = |e: &Element| e.states.focused || s.focus == Some(e.r);
+        let is_place = |e: &Element| {
+            let group = e.group.as_deref().unwrap_or_default();
+            let name = normalise(&e.name);
+            group.to_lowercase().contains("sidebar")
+                || matches!(e.role.as_str(), "tab" | "radio")
+                || (e.group != own.group && !name.is_empty() && title.starts_with(&name))
+        };
+        let mut others = s
+            .elements
+            .iter()
+            .filter(|e| e.r != ours && e.states.selected);
+        others.all(|e| is_place(e) && !has_keyboard(e))
     }
 
     fn name_of(&self, ctx: &Context<'_>, input: &Input) -> String {
@@ -741,6 +802,7 @@ impl Assessed {
             is_one_of_a_kind: self.finding.kind != Kind::Publish
                 || has_file
                 || s.elements.iter().any(is_content),
+            is_letter: self.finding.kind == Kind::Send,
             goes_out: self.finding.kind.goes_out(),
             details: self.finding.details.clone(),
         }

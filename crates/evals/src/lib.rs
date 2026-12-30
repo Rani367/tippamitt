@@ -29,6 +29,7 @@ pub fn suite_of(tasks: &[&tasks::Task]) -> String {
     heldout::suite_of(tasks)
         .or_else(|| fresh::suite_of(tasks))
         .or_else(|| tasks::features::suite_of(tasks))
+        .or_else(|| tasks::careful::suite_of(tasks))
         .unwrap_or_else(suite)
 }
 
@@ -37,6 +38,7 @@ pub fn suite_like(name: &str) -> String {
     heldout::suite_like(name)
         .or_else(|| fresh::suite_like(name))
         .or_else(|| tasks::features::suite_like(name))
+        .or_else(|| tasks::careful::suite_like(name))
         .unwrap_or_else(suite)
 }
 

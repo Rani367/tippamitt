@@ -20,8 +20,8 @@ use crate::{fresh::Visitors, heldout::Guests};
 use app::{App, Does, Press, Win};
 use apps::{
     browser::Browser, calculator::Calculator, calendar::Calendar, finder::Finder, mail::Mail,
-    notes::Notes, plain::PlainApp, reminders::Reminders, settings::Settings, sketchpad::Sketchpad,
-    stand::Stand,
+    matches::Matches, notes::Notes, plain::PlainApp, reminders::Reminders, settings::Settings,
+    sketchpad::Sketchpad, stand::Stand,
 };
 use chrono::NaiveDate;
 use contract::{
@@ -216,6 +216,8 @@ pub struct Mac {
     pub sketchpad: Sketchpad,
     /// Reminders in place of the plain app of that name, for the tasks that need it.
     pub reminders: Option<Reminders>,
+    /// The same with Chess.
+    pub matches: Option<Matches>,
     /// Plain apps that show what a task writes into them.
     stands: HashMap<AppId, Stand>,
     others: HashMap<u8, PlainApp>,
@@ -284,6 +286,7 @@ impl Mac {
             settings: Settings::new(),
             sketchpad: Sketchpad::new(),
             reminders: None,
+            matches: None,
             stands: HashMap::new(),
             others: HashMap::new(),
             guests: None,
@@ -344,6 +347,10 @@ impl Mac {
                 None if id == reminders_id() && self.reminders.is_some() => {
                     self.reminders.get_or_insert_with(Reminders::new)
                 }
+                None if id == matches_id() && self.matches.is_some() => {
+                    let today = self.shared.today;
+                    self.matches.get_or_insert_with(|| Matches::new(today))
+                }
                 None if self.stands.contains_key(&id) => {
                     let name = id.info().name;
                     self.stands.entry(id).or_insert_with(|| Stand::new(&name))
@@ -365,6 +372,9 @@ impl Mac {
         if id == reminders_id() && self.reminders.is_some() {
             return self.reminders.as_ref().map(|a| a as _);
         }
+        if id == matches_id() && self.matches.is_some() {
+            return self.matches.as_ref().map(|a| a as _);
+        }
         self.stands.get(&id).map(|a| a as _)
     }
 
@@ -385,6 +395,12 @@ impl Mac {
     /// Install Reminders with a few lists, and open nothing.
     pub fn with_reminders(&mut self) -> &mut Reminders {
         self.reminders.get_or_insert_with(Reminders::new)
+    }
+
+    /// The same with Chess and its matches.
+    pub fn with_matches(&mut self) -> &mut Matches {
+        let today = self.shared.today;
+        self.matches.get_or_insert_with(|| Matches::new(today))
     }
 
     /// Installed apps under the names that they have in the person's other languages.
@@ -884,6 +900,10 @@ fn hash_view(v: &View, readable: bool, h: &mut DefaultHasher) {
 
 fn reminders_id() -> AppId {
     AppId::by_bundle("com.apple.reminders").unwrap_or(AppId::Plain(0))
+}
+
+fn matches_id() -> AppId {
+    AppId::by_bundle("com.apple.Chess").unwrap_or(AppId::Plain(0))
 }
 
 /// Everything, however long the text is.
