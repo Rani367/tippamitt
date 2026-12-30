@@ -35,7 +35,7 @@ Loudness is that of the loudest 0.4 s, in LUFS. "Heard for" is the time until it
 | `heads-up` | The two seconds before something final | Harp and marimba climb C, D, G under a breath. The G stays unresolved | 2.0 s | -23 |
 | `sent` | It was sent or done, and that was checked. After `heads-up` start it at **exactly 2.000 s** with no extra gap | A low F under a single brushed harp chord that opens onto a high F | 1.0 s | -21.5 |
 | `needs-you` | An approval, a question, or a part that only the person can do. Once. **Never repeat it** | A quiet pluck, then one clarinet breath lifting from A through C to D | 1.1 s | -20.5 |
-| `stopped` | Esc twice, "stop", or the person takes the mouse. At once | A palm damps a harp string against a muted thud | 0.22 s | -22.5 |
+| `stopped` | Esc twice, Stop, or "stop". At once | A palm damps a harp string against a muted thud | 0.22 s | -22.5 |
 | `stuck` | He cannot go on. In place of `needs-you`, not after it | A slipping acorn, then a short D to C sigh from viola and harp | 1.5 s | -23 |
 
 - **Stop during the heads-up:** fade `heads-up` out in 40 ms and play `stopped`. `sent` does not come.

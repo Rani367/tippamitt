@@ -21,7 +21,6 @@ mod pointer;
 mod process;
 mod protected;
 mod refs;
-mod stop;
 mod sys;
 mod text;
 mod watch;
@@ -34,7 +33,6 @@ pub use marks::{Board, Placed, Words};
 pub use objc2::MainThreadMarker;
 pub use ocr::warm_up as warm_up_text_recognition;
 pub use pointer::{Mitt, PointerOverlay};
-pub use stop::{DOUBLE_PRESS, StopKey, StopSignal};
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

@@ -44,8 +44,8 @@ const bar = (): HTMLElement => companion.element.querySelector<HTMLElement>(".ba
 const input = (): HTMLTextAreaElement => bar().querySelector("textarea")!;
 const button = (): HTMLButtonElement => bar().querySelector<HTMLButtonElement>(".mic")!;
 const name = (): string => button().getAttribute("aria-label")!;
-const seen = (): string[] => [...companion.element.querySelectorAll<HTMLElement>(":is(.view:not([inert]), .bar) .btn")].filter((b) => !b.closest("[hidden]")).map((b) => b.textContent!);
-const press = (words: string): void => [...companion.element.querySelectorAll<HTMLElement>(":is(.view:not([inert]), .bar) .btn")].find((b) => b.textContent === words)!.click();
+const seen = (): string[] => [...companion.element.querySelectorAll<HTMLElement>(":is(.view:not([inert]), .bar) .btn, .exit")].filter((b) => !b.closest("[hidden]")).map((b) => b.textContent!);
+const press = (words: string): void => [...companion.element.querySelectorAll<HTMLElement>(":is(.view:not([inert]), .bar) .btn, .exit")].find((b) => b.textContent === words)!.click();
 const said = (): string => companion.element.querySelector('.companion > [role="status"]')!.textContent!;
 const told = (): UiCommand[] => sent.filter((c) => c.type !== "field");
 /** What Rust was told about the field, as "keyboard words". */
@@ -72,7 +72,7 @@ describe("the field", () => {
   it("is always there, in one place, with the microphone button beside it", async () => {
     for (const [shown, scene, label] of [
       ["listening", "move", "Or type it here"], ["thinking", "move", "Tell me what to change"], ["driving", "move", "Tell me what to change"],
-      ["asking", "question", "Your answer"], ["asking", "reply", "Tell me what to change"], ["yielded", "takeover", "Tell me what to change"],
+      ["asking", "question", "Your answer"], ["asking", "reply", "Tell me what to change"], ["yielded", "held", "Tell me what to change"],
       ["yielded", "lesson", "Tell me what to change"], ["yielded", "learn", "Tell me more about it"], ["done", "move", "What’s next?"],
       ["done", "wait", "What’s next?"], ["stuck", "stuck", "What’s next?"],
     ] as const) {
@@ -100,7 +100,7 @@ describe("the field", () => {
   it("sends with Return, once", async () => {
     await open({ off: true });
     write("Open Notes");
-    expect(seen()).toEqual(["Do it", "Close"]);
+    expect(seen()).toEqual(["Close", "Do it"]);
     expect(key("Enter").defaultPrevented).toBe(true);
     key("Enter", { repeat: true });
     expect(told()).toEqual([{ type: "submit", text: "Open Notes" }]);
@@ -148,7 +148,7 @@ describe("the field", () => {
     await open({ phase: "asking", scene: "question" });
     expect(seen()).toEqual(["Stop"]);
     write("Thursday");
-    expect([view(), seen()]).toEqual(["question", ["Answer", "Stop"]]);
+    expect([view(), seen()]).toEqual(["question", ["Stop", "Answer"]]);
     key("Enter");
     expect(told()).toEqual([{ type: "answer", id: "q-1", text: "Thursday" }]);
   });
@@ -165,7 +165,7 @@ describe("the field", () => {
 
 describe("a letter without a click", () => {
   it("arrives, whatever has the focus", async () => {
-    for (const [shown, scene] of [["listening", "move"], ["done", "move"], ["yielded", "takeover"], ["asking", "reply"]] as const) {
+    for (const [shown, scene] of [["listening", "move"], ["done", "move"], ["yielded", "held"], ["asking", "reply"]] as const) {
       await open({ phase: shown, scene });
       (document.activeElement as HTMLElement).blur();
       expect(key("n", {}, document).defaultPrevented).toBe(true);
@@ -263,7 +263,7 @@ describe("typing while he listens", () => {
     input().focus();
     write("And");
     await tell(microphone(false));
-    expect([view(), name(), seen()]).toEqual(["done", "Microphone, off", ["Do it", "Close"]]);
+    expect([view(), name(), seen()]).toEqual(["done", "Microphone, off", ["Close", "Do it"]]);
     write("");
     vi.advanceTimersByTime(700);
     expect(field().at(-1)).toBe("true false");
@@ -288,7 +288,7 @@ describe("the microphone button", () => {
   });
 
   it("turns it on in every state with one press, and puts aside what was written", async () => {
-    for (const [shown, scene] of [["listening", "move"], ["driving", "move"], ["asking", "question"], ["yielded", "takeover"], ["done", "move"], ["stuck", "stuck"]] as const) {
+    for (const [shown, scene] of [["listening", "move"], ["driving", "move"], ["asking", "question"], ["yielded", "held"], ["done", "move"], ["stuck", "stuck"]] as const) {
       await open({ phase: shown, scene, off: true });
       expect(name(), shown).toBe("Microphone, off");
       button().click();
@@ -382,7 +382,7 @@ describe("while he works", () => {
     expect(input().labels?.[0]?.textContent).toBe("What should I change?");
     expect(seen()).toEqual(["Stop", "Carry on"]);
     write("only the first three");
-    expect(seen()).toEqual(["Do it", "Stop"]);
+    expect(seen()).toEqual(["Stop", "Do it"]);
     write("");
     press("Carry on");
     expect(told()).toEqual([{ type: "resume" }]);
@@ -407,13 +407,13 @@ describe("while he works", () => {
     write("not that");
     await tell({ type: "say", text: "You wrote something and did not send it." }, phase("yielded"));
     expect(companion.element.querySelector(".view-yielded h1")!.textContent).toBe("I’m waiting for you");
-    expect([seen(), input().value]).toEqual([["Do it", "Stop", "Carry on"], "not that"]);
+    expect([seen(), input().value]).toEqual([["Stop", "Do it", "Carry on"], "not that"]);
   });
 });
 
 describe("words that Tip goes on without", () => {
   it("are put aside, and Rust hears of it first, because he may need the keyboard", async () => {
-    for (const [shown, scene, words, type] of [["asking", "reply", "Send", "approve"], ["asking", "reply", "Don’t send", "decline"], ["yielded", "takeover", "Carry on", "resume"], ["yielded", "lesson", "Do it for me", "do_it_for_me"]] as const) {
+    for (const [shown, scene, words, type] of [["asking", "reply", "Send", "approve"], ["asking", "reply", "Don’t send", "decline"], ["yielded", "held", "Carry on", "resume"], ["yielded", "lesson", "Do it for me", "do_it_for_me"]] as const) {
       await open({ phase: shown, scene });
       input().focus();
       sent = [];

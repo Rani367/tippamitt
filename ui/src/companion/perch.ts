@@ -10,7 +10,7 @@ const PEEK = -1.02;
 /** From here on he is on his way out, and shows what he came for. */
 export const LEANS = -0.96;
 
-const Y = 0, RISE = 1, AWAY = 2;
+const Y = 0, RISE = 1, AWAY = 2, SIZE = 3;
 /** Stiffness and damping of each part of the way. */
 const PEEKS = [1500, 70] as const, LEANS_OUT = [820, 46] as const, DUCKS = [1300, 66] as const;
 const LEAVES = [260, 30] as const, RETURNS = [560, 44] as const;
@@ -25,12 +25,15 @@ export class Perch implements Rider {
   ledge: number | null = null;
   /** False until he can be drawn as he will look from then on. He stays in the hollow for so long. */
   ready = false;
+  /** How large he is going to be, as a share of the size he is drawn at. */
+  size = 1;
   readonly #springs: Springs;
 
   constructor(lip: number) {
-    this.#springs = new Springs([lip, DOWN, 0]);
+    this.#springs = new Springs([lip, DOWN, 0, 1]);
     // The same as the hollow, so that he and the lip move as one.
     this.#springs.tune(Y, 420, 34);
+    this.#springs.tune(SIZE, 420, 34);
   }
 
   /** What he sits on, from the top edge. */
@@ -40,6 +43,7 @@ export class Perch implements Rider {
   get speed(): number { return this.#springs.velocity[RISE]!; }
   /** 0 at home, 1 when he has left for the desktop. */
   get gone(): number { return this.#springs.value[AWAY]!; }
+  get scale(): number { return this.#springs.value[SIZE]!; }
   get hidden(): boolean { return this.rise < DOWN + 0.02 || this.gone > 0.985; }
   get away(): boolean { return this.gone > 0.5 || this.rise < -0.6; }
 
@@ -53,6 +57,7 @@ export class Perch implements Rider {
     target[Y] = this.ledge ?? shape.lip;
     target[RISE] = this.mode === "in" ? DOWN : 0;
     target[AWAY] = this.mode === "away" ? 1 : 0;
+    target[SIZE] = this.size;
     this.#springs.settle();
   }
 
@@ -64,6 +69,9 @@ export class Perch implements Rider {
     // He goes in where he sits. Only then is the lip his place again.
     if (this.mode === "in" && this.hidden) this.ledge = null;
     target[Y] = this.ledge ?? lip;
+    // Nobody sees him grow behind the rim.
+    if (this.hidden) put(SIZE, this.size);
+    target[SIZE] = this.size;
 
     if (this.mode === "in") {
       // Already on his way to the desktop: he keeps going. Once he is there, he may as well be inside.

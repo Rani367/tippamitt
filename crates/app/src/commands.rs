@@ -40,7 +40,7 @@ macro_rules! commands {
 }
 
 commands! {
-    on_event, on_signal, on_download, on_permissions, on_engine, on_notch, on_settings, on_page, off,
+    on_event, on_signal, on_download, on_permissions, on_engine, on_notch, on_hover, on_settings, on_page, off,
     send,
     permissions, request_permission, open_permission_settings, allow_app,
     hardware, models, download_model, pause_download, cancel_download, activate_model, remove_model, add_local_model, engine,
@@ -147,6 +147,13 @@ fn on_notch(window: WebviewWindow, shell: State<'_, Arc<Shell>>, channel: Channe
     shell
         .hub
         .on_notch(window.label(), channel.id(), json_to(channel));
+}
+
+#[tauri::command]
+fn on_hover(window: WebviewWindow, shell: State<'_, Arc<Shell>>, channel: Channel<Value>) {
+    shell
+        .hub
+        .on_hover(window.label(), channel.id(), json_to(channel));
 }
 
 #[tauri::command]

@@ -37,7 +37,7 @@ export type UiEvent =
   /**
    * Something final that the person asked for is about to happen, and goes ahead by itself after this many
    * seconds. `verb` and `target` read as one line, such as "Sending" and "to Sam". The phase stays `driving`.
-   * `stop`, Esc, the mouse and speech cancel it.
+   * `stop`, Esc twice and speech cancel it.
    */
   | { type: "heads_up"; id: string; verb: string; target: string; app: string; seconds: number }
   | { type: "heads_up_over"; id: string; went_ahead: boolean }
@@ -92,7 +92,7 @@ export type UiCommand =
   | { type: "approve"; id: string }
   | { type: "decline"; id: string }
   | { type: "answer"; id: string; text: string }
-  /** Go on after a takeover or a hand-off, or try the last request again when stuck. */
+  /** Go on after a pause or a hand-off, or try the last request again when stuck. */
   | { type: "resume" }
   | { type: "stop" }
   /** The person has read the result or the problem. Changes nothing else. */
@@ -262,6 +262,8 @@ export interface Bridge {
   onEngine(handler: (status: EngineStatus) => void): () => void;
   /** Also when the companion moves to another display. */
   onNotch(handler: (notch: Notch | null) => void): () => void;
+  /** Whether the person's pointer is over the hollow. No news while Tip clicks something under it, because then it is his. */
+  onHover(handler: (isOver: boolean) => void): () => void;
   /** Settings saved in either window. */
   onSettings(handler: (settings: Settings) => void): () => void;
   /** Go to this page. The first page of a new window is in its address, as in `index.html#memory`, so nothing is sent at first. */

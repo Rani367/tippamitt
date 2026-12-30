@@ -7,6 +7,7 @@ import { type Notice, openHeadsUp } from "./heads-up.ts";
 import { tell } from "./moments.ts";
 import { Interrupted, Pointer } from "./pointer.ts";
 import { t } from "../shared/words.ts";
+import { useEscape } from "./escape.ts";
 import { Onward } from "./stops.tsx";
 
 type Mode = "ready" | "moving" | "sending" | "sent" | "packing" | "yielded" | "packed";
@@ -16,12 +17,8 @@ const things = (): string[] => [t("Blanket"), t("Sandwiches"), t("Lemonade"), t(
 /** In English, as Rust sends it. */
 const HEADS_UP: HeadsUp = { id: "practice", verb: "Sending", target: "to Sam", app: "the practice window", seconds: 2 };
 
-/** How long after the start a hand that was still moving from the click is ignored, and how far counts. */
-const GRACE_MS = 500;
-const NUDGE = 6;
-
 /**
- * One small job, one heads-up and one takeover. All of it happens inside this window: nothing
+ * One small job, one heads-up and one stop. All of it happens inside this window: nothing
  * is sent to Rust, no other app is touched.
  */
 export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObject<HTMLDivElement | null>; onNext: () => void }) {
@@ -30,6 +27,8 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
   const [sunday, setSunday] = useState(false);
   const [sent, setSent] = useState<boolean | null>(null);
   const [packed, setPacked] = useState(0);
+  /** Esc was pressed once. */
+  const [half, setHalf] = useState(false);
   const pointer = useRef<Pointer | null>(null);
   const notice = useRef<Notice | null>(null);
   const picnic = useRef<HTMLDivElement>(null);
@@ -53,7 +52,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
 
   // The button that comes next gets the focus, so the keyboard never loses its place.
   useEffect(() => {
-    if (mode !== "sent" && mode !== "yielded" && mode !== "packed") return;
+    if (mode !== "sent" && mode !== "packing" && mode !== "yielded" && mode !== "packed") return;
     main.current?.focus({ preventScroll: true });
     main.current?.scrollIntoView?.({ block: "nearest" });
   }, [mode]);
@@ -117,6 +116,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
 
     // The heads-up: said out loud for two seconds, then done.
     const again = p.begin();
+    setHalf(false);
     setMode("sending");
     const box = frame.current!.getBoundingClientRect();
     const layer = over.current!.getBoundingClientRect();
@@ -147,6 +147,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
 
   const pack = (): Promise<void> => guard(async () => {
     setPacked(0);
+    setHalf(false);
     setMode("packing");
     setDoing(t("Packing the basket"));
     const p = pointer.current!;
@@ -162,47 +163,24 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     setMode("packed");
   });
 
-  // Taking over: any real movement of the mouse, or any key. The mitt stops in the same event.
-  useEffect(() => {
-    if (mode !== "packing" && mode !== "sending") return;
-    const began = performance.now();
-    let from: { x: number; y: number } | null = null;
-    const letGo = (): void => {
-      if (mode === "sending") return cancel();
-      comeBack("yielded");
-      setMode("yielded");
-    };
-    const move = (e: PointerEvent): void => {
-      if (performance.now() - began < GRACE_MS) return;
-      from ??= { x: e.clientX, y: e.clientY };
-      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) >= NUDGE) letGo();
-    };
-    const down = (): void => { if (performance.now() - began >= GRACE_MS) letGo(); };
-    const key = (e: KeyboardEvent): void => {
-      // As on the desktop, Control or Shift alone is not a hand on the keyboard. With Control people silence VoiceOver.
-      if (["Control", "Alt", "Shift", "Meta", "CapsLock", "Fn"].includes(e.key)) return;
-      if (e.repeat || performance.now() - began < GRACE_MS) return;
-      e.preventDefault();
-      letGo();
-    };
-    addEventListener("pointermove", move, { passive: true });
-    addEventListener("pointerdown", down);
-    addEventListener("keydown", key);
-    return () => {
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerdown", down);
-      removeEventListener("keydown", key);
-    };
+  /** Whatever he was doing, nothing moves after this. */
+  const stop = useCallback((): void => {
+    if (mode === "sending") return cancel();
+    comeBack("yielded");
+    setMode("yielded");
   }, [mode, comeBack, cancel]);
+  // As on the whole Mac: Esc twice, or Stop. The mouse and the other keys stay theirs, and he goes on.
+  useEscape(mode === "packing" || mode === "sending", (isSecond) => (isSecond ? stop() : setHalf(true)));
 
+  const again = half && t("Now twice, quickly.");
   const words: Record<Mode, string> = {
     ready: t("This is only practice, and nothing is really sent. I’ll move the picnic to Sunday and tell Sam. Just watch."),
     moving: doing,
-    sending: t("Before I send something, I show it to you for two seconds. Then it goes, unless you stop me."),
-    sent: `${sent ? t("Sent.") : t("You stopped me, so nothing was sent.")} ${t("Now the most important thing: you can always take over. While I pack the basket, move the mouse or press any key.")}`,
-    packing: `${doing}. ${t("Move the mouse or press any key")}`,
-    yielded: t("The mouse is yours. It’s like this everywhere: you move it, I let go."),
-    packed: t("All packed. Want to try taking over? Press “Pack again”, and move the mouse while I pack."),
+    sending: again || t("Before I send something, I show it to you for two seconds. Then it goes, unless you stop me."),
+    sent: `${sent ? t("Sent.") : t("You stopped me, so nothing was sent.")} ${t("Now the most important thing: I stop when you say so. While I pack the basket, press Esc twice, or press Stop.")}`,
+    packing: again || `${doing}. ${t("Press Esc twice, or Stop")}`,
+    yielded: t("I stopped at once, and so I do in every app. The mouse and the keys stay yours while I work: using them doesn’t stop me."),
+    packed: t("All packed. Want to try stopping me? Press “Pack again”, and then Esc twice, or Stop."),
   };
 
   return (
@@ -241,6 +219,8 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
       <div className="stop-actions">
         {mode === "ready" && <Button kind="primary" size="large" onClick={() => void start()}>{t("Show me")}</Button>}
         {mode === "sent" && <Button ref={main} kind="primary" size="large" onClick={() => void pack()}>{t("Pack the basket")}</Button>}
+        {/* A Return that is still held down from the button before means nothing here. */}
+        {mode === "packing" && <Button ref={main} size="large" onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }} onClick={stop}>{t("Stop")}</Button>}
         {(mode === "yielded" || mode === "packed") && <Onward ref={main} onClick={onNext} />}
         {mode === "packed" && <Button size="large" onClick={() => void pack()}>{t("Pack again")}</Button>}
         {mode === "yielded" && <Button kind="plain" size="large" onClick={() => void start()}>{t("Start again")}</Button>}

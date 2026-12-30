@@ -50,7 +50,7 @@ Learned from the first real run. These steps are not final, so nobody is asked a
 
 **Decided by the owner**, in these words: "By text-only mode, I just meant that you should always have the option to type, and when you do type a task to it, it should stop listening until you press a microphone button."
 
-- There is no mode, so nobody chooses one. Whenever Tip is at the notch there is a field, with the microphone button in it.
+- There is no mode, so nobody chooses one. Whenever Tip is at the notch there is a field, with the microphone button in it. While he works it is folded in, because he "should hide less of the screen": one press of the shortcut, one click, a pointer that rests there or simply the first letter brings it out.
 - The first letter closes the microphone. What was half heard is dropped.
 - Once something typed is sent, the microphone stays off: for the next request, for a question, after the shortcut and after a restart. Only its button turns it on, not the shortcut and not holding it.
 - Whoever deletes the letters or leaves without sending has everything as it was.

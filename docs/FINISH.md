@@ -61,6 +61,8 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
   - Open.
 - [ ] Sounds heard and judged. Reduce Motion, larger text, keyboard and VoiceOver tried by hand.
   - Shown with a pretended loudspeaker: one sound at a time, no clicks, silence in calls and while somebody speaks, and that Tip does not take his own sounds for a person, with the real files in pretended rooms. The music of the tour is in the app and is joined as its composer joined it: every stop left after each of its twelve bars, sample by sample against the composer's own way, and the largest difference is 89 dB below full. Only the leap differs, because it does not wait for a bar line. The pitched sounds are now in the key of the music. Open: a real loudspeaker, a real room, and somebody who listens to the moved sounds and to both together. Its composer still hears a little stiffness in the clarinet on the way from the third stop to the fourth. Open: the rest of this line.
+- [ ] The hollow hides as little of the screen as it can.
+  - Shown in a browser over a pretended Safari, 1512 x 982: 301 x 62 points while Tip works, before 420 x 210. Every state with and without a notch, with larger text, in Hebrew and with long words, and the strip growing and shrinking with a pretended pointer and keyboard. Stop stays where it is meanwhile, and a click after a second of rest on it stops him. Open, on a real Mac: whether the strip is in the way of menus and status items, whether it grows at the right moment, whether clicks right beside it and Tip's own clicks under it arrive, and VoiceOver by ear.
 - [ ] Real app icons, and no placeholder content anywhere.
   - The app sends real icons, and nobody has seen them on the page yet.
 

@@ -66,7 +66,7 @@ export class Composer {
     return document.activeElement === this.input;
   }
 
-  /** `ends` stands beside the field: the way out of whatever Tip is doing. */
+  /** `ends` stands beside the field: the way on. */
   show(ask: Ask, ends: readonly HTMLElement[]): void {
     if (this.element.hidden) {
       this.element.hidden = false;
@@ -158,6 +158,6 @@ export class Composer {
   }
 }
 
-/** For most of what Tip shows. There is not much room beside "Stop" and "Carry on". */
+/** For most of what Tip shows. There is not much room beside "Carry on". */
 export const change = (): Ask => ({ label: t("Tell me what to change"), hint: t("Tell me…"), action: t("Do it") });
 export const next = (): Ask => ({ label: t("What’s next?"), hint: t("What’s next?"), action: t("Do it") });

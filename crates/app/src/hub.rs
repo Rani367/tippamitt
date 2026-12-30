@@ -149,6 +149,7 @@ pub struct Hub {
     engine: Topic<Latest<EngineStatus>>,
     signals: Topic<Latest<Signal>>,
     notch: Topic<Latest<Option<Notch>>>,
+    hover: Topic<Latest<bool>>,
     settings: Topic<Latest<Settings>>,
     pages: Topic<Nothing<Page>>,
     newest: watch::Sender<Signal>,
@@ -165,6 +166,7 @@ impl Default for Hub {
             engine: Topic::default(),
             signals: Topic::default(),
             notch: Topic::default(),
+            hover: Topic::default(),
             settings: Topic::default(),
             pages: Topic::default(),
             newest: watch::Sender::new(Signal::default()),
@@ -258,6 +260,11 @@ impl Hub {
         self.notch.publish(&notch);
     }
 
+    /// Whether the pointer is over the hollow. WebKit only follows it while its window has the keyboard.
+    pub(crate) fn hover(&self, is_over: bool) {
+        self.hover.publish(&is_over);
+    }
+
     pub(crate) fn settings(&self, settings: Settings) {
         self.settings.publish(&settings);
     }
@@ -269,6 +276,10 @@ impl Hub {
 
     pub(crate) fn on_notch(&self, owner: &str, id: SubscriberId, deliver: Deliver<Option<Notch>>) {
         self.notch.subscribe(id, owner, deliver);
+    }
+
+    pub(crate) fn on_hover(&self, owner: &str, id: SubscriberId, deliver: Deliver<bool>) {
+        self.hover.subscribe(id, owner, deliver);
     }
 
     pub(crate) fn on_settings(&self, owner: &str, id: SubscriberId, deliver: Deliver<Settings>) {
@@ -296,6 +307,7 @@ impl Hub {
         self.permissions.drop_where(|s| gone(&s.owner, s.id));
         self.engine.drop_where(|s| gone(&s.owner, s.id));
         self.notch.drop_where(|s| gone(&s.owner, s.id));
+        self.hover.drop_where(|s| gone(&s.owner, s.id));
         self.settings.drop_where(|s| gone(&s.owner, s.id));
         self.pages.drop_where(|s| gone(&s.owner, s.id));
     }

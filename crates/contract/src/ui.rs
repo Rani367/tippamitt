@@ -14,7 +14,7 @@ pub enum Phase {
     Driving,
     /// Waiting for an approval or an answer. Nothing moves until the person replies.
     Asking,
-    /// The person took over.
+    /// Work rests until the person says how it goes on, or has done their part.
     Yielded,
     Done,
     Stuck,
@@ -140,7 +140,7 @@ pub enum UiEvent {
         id: String,
     },
     /// Something final happens in `seconds`, by itself. Not a question. `verb` and `target` read as one line, such as
-    /// "Sending" and "to Sam". A stop, a takeover or new words cancel it.
+    /// "Sending" and "to Sam". A stop or new words cancel it.
     HeadsUp {
         id: String,
         verb: String,
@@ -265,7 +265,7 @@ pub enum UiCommand {
         id: String,
         text: String,
     },
-    /// Go on after a takeover, or without waiting for the end of a hand-off, or try the last request again when stuck.
+    /// Go on after a pause, or without waiting for the end of a hand-off, or try the last request again when stuck.
     Resume,
     Stop,
     /// The person has read the result or the problem. Changes nothing else.

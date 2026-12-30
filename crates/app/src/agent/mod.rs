@@ -2,8 +2,8 @@
 //!
 //! # Who knows what
 //!
-//! There is one epoch counter, [`control::Liveness`]. The harness, the executor, the takeover watch and every stop share
-//! it, so a stop takes effect in the call that asks for it, however busy the rest is.
+//! There is one epoch counter, [`control::Liveness`]. The harness, the executor and every stop share it, so a stop takes
+//! effect in the call that asks for it, however busy the rest is.
 //!
 //! [`Core`] keeps one small set of facts, the [`Desk`], behind one lock, and publishes to the hub only while holding it.
 //! That is what keeps events from the harness, the voice and the timers in one order.
@@ -93,8 +93,7 @@ use tokio::{
 use voice::{EventSink, Hearing, VoiceError, VoiceSession};
 use writing::{Field, Writing};
 
-/// How long a result stays on screen. One that was not checked stays longer, because the person should look.
-const CHECKED_SHOWN: Duration = Duration::from_secs(8);
+/// One that was not checked stays at least this long, because the person should look.
 const UNCHECKED_SHOWN: Duration = Duration::from_secs(14);
 /// Time to read an offer below the result, and to take it up.
 const OFFER_SHOWN: Duration = Duration::from_secs(14);
@@ -103,6 +102,18 @@ const WAIT_SHOWN: Duration = Duration::from_secs(4);
 /// How often macOS is asked what it allows: while something is missing, and when all is well.
 const POLL_MISSING: Duration = Duration::from_secs(1);
 const POLL_COMPLETE: Duration = Duration::from_secs(5);
+
+/// How long a result stays on screen: as long as somebody needs who reads slowly, and no longer, because it lies over the
+/// app that they want to go on in.
+fn time_to_read(summary: &str, verified: bool) -> Duration {
+    let words = summary.split_whitespace().count().min(240) as u32;
+    let read = Duration::from_secs(2) + words * Duration::from_millis(500);
+    read.max(if verified {
+        Duration::from_secs(4)
+    } else {
+        UNCHECKED_SHOWN
+    })
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -345,7 +356,7 @@ impl Core {
         }
     }
 
-    /// The only way to the pages. Sounds, speech and the takeover watch follow what is published.
+    /// The only way to the pages. Sounds and speech follow what is published.
     fn publish(self: &Arc<Self>, desk: &mut Desk, event: UiEvent) {
         let event = desk.writing.retell(event);
         match &event {
@@ -429,11 +440,7 @@ impl Core {
             } if desk.director.phase() == Phase::Done => {
                 let came = self.forget_what_came(desk);
                 self.say(desk, &aloud::ending(summary, *verified));
-                let shown = if *verified {
-                    CHECKED_SHOWN
-                } else {
-                    UNCHECKED_SHOWN
-                };
+                let shown = time_to_read(summary, *verified);
                 if came {
                     self.put_away_once_seen(desk, shown);
                 } else {

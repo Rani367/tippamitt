@@ -5,8 +5,9 @@ import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus,
  * A stand-in for Rust in a plain browser. Everything is scripted, nothing leaves the page.
  *
  *   ?scene=<task>   plays a task from speech to result and reacts to what you press
- *                   move (default), reply, screen, question, takeover, stuck, password, long,
- *                   lesson, learn (Tip watches), wait, offer (something to remember), point (draws on the screen)
+ *                   move (default), reply, screen, question, held (paused half-way), stuck, password, long,
+ *                   lesson, learn (Tip watches), wait, offer (something to remember), point (draws on the screen),
+ *                   answer (a long one, to read)
  *   ?scene=<setup>  puts the Mac in a state for onboarding and settings
  *                   fresh, downloading, paused, failed, denied, some_apps, old_macos,
  *                   unsupported (an old Mac), small (too little memory), low_disk, engine_failed, empty
@@ -27,7 +28,7 @@ import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus,
  * Scenes combine with a comma: ?scene=reply,denied
  */
 
-export type TaskScene = "move" | "reply" | "screen" | "question" | "takeover" | "stuck" | "password" | "long" | "lesson" | "learn" | "wait" | "offer" | "point";
+export type TaskScene = "move" | "reply" | "screen" | "question" | "held" | "stuck" | "password" | "long" | "lesson" | "learn" | "wait" | "offer" | "point" | "answer";
 
 interface Task {
   said: string;
@@ -103,7 +104,7 @@ export const TASKS: Record<TaskScene, Task> = {
     question: "Tuesday and Thursday evening are both free. Which one?", pauseAt: 2,
     summary: "Added “Dinner with Priya” on Thursday, 7 pm", verified: true, seconds: 21,
   },
-  takeover: {
+  held: {
     said: "Tidy up my desktop",
     steps: ["Open Finder", "Sort the desktop by kind", "Make a folder called Screenshots"],
     summary: "Put 14 screenshots in one folder", verified: true, seconds: 12,
@@ -153,6 +154,11 @@ export const TASKS: Record<TaskScene, Task> = {
     said: "No, I meant Sam Okafor",
     steps: ["Open Mail", "Change the address to Sam Okafor"],
     summary: "The draft is for Sam Okafor now", verified: true, seconds: 5, offer: "When I say Sam, I mean Sam Okafor",
+  },
+  answer: {
+    said: "What does the letter from the council say",
+    steps: ["Open Mail", "Read the letter"], verified: true, seconds: 6,
+    summary: "The council is going to dig up your street from 12 to 23 January to replace the water pipes.\n\nYou cannot park there on weekdays between 7 am and 6 pm. The bins are collected a day earlier, on Tuesdays, and have to stand at the corner of Mill Lane. The water is off twice, on 14 and 20 January, from 9 to 12.\n\nWhoever needs to be driven to the door can call 555 0134 until 8 January and gets a pass for the building site.",
   },
   point: {
     said: "Where do I find the archive",
@@ -537,7 +543,7 @@ export class MockAgent {
         this.#emit({ type: "app_not_allowed", ...task.blocked });
         return;
       }
-      if (this.#scene === "takeover" && index === 1) {
+      if (this.#scene === "held" && index === 1) {
         this.#phase("yielded");
         await this.#resumed(run);
         this.#phase("driving");
@@ -727,7 +733,7 @@ let history: HistoryItem[] = has("empty") || fresh ? [] : [
   { id: "h1", at: at(0.4 * hour), request: TASKS.move.said, summary: "Moved “Design review” to Friday, 3 pm", outcome: "done", steps: steps(...TASKS.move.steps), seconds: 9 },
   { id: "h2", at: at(1.6 * hour), request: TASKS.reply.said, summary: "Sent the reply to Sam, but I couldn’t check it", outcome: "unverified", steps: steps(...TASKS.reply.steps), seconds: 14 },
   { id: "h3", at: at(3.1 * hour), request: "Export this board as a PDF", summary: "Could not press “Export” in Figma", outcome: "stuck", steps: [...steps("Open Figma", "Open the File menu"), { label: "Choose Export", ok: false, approved: false }], seconds: 10 },
-  { id: "h4", at: at(26 * hour), request: "Tidy up my desktop", summary: "You took over after 2 steps", outcome: "stopped", steps: steps("Open Finder", "Sort the desktop by kind"), seconds: 6 },
+  { id: "h4", at: at(26 * hour), request: "Tidy up my desktop", summary: "Stopped after 2 steps", outcome: "stopped", steps: steps("Open Finder", "Sort the desktop by kind"), seconds: 6 },
   { id: "h5", at: at(29 * hour), request: "What is on my calendar tomorrow", summary: "Three events, the first at 9:30", outcome: "done", steps: steps("Open Calendar", "Read Tuesday"), seconds: 4 },
 ];
 
@@ -763,6 +769,14 @@ const permissionChanges = new Topic<Permissions>(() => [permissions]);
 const engineChanges = new Topic<EngineStatus>(() => [engine]);
 const notch: Notch | null = params.get("notch") === "none" ? null : { width: 185, height: 32 };
 const notchChanges = new Topic<Notch | null>(() => [notch]);
+/** What the shell knows of the pointer. */
+const hovers = new Topic<boolean>();
+let hollow = { width: 0, height: 0 };
+let isOver = false;
+if (typeof addEventListener === "function") addEventListener("pointermove", ({ clientX, clientY }) => {
+  const now = clientY <= hollow.height && Math.abs(clientX - innerWidth / 2) <= hollow.width / 2;
+  if (now !== isOver) hovers.emit((isOver = now));
+});
 const settingsChanges = new Topic<Settings>(() => [settings]);
 const pageRequests = new Topic<Page>();
 
@@ -823,6 +837,7 @@ export const mockBridge: Bridge = {
   onPermissions: (handler) => permissionChanges.on(handler),
   onEngine: (handler) => engineChanges.on(handler),
   onNotch: (handler) => notchChanges.on(handler),
+  onHover: (handler) => hovers.on(handler),
   onSettings: (handler) => settingsChanges.on(handler),
   onPage: (handler) => pageRequests.on(handler),
 
@@ -923,7 +938,7 @@ export const mockBridge: Bridge = {
   version: () => later("1.0.0", 0),
 
   notch: () => later(notch, 0),
-  resizeCompanion: nothing,
+  resizeCompanion: async (width, height) => { hollow = { width, height }; },
   showMainWindow: (page) => { if (page) pageRequests.emit(page); return nothing(); },
   openStorage: nothing,
   restart: async () => location.reload(),

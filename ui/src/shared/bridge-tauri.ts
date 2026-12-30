@@ -5,8 +5,8 @@ import type { AppEntry, Bridge, DownloadProgress, EngineStatus, Hardware, Histor
  * The real bridge. Every method is a Tauri command with its own name in snake_case, and its arguments
  * keep their camelCase names, which is what Tauri maps to snake_case parameters by default.
  *
- * Streams: `on_event`, `on_signal`, `on_download`, `on_permissions`, `on_engine`, `on_notch`, `on_settings`
- * and `on_page` each take a `channel` and keep sending to it until `off` is called with that channel's id.
+ * Streams: `on_event`, `on_signal`, `on_download`, `on_permissions`, `on_engine`, `on_notch`, `on_hover`,
+ * `on_settings` and `on_page` each take a `channel` and keep sending to it until `off` is called with that channel's id.
  * Everything but the signal is JSON. The signal is raw little-endian f32: level, speaking (0 or 1), then the bands.
  */
 function stream<T>(command: string, handler: (message: T) => void): () => void {
@@ -44,6 +44,7 @@ export const tauriBridge: Bridge = {
   onPermissions: (handler) => stream<Permissions>("on_permissions", handler),
   onEngine: (handler) => stream<EngineStatus>("on_engine", handler),
   onNotch: (handler) => stream<Notch | null>("on_notch", handler),
+  onHover: (handler) => stream<boolean>("on_hover", handler),
   onSettings: (handler) => stream<Settings>("on_settings", handler),
   onPage: (handler) => stream<Page>("on_page", handler),
 

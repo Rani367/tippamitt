@@ -199,6 +199,34 @@ describe("interruptions", () => {
   });
 });
 
+describe("one size and another", () => {
+  it("becomes smaller and larger on his seat without a jump, also when he is interrupted", () => {
+    const { hollow, perch, run } = scene();
+    perch.mode = "out";
+    hollow.to(LISTENING, false);
+    run(900);
+    const sizes: number[] = [];
+    for (const [size, h, ms] of [[0.64, 62, 90], [1, 119, 60], [0.64, 62, 700], [0.95, 141, 700]] as const) {
+      perch.size = size;
+      hollow.to({ w: 300 + 200 * size, h }, false);
+      for (let i = 0; i < ms / FRAME; i++) { run(FRAME); sizes.push(perch.scale); }
+    }
+    const steps = sizes.slice(1).map((s, i) => Math.abs(s - sizes[i]!));
+    expect(Math.max(...steps)).toBeLessThan(0.04);
+    expect(perch.scale).toBeCloseTo(0.95, 2);
+    expect(perch.y).toBeCloseTo(141, 0);
+  });
+
+  it("is not seen growing when he comes out", () => {
+    const { hollow, perch, run } = scene();
+    perch.mode = "out";
+    perch.size = 0.64;
+    hollow.to({ w: 297, h: 62 }, false);
+    run(60);
+    expect(perch.scale).toBe(0.64);
+  });
+});
+
 describe("the panel", () => {
   let say: (event: UiEvent) => void;
   let sizes: [number, number][];
@@ -236,6 +264,25 @@ describe("the panel", () => {
     expect(room.style.clipPath).toContain("path(");
     for (let i = 0; i < 200; i++) frame();
     expect(room.style.clipPath).toBe("");
+  });
+
+  it("moves words and field in one piece with its edges, and never the way out", async () => {
+    phase("thinking");
+    await settle();
+    for (let i = 0; i < 120; i++) frame();
+    const at = (selector: string): number => parseFloat(/translate[X]?\((?:calc\()?(-?[\d.]+)px/.exec(companion.element.querySelector<HTMLElement>(selector)!.style.transform)![1]!);
+    const seen: number[][] = [];
+    const before = at(".exit");
+    phase("listening", 2);
+    await settle();
+    for (let i = 0; i < 90; i++) { frame(); seen.push([at(".view:not([inert])"), at(".bar"), at(".exit")]); }
+    for (const [words, field, exit] of seen) {
+      expect(field).toBe(words);
+      expect(exit).toBe(before);
+    }
+    const steps = seen.slice(1).map((now, i) => Math.abs(now[0]! - seen[i]![0]!));
+    expect(Math.max(...steps)).toBeLessThan(8);
+    expect(seen.at(-1)![0]).toBeCloseTo(-220, 0);
   });
 
   it("moves to another notch without starting over", async () => {

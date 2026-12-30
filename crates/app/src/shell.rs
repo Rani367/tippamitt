@@ -536,7 +536,7 @@ impl Shell {
                         let _ = shell.jobs.send(Job::ClearDrawing);
                     }
                     Some(Escaping::Once) => shell.command(UiCommand::Stop),
-                    // Also right after Tip has let go, see `enter`.
+                    // Also right after his work has ended, see `enter`.
                     Some(Escaping::Twice) | None => {
                         let twice = lock(&shell.escape).press(Instant::now());
                         // Someone typing in the hollow expects one press to be enough.
@@ -670,8 +670,8 @@ impl Shell {
             tracing::warn!("the menu bar item was not updated: {e}");
         }
         let turn = self.phases.fetch_add(1, Ordering::Relaxed) + 1;
-        // The first Esc is also the person touching the keyboard, so Tip has let go by now, or his work has just turned into
-        // waiting for something. The second one still stops.
+        // Between the two presses his work may have come to an end, or turned into waiting for something. The second one still
+        // stops.
         if matches!(phase, Phase::Yielded | Phase::Done)
             && lock(&self.escape).is_waiting(Instant::now())
         {

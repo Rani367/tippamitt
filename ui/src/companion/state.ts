@@ -227,11 +227,9 @@ export function duration(seconds: number): string {
   return rest ? t("{m} min {s} s", { m, s: rest }) : t("{m} min", { m });
 }
 
-/** The line under a result. Empty when nothing was done that could be checked, as for a note that was kept. */
-export function result(finished: NonNullable<State["finished"]>, drawing = false): string {
-  if (finished.steps === 0) return drawing ? t("Esc clears the drawing") : "";
+/** What stands behind a result: whether it was checked, and how much there was to do. Empty when nothing was done that could be checked, as for a note that was kept. */
+export function result(finished: NonNullable<State["finished"]>, drawing = false): { word: string; detail: string } {
+  if (finished.steps === 0) return { word: drawing ? t("Esc clears the drawing") : "", detail: "" };
   const steps = finished.steps === 1 ? t("1 step") : t("{n} steps", { n: finished.steps });
-  // The number stays on the line of its word.
-  const facts = `${steps}, ${duration(finished.seconds)}`.replace(/(\d) /g, "$1\u00a0");
-  return finished.verified ? t("Checked. {facts}", { facts }) : t("Not checked. {facts}", { facts });
+  return { word: finished.verified ? t("Checked") : t("Not checked"), detail: `${steps}, ${duration(finished.seconds)}` };
 }

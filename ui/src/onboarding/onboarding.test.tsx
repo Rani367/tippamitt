@@ -1,5 +1,5 @@
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLACES, project, view } from "../shared/forest/index.ts";
 import { bridge, type DownloadProgress, type Hardware, type Model, type PermissionKind, type Permissions, type UiEvent } from "../shared/index.ts";
@@ -7,6 +7,7 @@ import { type Act, clampStop, type Climb } from "./climb.ts";
 import { type Moment, onMoment, tell } from "./moments.ts";
 import { LATE_MS, nextOf, viewOf } from "./permission.ts";
 import { curve, Interrupted, Pointer } from "./pointer.ts";
+import { Practice } from "./practice.tsx";
 import { ACORNS, acornsOf, type Facts, type Known, settle, type Settle, type Settling, useSettle } from "./settle.ts";
 import { Hello, Home, missing, PermissionStop, SettlingIn } from "./stops.tsx";
 import { Travel } from "./travel.ts";
@@ -599,5 +600,67 @@ describe("the practice pointer", () => {
     await expect(step).rejects.toBeInstanceOf(Interrupted);
     expect(layer.querySelector(".is-on")).toBeNull();
     await expect(pointer.to(run, layer, "late")).rejects.toBeInstanceOf(Interrupted);
+  });
+});
+
+describe("stopping him in the practice window", () => {
+  let host: HTMLDivElement, root: Root;
+  const poses: (string | undefined)[] = [];
+  const climb = { still: true, at: { x: 0, y: 0 }, act: ({ phase }: { phase?: string }) => void poses.push(phase), perch: () => {}, show: () => {} } as unknown as Climb;
+  const pass = async (ms: number): Promise<void> => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const press = async (name: string): Promise<void> => act(async () => [...host.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === name)!.click());
+  const key = async (code: string): Promise<void> => act(async () => void dispatchEvent(new KeyboardEvent("keydown", { code, key: code })));
+  const packed = (): number => host.querySelectorAll(".play-pack li[data-done]").length;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    host = document.body.appendChild(document.createElement("div"));
+    const over = { current: document.body.appendChild(document.createElement("div")) };
+    root = createRoot(host);
+    act(() => root.render(<Practice climb={climb} over={over} onNext={() => {}} />));
+    await press("Show me");
+    await pass(9_000);
+    expect(host.textContent).toContain("press Esc twice, or press Stop");
+    await press("Pack the basket");
+    await pass(1_200);
+  });
+  afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); vi.useRealTimers(); });
+
+  it("goes on while the mouse moves and keys are pressed, as he does on the desktop", async () => {
+    const before = packed();
+    for (const x of [10, 200, 500]) await act(async () => void dispatchEvent(new MouseEvent("pointermove", { clientX: x, clientY: x })));
+    await key("KeyA");
+    await key("Escape");
+    expect(host.textContent).toContain("Now twice, quickly.");
+    await pass(1_000);
+    expect(packed()).toBeGreaterThan(before);
+  });
+
+  it("answers a single Esc during the heads-up as well, and sends nothing after the second", async () => {
+    await press("Stop");
+    await press("Start again");
+    while (!host.textContent!.includes("I show it to you for two seconds")) await pass(100);
+    await key("Escape");
+    expect(host.textContent).toContain("Now twice, quickly.");
+    await key("Escape");
+    await pass(5_000);
+    expect(host.textContent).toContain("You stopped me, so nothing was sent.");
+  });
+
+  it("stops at once with Esc twice, or with Stop", async () => {
+    await key("Escape");
+    await pass(200);
+    await key("Escape");
+    const then = packed();
+    await pass(5_000);
+    expect([packed(), poses.at(-1)]).toEqual([then, "yielded"]);
+    expect(host.textContent).toContain("I stopped at once");
+    await press("Start again");
+    await pass(9_000);
+    await press("Pack the basket");
+    expect(document.activeElement?.textContent).toBe("Stop");
+    await press("Stop");
+    await pass(5_000);
+    expect(packed()).toBe(0);
   });
 });
