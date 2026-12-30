@@ -28,11 +28,11 @@ export function after(a: Affine, b: Affine): Affine {
   return out;
 }
 
-const apply = (m: Affine, p: V3): V3 => [
+export const apply = (m: Affine, p: V3): V3 => [
   m[0]! * p[0] + m[1]! * p[1] + m[2]! * p[2] + m[3]!, m[4]! * p[0] + m[5]! * p[1] + m[6]! * p[2] + m[7]!, m[8]! * p[0] + m[9]! * p[1] + m[10]! * p[2] + m[11]!,
 ];
 
-function inverse(m: Affine): Affine {
+export function inverse(m: Affine): Affine {
   const a: V3 = [m[0]!, m[4]!, m[8]!], b: V3 = [m[1]!, m[5]!, m[9]!], c: V3 = [m[2]!, m[6]!, m[10]!];
   const bc = cross(b, c);
   const k = 1 / dot(a, bc);
@@ -87,6 +87,15 @@ function along(points: readonly V3[], t: number): V3 {
 }
 
 export interface Joint { name: string; bind: Affine }
+
+/** Where the whole figure is, and how much it is squashed. */
+export function rootOf(values: ArrayLike<number>): Affine {
+  const p = (name: Param): number => values[INDEX[name]]!, squash = p("squash"), wide = 1 + squash * 0.55;
+  return after(turn(p("pitch"), p("turn"), p("yaw"), [0, 0, 0.75], [p("x"), 0, p("y")], p("size")), [wide, 0, 0, 0, 0, wide, 0, 0, 0, 0, 1 - squash, 0]);
+}
+
+/** How the chest is bent, which carries the shoulders along. */
+export const spineOf = (values: ArrayLike<number>): Affine => turn(values[INDEX.bow]!, values[INDEX.lean]!, values[INDEX.twist]!, [0, 0, 0.3]);
 
 /** The parts of the face that are shape keys: weight for Tip's left, then his right. */
 export const KEYS = ["blink", "half", "happy", "wide", "browUp", "worry", "grin", "open", "oh", "sad"] as const;
@@ -167,15 +176,13 @@ export class Skeleton {
 
   solve(values: ArrayLike<number>): void {
     const p = (name: Param): number => values[INDEX[name]]!;
-    const squash = p("squash"), size = p("size");
+    const size = p("size"), wide = 1 + p("squash") * 0.55;
     this.size = size;
     this.held = p("ps");
-    const place = turn(p("pitch"), p("turn"), p("yaw"), [0, 0, 0.75], [p("x"), 0, p("y")], size);
-    const wide = 1 + squash * 0.55, tall = 1 - squash;
-    this.#root = after(place, [wide, 0, 0, 0, 0, wide, 0, 0, 0, 0, tall, 0]);
+    this.#root = rootOf(values);
     this.#put("root", IDENTITY);
     this.#put("pelvis", IDENTITY);
-    const spine = turn(p("bow"), p("lean"), p("twist"), [0, 0, 0.3]);
+    const spine = spineOf(values);
     this.#put("chest", spine);
     this.#head(p);
     this.#tail(p);

@@ -31,8 +31,8 @@ interface Numbers {
   dusk: Hour[]; morning: Hour[];
 }
 export const NUMBERS = file as unknown as Numbers;
-// Nobody stops at the burrow any more. The camera swings out on the way past it, so that Tip has room to run round the trunk.
-NUMBERS.stops[1]!.tree = 0.56;
+// Nobody stops at the burrow any more. The camera swings out on the way past it, so that Tip has room on the right flank of the trunk.
+NUMBERS.stops[1]!.tree = 0.52;
 export const STOPS = NUMBERS.stops.length;
 export const LAST = STOPS - 1;
 

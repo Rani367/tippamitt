@@ -1,7 +1,7 @@
 import type { Point } from "../bridge.ts";
-import { arm, both, GLIDE, leg, mirror, type Partly, poseOf, POSES, type Prop, REST, tail } from "./pose.ts";
+import { arm, both, GLIDE, mirror, type Partly, poseOf, POSES, type Prop, REST, tail } from "./pose.ts";
 
-export type Gesture = "clap" | "wave" | "leap" | "peek" | "climb" | "let_go" | "hold_up" | "toss";
+export type Gesture = "clap" | "wave" | "leap" | "peek" | "let_go" | "hold_up" | "toss";
 export type Side = "left" | "right";
 
 export interface PlayOptions {
@@ -15,7 +15,7 @@ export interface PlayOptions {
   to?: Point | null;
   /** leap: size on landing, relative to now. Default 1. */
   scale?: number;
-  /** wave: number of waves. climb: number of reaches. */
+  /** wave: number of waves. */
   times?: number;
   /** leap: flight time in milliseconds. */
   duration?: number;
@@ -24,23 +24,8 @@ export interface PlayOptions {
 export interface Frame { at: number; pose: Partly; snap?: boolean }
 export interface Score { frames: Frame[]; length: number; still: Partly; hold: boolean; haste?: number; clip?: boolean; prop?: Prop }
 
-/** From one reach of a climb to the next, in milliseconds. */
-export const REACHING = 300;
-
 /** When a tossed acorn lies in the store, in milliseconds. */
 export const TOSSED = 640;
-
-/** One step up the trunk, seen from behind: one mitt and the other foot reach. */
-function reach(n: number): Partly {
-  const step: Partly = {
-    y: 0.12, yaw: 194, turn: 4, bow: 2, lean: 3, twist: 0, nod: -9, tilt: -3, look: 0, hx: 0, hy: -0.06, hz: 1.27, earL: 6, earR: 6, squash: -0.04, grin: 0.3,
-    ...arm("L", [0.62, -0.20, 1.00], [0.74, -0.38, 1.34], [0.05, -0.12, 1], [0, -1, 0], 10, 8), ...arm("R", [-0.60, -0.20, 0.62], [-0.78, -0.40, 0.74], [-0.05, -0.12, 1], [0, -1, 0], 10, 8),
-    ...leg("L", [0.34, -0.22, 0.02], [-50, 0, 20]), ...leg("R", [-0.36, -0.26, 0.20], [-50, 0, -20]),
-  };
-  // The tail hangs to one side and only sways: swapping sides would fold it through itself.
-  const hang = (sway: number): Partly => tail([0.02, 0.44, 0], [0.10 + sway * 0.3, 0.55, -0.24], [0.32 + sway * 0.7, 0.57, -0.36], [0.60 + sway, 0.57, -0.26 - sway * 0.6], [0, 1, 0.15]);
-  return n % 2 === 0 ? { ...step, ...hang(0) } : { ...mirror(step), yaw: 194, ...hang(-0.14) };
-}
 
 export function score(gesture: Gesture, options: PlayOptions): Score {
   // Gestures are written for the mitt on our right, which is Tip's left. We stand a little to the right of
@@ -83,10 +68,6 @@ export function score(gesture: Gesture, options: PlayOptions): Score {
         ],
         length: 1800, still: out, hold, clip: true,
       };
-    }
-    case "climb": {
-      const times = options.times ?? 6;
-      return { frames: Array.from({ length: times }, (_, i) => ({ at: i * REACHING, pose: reach(i) })), length: times * REACHING, still: reach(0), hold };
     }
     case "let_go": {
       const up = poseOf("yielded");

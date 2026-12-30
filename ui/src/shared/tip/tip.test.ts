@@ -181,7 +181,7 @@ describe("Tip", () => {
     await Promise.resolve();
     expect(ended).toHaveBeenCalledOnce();
     const cut = vi.fn();
-    void tip.play("climb").then(cut);
+    void tip.play("peek").then(cut);
     clock.advance(100);
     tip.setPhase("yielded");
     await Promise.resolve();
@@ -198,6 +198,16 @@ describe("Tip", () => {
     expect(tip.element.style.transform).toBe("");
   });
 
+  it("does not blink while somebody leads him, and blinks again afterwards", () => {
+    const blinks = (): boolean => tip.pose.lidTop > 0.5;
+    let shut = false;
+    for (let t = 0; t < 9000; t += 20) { clock.advance(20); tip.lead(0.02, {}, () => {}); shut ||= blinks(); }
+    expect(shut).toBe(false);
+    tip.release();
+    for (let t = 0; t < 9000; t += 20) { clock.advance(20); shut ||= blinks(); }
+    expect(shut).toBe(true);
+  });
+
   it("draws still poses with Reduce Motion", () => {
     const calm = new Tip(host, { size: 96, reducedMotion: true });
     calm.setPhase("thinking");
@@ -208,7 +218,7 @@ describe("Tip", () => {
   });
 
   it("leaves nothing behind", () => {
-    tip.play("climb");
+    tip.play("peek");
     tip.destroy();
     clock.advance(100);
     expect(host.childElementCount).toBe(0);

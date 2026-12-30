@@ -22,7 +22,7 @@ export type Moment =
   | { type: "hello" }
   /** The pointer comes near him for the first time. */
   | { type: "curious" }
-  /** On the way: a mitten reaches for the trunk, and he brushes past a leaf. */
+  /** On the way, at the moment when it happens: a mitten takes hold of the bark, and one brushes the leaves beside a branch. */
   | { type: "reach" }
   | { type: "leaf" }
   /** What he does in the practice window. */

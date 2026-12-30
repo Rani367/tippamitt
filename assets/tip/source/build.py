@@ -25,7 +25,7 @@ if ARGS[:1] == ['glb']:
 def render_poses(source, out, names, side=700, samples=32):
     look.materials(); cam = look.stage(); parts, held, poses, imgs = rig.parts(), props.props(), json.load(open(source)), []
     for n in names:
-        coll = look.new_coll(n); scene.show(coll, parts, poses[n], held); bpy.data.objects['floor'].hide_render = n in ('driving', 'climb', 'peek')
+        coll = look.new_coll(n); scene.show(coll, parts, poses[n], held); bpy.data.objects['floor'].hide_render = n in ('driving', 'peek')
         look.aim(cam, 14, 5, (.16, 0, 1.), 2.2 * 1.7); look.render(out + '.tmp.png', side, side, samples); imgs.append(look.over(look.load(out + '.tmp.png'), look.fog(side, side))); os.remove(out + '.tmp.png'); look.drop(coll)
     look.save(out, np.hstack(imgs))
 

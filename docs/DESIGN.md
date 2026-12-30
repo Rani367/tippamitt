@@ -141,6 +141,8 @@ One continuous scene, never a slideshow. A tall tree at dusk, with the camera cl
 
 Every step can be skipped and repeated, works from the keyboard and VoiceOver, and picks up where it stopped. "Skip to the end" leads to Home.
 
+**The climb.** Tip climbs like a squirrel and with real weight. He looks up with his mitts lifted, crouches and leaps. Both mitts are thrown high and wide and catch the bark, his feet follow and push, in quick bounds of uneven length with a short rest after some of them. A mitt or a foot that holds on stays exactly where it is on the drawn bark until it lets go. The way made sets the steps, not a clock: 2 to 2.6 seconds to the next stop, a little more for the first stretch, which is twice as high, and at most six for the whole tree. His line winds from flank to flank beside the boughs and is never hidden behind the trunk. He comes down head first: he leans over the edge and dives forwards, never backwards. On every way up, and on the longer ways down, he stops once on open bark at the side of the trunk and shows the person his face, with both mitts on the bark and none in front of his eyes. On a very long way he waves there. To land he turns round in the air with his mitts at his chest and then throws them open. A new click turns him round in the middle of a bound.
+
 ## Motion
 
 Springs, so that any state can interrupt any other without a jump.
