@@ -954,6 +954,110 @@ async fn a_search_that_found_nothing_is_called_that() {
     rig.phase(Phase::Asking).await;
 }
 
+/// The name of something of theirs is not typed over by somebody who is to make something new. Whoever is to number their
+/// photos hears of it once and goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_of_theirs_is_typed_over_only_if_nothing_new_was_wanted() {
+    for (words, most) in [("number my photos", 1), ("add Beach to my albums", 0)] {
+        let mut rig = rig(|m| {
+            let mut name = field("", "IMG 2031");
+            name.depth = 2;
+            m.open("Albums", "All", vec![el("row", "IMG 2031"), name]);
+            m.windows[0].focus = m.windows[0].elements.last().map(|e| e.r);
+        });
+        let over = r#"{"op":"type","r":"r2","text":"Beach","mode":"replace"}"#;
+        rig.turn(move |_| steps(&[over.into()]));
+        rig.turn(move |v| {
+            assert!(v.last.contains("which was there before"), "{}", v.last);
+            steps(&[over.into()])
+        });
+        rig.turn(|_| ask("Which one now?"));
+        rig.say(words);
+        rig.phase(Phase::Asking).await;
+        assert_eq!(rig.mac.inputs(), most, "{words}");
+    }
+}
+
+/// Whoever is to add up ten bills has to open ten of them, and whoever looks for one thing goes by the names.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_of_many_may_be_opened_if_the_request_is_about_each() {
+    const BILLS: u32 = 10;
+    for (words, most) in [
+        ("add up all my bills", 10),
+        ("find the bill from the plumber", 8),
+    ] {
+        let mut rig = rig(|m| {
+            let mut all: Vec<Element> = (0..BILLS)
+                .map(|n| el("row", &format!("Bill {n}.pdf")))
+                .collect();
+            all.push(el("text", "nothing"));
+            m.open("Finder", "Bills", all);
+        });
+        rig.mac.on(|input, m| {
+            if let Input::Click { target, .. } = input {
+                m.window().elements[BILLS as usize].name = format!("shows {}", target.name);
+            }
+            Some(Ok(Effect::Unknown))
+        });
+        for n in 0..BILLS {
+            rig.turn(move |v| {
+                let r = v.r(&format!("Bill {n}.pdf"));
+                steps(&[op("double_click", "r", &r)])
+            });
+        }
+        rig.turn(|_| ask("Shall I go on?"));
+        rig.say(words);
+        rig.phase(Phase::Asking).await;
+        assert_eq!(rig.mac.inputs(), most, "{words}");
+    }
+}
+
+/// "Lunch" and "12:00" in two steps are one quick entry and not one word.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_parts_in_one_line_are_kept_apart() {
+    let mut rig = rig(|m| {
+        m.open("Calendar", "May", vec![field("Quick Event", "")]);
+        let entry = m.windows[0].elements[0].r;
+        m.windows[0].focus = Some(entry);
+    });
+    rig.turn(|_| {
+        steps(&[
+            named("type", "focused", "r0", "Lunch"),
+            named("type", "Quick Event", "r1", "12:00"),
+        ])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("Lunch 12:00"), "{}", v.last);
+        ask("More?")
+    });
+    rig.say("lunch at noon");
+    rig.phase(Phase::Asking).await;
+}
+
+/// "Tracking" brings up "Trackpad", which is where it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_search_has_brought_up_is_named() {
+    let mut rig = rig(|m| {
+        let mut all = vec![el("field", "Search Tracking"), el("row", "Trackpad")];
+        all[0].value = Some("Tracking".into());
+        for e in &mut all {
+            e.group = Some("outline \"Sidebar\"".into());
+        }
+        m.open("Settings", "General", all);
+    });
+    rig.turn(|_| steps(&[r#"{"op":"click","on":"Tracking","r":"r0"}"#.into()]));
+    rig.turn(|v| {
+        assert!(
+            v.last.contains("has brought up r2 row \"Trackpad\""),
+            "{}",
+            v.last
+        );
+        ask("Which one?")
+    });
+    rig.say("make the tracking faster");
+    rig.phase(Phase::Asking).await;
+}
+
 /// Nobody wants to search for their words behind an old address.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_search_takes_the_place_of_what_the_bar_shows() {

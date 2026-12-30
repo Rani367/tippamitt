@@ -2,12 +2,15 @@
 //! and a key that selects the text of a field has nothing to show for it. Where a step did nothing, the live window
 //! usually offers another way, and that is named.
 
+use crate::days::today;
+use crate::forms::{is_same, order, why_not};
 use crate::grammar::takes_text;
 use crate::snapshot::{
-    cut_words, fingerprint, is_entry, is_renaming, is_static, is_undecided, line, prune, quote,
+    cut_words, fingerprint, is_entry, is_renaming, is_static, is_undecided, is_unreadable, line,
+    prune, quote,
 };
-use crate::witness::letters;
-use crate::words::{same, spoken_digits, telling};
+use crate::witness::{in_sidebar, letters};
+use crate::words::{asks_to_move, same, spoken_digits, telling};
 use contract::{Effect, Element, Ref, Snapshot, Step, TypeMode};
 use policy::{clean, normalise};
 use std::collections::HashSet;
@@ -114,15 +117,14 @@ pub fn tell(
         }
         (None, Effect::Unknown) if now.is_some_and(|n| is_turned_down(step, before, n)) => {
             let still = r.and_then(|r| value_of(before, r)).unwrap_or_default();
-            told(
-                false,
-                false,
-                false,
+            let why = now.and_then(|n| refused_moment(step, n));
+            let text = why.unwrap_or_else(|| {
                 format!(
                     "the field did not take that and still reads {}. Write it in the same form",
                     quote(still, 60)
-                ),
-            )
+                )
+            });
+            told(false, false, false, text)
         }
         (None, Effect::Unknown) => match now.and_then(|now| seen_after(step, before, now)) {
             Some((goes_on, text)) => Told {
@@ -163,6 +165,35 @@ fn is_turned_down(step: &Step, before: &Snapshot, now: &Snapshot) -> bool {
     is.is_some_and(|v| !v.is_empty() && v != text) && was == is
 }
 
+/// Why a field keeps its day or time, if it was given another one.
+fn refused_moment(step: &Step, s: &Snapshot) -> Option<String> {
+    let Step::Type { r, text, .. } = step else {
+        return None;
+    };
+    why_not(*r, text, s, today())
+}
+
+/// Whether a button brings a file from somewhere, which shows in a folder and not in the window with the button.
+pub fn brings_a_file(name: &str) -> bool {
+    const BRINGS: &str = "download downloads export herunterladen exportieren descargar descargas exportar telecharger exporter \
+scarica scaricare esporta baixar transferir";
+    const WITHIN: &[&str] = &[
+        "ダウンロード",
+        "書き出",
+        "下载",
+        "下載",
+        "导出",
+        "匯出",
+        "הורד",
+        "ייצא",
+        "تنزيل",
+        "تصدير",
+    ];
+    let normal = normalise(name);
+    let is_said = normal.split(' ').any(|w| BRINGS.split(' ').any(|b| b == w));
+    is_said || normal.starts_with("save to ") || WITHIN.iter().any(|w| name.contains(w))
+}
+
 /// What a key did that shows nothing. For copying, that is what was selected.
 fn quiet(step: &Step, before: &Snapshot) -> String {
     match step {
@@ -170,6 +201,9 @@ fn quiet(step: &Step, before: &Snapshot) -> String {
             return "sent. What is selected cannot be read back here, so go on".into();
         }
         Step::Hover { .. } => return "the pointer is there, and nothing came up".into(),
+        Step::Click { .. } => {
+            return "sent. What this brings goes into a folder, mostly Downloads, and shows nothing here. Do not press it again, and look for the file there".into();
+        }
         _ => {}
     }
     let is_copy = matches!(step, Step::Key { keys } if keys.eq_ignore_ascii_case("cmd+c"));
@@ -214,9 +248,16 @@ fn seen_after(step: &Step, before: &Snapshot, now: &Snapshot) -> Option<(bool, S
         let same_place = now.window.window == before.window.window
             && (is_undecided(before) || !is_undecided(now));
         let text = match (step, r.and_then(|r| value_of(now, r))) {
-            (Step::Type { .. }, Some(value)) => {
+            (Step::Type { text, .. }, Some(value)) => {
+                let is_same = is_same(text, value, order(now, today()));
                 let value = quote(value, 80);
-                format!("done. The field now reads {value}{}", added(step, before))
+                if is_same {
+                    format!(
+                        "done. The field now reads {value}, which is the same in its own way of writing it"
+                    )
+                } else {
+                    format!("done. The field now reads {value}{}", added(step, before))
+                }
             }
             _ => came_or_went(before, now)
                 .or_else(|| picked_now(before, now))
@@ -428,8 +469,94 @@ fn so_already(already: Already, r: Option<Ref>, before: &Snapshot) -> String {
         Already::On => "was on already".into(),
         Already::Selected if is_tab => "was in front already".into(),
         Already::Selected => format!(
-            "was selected already, and a click does no more than that. double_click {r} opens it, right_click {r} shows what can be done with it, and keys and menus act on it"
+            "was selected already, and a click does no more than that. double_click {r} opens it, right_click {r} shows what can be done with it, and keys and menus act on it{}",
+            in_reach(before, r)
         ),
+    }
+}
+
+/// The field in which the text of this entry stands, as beside a list of notes. Both begin with the same words.
+fn text_of(s: &Snapshot, entry: &str) -> Option<Ref> {
+    const SHORTEST: usize = 3;
+    let entry = letters(entry);
+    let begins = |e: &&Element| {
+        let first = e
+            .value
+            .as_deref()
+            .and_then(|v| v.lines().next())
+            .map(letters);
+        let is_long = |t: &String| t.chars().count() >= SHORTEST;
+        e.multiline
+            && takes_text(e)
+            && !e.secure
+            && first.filter(is_long).is_some_and(|t| entry.starts_with(&t))
+    };
+    s.elements.iter().find(begins).map(|e| e.r)
+}
+
+/// A click on a list only shows it. Somebody who has picked something to be moved there hears that, unless they have gone
+/// there to paste it.
+pub fn only_shows(step: &Step, request: &str, before: &Snapshot) -> Option<String> {
+    const FINDER: &str = "com.apple.finder";
+    let Step::Click { r } = step else {
+        return None;
+    };
+    let goal = find(before, *r).filter(|e| in_sidebar(e) && is_entry(&e.role))?;
+    let asked = telling(request);
+    let is_named = |e: &Element| telling(&e.name).iter().any(|w| asked.contains(w));
+    let mut all = before.elements.iter();
+    let picked =
+        all.find(|e| e.states.selected && is_entry(&e.role) && !in_sidebar(e) && is_named(e))?;
+    let is_move = asks_to_move(request) && is_named(goal) && before.app.bundle_id != FINDER;
+    is_move.then(|| {
+        format!(
+            ". That only shows this list, and {} is still where it was. To move it, go back, open its details and choose the list there, or drag it onto {r}",
+            quote(&picked.name, 60)
+        )
+    })
+}
+
+/// The controls that belong to an entry of a list, such as the box that ticks it off, or that stand right behind anything
+/// else. Whoever presses the words mostly means one of them.
+fn in_reach(s: &Snapshot, r: Ref) -> String {
+    const MOST: usize = 3;
+    const NEAR: usize = 4;
+    let shown = prune(s.elements.iter());
+    let Some(at) = shown.iter().position(|x| x.element.r == r) else {
+        return String::new();
+    };
+    let own = shown[at].element;
+    let is_list = is_entry(&own.role);
+    if let Some(text) = text_of(s, shown[at].label.unwrap_or(&own.name)).filter(|_| is_list) {
+        return format!(
+            ". It is open already, and what it says is in {text}. To write into it, type there"
+        );
+    }
+    let is_control = |e: &Element| {
+        let role = e.role.as_str();
+        matches!(role, "button" | "checkbox" | "switch" | "popup" | "link") && !e.states.disabled
+    };
+    if is_control(own) {
+        return String::new();
+    }
+    let behind = shown[at + 1..]
+        .iter()
+        .take_while(|x| !is_entry(&x.element.role) && x.element.group == own.group);
+    let near = if is_list { usize::MAX } else { NEAR };
+    let found: Vec<String> = behind
+        .take(near)
+        .take_while(|x| !is_list || x.element.depth > own.depth)
+        .filter(|x| is_control(x.element))
+        .take(MOST)
+        .map(|x| cut_words(&line(x.element, x.label), 70))
+        .collect();
+    match (found.is_empty(), is_list) {
+        (true, _) => String::new(),
+        (false, true) => format!(
+            ". Part of it, to be clicked by themselves: {}",
+            found.join(", ")
+        ),
+        (false, false) => format!(". Right beside it: {}", found.join(", ")),
     }
 }
 
@@ -460,8 +587,14 @@ fn added(step: &Step, before: &Snapshot) -> String {
 /// What else could lead there, from what the window shows.
 fn other_way(step: &Step, before: &Snapshot) -> String {
     match step {
-        Step::Scroll { .. } => ": there is nothing more in this direction".into(),
+        Step::Scroll { .. } => format!(
+            ": there is nothing more in this direction{}",
+            search_field(before)
+        ),
         Step::Type { r, mode, .. } => {
+            if let Some(why) = refused_moment(step, before).filter(|_| *mode == TypeMode::Replace) {
+                return format!(". {why}");
+            }
             let still = value_of(before, *r).unwrap_or_default();
             if still.is_empty() {
                 return String::new();
@@ -474,14 +607,17 @@ fn other_way(step: &Step, before: &Snapshot) -> String {
             };
             format!(". The field still reads {}. {why}", quote(still, 60))
         }
+        Step::DoubleClick { r } => in_reach(before, *r),
         Step::Click { r } => {
             let is_item = find(before, *r).is_some_and(|e| is_entry(&e.role));
+            let reach = in_reach(before, *r);
             match picked(before).filter(|p| p.r != *r) {
                 _ if is_item => {
                     format!(
-                        ". double_click {r} may open it, and right_click {r} shows what can be done with it"
+                        ". double_click {r} may open it, and right_click {r} shows what can be done with it{reach}"
                     )
                 }
+                _ if !reach.is_empty() => format!(". This does nothing when it is clicked{reach}"),
                 Some(p) => format!(
                     ". This control does nothing now. The menu bar or right_click {} may offer the same for {}",
                     p.r,
@@ -498,6 +634,22 @@ fn other_way(step: &Step, before: &Snapshot) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// The search field of the window, for somebody who looks for a thing where it is not. Empty if there is none.
+pub fn search_field(s: &Snapshot) -> String {
+    let mut fields = s
+        .elements
+        .iter()
+        .filter(|e| takes_text(e) && !e.states.disabled);
+    let field = fields.find(|e| policy::searches(e));
+    field.map_or(String::new(), |e| {
+        format!(
+            ". It may be in another part of this app. Type its name into {} {}, or open the row on the side that fits better",
+            e.r,
+            named(s, e)
+        )
+    })
 }
 
 /// What is selected in the window. The last one, because lists of places come before their contents.
@@ -526,6 +678,13 @@ fn printed_words(s: &Snapshot, e: &Element) -> String {
     printed
         .split_once(' ')
         .map_or(String::new(), |(_, rest)| rest.to_string())
+}
+
+/// Whether a word only says what kind of control something is, as in "the Bluetooth toggle", and is no part of its name.
+fn is_kind(word: &str) -> bool {
+    const KINDS: &str = "toggle switch button field checkbox box icon row tab link popup dropdown menu slider option setting entry \
+item schalter knopf taste feld kastchen boton interruptor campo casilla bouton champ interrupteur pulsante interruttore botao";
+    KINDS.split_whitespace().any(|k| k == word)
 }
 
 /// Whether the words with which the model names a target fit the element behind its reference. A model that is unsure of
@@ -563,11 +722,15 @@ pub fn is_meant(on: &str, s: &Snapshot, e: &Element) -> bool {
         let place = policy::place_of(&s.elements, e.r).map(|p| telling(&p.words));
         let printed = telling(&printed_words(s, e));
         let mut more = telling(on);
-        more.retain(|w| !printed.contains(w));
+        more.retain(|w| !printed.contains(w) && !is_kind(w));
         let is_there = |place: &HashSet<String>| more.iter().any(|w| place.contains(w));
         return telling(on).len() > 1 && (more.is_empty() || place.as_ref().is_none_or(is_there));
     }
-    let (asked, there) = (telling(on), telling(&printed_words(s, e)));
+    let (mut asked, there) = (telling(on), telling(&printed_words(s, e)));
+    // Every switch is one, so that says nothing about which.
+    if asked.iter().any(|w| !is_kind(w)) {
+        asked.retain(|w| !is_kind(w));
+    }
     let known = asked.iter().filter(|w| there.contains(*w)).count();
     known > 0 && known * 2 >= asked.len()
 }
@@ -794,6 +957,9 @@ pub fn target_of(step: &Step, s: &Snapshot) -> Option<String> {
 
 /// What is known to lead nowhere here and what is left to try, for a model that goes in circles.
 pub fn way_out(useless: &[&str], screen: Option<&Snapshot>) -> String {
+    if screen.is_some_and(is_unreadable) {
+        return "RESULT note: what these steps did cannot be read here, so they may well have worked. Before you do any of them again, use look for the very thing that should be different now, and finish if it is\n".into();
+    }
     let mut out = String::from("RESULT no progress. ");
     if !useless.is_empty() {
         let shown: Vec<String> = useless.iter().take(6).map(|a| quote(a, 60)).collect();
@@ -802,9 +968,10 @@ pub fn way_out(useless: &[&str], screen: Option<&Snapshot>) -> String {
     if let Some(p) = screen.and_then(|s| picked(s).map(|p| (s, p))) {
         let (s, p) = p;
         out.push_str(&format!(
-            "Selected now: {} {}. double_click, right_click, a key or a menu may act on it. ",
+            "Selected now: {} {}. double_click, right_click, a key or a menu may act on it{}. ",
             p.r,
-            named(s, p)
+            named(s, p),
+            in_reach(s, p.r)
         ));
     }
     out.push_str("Think about what is really on screen, and choose a different method.\n");
@@ -984,6 +1151,104 @@ mod tests {
             t.ok && !t.moved && t.text.contains("double_click r5"),
             "{t:?}"
         );
+    }
+
+    #[test]
+    fn a_word_for_the_kind_of_control_is_no_part_of_its_name() {
+        let all = vec![
+            el(1, "row", "Bluetooth"),
+            el(2, "switch", "Bluetooth"),
+            el(3, "button", "Renew"),
+        ];
+        let s = snapshot("App", "Bluetooth", all);
+        let meant = |on: &str, r: usize| is_meant(on, &s, &s.elements[r - 1]);
+        assert!(meant("Bluetooth toggle", 2));
+        assert!(meant("Bluetooth toggle switch", 2));
+        assert!(meant("Renew button", 3));
+        assert!(!meant("Bluetooth toggle", 3));
+        assert!(!meant("Location switch", 2));
+    }
+
+    #[test]
+    fn a_note_that_is_open_needs_no_opening() {
+        let mut row = el(1, "row", "Dinner Yesterday fish 64");
+        row.states.selected = true;
+        let mut text = valued(2, "field", "", "Dinner\nfish 64\nwine 27");
+        text.multiline = true;
+        let s = snapshot("App", "Notes", vec![row, el(3, "row", "Packing"), text]);
+        let open = |r| {
+            let step = Step::DoubleClick { r: Ref(r) };
+            tell(&step, &Effect::NoVisibleChange, None, &s, None, None).text
+        };
+        assert!(open(1).contains("is in r2"), "{}", open(1));
+        assert!(!open(3).contains("r2"));
+    }
+
+    #[test]
+    fn showing_a_list_moves_nothing_to_it() {
+        let side = |r, name: &str| Element {
+            group: Some("outline \"Sidebar\"".into()),
+            ..el(r, "row", name)
+        };
+        let mut picked = el(3, "row", "Book the ferry");
+        picked.states.selected = true;
+        let s = snapshot(
+            "App",
+            "Errands",
+            vec![side(1, "Errands 7"), side(2, "Holiday 3"), picked],
+        );
+        let click = |r| Step::Click { r: Ref(r) };
+        let request = "move the ferry to my holiday list";
+        assert!(only_shows(&click(2), request, &s).is_some());
+        assert_eq!(only_shows(&click(1), request, &s), None);
+        assert_eq!(only_shows(&click(2), "show me my holiday list", &s), None);
+    }
+
+    #[test]
+    fn at_the_end_of_a_page_the_search_is_the_way_on() {
+        let end = |all| {
+            let s = snapshot("System Settings", "Sound", all);
+            let step = Step::Scroll {
+                r: Ref(1),
+                dir: contract::Direction::Down,
+            };
+            tell(&step, &Effect::NoVisibleChange, None, &s, None, None).text
+        };
+        let heading = || el(1, "heading", "Sound");
+        assert!(
+            end(vec![heading(), el(2, "field", "Search")]).contains("into r2 field \"Search\"")
+        );
+        assert!(!end(vec![heading(), el(2, "field", "Name")]).contains("r2"));
+    }
+
+    #[test]
+    fn whoever_clicks_the_words_hears_of_the_box_beside_them() {
+        let inside = |r, role: &str, name: &str| Element {
+            depth: 2,
+            ..el(r, role, name)
+        };
+        let mut row = el(1, "row", "Water the plants");
+        row.states.selected = true;
+        let all = vec![
+            row,
+            inside(2, "checkbox", "Completed"),
+            el(3, "row", "Sweep"),
+            inside(4, "checkbox", "Completed"),
+            el(5, "text", "Bill.pdf"),
+            el(6, "button", "Save"),
+        ];
+        let s = snapshot("App", "List", all);
+        let click = |r, silence| {
+            let step = Step::Click { r: Ref(r) };
+            tell(&step, &Effect::NoVisibleChange, silence, &s, None, None).text
+        };
+        let already = Some(Silence::Already(Already::Selected));
+        for text in [click(1, already), click(1, None), way_out(&[], Some(&s))] {
+            assert!(text.contains("r2 checkbox"), "{text}");
+            assert!(!text.contains("r4"), "that belongs to another one: {text}");
+        }
+        let text = click(5, None);
+        assert!(text.contains("Right beside it: r6 button"), "{text}");
     }
 
     #[test]

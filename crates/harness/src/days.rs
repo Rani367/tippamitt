@@ -1,9 +1,10 @@
 //! Days that people name by where they are, such as "tomorrow", and the dates that a window shows for them.
 
 use crate::grammar::takes_text;
+use crate::words::{asks_to_move, telling};
 use chrono::{Datelike, Days, Local, NaiveDate};
-use contract::Snapshot;
-use policy::normalise;
+use contract::{Ref, Snapshot};
+use policy::{clean, normalise};
 
 const TODAY: &str = "today tonight heute hoy aujourd hui oggi hoje";
 const TOMORROW: &str = "tomorrow tomorrows morgen manana demain domani amanha";
@@ -60,6 +61,72 @@ const MONTHS: &[&[&str]] = &[
 /// Whether a text names any day of a year.
 pub fn names_a_day(text: &str) -> bool {
     !dates(text).is_empty() || in_words(text).is_some()
+}
+
+/// Why an entry of a calendar is not the one that is meant, if the person has named one day, it stands on another, and
+/// there is one of the same name on theirs. It has to be called by words of theirs. In "move the choir to Friday" the day
+/// is where it is to go, so that says nothing about where it stands.
+pub fn on_another_day(r: Ref, s: &Snapshot, request: &str, today: NaiveDate) -> Option<String> {
+    let (said, day) = meant(request, today).filter(|_| !asks_to_move(request))?;
+    let e = s.elements.iter().find(|e| e.r == r)?;
+    let group = e.group.as_deref().filter(|g| names_a_day(g))?;
+    let title_of = |e: &contract::Element| telling(e.name.split(", ").next().unwrap_or_default());
+    let title = title_of(e);
+    let asked = telling(request);
+    let is_theirs = !title.is_empty() && title.iter().all(|w| asked.contains(w));
+    let is_other = crate::times::is_entry(&e.name) && is_theirs && !is_on(group, day);
+    let is_the_one = |o: &contract::Element| {
+        let is_there = o
+            .group
+            .as_deref()
+            .is_some_and(|g| names_a_day(g) && is_on(g, day));
+        is_there && title_of(o) == title
+    };
+    (is_other && s.elements.iter().any(is_the_one)).then(|| {
+        format!(
+            "it stands in {}, and they spoke only of {said}, which is {}. Leave this one as it is",
+            clean(group),
+            day.format("%A %-d %B")
+        )
+    })
+}
+
+/// Whether a text says when something is, by a day or a time of any kind, also one that hangs on another, as in "the day
+/// before".
+pub fn says_when(text: &str) -> bool {
+    const BESIDE: &[&str] = &[
+        "day before",
+        "day after",
+        "evening before",
+        "morning after",
+        "tag davor",
+        "tag vorher",
+        "tag danach",
+        "dia antes",
+        "dia anterior",
+        "dia despues",
+        "la veille",
+        "lendemain",
+        "giorno prima",
+        "giorno dopo",
+        "vespera",
+        "dia seguinte",
+    ];
+    let normal = normalise(text);
+    let near = [(TODAY, TODAY_WITHIN), (TOMORROW, TOMORROW_WITHIN)];
+    let is_near = near.iter().any(|(list, within)| {
+        normal.split(' ').any(|w| list.split(' ').any(|l| l == w))
+            || within.iter().any(|w| text.contains(w))
+    });
+    let is_day = WEEK.iter().any(|(_, names, within)| {
+        normal.split(' ').any(|w| names.split(' ').any(|n| n == w))
+            || within.iter().any(|w| text.contains(w))
+    });
+    is_near
+        || is_day
+        || names_a_day(text)
+        || !crate::times::times(text).is_empty()
+        || BESIDE.iter().any(|b| normal.contains(b))
 }
 
 /// Whether a text names this day, or none at all.
@@ -222,9 +289,76 @@ dernier chaque prossimo scorso ogni passada toda todo";
     (named.next().is_none() && ahead > 0).then(|| (name, today + Days::new(ahead)))
 }
 
+/// Whether a text names a day of the week, and this day is another one.
+pub fn names_another_weekday(text: &str, day: NaiveDate) -> bool {
+    let normal = normalise(text);
+    let own = day.weekday().num_days_from_monday() as usize;
+    let mut named = WEEK.iter().enumerate().filter(|(_, (_, names, within))| {
+        normal.split(' ').any(|w| names.split(' ').any(|n| n == w))
+            || within.iter().any(|w| text.contains(w))
+    });
+    named.any(|(at, _)| at != own)
+}
+
+/// Whether this word is only a part of what a day is called, such as "january", "1st" or "after" in "the day after tomorrow".
+pub fn is_day_word(word: &str) -> bool {
+    const PARTS: &str = "day date after tag datum dia fecha jour giorno data";
+    let digits = word.trim_end_matches(|c: char| "stndrh".contains(c));
+    is_weekday(word)
+        || MONTHS.iter().any(|m| m.contains(&word))
+        || [TODAY, TOMORROW, PARTS]
+            .iter()
+            .any(|l| l.split(' ').any(|w| w == word))
+        || (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether this word is the name of a day of the week.
+pub fn is_weekday(word: &str) -> bool {
+    WEEK.iter()
+        .any(|(_, names, _)| names.split(' ').any(|n| n == word))
+}
+
+/// Whether a request is about more than one day, as "on Monday and on Thursday".
+pub fn names_several(request: &str) -> bool {
+    let normal = normalise(request);
+    let words: Vec<&str> = normal.split(' ').collect();
+    let named = WEEK.iter().filter(|(_, names, within)| {
+        words.iter().any(|w| names.split(' ').any(|n| n == *w))
+            || within.iter().any(|w| request.contains(w))
+    });
+    let mut written = dates(request);
+    written.dedup();
+    named.count() + written.len() > 1
+}
+
+/// The day after tomorrow, which has "tomorrow" in it in most languages.
+fn is_day_after(normal: &str, request: &str) -> bool {
+    const AFTER: &[&str] = &[
+        "after tomorrow",
+        "ubermorgen",
+        "pasado manana",
+        "apres demain",
+        "dopodomani",
+        "dopo domani",
+        "depois de amanha",
+    ];
+    const WITHIN: &[&str] = &["明後日", "あさって", "后天", "後天", "بعد غد", "מחרתיים"];
+    // "Not tomorrow but the day after".
+    let is_corrected = normal.contains("not tomorrow") && normal.contains("the day after");
+    is_corrected
+        || AFTER.iter().any(|a| normal.contains(a))
+        || WITHIN.iter().any(|w| request.contains(w))
+}
+
 /// The one day that a request names. `None` if it names none or several.
 pub fn meant(request: &str, today: NaiveDate) -> Option<(&'static str, NaiveDate)> {
     let normal = normalise(request);
+    if is_day_after(&normal, request) {
+        let day = today + Days::new(2);
+        // "Tomorrow and the day after tomorrow" are two.
+        let tomorrows = normal.matches("tomorrow").count();
+        return (tomorrows < 2).then_some(("the day after tomorrow", day));
+    }
     let says = |list: &str, within: &[&str]| {
         normal.split(' ').any(|w| list.split(' ').any(|l| l == w))
             || within.iter().any(|w| request.contains(w))
@@ -277,6 +411,78 @@ pub fn wrong_day(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_day_that_is_ruled_out_is_not_the_one_that_is_meant() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+        let day = |request| meant(request, today).map(|(_, d)| d.day());
+        assert_eq!(day("so the choir, not tomorrow but the day after"), Some(1));
+        assert_eq!(day("the choir the day after tomorrow"), Some(1));
+        assert_eq!(day("the choir tomorrow"), Some(31));
+        assert_eq!(day("the choir tomorrow and the day after tomorrow"), None);
+    }
+
+    #[test]
+    fn of_two_with_the_same_name_only_the_one_on_their_day_is_meant() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+        let entry = |r, name: &str, day: &str| contract::Element {
+            group: Some(format!("list \"{day}\"")),
+            ..crate::fixture::el(r, "button", name)
+        };
+        let s = snapshot(
+            "Calendar",
+            "December",
+            vec![
+                entry(1, "Choir, 19:15 to 20:30", "Friday 1 January"),
+                entry(2, "Choir, 19:15 to 20:30", "Monday 4 January"),
+                entry(3, "Lunch, 12:00 to 13:00", "Monday 4 January"),
+            ],
+        );
+        let is_other = |r, request| on_another_day(Ref(r), &s, request, today).is_some();
+        let request = "the choir the day after tomorrow is in room 4";
+        assert!(!is_other(1, request));
+        assert!(is_other(2, request));
+        assert!(
+            !is_other(3, request),
+            "nobody spoke of lunch, so this is no mix-up"
+        );
+        assert!(!is_other(2, "the choir is in room 4 from now on"));
+        assert!(
+            !is_other(2, "move the choir to the day after tomorrow"),
+            "that is where it is to go"
+        );
+        let mut alone = s.clone();
+        alone.elements.remove(0);
+        for request in [
+            "make it the day after tomorrow for the choir",
+            "the choir is tomorrow now",
+            "reschedule the choir to Friday",
+        ] {
+            assert_eq!(
+                on_another_day(Ref(2), &alone, request, today),
+                None,
+                "{request}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_about_when_is_known_in_many_forms() {
+        for text in [
+            "the day before",
+            "due tomorrow",
+            "04/01/2027",
+            "at 17:00",
+            "am Freitag",
+            "el día antes",
+            "明日まで",
+        ] {
+            assert!(says_when(text), "{text}");
+        }
+        for text in ["Make up the spare bed", "to the Home list", "room 12"] {
+            assert!(!says_when(text), "{text}");
+        }
+    }
     use crate::fixture::{snapshot, valued};
 
     #[test]
@@ -323,6 +529,25 @@ mod tests {
         ] {
             assert_eq!(day(words), None, "{words}");
         }
+    }
+
+    #[test]
+    fn the_day_after_tomorrow_is_not_tomorrow_and_two_days_are_none() {
+        let today = NaiveDate::from_ymd_opt(2026, 5, 4).unwrap();
+        let day = |words: &str| meant(words, today).map(|(_, d)| d.day());
+        for words in [
+            "tennis the day after tomorrow",
+            "übermorgen Tennis",
+            "pasado mañana tenis",
+            "明後日テニス",
+        ] {
+            assert_eq!(day(words), Some(6), "{words}");
+        }
+        assert_eq!(day("tennis tomorrow"), Some(5));
+        assert_eq!(day("tennis tomorrow and the day after tomorrow"), None);
+        assert!(names_several("tennis on Monday and on Thursday"));
+        assert!(names_several("tennis on 5/6/2026 and 7/6/2026"));
+        assert!(!names_several("tennis on Monday") && !names_several("tennis on 5/6/2026"));
     }
 
     #[test]

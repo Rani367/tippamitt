@@ -23,9 +23,11 @@ pub(crate) fn classify(role: &str, subrole: &str) -> (&'static str, Kind) {
         ("AXRadioButton", "AXTabButton") | (_, "AXTabButton") => ("tab", Control),
         ("AXButton" | "AXColorWell", _) => ("button", Control),
         ("AXMenuButton" | "AXPopUpButton", _) => ("popup", Control),
-        ("AXTextField" | "AXTextArea" | "AXSearchField" | "AXDateField" | "AXTimeField", _) => {
-            ("field", Control)
-        }
+        (
+            "AXTextField" | "AXTextArea" | "AXSearchField" | "AXDateField" | "AXTimeField"
+            | "AXDateTimeArea",
+            _,
+        ) => ("field", Control),
         ("AXComboBox", _) => ("combobox", Control),
         ("AXCheckBox", _) => ("checkbox", Control),
         ("AXRadioButton", _) => ("radio", Control),

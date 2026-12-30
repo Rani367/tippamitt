@@ -1,6 +1,7 @@
 //! What is asked for, how people say it, and how to tell from the state of the Mac that it was done
 //! and that nothing else was.
 
+pub mod careful;
 pub mod features;
 mod long;
 mod medium;
@@ -227,6 +228,7 @@ pub fn select(wanted: &str) -> Result<Vec<&'static Task>, String> {
     crate::heldout::select(wanted)
         .or_else(|| crate::fresh::select(wanted))
         .or_else(|| features::select(wanted))
+        .or_else(|| careful::select(wanted))
         .unwrap_or_else(|| pick(&all(), wanted))
 }
 

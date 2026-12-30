@@ -116,6 +116,26 @@ The text knows what the person wants remembered, such as how they sign their mai
 
 Everything else keeps temperature 0, because it is a decision.
 
+## Making things once, and saying "done" only when it is so
+
+| | How it works | Where |
+|---|---|---|
+| **What Tip has made** | An account of every entry, note, event and folder that came with a step of this task: its name, its window, and whether it is still there. The same name is not made twice in one list. In another list Tip hears of the first one, and at the end there have to be exactly as many as were asked for. "Two", "both", "twice", several days or two named lists are respected | `made.rs` |
+| **Taking it back** | What Tip made in this task, in the window where he made it, he deletes again without a word, by the bare delete key, a button of the window or the menu bar. It has to be the very element that came with his step: the same name in another week or further down a list proves nothing. After the app has drawn its list anew he is asked again. A twin, a second selection, a dialog, a shortcut that empties the Trash or a command such as "Delete List" is judged like any other deletion | `Gate::is_from_us` |
+| **What was there before** | The name of something that the person did not speak of is not typed over when something new was asked for, and otherwise only after a word about it. Whatever went missing on the way is named before "done", unless they wanted things gone or go through several of them | `made.rs` |
+| **Days and times** | Written in the way of their field, read from what it holds. Which of two numbers is the month is never guessed. A value that is there already is not typed again, one that is refused is not repeated, and a field that gives a value back gets the tab key the next time | `forms.rs`, `control/src/ax/moment.rs` |
+| **Names** | In the words that were said: a small word that was left out is put back, and a place or a time behind the name of an event is pointed out. The name that they gave to a list does not become an entry on one | `words.rs`, `session/act.rs` |
+| **When it is due** | A reminder for which they said a day, and that shows none, is not done | `verify.rs` |
+| **Sending once** | The same message to the same people does not go out again in slightly different words. Another number, such as an hour or a date, makes it another message, and a correction by the person clears that | `Note::repeats` in `policy` |
+| **The right one of several** | Where many buttons have the same name, the account says what each belongs to, so a large kettle does not pass for a small one. Of two entries with one name in view, a word is said if the one on another day than the named is opened, unless it is to be moved, and an entry that was made in another list than the named one is pointed out | `witness.rs`, `days.rs` |
+| **The way on** | A click that does nothing names the box or button beside it, the end of a page names the search field, and a note that is open already names the field with its text | `effects.rs` |
+| **What was carried away** | Whoever comes back to the folder it was in hears where it is now | `witness.rs` |
+| **Marks** | A flag, a star or a pin that nobody spoke of is refused once | `words.rs` |
+| **Looking into things** | A word after five files or folders that were opened for nothing, and an end after eight. Where a request is about each of several, as in "add up all my bills", each may be opened once | `session/turn.rs` |
+| **The check** | Hears from which line of a mail or page a typed value was taken, because the wrong one of two mostly stands close by | `witness.rs` |
+
+The date fields of macOS (`AXDateField`, `AXTimeField`, `AXDateTimeArea`) are filled after what the headers say about them. No real one was tried yet.
+
 ## Trying it on a real Mac
 
 With the feature `dev`, which no release has, the app takes orders from a command line:

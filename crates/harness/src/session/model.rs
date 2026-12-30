@@ -8,7 +8,7 @@ use super::{
 };
 use crate::ask::AskError;
 use crate::context::Context;
-use crate::days::weekday;
+use crate::days::{is_weekday, meant};
 use crate::fastpath::{self, same_words};
 use crate::grammar::Thought;
 use crate::journal::Event;
@@ -46,8 +46,17 @@ pub(super) struct Ahead {
 pub(super) fn now(words: &str) -> String {
     let now = chrono::Local::now();
     let next = now.date_naive() + chrono::Days::new(1);
-    let named = weekday(words, now.date_naive()).filter(|(_, day)| *day != next);
-    let named = named.map(|(name, day)| format!(", {name} is {}", day.format("%Y-%m-%d")));
+    let named = meant(words, now.date_naive());
+    let named = named.filter(|(_, day)| *day != next && *day != now.date_naive());
+    let named = named.map(|(name, day)| {
+        // "Friday is Friday" helps nobody.
+        let form = if is_weekday(&name.to_lowercase()) {
+            "%Y-%m-%d"
+        } else {
+            "%A %Y-%m-%d"
+        };
+        format!(", {name} is {}", day.format(form))
+    });
     format!(
         "{}, tomorrow is {}{}",
         now.format("%A %Y-%m-%d %H:%M"),

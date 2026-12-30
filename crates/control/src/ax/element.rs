@@ -2,6 +2,7 @@
 
 use super::{
     Fault,
+    moment::{Moment, Shows},
     tree::{Facts, Value},
     walk::Source,
 };
@@ -11,8 +12,8 @@ use objc2_application_services::{
     AXCopyMultipleAttributeOptions, AXError, AXUIElement, AXValue, AXValueType,
 };
 use objc2_core_foundation::{
-    CFArray, CFAttributedString, CFBoolean, CFHash, CFNumber, CFRange, CFRetained, CFString,
-    CFType, CFURL, CGPoint, CGRect, CGSize, Type,
+    CFArray, CFAttributedString, CFBoolean, CFDate, CFHash, CFNumber, CFRange, CFRetained,
+    CFString, CFTimeZone, CFType, CFURL, CGPoint, CGRect, CGSize, Type,
 };
 use std::{ffi::c_void, ptr::NonNull, sync::OnceLock};
 
@@ -87,6 +88,16 @@ fn boolean(v: &CFType) -> Option<bool> {
     v.downcast_ref::<CFBoolean>()
         .map(CFBoolean::as_bool)
         .or_else(|| Some(v.downcast_ref::<CFNumber>()?.as_f64()? != 0.0))
+}
+
+/// How far this Mac is ahead of Greenwich at a moment, in seconds.
+fn offset_at(seconds: f64) -> f64 {
+    CFTimeZone::system().map_or(0.0, |zone| zone.seconds_from_gmt(seconds))
+}
+
+fn moment(v: &CFType) -> Option<Moment> {
+    let seconds = v.downcast_ref::<CFDate>()?.absolute_time();
+    Some(Moment::from_seconds(seconds, offset_at(seconds)))
 }
 
 /// Unpack a geometry value. `None` also covers the error values that batched reads return in
@@ -173,6 +184,11 @@ impl Element {
             .ok()?
             .downcast_ref::<CFNumber>()?
             .as_f64()
+    }
+
+    /// What a date or time field holds. `None` for fields that hold a text.
+    pub fn moment(&self, attribute: &str) -> Option<Moment> {
+        moment(&*self.copy(attribute).ok()?)
     }
 
     pub fn element(&self, attribute: &str) -> Result<Element, Fault> {
@@ -358,6 +374,14 @@ impl Element {
         self.write(attribute, &CFNumber::new_f64(value))
     }
 
+    pub fn set_moment(&self, _: &Authority, attribute: &str, value: Moment) -> Result<(), Fault> {
+        // Around a change of the clocks the first guess can be an hour off.
+        let guess = value.to_seconds(offset_at(value.to_seconds(0.0)));
+        let date =
+            CFDate::new(None, value.to_seconds(offset_at(guess))).ok_or(Fault::Unsupported)?;
+        self.write(attribute, &date)
+    }
+
     pub fn set_text(&self, _: &Authority, attribute: &str, value: &str) -> Result<(), Fault> {
         self.write(attribute, &CFString::from_str(value))
     }
@@ -497,6 +521,10 @@ impl Source for Live {
             .and_then(CFNumber::as_f64)
             .map(Value::Number)
             .or_else(|| string(&v).map(Value::Text))
+            .or_else(|| {
+                let shows = Shows::of(&facts.role).unwrap_or(Shows::Both);
+                moment(&v).map(|m| Value::Text(m.shown(shows)))
+            })
     }
 
     fn children(&self, h: &Element, facts: &Facts, max: usize) -> Result<Vec<Element>, Fault> {
@@ -539,6 +567,20 @@ mod tests {
             unsafe { AXValue::new(AXValueType::CGPoint, NonNull::from(&point).cast()) }.unwrap();
         assert_eq!(unpack::<CGPoint>(&v, AXValueType::CGPoint), Some(point));
         assert!(unpack::<CGSize>(&v, AXValueType::CGSize).is_none());
+    }
+
+    #[test]
+    fn a_date_is_read_as_the_moment_it_was_made_from() {
+        let noon = Moment {
+            year: 2027,
+            month: 7,
+            day: 1,
+            minutes: 12 * 60,
+        };
+        let seconds = noon.to_seconds(offset_at(noon.to_seconds(0.0)));
+        let date = CFDate::new(None, seconds).unwrap();
+        assert_eq!(moment(&date), Some(noon));
+        assert_eq!(moment(&CFString::from_static_str("2027-07-01")), None);
     }
 
     #[test]

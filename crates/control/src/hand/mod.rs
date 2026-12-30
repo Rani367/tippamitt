@@ -12,7 +12,7 @@ pub(crate) use layout::KeyMap;
 pub(crate) use quartz::{Kind, OwnPosts, Quartz, pointer};
 
 use crate::{
-    ax::{Fault, element::Element},
+    ax::{Fault, element::Element, moment::Moment},
     coords,
     liveness::Liveness,
     lock,
@@ -361,6 +361,15 @@ impl Hand {
         value: &str,
     ) -> Result<Result<(), Fault>, ControlError> {
         self.effect(|a| e.set_text(a, attribute, value))
+    }
+
+    pub fn set_moment(
+        &self,
+        e: &Element,
+        attribute: &str,
+        value: Moment,
+    ) -> Result<Result<(), Fault>, ControlError> {
+        self.effect(|a| e.set_moment(a, attribute, value))
     }
 
     pub fn set_range(

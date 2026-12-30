@@ -249,6 +249,10 @@ impl Session {
                 detail: format!("{called} is marked on the screen"),
             },
             reach: Reach::Looks,
+            field: None,
+            leaves: false,
+            brings_a_file: false,
+            beside: None,
         });
         log.moved = true;
         log.push(true, format!("show {r} {called} is marked now"));

@@ -12,12 +12,15 @@ use super::{
     write::{self, Trouble},
 };
 use crate::codec::{CodecError, Piece, TurnReader};
+use crate::days::{on_another_day, today};
 use crate::diff::{Change, between};
 use crate::effects::{
     Silence, Told, all_named, also_selects, called, drawn_again, is_meant, is_only_selected,
     likely, named_exactly, needs_a_look, picked, target_of, tell, told_as_text, way_out, ways_on,
 };
+use crate::effects::{only_shows, row_around, search_field};
 use crate::fastpath::{Command, gives_up, spoken_address, spoken_url};
+use crate::forms::{in_its_form, in_the_right_year, is_same, moment, order};
 use crate::grammar::{
     AHEAD, Choices, NOT_FIRST_FOR_A_MARK, NOT_FOR_A_MARK, NOT_IN_A_LESSON, Thought, shape,
     takes_text,
@@ -25,6 +28,7 @@ use crate::grammar::{
 use crate::journal::Event;
 use crate::look::{Picture, Seen, locate, shows_it};
 use crate::loops::{Advice, Try};
+use crate::made::Field;
 use crate::memory::standing;
 use crate::route::Route;
 use crate::routine::{awaited, is_wait};
@@ -38,8 +42,9 @@ use crate::verify::{
 use crate::witness::{in_sidebar, letters};
 use crate::words::{
     apart, asks_for_a_part, asks_for_a_text, asks_to_check, asks_to_go_on, asks_to_know,
-    asks_to_mark, asks_to_move, asks_to_see, asks_to_set, is_to_stay, same, says_it_failed,
-    spoken_digits, telling, wanted_mark, was_said, without_label, without_place,
+    asks_to_mark, asks_to_move, asks_to_see, asks_to_set, in_full, is_about_each, is_to_stay,
+    is_unasked_mark, joins_words, same, says_it_failed, spoken_digits, telling, wanted_mark,
+    was_said, without_label, without_place,
 };
 use contract::{
     ControlError, DoneStatus, Effect, Element, Frame, Input, ModelError, Perceive, PermissionKind,
@@ -67,6 +72,10 @@ const MAX_CALLS_FOR_HELP: u32 = 1;
 const MAX_ROUNDS: u32 = 4;
 /// Requests of this many words mostly have several parts, which are worth a plan.
 const WORDS_WORTH_A_PLAN: usize = 12;
+/// How many files and folders are opened one after the other only to look into them, before a word about it and at all.
+/// The way into a folder takes three or four.
+const MANY_PEEKS: u32 = 5;
+const MOST_PEEKS: u32 = 8;
 /// Places from searches and looks that can still be pointed at.
 const MAX_REMEMBERED: usize = 40;
 /// Whoever goes from app to app so often without doing anything there has lost the thread.
@@ -88,6 +97,8 @@ pub(super) struct Log {
     doubted: bool,
     /// Where the last step typed something.
     typed: Option<Ref>,
+    /// The text of that step.
+    typed_text: String,
     /// Where text was typed last, whatever was pressed since then.
     begun: Option<Ref>,
     /// Text went to the field that had the keyboard, whichever that was.
@@ -568,7 +579,7 @@ impl Session {
             let mut went = if log.strayed || !log.moved || goes_round {
                 Try::Useless
             } else if self.task.witness.count_deeds() > deeds {
-                self.task.hops = 0;
+                (self.task.hops, self.task.peeks) = (0, 0);
                 Try::Good
             } else {
                 Try::Neutral
@@ -594,6 +605,8 @@ impl Session {
                     if let Some(action) = log.no_change.filter(|_| changed) {
                         self.task.loops.worked(&action);
                     }
+                    self.tell_what_slipped();
+                    self.tell_what_went(&screen);
                     self.show_screen(screen);
                     is_still = self.show_drawn(log.acted).await?;
                 }
@@ -623,6 +636,50 @@ impl Session {
             }
             if let Some(outcome) = self.heed_loops(went).await? {
                 return Ok(outcome);
+            }
+        }
+    }
+
+    /// The place in which Tip has made the same before, if this one here is where it belongs.
+    fn is_second(&self, r: Ref, text: &str, before: &Snapshot) -> Option<String> {
+        let field = Field::of(before, r)?;
+        self.task
+            .witness
+            .made
+            .stands_elsewhere(&before.app.name, &field, text)
+    }
+
+    /// Whoever comes back to a place from which something was carried away hears where it is now, or they would look for it
+    /// here in vain.
+    fn tell_what_went(&mut self, screen: &Snapshot) {
+        const MOST: usize = 6;
+        let is_back = self
+            .shown
+            .as_deref()
+            .is_some_and(|old| old.window.title != screen.window.title);
+        let gone = self.task.witness.went_from_here().take(MOST);
+        let gone: Vec<String> = gone
+            .map(|(name, to)| format!("{} is in {} now", quote(name, 60), quote(to, 60)))
+            .collect();
+        if is_back && !gone.is_empty() {
+            self.context.result(format!(
+                "RESULT note: you have moved this away from here in this task: {}\n",
+                gone.join(", ")
+            ));
+        }
+    }
+
+    /// Some fields give back what was typed as soon as another one gets the keyboard. Said once for each value, and from
+    /// then on such a field gets the tab key as well.
+    fn tell_what_slipped(&mut self) {
+        for (r, field, lost) in self.task.witness.slips().to_vec() {
+            self.task.wants_tab.insert(r);
+            if self.task.mistakes.insert(slip_key(r, &lost)) {
+                self.context.result(format!(
+                    "RESULT note: {r} {} did not keep {} and holds again what it held before. Type it once more. This time it gets the tab key as well, which makes it count\n",
+                    quote(&field, 40),
+                    quote(&lost, 40)
+                ));
             }
         }
     }
@@ -687,6 +744,17 @@ impl Session {
             .extend(self.task.found[before..].iter().map(|(r, _)| *r));
         let extra = self.task.found.len().saturating_sub(MAX_REMEMBERED);
         self.task.found.drain(..extra);
+    }
+
+    /// The name of a file stands in a field without a name, and out of view there is no row to call it by.
+    fn remember_names(&mut self, found: &[Element]) {
+        let bare = found
+            .iter()
+            .filter(|e| !e.secure && clean(&e.name).is_empty());
+        let named = bare.filter_map(|e| Some((e.r, clean(e.value.as_deref()?))));
+        self.task
+            .found_names
+            .extend(named.filter(|(_, name)| !name.is_empty()));
     }
 
     fn write_down(&mut self, log: &Log) {
@@ -1038,6 +1106,19 @@ impl Session {
             step = Step::Click { r };
         }
         log.op = op_of(&step);
+        let is_new_slip = |(r, _, lost): &(Ref, String, String)| {
+            !self.task.mistakes.contains(&slip_key(*r, lost))
+        };
+        if log.acted && self.task.witness.slips().iter().any(is_new_slip) {
+            log.push(
+                false,
+                format!(
+                    "{} not run yet: a field did not keep what you typed. See the note below",
+                    short(&step)
+                ),
+            );
+            return Ok(Some(End::Batch));
+        }
         match &step {
             Step::Write { r, .. } if self.task.lesson.is_on => {
                 log.push(
@@ -1056,7 +1137,12 @@ impl Session {
                 );
                 return Ok(Some(End::Batch));
             }
-            Step::Done { evidence, .. } if log.acted && log.leaves_open(evidence) => {
+            // Said once. A model can go on writing down what it has done long ago.
+            Step::Done { evidence, .. }
+                if log.acted
+                    && log.leaves_open(evidence)
+                    && self.task.mistakes.insert(format!("left {:?}", log.left)) =>
+            {
                 let left = quote(log.left.as_deref().unwrap_or_default(), 200);
                 log.push(false, format!("done not run, because you wrote that this is still left: {left}. Go on with it"));
                 return Ok(Some(End::Batch));
@@ -1200,6 +1286,94 @@ impl Session {
             Step::Select { text, .. } => *text = without_label(text, &request).into(),
             _ => {}
         }
+        if let Step::Type { r, text, mode } = &mut step
+            && let Some(live) = looks
+                .iter()
+                .flatten()
+                .find(|s| s.elements.iter().any(|e| e.r == *r))
+            && let Some(held) = live
+                .elements
+                .iter()
+                .find(|e| e.r == *r && !e.multiline && !e.secure)
+            && let Some(held) = held.value.as_deref()
+        {
+            let order = order(live, today());
+            if let Some(better) = in_the_right_year(text, held, order, today(), &request) {
+                *text = better;
+            }
+            if moment(text, order).is_some() && moment(held, order).is_some() {
+                // Nobody adds a second day to the first one.
+                *mode = TypeMode::Replace;
+                if !log.acted && is_same(text, held, order) {
+                    log.push(
+                        true,
+                        format!(
+                            "type into {r} not needed: it reads {}, which is that very value",
+                            quote(held, 40)
+                        ),
+                    );
+                    return Ok(None);
+                }
+            }
+            if *mode == TypeMode::Replace
+                && let Some(better) = in_its_form(text, held, order)
+            {
+                *text = better;
+            }
+        }
+        if let Step::Type { r, text, .. } = &mut step
+            && let Some(live) = looks
+                .iter()
+                .flatten()
+                .find(|s| s.elements.iter().any(|e| e.r == *r))
+            && let Some(field) = Field::of(live, *r)
+            && !field.multiline
+            && self.task.witness.made.begins(&live.app.name, &field)
+            && let Some(whole) = in_full(text, &request)
+        {
+            *text = whole;
+        }
+        if let Step::Type { r, mode, .. } = &mut step
+            && let Some(live) = looks
+                .iter()
+                .flatten()
+                .find(|s| s.elements.iter().any(|e| e.r == *r))
+            && let Some(field) = Field::of(live, *r)
+            && self
+                .task
+                .witness
+                .made
+                .holds_a_default(&live.app.name, &field)
+        {
+            // Nobody wants "New EventLunch".
+            *mode = TypeMode::Replace;
+        }
+        if let Step::Type {
+            r,
+            text,
+            mode: TypeMode::Insert,
+        } = &mut step
+            && looks
+                .iter()
+                .flatten()
+                .any(|s| s.elements.iter().any(|e| e.r == *r && !e.multiline))
+            && log.typed == Some(*r)
+            && log.typed_text.ends_with(char::is_alphanumeric)
+            && text.starts_with(char::is_alphanumeric)
+            && !log.typed_text.chars().chain(text.chars()).any(joins_words)
+        {
+            // Two parts of a quick entry, as "Lunch" and "12:00", are not one word.
+            text.insert(0, ' ');
+        }
+        // Each of "all my bills" has to be opened once.
+        let is_peek = matches!(step, Step::DoubleClick { r } if looks.iter().flatten().any(|s| {
+            s.elements.iter().any(|e| e.r == r) && (is_entry_there(s, r))
+        }) && (!is_about_each(&request) || self.task.peeked.contains(&r)));
+        if is_peek && self.task.peeks >= MOST_PEEKS {
+            log.strayed = true;
+            log.push(false, format!("{} not run: you have opened {MOST_PEEKS} things one after the other only to look into them, and nothing has come of it. What you look for is somewhere else. The rows show the name of each file, find searches the window, and notes, events and messages are in apps of their own", short(&step)));
+            return Ok(Some(End::Batch));
+        }
         let target = looks.iter().find_map(|s| target_of(&step, (*s)?));
         if let Step::Click { r } = step
             && looks
@@ -1314,9 +1488,43 @@ impl Session {
             }
             slip => slip,
         };
+        let slip = match slip {
+            None if removes => {
+                let now = self.glance().await?.ok();
+                let own = now
+                    .as_deref()
+                    .and_then(|s| Some((picked(s)?, s.app.name.as_str())));
+                let made = &self.task.witness.made;
+                let own = own.filter(|(e, app)| made.is_the_only(app, &e.name, &request));
+                own.map(|(e, _)| {
+                    format!(
+                        "this would take away {}, which you have made for them, and there is no other. If something in it is wrong, open it and change that",
+                        quote(&e.name, 60)
+                    )
+                })
+            }
+            slip => slip,
+        };
         let slip = slip.or(is_wrong_way.then(|| {
             "this takes it away, and the person asked to move it. cmd+c, then cmd+opt+v in the right folder moves files".into()
         }));
+        let slip = slip.or_else(|| {
+            let (Step::Click { r } | Step::DoubleClick { r }) = step else {
+                return None;
+            };
+            let screen = [log.now.as_deref(), self.shown.as_deref()]
+                .into_iter()
+                .flatten()
+                .find(|s| s.elements.iter().any(|e| e.r == r))?;
+            on_another_day(r, screen, &request, today())
+        });
+        let slip = slip.or_else(|| {
+            let Step::Click { r } = step else {
+                return None;
+            };
+            let name = self.name_of(r).filter(|n| is_unasked_mark(n, &request))?;
+            Some(format!("they did not ask for {}, and it would leave a mark on what is selected. Go on with what they want", quote(&name, 40)))
+        });
         let slip = match slip {
             None if matches!(&step, Step::Key { keys } if normalise(keys) == "cmd shift n") => {
                 let now = self.glance().await?.ok();
@@ -1426,6 +1634,9 @@ impl Session {
                 }
                 let is_line = matches!(step, Step::Type { .. }) && told.ok;
                 log.typed = step.target().filter(|_| is_line);
+                if let Step::Type { text, .. } = &step {
+                    log.typed_text.clone_from(text);
+                }
                 log.begun = log.typed.or(log.begun);
                 if let Some(r) = step.target().filter(|_| is_line)
                     && let Some(now) = &log.now
@@ -1443,6 +1654,46 @@ impl Session {
                 if matches!(step, Step::Click { .. } | Step::DoubleClick { .. }) && told.moved {
                     let now = self.glance().await?.ok();
                     log.unread = now.and_then(|now| brings_up_a_text(&step, &before, &now));
+                }
+                if let Some(why) = only_shows(&step, &request, &before) {
+                    told.text.push_str(&why);
+                }
+                if let Step::DoubleClick { r } = step {
+                    self.task.peeked.insert(r);
+                }
+                if is_peek && told.moved {
+                    self.task.peeks += 1;
+                    if self.task.peeks == MANY_PEEKS {
+                        told.text.push_str(&format!(
+                            ". That is number {MANY_PEEKS} that you open only to look into it. Go by the names in the rows, or use find"
+                        ));
+                    }
+                }
+                if !told.ok
+                    && let Step::Type { .. } = &step
+                    && effect == Effect::Unknown
+                {
+                    self.task
+                        .loops
+                        .turned_down(&step_key(&step), fingerprint(&before));
+                }
+                if let Some(r) = step
+                    .target()
+                    .filter(|r| is_line && self.task.wants_tab.contains(r))
+                {
+                    let tab = Step::Key { keys: "tab".into() };
+                    self.carry_out(&Plan::Step(tab), *expected).await?;
+                    told.text
+                        .push_str(&format!(". {r} got the tab key as well"));
+                }
+                if let Step::Type { r, text, .. } = &step
+                    && is_line
+                    && let Some(place) = self.is_second(*r, text, &before)
+                {
+                    told.text.push_str(&format!(
+                        ". You made the same before, in {}. Complete this one, and then take the other one away: open that place, click it there and press delete",
+                        quote(&place, 60)
+                    ));
                 }
                 if leaves {
                     self.task.hops += 1;
@@ -1541,7 +1792,7 @@ impl Session {
             Ran::IsOut => {
                 log.push(
                     false,
-                    format!("{what} not run: exactly this went out already. It is done, so go on with what is left, or change it if it was not right"),
+                    format!("{what} not run: this went out already, in these words or nearly. It is done, so go on with what is left, or change it if it was not right. If its text is still in the field, take that out"),
                 );
                 Some(End::Batch)
             }
@@ -1971,6 +2222,7 @@ impl Session {
         let [one] = fits.as_slice() else {
             return Ok(None);
         };
+        self.remember_names(&found);
         self.remember([*one]);
         Ok(Some(one.0))
     }
@@ -1991,6 +2243,13 @@ impl Session {
         found.retain(|e| !e.secure);
         let is_search = |e: &Element| policy::finds(e) && e.value.is_some();
         if !found.is_empty() && found.iter().all(is_search) {
+            let results = brought_up(&found[0], &screen);
+            if !results.is_empty() {
+                return Ok(format!(
+                    ". The search for it has brought up {}. Click the one that fits, because what you look for may be in there",
+                    results.join(" and ")
+                ));
+            }
             return Ok(format!(
                 ". The search field has {} in it and nothing was found. Put another word of the task there, with mode replace",
                 quote(name, 40)
@@ -2001,6 +2260,7 @@ impl Session {
             return Ok(String::new());
         }
         self.gate.observe(&screen.app, &found);
+        self.remember_names(&found);
         self.remember(found.iter().map(|e| (e.r, takes_text(e))));
         let lines: Vec<String> = found.iter().map(|e| found_line(e, &screen)).collect();
         Ok(format!(". Something like it is here: {}", lines.join(", ")))
@@ -2160,7 +2420,8 @@ impl Session {
         why.push_str(&match right.as_slice() {
             [] if !there.is_empty() => format!(". {there}"),
             [] => format!(
-                ". Nothing on screen is called that. right_click {r}, the menu bar or a key may offer it"
+                ". Nothing on screen is called that. right_click {r}, the menu bar or a key may offer it{}",
+                search_field(screen)
             ),
             some => format!(", which is {}", some.join(" or ")),
         });
@@ -2428,6 +2689,7 @@ impl Session {
                 if found.is_empty() && is_unreadable(&readable) {
                     return self.look(query, log).await;
                 }
+                self.remember_names(&found);
                 self.remember(found.iter().take(MAX_FOUND).map(|e| (e.r, takes_text(e))));
                 log.moved = !found.is_empty() && !is_repeated;
                 let mut text = format!("find {shown}: {} found", found.len());
@@ -2838,7 +3100,7 @@ impl Session {
         });
         log.push(
             false,
-            format!("done refused. Not proven: {}{again}", quote(&missing, 300)),
+            format!("done refused. Not proven: {}{again}", quote(&missing, 500)),
         );
         if self.task.refused_done < MAX_REFUSED_DONE && self.task.claims < MAX_CLAIMS {
             return Ok(End::Batch);
@@ -3065,7 +3327,7 @@ fn found_line(e: &Element, readable: &Snapshot) -> String {
         }
     }
     if !readable.elements.iter().any(|r| r.r == e.r) {
-        out.push_str(" out of view, can be used as it is");
+        out.push_str(" is there, only out of view, and can be used as it is");
     }
     out
 }
@@ -3277,6 +3539,28 @@ fn deletes(keys: &str) -> bool {
 /// Whether a command takes something away that somebody only wanted in another place.
 fn moves_to_the_wrong_place(asked: &str, command: &str) -> bool {
     asks_to_move(asked) && policy::takes_away(command) && !policy::asks_to_remove(asked)
+}
+
+fn slip_key(r: Ref, lost: &str) -> String {
+    format!("slipped {r} {lost}")
+}
+
+/// The few entries that a list shows while something is searched for in the field above it. They may be called something
+/// else than what was typed, as with "Trackpad" for "tracking". Empty if it shows everything or nothing.
+fn brought_up(search: &Element, s: &Snapshot) -> Vec<String> {
+    const FEW: usize = 5;
+    let shown = prune(s.elements.iter());
+    let same = shown.iter().filter(|x| {
+        is_entry(&x.element.role) && search.group.is_some() && x.element.group == search.group
+    });
+    let same: Vec<String> = same.map(|x| line(x.element, x.label)).collect();
+    if same.len() > FEW { Vec::new() } else { same }
+}
+
+/// Whether this is an entry of a list, or the field with its name inside of it.
+fn is_entry_there(s: &Snapshot, r: Ref) -> bool {
+    let is_row = s.elements.iter().any(|e| e.r == r && is_entry(&e.role));
+    is_row || row_around(s, r).is_some()
 }
 
 fn step_is_text(step: &Step) -> bool {

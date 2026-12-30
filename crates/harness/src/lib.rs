@@ -14,11 +14,13 @@ mod effects;
 pub mod fastpath;
 #[cfg(test)]
 mod fixture;
+mod forms;
 mod grammar;
 mod journal;
 mod lesson;
 mod look;
 mod loops;
+mod made;
 mod memory;
 mod route;
 mod routine;

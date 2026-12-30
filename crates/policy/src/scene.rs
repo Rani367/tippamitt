@@ -953,6 +953,11 @@ pub fn finds(e: &Element) -> bool {
     lexicon::ADDRESS_BAR.names(e) || lexicon::SEARCH_FIELD.names(e)
 }
 
+/// A field that searches what an app or a page holds, and not the one for addresses.
+pub fn searches(e: &Element) -> bool {
+    lexicon::SEARCH_FIELD.names(e) && !lexicon::ADDRESS_BAR.names(e)
+}
+
 fn distance(p: Point, f: Rect) -> f64 {
     let dx = (f.x - p.x).max(p.x - (f.x + f.w)).max(0.0);
     let dy = (f.y - p.y).max(p.y - (f.y + f.h)).max(0.0);

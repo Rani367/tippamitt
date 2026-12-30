@@ -65,6 +65,11 @@ fn canonical(key: &str) -> &str {
     }
 }
 
+/// The key that takes away what is selected, and none of the shortcuts with it, which empty the Trash or skip it.
+pub(crate) fn is_bare_delete(keys: &str) -> bool {
+    Chord::parse(keys).is_some_and(|c| c.key == "delete" && !c.modified() && !c.shift)
+}
+
 pub(crate) fn judge(scene: &Scene<'_>, keys: &str) -> Finding {
     let Some(chord) = Chord::parse(keys) else {
         return Finding::plain(keys);

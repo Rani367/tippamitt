@@ -131,11 +131,7 @@ async fn nothing_is_ordered_twice() {
     rig.turn(|v| steps(&[click(&v.r("Place order"))]));
     rig.turn(|v| steps(&[click(&v.r("Place order"))]));
     rig.turn(|v| {
-        assert!(
-            v.last.contains("exactly this went out already"),
-            "{}",
-            v.last
-        );
+        assert!(v.last.contains("this went out already"), "{}", v.last);
         steps(&[op("ask", "question", "Which one now?")])
     });
     rig.say("order the kettle");
@@ -159,4 +155,79 @@ async fn a_clock_in_the_title_does_not_repeat_the_heads_up() {
     rig.mac.mac().window().info.title = "9:56 left - Checkout".into();
     assert!(rig.over(&id).await);
     rig.when("the click", |r| r.mac.inputs() == 1).await;
+}
+
+/// Reminders with one entry of the person's. An entry is named in a field inside of its row, a click selects it, and the
+/// delete key takes away what is selected.
+fn reminders(m: &mut Mac) {
+    m.open("Reminders", "Errands", vec![el("row", "Glue")]);
+    m.windows[0].app.bundle_id = "com.apple.reminders".into();
+}
+
+fn like_reminders(input: &Input, m: &mut Mac) -> Option<Result<Effect, contract::ControlError>> {
+    match input {
+        Input::Key { keys, .. } if keys == "cmd+n" => {
+            m.add(0, el("row", ""));
+            let mut name = field("", "");
+            name.depth = 2;
+            m.add(0, name);
+            let w = m.window();
+            w.focus = w.elements.last().map(|e| e.r);
+        }
+        Input::Key { keys, .. } if keys == "escape" => {
+            let w = m.window();
+            w.focus = None;
+            if let Some(name) = w.elements.pop_if(|e| e.role == "field")
+                && let Some(row) = w.elements.last_mut()
+            {
+                row.name = name.value.unwrap_or_default();
+            }
+        }
+        Input::Key { keys, .. } if keys == "delete" => {
+            m.window().elements.retain(|e| !e.states.selected);
+        }
+        Input::Type { target, text, .. } => {
+            let all = &mut m.window().elements;
+            all.iter_mut().find(|e| e.r == target.r)?.value = Some(text.clone());
+        }
+        Input::Click { target, .. } => {
+            let all = &mut m.window().elements;
+            all.iter_mut()
+                .for_each(|e| e.states.selected = e.r == target.r);
+        }
+        _ => return None,
+    }
+    Some(Ok(Effect::Unknown))
+}
+
+/// The delete key is final in Reminders. What Tip has just made himself goes without a word, and what was there before
+/// needs one.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_his_own_entry_goes_without_a_card() {
+    let key = |keys: &str| op("key", "keys", keys);
+    let takes =
+        move |name: &'static str| move |v: &View| steps(&[click(&v.r(name)), key("delete")]);
+
+    let mut rig = rig(reminders);
+    rig.mac.on(like_reminders);
+    rig.turn(move |_| steps(&[key("cmd+n")]));
+    // The first entry has r1, and the new one r2 with its field r3.
+    rig.turn(move |_| steps(&[typing("r3", "Nails"), key("escape")]));
+    rig.turn(takes("Nails"));
+    rig.turn(takes("Glue"));
+    rig.say("add tape to my errands");
+    let card = rig.card().await;
+    assert_eq!(card.verb, "Delete", "{card:?}");
+    let names = |m: &Mac| -> Vec<String> {
+        m.windows[0]
+            .elements
+            .iter()
+            .map(|e| e.name.clone())
+            .collect()
+    };
+    assert_eq!(
+        names(&rig.mac.mac()),
+        ["Glue"],
+        "his own went without a card, and theirs is still there"
+    );
 }

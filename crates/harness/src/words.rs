@@ -164,6 +164,183 @@ pub fn amounts(words: &str) -> Vec<u32> {
     all.collect()
 }
 
+/// Whether somebody wants things gone or put in order, in whatever words, so that something that went was no slip. Judged
+/// generously: whoever hears "bring it back" about what they wanted gone is worse off than whoever is not warned.
+pub fn wants_things_gone(words: &str) -> bool {
+    const STEMS: &str = "clear clean empt rid throw toss cancel cross drop tidy archiv unsubscrib swap replac undo forget \
+wipe purge prune leere raum raeum aufraum absag stornier streich weg vaci limpi quit cancel tach orden vide nettoi annul \
+jette svuot pulis riordin togl butta esvazi limp tirar arrum";
+    const PHRASES: &[&str] = &[
+        "call off",
+        "called off",
+        "calls off",
+        "not needed",
+        "no longer",
+        "never mind",
+    ];
+    const WITHIN: &[&str] = &[
+        "片付",
+        "空に",
+        "取り消",
+        "整理",
+        "清空",
+        "取消",
+        "נקה",
+        "רוקן",
+        "בטל",
+        "أفرغ",
+        "نظف",
+        "ألغ",
+    ];
+    let normal = normalise(words);
+    policy::asks_to_remove(words)
+        || normal
+            .split(' ')
+            .any(|w| STEMS.split_whitespace().any(|s| w.starts_with(s)))
+        || PHRASES.iter().any(|p| normal.contains(p))
+        || WITHIN.iter().any(|w| words.contains(w))
+}
+
+/// Whether a request is about each of several things, so that opening one after the other is the way to do it, as in "add up
+/// all my bills".
+pub fn is_about_each(request: &str) -> bool {
+    const EACH: &str = "all every each everything both total sum add compare through alle allen jede jeden jedes beide summe \
+vergleiche todos todas cada ambos suma compara tous toutes chaque somme compare tutti tutte ogni somma confronta soma";
+    const WITHIN: &[&str] = &[
+        "全部",
+        "すべて",
+        "全て",
+        "合計",
+        "每",
+        "所有",
+        "合计",
+        "כל",
+        "סך",
+        "جميع",
+        "مجموع",
+    ];
+    let is_said = normalise(request)
+        .split(' ')
+        .any(|w| EACH.split_whitespace().any(|e| e == w));
+    is_said || how_many(request).is_some() || WITHIN.iter().any(|w| request.contains(w))
+}
+
+/// How many things of one name a request is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// Nothing speaks of more than one.
+    One,
+    Exactly(u32),
+    /// More than one, and nobody can tell from the words how many.
+    Several,
+}
+
+/// How many things that are called `name` somebody wants. Whoever says nothing about it wants one.
+pub fn wanted(request: &str, name: &str) -> Wanted {
+    const SEVERAL: &str = "twice both daily weekly monthly copies zweimal beide beiden taglich wochentlich ambos ambas veces \
+fois entrambi entrambe volte vezes diariamente";
+    /// "On each list" asks for more than one, and "with a line for each guest" does not.
+    const EACH: &str = "each every jede jeden jedes jeder cada chaque ogni";
+    const PLACES: &str = "day week month morning evening list folder calendar tag woche monat liste ordner kalender dia semana mes \
+lista carpeta calendario jour semaine mois dossier calendrier giorno settimana mese cartella pasta";
+    const WITHIN: &[&str] = &[
+        "二回",
+        "2回",
+        "毎",
+        "両方",
+        "两次",
+        "兩次",
+        "每",
+        "פעמיים",
+        "مرتين",
+    ];
+    const NUMBERS: &[(&str, &str)] = &[
+        ("2", "two zwei dos deux due dois duas"),
+        ("3", "three drei tres trois tre"),
+        ("4", "four vier cuatro quatre quattro quatro"),
+        ("5", "five funf cinco cinq cinque"),
+        ("6", "six sechs seis sei"),
+    ];
+    /// A number stands before the kind of thing, and its name comes soon after.
+    const BEFORE: usize = 6;
+    let normal = normalise(request);
+    let name = normalise(name);
+    let is_in = |w: &str, list: &str| list.split_whitespace().any(|l| l == w);
+    let said: Vec<&str> = normal.split(' ').collect();
+    let is_several = said.iter().any(|w| is_in(w, SEVERAL))
+        || said
+            .windows(2)
+            .any(|w| is_in(w[0], EACH) && (is_in(w[1], PLACES) || crate::days::is_weekday(w[1])))
+        || WITHIN.iter().any(|w| request.contains(w))
+        || crate::days::names_several(request)
+        || crate::times::names_several(request);
+    if is_several {
+        return Wanted::Several;
+    }
+    let Some(at) = normal.find(&name) else {
+        return Wanted::One;
+    };
+    let words: Vec<&str> = normal[..at].split_whitespace().collect();
+    let near = words[words.len().saturating_sub(BEFORE)..].iter().map(|w| {
+        let digit = NUMBERS
+            .iter()
+            .find(|(_, all)| all.split(' ').any(|n| n == *w));
+        digit.map_or(*w, |(digit, _)| digit)
+    });
+    let near = near.collect::<Vec<_>>().join(" ");
+    match how_many(&format!("{near} {name}")) {
+        Some(n) => Wanted::Exactly(n),
+        None => Wanted::One,
+    }
+}
+
+/// Whether a name that Tip is about to write down is only the word that the person had for something they did not know,
+/// as "something" in "put down what Lee asked me to bring". Then it still has to be read where Lee has said it. Not if the
+/// person has said that the name is just this.
+pub fn is_unread(text: &str, request: &str) -> bool {
+    const VAGUE: &str = "something someone somebody somewhere whatever etwas irgendwas jemand algo alguien \
+quelqu qualcosa qualcuno alguem";
+    const WITHIN: &[&str] = &[
+        "何か",
+        "誰か",
+        "某",
+        "什么",
+        "甚麼",
+        "משהו",
+        "מישהו",
+        "شيء ما",
+        "شخص ما",
+    ];
+    /// Somebody else has said it, and it stands where they did.
+    const SAID: &str = "text texted message messages messaged wrote written mail mailed email emailed chat sent \
+said told asked wants wanted schrieb geschrieben nachricht gesagt gemailt escribio mensaje correo dijo pidio \
+ecrit dit demande scritto messaggio detto chiesto escreveu mensagem disse pediu";
+    const SAID_WITHIN: &[&str] = &[
+        "メッセージ",
+        "メール",
+        "言っ",
+        "短信",
+        "消息",
+        "邮件",
+        "郵件",
+        "כתב",
+        "הודעה",
+        "אמר",
+        "كتب",
+        "رسالة",
+        "قال",
+    ];
+    let (wrote, said) = (normalise(text), normalise(request));
+    let is_vague = wrote.split(' ').any(|w| VAGUE.split(' ').any(|v| v == w))
+        || WITHIN.iter().any(|w| text.contains(w));
+    let is_given = given_names(request).iter().any(|name| name.is(text));
+    let was_told = said
+        .split(' ')
+        .any(|w| SAID.split_whitespace().any(|s| s == w))
+        || SAID_WITHIN.iter().any(|w| request.contains(w));
+    is_vague && was_told && !is_given
+}
+
 /// Whether somebody wants a thing to be in another place, and not in both.
 pub fn asks_to_move(words: &str) -> bool {
     let goes = ["go in", "goes in", "go into", "go to", "go there"];
@@ -210,6 +387,66 @@ pub fn is_to_stay(name: &str, request: &str) -> bool {
         .peekable();
     let stays = |c: &str| (asks_to_move(c) || policy::asks_to_create(c)) && !policy::takes_away(c);
     own.peek().is_some() && own.all(stays)
+}
+
+/// Whether somebody wants to have something before them, as in "open my downloads" or "take me to the calendar". Not if a
+/// thing is to be made to show something, which changes it.
+pub fn asks_to_look(words: &str) -> bool {
+    const LOOKS: &str = "open opens show see look view go goto take bring switch find display read play tab window next previous \
+back scroll pull check watch jump where front launch start offne offnen aufmachen zeig zeige zeigen geh gehe wechsel wechsle finde finden anzeigen \
+spiel spiele lies lesen schau suche abre abrir abreme muestra muestrame mostrar ver ve ir cambia encuentra busca buscar lee leer \
+ouvre ouvrir montre montrer affiche afficher voir va aller trouve trouver lis lire apri aprire mostra mostrami mostrare vai vedi vedere \
+trova trovare leggi leggere mostre abra encontre encontrar leia starte starten lance lancer demarre lanza inicia avvia avviare";
+    /// Whoever needs what they have wants it before them.
+    const NEEDS: &[&str] = &[
+        "i need my",
+        "i need the",
+        "i want my",
+        "i want the",
+        "ich brauche",
+        "necesito mi",
+        "necesito el",
+        "necesito la",
+        "j ai besoin",
+        "mi serve",
+        "preciso do",
+        "preciso da",
+    ];
+    const WITHIN: &[&str] = &[
+        "開い",
+        "開け",
+        "開く",
+        "見せ",
+        "見て",
+        "表示",
+        "探し",
+        "打开",
+        "打開",
+        "显示",
+        "顯示",
+        "看",
+        "找",
+        "פתח",
+        "הראה",
+        "תראה",
+        "הצג",
+        "מצא",
+        "עבור ל",
+        "افتح",
+        "أظهر",
+        "اعرض",
+        "اذهب",
+        "ابحث",
+    ];
+    const MAKES: &str = "make set mach stell stelle haz fais fai faz";
+    let normal = normalise(words);
+    let has = |list: &str| {
+        normal
+            .split(' ')
+            .any(|w| list.split_whitespace().any(|l| l == w))
+    };
+    let needs = NEEDS.iter().any(|n| normal.starts_with(n));
+    !has(MAKES) && (has(LOOKS) || needs || WITHIN.iter().any(|w| words.contains(w)))
 }
 
 /// Whether somebody wants a search and what it brings up.
@@ -359,7 +596,8 @@ quante qual quais quem onde ha";
             || WHEN.iter().chain(READ).any(|w| rest.starts_with(w))
     };
     // "Where are my pictures, just open the folder" ends in an order, and then the answer is not enough.
-    const OPENS: &str = "open show go switch bring launch start play offne oeffne zeig abre abra muestra ouvre montre apri mostra";
+    const OPENS: &str = "open show go switch bring launch start play offne oeffne zeig abre abra muestra ouvre \
+montre apri mostra";
     const SOFTLY: &str = "just please then can could would you and so now";
     let is_order = |clause: &str| {
         let normal = normalise(clause);
@@ -475,6 +713,108 @@ bin bist ist sind komm komme estoy esta estan ven suis est sommes viens sono e v
             .map_or("", |(before, _)| before.trim_end());
     }
     out.trim_end_matches([',', ':'])
+}
+
+/// A name as the person said it, if all that is missing are the small words between the others: "Return library books" for
+/// "return the library books". `None` if nothing is missing.
+pub fn in_full(name: &str, request: &str) -> Option<String> {
+    const SMALL: &str = "the a an der die das den dem ein eine einen el la los las un una le les une il lo gli os as um uma";
+    let plain = |w: &str| normalise(w);
+    let is_small = |w: &str| SMALL.split(' ').any(|s| s == plain(w));
+    let ends = |w: &str| w.ends_with([',', '.', ';', ':', '!', '?']);
+    let wrote: Vec<&str> = name.split_whitespace().collect();
+    let said: Vec<&str> = request.split_whitespace().collect();
+    if name.contains('\n') || wrote.len() < 2 || wrote.iter().any(|w| plain(w).is_empty()) {
+        return None;
+    }
+    (0..said.len()).find_map(|from| {
+        let (mut out, mut at) = (Vec::new(), from);
+        for w in &wrote {
+            while at < said.len() && plain(said[at]) != plain(w) {
+                let goes_on = !out.is_empty() && !ends(said[at - 1]) && is_small(said[at]);
+                if !goes_on {
+                    return None;
+                }
+                out.push(said[at]);
+                at += 1;
+            }
+            // The words of a name stand in one piece.
+            if at >= said.len() || (!out.is_empty() && ends(said[at - 1])) {
+                return None;
+            }
+            out.push(w);
+            at += 1;
+        }
+        (out.len() > wrote.len()).then(|| out.join(" "))
+    })
+}
+
+/// The part of a name that the person said, if words were added behind it that they never spoke, as in "Lee arrives Harbour
+/// Central" for "Lee arrives". `None` if they said all of it, or only its first word, which can be an accident.
+pub fn longer_than_said(name: &str, request: &str) -> Option<String> {
+    const SHORTEST: usize = 2;
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let said = format!(" {} ", normalise(request));
+    let is_said = |n: usize| said.contains(&format!(" {} ", normalise(&words[..n].join(" "))));
+    let most = (SHORTEST..=words.len()).rev().find(|n| is_said(*n))?;
+    let more = telling(&words[most..].join(" "));
+    let asked = telling(request);
+    let is_added = !more.is_empty() && !more.iter().any(|w| asked.iter().any(|a| same(a, w)));
+    is_added.then(|| words[..most].join(" "))
+}
+
+/// Whether a name was given to a place for things, such as a list or a folder, and not to a thing. Says which kind.
+pub fn is_name_of_a_place(name: &str, request: &str) -> Option<&'static str> {
+    const PLACES: &[&str] = &[
+        "list", "folder", "album", "playlist", "notebook", "liste", "ordner", "lista", "carpeta",
+        "dossier", "cartella", "pasta",
+    ];
+    /// These may stand between the kind and the name.
+    const LINKS: &str = "called named titled call name it the in my title reminders notes finder photos music namens genannt \
+nenn sie ihn llamada llamado llamala appelee appele appelle la le chiamata chiamala chiamato chamada chamado";
+    let (said, name) = (normalise(request), normalise(name));
+    if name.is_empty() || !policy::asks_to_create(request) {
+        return None;
+    }
+    said.match_indices(&name).find_map(|(at, _)| {
+        let is_link = |w: &&str| LINKS.split_whitespace().any(|l| l == *w);
+        let last = said[..at].split_whitespace().rev().find(|w| !is_link(w))?;
+        PLACES.iter().find(|p| **p == last).copied()
+    })
+}
+
+/// Whether a button only puts a mark on something, such as a flag or a star, and nobody has spoken of that.
+pub fn is_unasked_mark(label: &str, request: &str) -> bool {
+    const MARKS: &[(&str, &str)] = &[
+        (
+            "flag",
+            "flag flagged important follow mark markier marca marque",
+        ),
+        ("star", "star starred important favorite favourite mark"),
+        ("pin", "pin pinned top fix"),
+        ("like", "like heart love react"),
+        ("favorite", "favorite favourite star like heart"),
+        ("favourite", "favorite favourite star like heart"),
+        ("archive", "archive archived away clean clear"),
+        ("mark as unread", "unread later"),
+        ("mark as read", "read seen"),
+        ("move to junk", "junk spam"),
+        ("junk", "junk spam"),
+        ("report spam", "junk spam"),
+        ("snooze", "snooze later"),
+        ("markieren", "markier markiere markieren wichtig"),
+        ("archivieren", "archiv archiviere archivieren"),
+        ("archivar", "archiva archivar"),
+        ("archiver", "archive archiver"),
+    ];
+    let label = normalise(label);
+    let Some((_, words)) = MARKS.iter().find(|(mark, _)| *mark == label) else {
+        return false;
+    };
+    // In another language, nobody here knows whether they spoke of it.
+    let request = normalise(request);
+    let is_said = |w: &str| words.split(' ').any(|o| same(o, w));
+    crate::verify::is_english(&request) && !request.split(' ').any(is_said)
 }
 
 /// The words to select without a label in front that only says what they are, if the request names them by it: "copy the
@@ -614,7 +954,8 @@ pub fn asks_to_check(what: &str) -> bool {
 /// An underline can also be a kind of letters, so whoever has a text in hand has to look at `is_writing` first.
 pub fn asks_to_mark(words: &str, is_writing: bool) -> bool {
     /// Said first, after a greeting or a "can you".
-    const VERBS: &str = "circle encircle number point kreise nummeriere entoure numerote rodea numera cerchia circule numere";
+    const VERBS: &str = "circle encircle number point kreise nummeriere entoure numerote rodea numera cerchia \
+circule numere";
     const LINES: &str = "underline unterstreiche unterstreich souligne subraya sottolinea sublinhe";
     const PHRASES: &[&str] = &[
         "point at",
@@ -667,7 +1008,8 @@ pub fn asks_to_mark(words: &str, is_writing: bool) -> bool {
         "הקף",
         "איפה הכפתור",
     ];
-    const LEADS: &str = "please ok okay so hey tip um uh can could would you bitte kannst du puedes por favor peux tu puoi pode";
+    const LEADS: &str = "please ok okay so hey tip um uh can could would you bitte kannst du puedes por favor \
+peux tu puoi pode";
     let n = normalise(words);
     let first = n.split(' ').find(|w| !LEADS.split(' ').any(|l| l == *w));
     let begins = |list: &str| first.is_some_and(|f| list.split(' ').any(|v| v == f));
@@ -964,6 +1306,165 @@ fn spoken_numbers(said: &str) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_name_with_words_that_nobody_said_is_too_long() {
+        let request = "add Lee arrives to my calendar on Friday, with the station as its place";
+        let is = |name: &str| longer_than_said(name, request);
+        assert_eq!(
+            is("Lee arrives Harbour Central").as_deref(),
+            Some("Lee arrives")
+        );
+        assert_eq!(is("Lee arrives"), None);
+        assert_eq!(is("Lee arrives Friday"), None, "they said that");
+        assert_eq!(
+            is("Tennis Harbour Central"),
+            None,
+            "nobody knows where this is from"
+        );
+    }
+
+    #[test]
+    fn a_list_is_told_from_what_is_on_it() {
+        for (name, request, kind) in [
+            (
+                "Garden",
+                "make a new list called Garden with two entries",
+                Some("list"),
+            ),
+            (
+                "Garden",
+                "make me a list in reminders, call it Garden",
+                Some("list"),
+            ),
+            (
+                "Garden",
+                "create a folder, Garden, in my documents",
+                Some("folder"),
+            ),
+            ("Rake", "make a list called Garden and put Rake on it", None),
+            ("Rake", "make a list with Rake and Spade", None),
+            ("Rake", "add Rake to the Garden list", None),
+        ] {
+            assert_eq!(is_name_of_a_place(name, request), kind, "{request}");
+        }
+    }
+
+    #[test]
+    fn a_mark_that_nobody_wanted_is_known() {
+        assert!(is_unasked_mark("Flag", "save the bill that Lee mailed me"));
+        assert!(!is_unasked_mark("Flag", "flag the mail from Lee"));
+        assert!(!is_unasked_mark(
+            "Flag",
+            "mark the mail from Lee as important"
+        ));
+        assert!(!is_unasked_mark("Reply", "save the bill"));
+    }
+
+    #[test]
+    fn a_name_keeps_the_small_words_that_they_said() {
+        let request = "remind me to return the library books, the blue ones, and call Lee";
+        assert_eq!(
+            in_full("Return library books", request).as_deref(),
+            Some("Return the library books")
+        );
+        assert_eq!(in_full("Return the library books", request), None);
+        assert_eq!(
+            in_full("library books blue ones", request),
+            None,
+            "that is not one piece"
+        );
+        assert_eq!(
+            in_full("Return books", request),
+            None,
+            "somebody has left out more than that on purpose"
+        );
+        assert_eq!(in_full("Call Lee", request), None);
+    }
+
+    #[test]
+    fn whoever_wants_things_gone_says_so_in_many_words() {
+        for words in [
+            "clear my reading list",
+            "throw out the drafts",
+            "get rid of the old scans",
+            "call off everything tomorrow",
+            "räum meinen Schreibtisch auf",
+            "vacía la cesta",
+            "swap the lamp for a bigger one",
+        ] {
+            assert!(wants_things_gone(words), "{words}");
+        }
+        for words in [
+            "add Tennis to the Sport list",
+            "move lunch to one",
+            "book the hall",
+        ] {
+            assert!(!wants_things_gone(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn one_thing_is_wanted_unless_the_words_speak_of_more() {
+        use Wanted::*;
+        for (words, wants) in [
+            ("add Tennis to the Sport list", One),
+            ("add Tennis at 12 for 30 minutes", One),
+            ("make a list called Tennis with a line for each player", One),
+            ("add Tennis, call it Tennis", One),
+            ("add two entries called Tennis", Exactly(2)),
+            ("add 3 matches called Tennis", Exactly(3)),
+            ("drei Termine namens Tennis", Exactly(3)),
+            ("add Tennis twice", Several),
+            ("put Tennis on both lists", Several),
+            ("add Tennis every Tuesday", Several),
+            ("add Tennis on Monday and on Thursday", Several),
+            ("add Tennis at 8:00 and at 20:00", Several),
+            ("Tennis um 8 und um 20 Uhr", Several),
+            ("move lunch to 13:00 and add Tennis at 18:00", One),
+            ("add Tennis from 18:00 to 19:30, and 2 lamps", One),
+        ] {
+            assert_eq!(wanted(words, "Tennis"), wants, "{words}");
+        }
+    }
+
+    #[test]
+    fn a_word_for_what_nobody_has_read_is_no_name() {
+        let told = "Lee texted me that I should buy something, put that on my list";
+        assert!(is_unread("Buy something", told));
+        assert!(!is_unread("Buy a lamp", told));
+        assert!(!is_unread(
+            "Buy something for Lee",
+            "remind me to buy something for Lee"
+        ));
+        assert!(is_unread(
+            "Etwas mitbringen",
+            "Lee hat geschrieben, dass ich etwas mitbringen soll"
+        ));
+    }
+
+    #[test]
+    fn whoever_wants_to_see_something_wants_no_change() {
+        for words in [
+            "open my downloads",
+            "take me to the calendar",
+            "zeig mir die Notizen",
+            "פתח את היומן",
+            "launch the calculator",
+            "I need my calendar",
+        ] {
+            assert!(asks_to_look(words), "{words}");
+        }
+        for words in [
+            "mach es lauter",
+            "תזיז את הפגישה",
+            "rename the scan",
+            "the list needs tape",
+            "make it show the hour",
+        ] {
+            assert!(!asks_to_look(words), "{words}");
+        }
+    }
+
     #[test]
     fn a_text_to_be_made_up_is_told_from_a_line() {
         for words in [

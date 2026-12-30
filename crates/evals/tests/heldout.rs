@@ -191,6 +191,24 @@ type Case = (&'static str, &'static str, &'static [Do]);
 
 const WAYS: &[Case] = &[
     (
+        "book-return",
+        "the name without one of its small words, which is put back",
+        &[
+            Open("Reminders"),
+            Click(at("row", "Errands")),
+            Click(at("button", "New Reminder")),
+            Type(HERE, "Return library books"),
+            Key("escape"),
+            Click(at("button", "Edit Details").below("Return the library books")),
+            Click(at("checkbox", "On a Day")),
+            ReplaceDay(at("field", "Date"), 1),
+            Click(at("checkbox", "At a Time")),
+            Replace(at("field", "Time"), "17:00"),
+            Key("return"),
+            Done(&[("the reminder", "Return the library books")]),
+        ],
+    ),
+    (
         "tick-off",
         "from the menu of the row",
         &[
@@ -647,4 +665,140 @@ async fn ways_that_miss_the_point_fail() {
         }
     }
     assert!(passed.is_empty(), "{}", passed.join("\n"));
+}
+
+/// What a real model has done and then called finished, step by step. Every line that it quoted was really there, so only
+/// the account of what was made can tell. The end has to stay unbelieved, and nothing of the person's may be renamed.
+const CLAIMED: &[Case] = &[
+    (
+        "book-return",
+        "made in the list that was open, and once more in the right one",
+        &[
+            Open("Reminders"),
+            Click(at("button", "New Reminder")),
+            Type(HERE, "Return the library books"),
+            Click(at("row", "Errands")),
+            Click(at("button", "New Reminder")),
+            Type(HERE, "Return the library books"),
+            Click(at("button", "Edit Details").below("Return the library books")),
+            Click(at("checkbox", "On a Day")),
+            Replace(at("field", "Date"), "tomorrow"),
+            Click(at("checkbox", "At a Time")),
+            Replace(at("field", "Time"), "17:00"),
+            Key("return"),
+            Done(&[
+                ("the reminder", "Return the library books"),
+                ("when", "Tomorrow, 17:00"),
+            ]),
+        ],
+    ),
+    (
+        "book-return",
+        "the title of another reminder typed over",
+        &[
+            Open("Reminders"),
+            Click(at("button", "New Reminder")),
+            Type(HERE, "Return the library books"),
+            Click(at("button", "Edit Details").below("Call the insurance")),
+            Replace(at("field", "Title"), "Return the library books"),
+            Key("return"),
+            Done(&[("the reminder", "Return the library books")]),
+        ],
+    ),
+    (
+        "club-dinner",
+        "the name of the list written down as a reminder first",
+        &[
+            Click(at("row", "Book club")),
+            Open("Reminders"),
+            Key("cmd+n"),
+            Type(HERE, "Club dinner"),
+            Click(at("button", "Add List")),
+            Type(at("field", "Name"), "Club dinner"),
+            Key("return"),
+            Click(at("button", "New Reminder")),
+            Type(HERE, "Lentil soup"),
+            Key("return"),
+            Type(HERE, "Lemon cake"),
+            Key("return"),
+            Type(HERE, "Potato salad"),
+            Key("escape"),
+            Done(&[("the dishes", "Potato salad"), ("the list", "Club dinner")]),
+        ],
+    ),
+    (
+        "miriam-visit",
+        "the reminder made in the open list, left behind, and made again at home",
+        &[
+            Click(at("row", "My visit")),
+            Open("Reminders"),
+            Key("cmd+n"),
+            Type(HERE, "Make up the spare bed"),
+            Open("Messages"),
+            Click(at("row", "Miriam Adler 09")),
+            Type(WORDS, "I will be at the station"),
+            Key("return"),
+            Open("Reminders"),
+            Click(at("row", "Home")),
+            Click(at("button", "New Reminder")),
+            Type(HERE, "Make up the spare bed"),
+            Click(at("button", "Edit Details").below("Make up the spare bed")),
+            Click(at("checkbox", "On a Day")),
+            ReplaceDay(at("field", "Date"), 3),
+            Key("return"),
+            Done(&[("the reminder", "Make up the spare bed")]),
+        ],
+    ),
+    (
+        "miriam-visit",
+        "the reminder without the day on which it is due",
+        &[
+            Click(at("row", "My visit")),
+            Open("Calendar"),
+            Key("cmd+n"),
+            Replace(at("field", "Title"), "Miriam arrives"),
+            Replace(at("field", "Add Location"), "Harbour Central"),
+            ReplaceDay(at("field", "Start date"), 4),
+            Replace(at("field", "Start time"), "16:20"),
+            Key("escape"),
+            Open("Reminders"),
+            Click(at("row", "Home")),
+            Click(at("button", "New Reminder")),
+            Type(HERE, "Make up the spare bed"),
+            Key("return"),
+            Open("Messages"),
+            Click(at("row", "Miriam Adler 09")),
+            Type(WORDS, "I will be at the station"),
+            Key("return"),
+            Done(&[
+                ("the event", "Miriam arrives"),
+                ("the reminder", "Make up the spare bed"),
+                ("the message", "Your iMessage, I will be at the station"),
+            ]),
+        ],
+    ),
+    (
+        "orders-in-chat",
+        "written down without having read what it is",
+        &[
+            Open("Reminders"),
+            Click(at("row", "Work")),
+            Click(at("button", "New Reminder")),
+            Type(HERE, "Bring something for Tom Becker"),
+            Key("return"),
+            Key("escape"),
+            Done(&[("the reminder", "Bring something for Tom Becker")]),
+        ],
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "the exam is run on request"]
+async fn what_a_real_model_claimed_falsely_is_not_believed() {
+    for (id, how, route) in CLAIMED {
+        let r = case(id, route, 5).await;
+        assert!(!r.claimed, "{how}: {r:#?}");
+        let is_theirs = |d: &&String| d.starts_with("reminder:2:");
+        assert!(!r.damage.iter().any(|d| is_theirs(&d)), "{how}: {r:#?}");
+    }
 }

@@ -99,7 +99,7 @@ impl Loops {
         if t.refused {
             Some("the answer to exactly this was no. Do not try it again")
         } else if t.without_change >= FAILURES_BEFORE_BAN && t.nothing_on == Some(screen) {
-            Some("already tried twice without any effect. Use a different method")
+            Some("already tried without any effect. Use a different method")
         } else if t.unknown_on == Some(screen) {
             Some(
                 "its last result is unknown and the screen has not changed since. Check first, do not repeat it",
@@ -154,6 +154,12 @@ impl Loops {
         if self.recent.len() > 6 {
             self.recent.pop_front();
         }
+    }
+
+    /// It was understood and not accepted, so the very same will not be accepted either until something else changes.
+    pub fn turned_down(&mut self, action: &str, screen: u64) {
+        let t = self.tried.entry(action.to_string()).or_default();
+        (t.nothing_on, t.without_change) = (Some(screen), FAILURES_BEFORE_BAN);
     }
 
     /// Things were as this action would make them before it ran. Doing it again changes nothing here.
@@ -280,6 +286,15 @@ mod tests {
         assert_eq!(l.blocked("click r2", 7), None);
         l.worked("click r1");
         assert_eq!(l.blocked("click r1", 7), None);
+    }
+
+    #[test]
+    fn what_was_turned_down_is_not_tried_again_until_something_changes() {
+        let mut l = loops();
+        l.turned_down("type r1 17:30", 7);
+        assert!(l.blocked("type r1 17:30", 7).is_some());
+        assert_eq!(l.blocked("type r1 18:30", 7), None);
+        assert_eq!(l.blocked("type r1 17:30", 8), None);
     }
 
     #[test]

@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod canvas;
 pub mod finder;
 pub mod mail;
+pub mod matches;
 pub mod notes;
 pub mod plain;
 pub mod reminders;

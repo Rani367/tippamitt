@@ -25,6 +25,7 @@ evals run --label NAME (--tcp HOST:PORT | --socket PATH | --planner reference|id
   --tasks A,B,m*,safety   names, starts of names, or kinds (default all of the usual tasks)
           features        dragging, waiting, drawing, lessons, memory, routines, languages
           features/rt-*   some of these
+          careful         making things once, stubborn fields, and an honest end
   --repeat N              attempts per task, each with the next wording (default 1)
   --limit SECONDS         longest time for one task (default 240)
   --minutes N             stop the whole run after this time. Start it again to go on
@@ -34,7 +35,7 @@ evals run --label NAME (--tcp HOST:PORT | --socket PATH | --planner reference|id
   --verbose               print what happens
 evals summary NAME        --out FOLDER
 evals compare A B         --out FOLDER
-evals list [features]
+evals list [features|careful]
 evals picture TASK FILE   the first window of a task as a PNG
 evals prompt TASK         what the planner is first shown for a task
 evals opinion (--tcp HOST:PORT | --socket PATH)
@@ -278,6 +279,7 @@ async fn start() -> Result<(), String> {
             let all = match args.words.get(1).map(String::as_str) {
                 None => tasks::all(),
                 Some("features") => tasks::features::all(),
+                Some("careful") => tasks::careful::all(),
                 Some(other) => return Err(format!("there is no list called {other}")),
             };
             for t in all {

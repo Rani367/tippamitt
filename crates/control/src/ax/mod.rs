@@ -4,6 +4,7 @@ pub(crate) mod behind;
 pub(crate) mod chromium;
 pub(crate) mod editor;
 pub(crate) mod element;
+pub(crate) mod moment;
 pub(crate) mod role;
 pub(crate) mod session;
 pub(crate) mod tree;

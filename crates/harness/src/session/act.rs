@@ -5,14 +5,18 @@ use super::{
     Session,
     input::{Decision, Interrupt},
 };
-use crate::effects::{Already, Silence, row_around};
+use crate::days::today;
+use crate::effects::{Already, Silence, brings_a_file, row_around};
+use crate::forms::{has_times, is_misplaced};
 use crate::grammar::takes_text;
 use crate::journal::Event;
 use crate::lesson;
+use crate::made::{Again, Field, makes_new};
 use crate::memory;
 use crate::routine::{is_wait, waits};
-use crate::snapshot::{editor, fingerprint, is_unreadable, prune, quote};
+use crate::snapshot::{editor, fingerprint, is_entry, is_unreadable, prune, quote};
 use crate::witness::{self, Reach};
+use crate::words::{is_name_of_a_place, is_unread, longer_than_said};
 use crate::world::{blocking, joined};
 use contract::{
     AppInfo, Button, ControlError, Effect, Input, MediaAction, Perceive, Rect, Ref, Snapshot, Step,
@@ -353,6 +357,107 @@ impl Session {
             && self.task.mistakes.insert(HAS_TO_WAIT.into())
     }
 
+    /// What the person and the check see for a step. What has no name of its own and is out of view keeps the one under which
+    /// a search has found it.
+    fn label_of(&self, input: &Input, screen: &Snapshot) -> String {
+        let mut shown = as_shown(input, screen);
+        if let Input::Click { target, .. } | Input::Drag { from: target, .. } = &mut shown
+            && target.name.trim().is_empty()
+            && let Some(name) = self.task.found_names.get(&target.r)
+        {
+            target.name.clone_from(name);
+            return label(&shown, &self.apps);
+        }
+        match input {
+            Input::Type { .. } => label(&shown, &self.apps),
+            _ => self.label_in(input, screen),
+        }
+    }
+
+    /// Text that would make something twice, take the name of something that was there before, or put a day where a name
+    /// belongs. Mostly said once, because whoever means it does it again. The name of what is the person's stays.
+    fn is_slip(&mut self, input: &Input, screen: &Snapshot) -> Option<String> {
+        let Input::Type { target, text, .. } = input else {
+            return None;
+        };
+        let request = self.task.words.join(". ");
+        let field = Field::of(screen, target.r)?;
+        let app = &screen.app.name;
+        let made = &self.task.witness.made;
+        if let Some(theirs) = made.renames_theirs(app, &field, text, &request) {
+            let theirs = quote(&theirs, 60);
+            if made.has_any() || policy::asks_to_create(&request) {
+                return Some(format!(
+                    "this is the name of {theirs}, which was there before and which they did not speak of. What is new has fields of its own. Open that, or make it first"
+                ));
+            }
+            // Nobody spoke of anything new that it could be mixed up with, so they may want just this.
+            if self.task.mistakes.insert("their name".into()) {
+                return Some(format!(
+                    "this is the name of {theirs}, which was there before and which they did not speak of. If they do want this one to have another name, do it again"
+                ));
+            }
+        }
+        let shown = quote(text.lines().next().unwrap_or_default(), 60);
+        let (kind, why) = if let Some(why) = is_misplaced(target.r, text, &request, screen, today())
+        {
+            ("misplaced", why)
+        } else if let Some(why) = made
+            .begins(app, &field)
+            .then(|| is_for_a_place(text, &request, made.called_for_by(app)?, screen))
+            .flatten()
+        {
+            ("a place", why)
+        } else if let Some(said) =
+            longer_than_said(text, &request).filter(|_| field.is_name() && has_times(screen))
+        {
+            (
+                "longer",
+                format!(
+                    "they want it to be called {} and no more. A place, a day and a time go into fields of their own",
+                    quote(&said, 60)
+                ),
+            )
+        } else if made.begins(app, &field) && is_unread(text, &request) {
+            (
+                "unread",
+                format!(
+                    "{shown} is only their word for what they were told. Open the place where it was said, read it, and write down what it says"
+                ),
+            )
+        } else {
+            match self
+                .task
+                .witness
+                .would_repeat(screen, &field, text, &request)?
+            {
+                Again::Elsewhere {
+                    is_better_here: true,
+                    ..
+                } => return None,
+                Again::Here => (
+                    "again",
+                    format!(
+                        "you have made {shown} in this task already, and it is in this very list. Do not make a second one. Leave this with escape, take away what is empty, and go on with the one that is there"
+                    ),
+                ),
+                Again::Elsewhere { title, .. } => (
+                    "again",
+                    format!(
+                        "you have made {shown} in this task already. It is in {}. Leave this with escape, open that place, and complete what is there instead of making it once more",
+                        quote(&title, 60)
+                    ),
+                ),
+            }
+        };
+        let is_crowd = kind == "again" && made.is_crowd(app, text);
+        let is_first = self
+            .task
+            .mistakes
+            .insert(format!("{kind} {}", normalise(text)));
+        (is_first || is_crowd).then_some(why)
+    }
+
     /// What the person wants in all their mails and is not in this one. Said once. Only what can be looked for counts,
     /// such as the words to sign with.
     fn is_unheeded(&mut self, input: &Input) -> Option<String> {
@@ -402,6 +507,11 @@ impl Session {
                 snapshot: &screen,
                 receiver: receiver.as_ref(),
             };
+            if let Some(why) = self.is_slip(&input, &screen) {
+                return Ok(Ran::Unfit(Unfit::Early(why)));
+            }
+            // What Tip has made himself in this task he may take away again.
+            self.gate.is_from_us(self.task.witness.picked_own(&screen));
             let mut verdict = self.gate.judge(input.clone(), &facts, self.epoch);
             if self.partial.running && !matches!(verdict, Verdict::Allow(_)) {
                 // The person is still speaking. Their final words bring us back here.
@@ -638,7 +748,7 @@ impl Session {
         screen: Arc<Snapshot>,
         was_announced: bool,
     ) -> Result<Ran, Interrupt> {
-        let mut label = self.label_in(input, &screen);
+        let mut label = self.label_of(input, &screen);
         let note = permit.note().clone();
         self.check_guard()?;
         // A drawing belongs to what was asked before. A click behind other windows leaves it alone.
@@ -734,7 +844,7 @@ impl Session {
     ) -> Ran {
         let label = match &self.writing {
             Some(writing) => writing.label.clone(),
-            None => self.label_in(input, &screen),
+            None => self.label_of(input, &screen),
         };
         if effect != Effect::NoVisibleChange || silence.is_some() {
             self.record(input, &screen);
@@ -762,6 +872,10 @@ impl Session {
             sent,
             effect: &effect,
             reach: reach(input, &screen),
+            field: field_typed(input, &screen),
+            leaves: leaves(input, &screen),
+            brings_a_file: silence == Some(Silence::Quiet) && matches!(input, Input::Click { .. }),
+            beside: beside(input, &screen),
         });
         Ran::Effect {
             effect,
@@ -774,9 +888,10 @@ impl Session {
 
     fn label_in(&self, input: &Input, screen: &Snapshot) -> String {
         match input {
-            Input::Drag { .. } | Input::Slide { .. } | Input::Select { .. } => {
-                label(&as_shown(input, screen), &self.apps)
-            }
+            Input::Click { .. }
+            | Input::Drag { .. }
+            | Input::Slide { .. }
+            | Input::Select { .. } => label(&as_shown(input, screen), &self.apps),
             _ => label(input, &self.apps),
         }
     }
@@ -784,7 +899,7 @@ impl Session {
     /// The person did it with their own hands, in a lesson.
     pub(super) fn book_theirs(&mut self, input: &Input, screen: &Snapshot, sent: bool) {
         self.task.witness.landed(witness::Input {
-            label: &self.label_in(input, screen),
+            label: &self.label_of(input, screen),
             said: typed(input).into_iter().collect(),
             line: line_typed(input, screen),
             sent,
@@ -792,6 +907,10 @@ impl Session {
                 detail: "the person did it".into(),
             },
             reach: reach(input, screen),
+            field: field_typed(input, screen),
+            leaves: leaves(input, screen),
+            brings_a_file: false,
+            beside: beside(input, screen),
         });
     }
 
@@ -829,6 +948,10 @@ pub(super) fn weigh(
     let silence = effect.and_then(|effect| silence_of(effect, input, screen));
     match silence {
         Some(Silence::OutOfSight) => (Ok(Effect::Unknown), silence),
+        // It may well have brought the file, so it counts as something that was done.
+        Some(Silence::Quiet) if matches!(input, Input::Click { .. }) => {
+            (Ok(Effect::Unknown), silence)
+        }
         _ => (result, silence),
     }
 }
@@ -917,6 +1040,10 @@ fn is_quiet(input: &Input, screen: &Snapshot) -> bool {
     if matches!(input, Input::Select { .. } | Input::Hover { .. }) {
         return true;
     }
+    if let Input::Click { target, .. } = input {
+        let is_button = matches!(target.role.as_str(), "button" | "link" | "menuitem");
+        return is_button && target.confirmed_name && brings_a_file(&target.name);
+    }
     let Input::Key { keys, .. } = input else {
         return false;
     };
@@ -938,6 +1065,60 @@ fn line_typed(input: &Input, screen: &Snapshot) -> Option<String> {
     let mut all = screen.elements.iter();
     let is_long = all.any(|e| e.r == target.r && e.multiline);
     (!is_long).then(|| text.clone())
+}
+
+/// Why this name does not belong to an entry, if they gave it to a list or a folder that has a button of its own here. `by`
+/// is what was pressed for the entry.
+fn is_for_a_place(name: &str, request: &str, by: &str, s: &Snapshot) -> Option<String> {
+    let kind = is_name_of_a_place(name, request)?;
+    let names_kind = |label: &str| normalise(label).split(' ').any(|w| w == kind);
+    let has_shortcut_of_its_own = by.starts_with("cmd ") && by != "cmd n";
+    if names_kind(by) || has_shortcut_of_its_own {
+        return None;
+    }
+    let mut all = s.elements.iter().filter(|e| !e.states.disabled);
+    let button = all.find(|e| e.role == "button" && makes_new(&e.name) && names_kind(&e.name))?;
+    Some(format!(
+        "{} is the name they gave to a {kind}, and this is only an entry in the one that is open. Leave this with escape, take away what is empty, and then click {} {}, which makes a {kind}",
+        quote(name, 60),
+        button.r,
+        quote(&button.name, 40)
+    ))
+}
+
+/// The field that text goes into, as it is before.
+fn field_typed(input: &Input, screen: &Snapshot) -> Option<Field> {
+    match input {
+        Input::Type { target, mode, .. } => Some(Field {
+            is_added_to: *mode == contract::TypeMode::Insert,
+            ..Field::of(screen, target.r)?
+        }),
+        _ => None,
+    }
+}
+
+/// What the control that was pressed belongs to, if its name alone does not tell.
+pub(super) fn beside(input: &Input, screen: &Snapshot) -> Option<String> {
+    let Input::Click { target, .. } = input else {
+        return None;
+    };
+    let mut twins = screen
+        .elements
+        .iter()
+        .filter(|e| e.role == target.role && e.name == target.name);
+    twins.nth(1)?;
+    policy::place_of(&screen.elements, target.r).map(|p| p.words)
+}
+
+/// Whether an input goes on to something else, so that nothing that was begun here gets its name any more.
+fn leaves(input: &Input, screen: &Snapshot) -> bool {
+    match input {
+        Input::OpenApp { .. } | Input::OpenUrl { .. } | Input::FocusWindow { .. } => true,
+        Input::Click { target, .. } => {
+            is_entry(&target.role) || row_around(screen, target.r).is_some()
+        }
+        _ => false,
+    }
 }
 
 fn typed(input: &Input) -> Option<String> {
@@ -1130,17 +1311,30 @@ pub(super) fn aim_at(t: &Target) -> Option<(contract::Point, Option<Rect>)> {
         .map(|p| (p, t.frame))
 }
 
+/// What the window shows as the name of a thing that has none itself, or another one.
+pub(super) fn name_shown(r: Ref, screen: &Snapshot) -> Option<String> {
+    let shown = prune(screen.elements.iter());
+    let found = shown.iter().find(|x| x.element.r == r)?;
+    found.label.map(str::to_string)
+}
+
 /// The same input with its things called as the window shows them. The name of a file stands in a field inside its row,
 /// and the row itself is called by everything else about it. Only for words, and never for the executor.
 pub(super) fn as_shown(input: &Input, screen: &Snapshot) -> Input {
-    let shown = prune(screen.elements.iter());
     let rename = |t: &mut Target| {
-        let label = shown.iter().find(|x| x.element.r == t.r);
-        if let Some(label) = label.and_then(|x| x.label) {
-            t.name = label.into();
+        if let Some(name) = name_shown(t.r, screen) {
+            t.name = name;
         }
     };
     let mut input = input.clone();
+    // The field with the name inside a row is no thing of its own, and a click on it selects the row.
+    if let Input::Click { target, .. } = &mut input
+        && target.name.trim().is_empty()
+        && target.role == "field"
+        && let Some(name) = row_around(screen, target.r).and_then(|row| name_shown(row.r, screen))
+    {
+        target.name = name;
+    }
     match &mut input {
         Input::Drag { from, to, .. } => [from, to].into_iter().for_each(rename),
         Input::Click { target, .. }
