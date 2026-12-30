@@ -1,9 +1,9 @@
 //! The music of the tour: which piece follows which, and at which sample. Only plans, and leaves the playing to the mixer.
 //!
-//! Every stop has a loop, and between two neighbours there is a lift of one or two bars. All of them share one tempo, so the
-//! music can move on at any bar line without a stumble: the loop goes on to the next line, the lift begins there, and the
-//! loop of the new stop follows on the line at its end. That is true for every way, up or down, near or far: what counts
-//! is the lift beside the stop where the climb ends.
+//! Every stop has a loop, and between two neighbours there is a lift of a bar. All of them share one tempo, so the music
+//! can move on at any bar line without a stumble. The joins are those of the composer: the old loop fades across the line,
+//! the lift begins on it, and at the lift's end the new loop fades in under its last notes. That is true for every way, up
+//! or down, near or far: each loop is entered from the lift that was written to lead into it.
 
 use crate::{
     Library, Measure,
@@ -13,14 +13,12 @@ use crate::{
 
 /// A piece of the plan has to reach the mixer before its time: 60 ms.
 const AHEAD: u64 = 2_880;
-/// The first loop comes in slowly.
-const RISE: u32 = 72_000;
-/// A loop begins in the middle of a sound, because it goes round. After a lift 3 ms are enough to hide that.
-const JOIN: u32 = 144;
-/// The notes of a loop ring on over the next bar line for this long.
-const RING: u32 = 28_800;
-/// The loop makes room for the leap.
-const LEAP: u32 = 14_400;
+/// So long before a bar line the old piece begins to go, and so long after it, it is gone. Every piece has 7,680 samples
+/// before its first beat, so no beat of the old one is heard over the new one.
+const EASE: u32 = 7_200;
+const OVERLAP: u32 = 6_720;
+/// The whole of it, on one curve.
+const CROSS: u32 = EASE + OVERLAP;
 /// How far below its own loudness the music plays. The small sounds have to be heard over it, and nobody should have to
 /// speak up.
 const GAIN: f32 = 0.5;
@@ -43,16 +41,17 @@ fn lift(number: usize) -> String {
 /// The music of the leap, beside the sound that has the same name.
 pub const LEAP_PIECE: &str = "leap-music";
 
-/// The lift on the side from which the climb comes.
-fn lift_to(from: usize, to: usize) -> String {
-    lift(if from < to { to } else { to + 1 })
+/// The lift that was written to lead to this stop. None leads to the first one, and the first lift, which is on its
+/// dominant, goes there as well.
+fn lift_to(stop: usize) -> usize {
+    stop.max(1)
 }
 
 /// What has to be in memory to go there, and what is likely to be needed next.
 pub(crate) fn needed(from: Option<usize>, to: usize) -> Vec<String> {
     let mut names: Vec<String> = from
         .filter(|from| *from != to)
-        .map(|from| lift_to(from, to))
+        .map(|_| lift(lift_to(to)))
         .into_iter()
         .chain([tour(to)])
         .collect();
@@ -64,17 +63,12 @@ pub(crate) fn needed(from: Option<usize>, to: usize) -> Vec<String> {
     names
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Loop,
-    Lift,
-}
-
 /// Something that sounds, or is about to.
 #[derive(Clone, Copy, Debug)]
 struct Part {
     id: u64,
-    kind: Kind,
+    /// Its number, or nothing for a loop.
+    lift: Option<usize>,
     /// The stop where it is, or where it leads.
     stop: usize,
     begins: u64,
@@ -122,29 +116,71 @@ impl Score {
         if self.goal() == Some(to) {
             return true;
         }
-        let (ready, mark) = (now + AHEAD, orders.len());
-        // Of what was planned only the part stays that is heard by then.
-        let heard = self
-            .parts
-            .iter()
-            .rposition(|p| p.begins <= ready)
-            .map(|i| self.parts[i]);
+        let ready = now + AHEAD;
         let Some(home) = library.measure(&tour(to)) else {
             // Nobody has written anything for this stop.
-            self.hush(now, RING, orders);
+            self.hush(now, CROSS, orders);
             return true;
         };
         let Some(home_clip) = shelf.get(&tour(to)) else {
             return false;
         };
+        // The old piece goes before the line. What has come so far goes on, and can be left at its own next line.
+        let open = ready + u64::from(EASE);
+        let settled = self.parts.iter().rposition(|p| p.begins < open);
+        let here = settled.map(|i| self.parts[i]);
+        let mut leaves = None;
+        let mut new = Vec::new();
+        match here {
+            None => new.push((None, home_clip, ready, home)),
+            // Back before anything of the way was heard.
+            Some(here) if here.lift.is_none() && here.stop == to => {}
+            // It leads there anyway, and rings on over the loop as it was written.
+            Some(here) if here.lift == Some(lift_to(to)) => {
+                new.push((None, home_clip, here.begins + here.measure.end(), home));
+            }
+            Some(here) => {
+                let line = here.line_after(open);
+                leaves = Some(line);
+                let (number, mut begins) = (lift_to(to), line);
+                if let Some(measure) = library.measure(&lift(number)) {
+                    let Some(clip) = shelf.get(&lift(number)) else {
+                        return false;
+                    };
+                    new.push((Some(number), clip, line, measure));
+                    begins += measure.end();
+                }
+                new.push((None, home_clip, begins, home));
+            }
+        }
+
+        // The old ones first, so that there is always room for the new ones.
         if let Some(id) = self.leap.take() {
             orders.push(Order::Fade {
                 id,
                 at: now,
-                length: LEAP,
+                length: CROSS,
             });
         }
-        let mut play = |shelf: &mut Shelf, kind, clip, begins, measure, rise| {
+        orders.extend(here.map(|here| Order::Keep(here.id)));
+        let kept = settled.map_or(0, |i| i + 1);
+        for dropped in self.parts.drain(kept..) {
+            orders.push(Order::Fade {
+                id: dropped.id,
+                at: 0,
+                length: 0,
+            });
+        }
+        if let (Some(here), Some(line)) = (here, leaves) {
+            orders.push(Order::Fade {
+                id: here.id,
+                at: line - u64::from(EASE),
+                length: CROSS,
+            });
+        }
+        // The one before may still ring. Those before it are over.
+        self.parts.drain(..kept.saturating_sub(2));
+        for (lift, clip, begins, measure) in new {
             let id = shelf.next_id();
             orders.push(Order::Play(Voice {
                 id,
@@ -153,61 +189,18 @@ impl Score {
                 when: When::At(begins),
                 from: 0,
                 gain: GAIN,
-                loops: kind == Kind::Loop,
-                rise,
+                loops: lift.is_none(),
+                // A loop begins in the middle of a sound, because it goes round. A lift begins by itself.
+                rise: if lift.is_none() { OVERLAP } else { 0 },
             }));
-            Part {
+            self.parts.push(Part {
                 id,
-                kind,
+                lift,
                 stop: to,
                 begins,
                 measure,
-            }
-        };
-        let Some(here) = heard else {
-            let part = play(shelf, Kind::Loop, home_clip, ready, home, RISE);
-            self.parts = vec![part];
-            return true;
-        };
-        let mut plan = vec![here];
-        if here.stop == to {
-            // Back to where it came from before the bar was over, or on to where the lift leads anyway.
-            if here.kind == Kind::Lift {
-                let begins = here.begins + here.measure.end();
-                plan.push(play(shelf, Kind::Loop, home_clip, begins, home, JOIN));
-            }
-        } else {
-            let line = here.line_after(ready);
-            let name = lift_to(here.stop, to);
-            let mut begins = line;
-            if let Some(measure) = library.measure(&name) {
-                let Some(clip) = shelf.get(&name) else {
-                    return false;
-                };
-                plan.push(play(shelf, Kind::Lift, clip, line, measure, 0));
-                begins += measure.end();
-            }
-            plan.push(play(shelf, Kind::Loop, home_clip, begins, home, JOIN));
-        }
-        let mut changes = vec![Order::Keep(here.id)];
-        for old in self.parts.iter().filter(|p| p.begins > ready) {
-            changes.push(Order::Fade {
-                id: old.id,
-                at: 0,
-                length: 0,
             });
         }
-        // A lift that leads on by itself rings out as it was written.
-        if here.stop != to {
-            changes.push(Order::Fade {
-                id: here.id,
-                at: plan[1].begins,
-                length: RING,
-            });
-        }
-        // Before the new ones, so that there is always room for them.
-        orders.splice(mark..mark, changes);
-        self.parts = plan;
         true
     }
 
@@ -220,7 +213,7 @@ impl Score {
         shelf: &mut Shelf,
         orders: &mut Vec<Order>,
     ) {
-        self.hush(now, LEAP, orders);
+        self.hush(now, CROSS, orders);
         let landing = library.measure(LEAP_PIECE).and_then(|m| m.lands);
         if let (Some(landing), Some(clip)) = (landing, shelf.get(LEAP_PIECE)) {
             let id = shelf.next_id();

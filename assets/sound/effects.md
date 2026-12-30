@@ -1,8 +1,10 @@
 # The small sounds
 
-[Play a task](task.mp3) to hear Tip understand, work, pause before a final action and confirm it. [Play the set](all.mp3) to hear all 44 cues in the order below with a second between files. The app is built from the stereo WAVs in `effects/` at 48 kHz and 24 bits. The crate `sound` packs and plays them.
+`python effects.py previews` makes two previews: `task.mp3`, in which Tip understands, works, pauses before a final action and confirms it, and `all.mp3`, with all 44 cues in the order below and a second between files. The app is built from the stereo WAVs in `effects/` at 48 kHz and 24 bits. The crate `sound` packs and plays them.
 
-**One family.** A small wooden room puts Tip close by. The soft edge of a muted frame drum is his mitten. A brush before the contact means he is reaching for bark. A soft compression after it means a foot has landed. The pitched sounds draw on D, E, F♯, A and B. In the task, a hanging E asks what happens next. The D in the answer says the action is complete.
+**One family.** A small wooden room puts Tip close by. The soft edge of a muted frame drum is his mitten. A brush before the contact means he is reaching for bark. A soft compression after it means a foot has landed. The pitched sounds draw on F, G, A, C and D. In the task, a hanging G asks what happens next. The F in the answer says the action is complete.
+
+**The key is that of the music.** The tour is in F major, D minor and B flat major, and these five notes belong to all three. No two of them are a semitone apart, and none is a semitone from the home chords of F major and D minor. The set was made in D, E, F♯, A and B and approved by ear there. All of its notes then moved up by a minor third, so every step and every chord stayed what it was. Knocks, grips and leaves have no key and did not move. **Only the moved set has not been heard by anybody yet.** For one bar near the middle of stops 5 and 6 the music itself leaves the key, and no set of notes fits there.
 
 ## When none may sound
 
@@ -26,15 +28,15 @@ Loudness is that of the loudest 0.4 s, in LUFS. "Heard for" is the time until it
 
 | File | When | What it is | Heard for | Loudness |
 |---|---|---|---|---|
-| `listening` | The microphone is about to open, see rule 2 | A short D rising to A on marimba and kalimba. The file ends at 0.35 s | 0.30 s | -21.5 |
-| `heard` | The request was understood, and Tip has to think about it for more than a moment | One nod on D with a pat | 0.6 s | -25 |
-| `thinking` | Only after 3 s of thinking, **once for each request**. Fade out in 200 ms when he begins to act | B, F♯, a pause and A. The viola holds the space while a little wooden acorn turns | 2.8 s | -29.5 |
+| `listening` | The microphone is about to open, see rule 2 | A short F rising to C on marimba and kalimba. The file ends at 0.35 s | 0.30 s | -21.5 |
+| `heard` | The request was understood, and Tip has to think about it for more than a moment | One nod on F with a pat | 0.6 s | -25 |
+| `thinking` | Only after 3 s of thinking, **once for each request**. Fade out in 200 ms when he begins to act | D, A, a pause and C. The viola holds the space while a little wooden acorn turns | 2.9 s | -29.5 |
 | `step-1` to `step-6` | Each real click or key press of a task. At most one every 0.4 s. Never the same one twice in a row. None while he types text | Muted drum followed by the higher sound of the slit drum | 0.16 s | -29.5 |
-| `heads-up` | The two seconds before something final | Harp and marimba climb A, B, E under a breath. The E stays unresolved | 2.0 s | -23 |
-| `sent` | It was sent or done, and that was checked. After `heads-up` start it at **exactly 2.000 s** with no extra gap | A low D under a single brushed harp chord that opens onto a high D | 1.1 s | -21.5 |
-| `needs-you` | An approval, a question, or a part that only the person can do. Once. **Never repeat it** | A quiet pluck, then one clarinet breath lifting from F♯ through A to B | 1.1 s | -20.5 |
+| `heads-up` | The two seconds before something final | Harp and marimba climb C, D, G under a breath. The G stays unresolved | 2.0 s | -23 |
+| `sent` | It was sent or done, and that was checked. After `heads-up` start it at **exactly 2.000 s** with no extra gap | A low F under a single brushed harp chord that opens onto a high F | 1.0 s | -21.5 |
+| `needs-you` | An approval, a question, or a part that only the person can do. Once. **Never repeat it** | A quiet pluck, then one clarinet breath lifting from A through C to D | 1.1 s | -20.5 |
 | `stopped` | Esc twice, "stop", or the person takes the mouse. At once | A palm damps a harp string against a muted thud | 0.22 s | -22.5 |
-| `stuck` | He cannot go on. In place of `needs-you`, not after it | A slipping acorn, then a short B to A sigh from viola and harp | 1.5 s | -23 |
+| `stuck` | He cannot go on. In place of `needs-you`, not after it | A slipping acorn, then a short D to C sigh from viola and harp | 1.5 s | -23 |
 
 - **Stop during the heads-up:** fade `heads-up` out in 40 ms and play `stopped`. `sent` does not come.
 - **Done, but not confirmed:** play `heard`, not `sent`. A sound must not claim more than the words do.
@@ -45,7 +47,7 @@ Loudness is that of the loudest 0.4 s, in LUFS. "Heard for" is the time until it
 | File | When | Heard for | Loudness |
 |---|---|---|---|
 | `waking` | He wakes for the first time after a start, or after an hour of sleep. Not at every shortcut | 1.5 s | -24 |
-| `sleeping` | The person sends him home while he only listens, with Esc. Not when he falls asleep by himself, because nobody is looking | 2.7 s | -26.5 |
+| `sleeping` | The person sends him home while he only listens, with Esc. Not when he falls asleep by himself, because nobody is looking | 2.6 s | -26.5 |
 | `memory` | "Remember that …" was kept. In the tour also for an acorn that drops into the store | 0.7 s | -25 |
 | `tick` | A tick is set in a list | 0.25 s | -27.5 |
 | `button` | A button in the tour, when it is pressed. Nowhere else in the app. In the practice window Tip's own work sounds like the real thing | 0.2 s | -26.5 |
@@ -57,7 +59,7 @@ The names in the last column are those of `ui/src/onboarding/moments.ts`.
 
 | File | When | Heard for | Loudness | Moment |
 |---|---|---|---|---|
-| `page-up`, `page-down` | The camera sets off. In place of `button`, not after it | 0.52–0.56 s | -26 | `climb` |
+| `page-up`, `page-down` | The camera sets off. In place of `button`, not after it | 0.50–0.54 s | -26 | `climb` |
 | `bark-1` to `bark-6` | Each reach of a mitten on the trunk, in a changing order. Skip every other one if they come faster than 0.25 s | 0.22–0.27 s | -28.5 | inside `climb` |
 | `paw-1` to `paw-4` | A foot on wood or moss, also his arrival on a branch | 0.2 s | -29 | `landed` |
 | `leap` | He pushes off, spreads his skin and is gone. The rush fades when the flight of 1.25 s ends | 1.25 s | -23.5 | `leap` |
@@ -95,20 +97,20 @@ Times in `all.mp3` are rounded to a tenth of a second. The preview includes the 
 | Start | Cues |
 |---|---|
 | 0:00.0 | Listening, heard, thinking |
-| 0:07.8 | Six steps |
-| 0:16.8 | Heads-up, sent, needs-you, stopped, stuck |
+| 0:07.9 | Six steps |
+| 0:16.9 | Heads-up, sent, needs-you, stopped, stuck |
 | 0:29.9 | Waking, sleeping, memory |
-| 0:40.2 | Tick, button, switches |
-| 0:46.2 | Page up and down |
-| 0:49.8 | Six bark grips |
-| 0:58.8 | Four paws |
-| 1:04.8 | Leap, landing, three leaves |
-| 1:15.5 | Night forest |
-| 2:04.5 | Hello, curious, pleased, sorry, asleep |
+| 0:39.9 | Tick, button, switches |
+| 0:45.9 | Page up and down |
+| 0:49.5 | Six bark grips |
+| 0:58.5 | Four paws |
+| 1:04.5 | Leap, landing, three leaves |
+| 1:15.3 | Night forest |
+| 2:04.3 | Hello, curious, pleased, sorry, asleep |
 
 ## Rebuild and listen
 
-After the sample and bank setup in [BRIEF.md](BRIEF.md), run `python effects.py` to render, check and build both MP3s. To rebuild just two cues, run `python effects.py heard sent`, then `python effects.py check` and `python effects.py previews`. All the recordings come from the two CC0 libraries in `picks.txt`. See [the listening notebook](NOTES.md) for the design passes.
+After the sample and bank setup in [README.md](README.md), run `python effects.py` to render, check and build both MP3s. To rebuild just two cues, run `python effects.py heard sent`, then `python effects.py check` and `python effects.py previews`. All the recordings come from the two CC0 libraries in `picks.txt`. See [the listening notebook](listening/sounds-1/NOTES.md) for the design passes, which were made in the old key.
 
 The preview command also writes listening tests to `scratch/`. These are examples for judging the sounds together. In the app, keep the silence and timing rules above.
 

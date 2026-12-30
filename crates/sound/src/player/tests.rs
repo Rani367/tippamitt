@@ -371,6 +371,27 @@ fn with_music() -> Library {
 }
 
 #[test]
+fn the_first_notes_of_the_tour_are_heard() {
+    // Also when the loudspeaker was opened a moment ago for something else.
+    for is_warm in [false, true] {
+        let room = Room::with(with_music());
+        if is_warm {
+            room.player.warm();
+            wait(100);
+        }
+        room.player.tour(Tour::At(0));
+        wait(600);
+        let out = room.heard();
+        let begins = out.iter().position(|s| *s > 0.0).unwrap();
+        let full = out.iter().position(|s| (s - 0.05).abs() < 0.0005);
+        assert!(
+            full.is_some_and(|full| full - begins < RATE as usize * 15 / 100),
+            "warm: {is_warm}, from {begins} to {full:?}"
+        );
+    }
+}
+
+#[test]
 fn the_music_climbs_along_and_makes_room() {
     let room = Room::with(with_music());
     // As it is heard: 6 dB below the file.

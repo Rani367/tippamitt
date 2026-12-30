@@ -9,9 +9,11 @@ Recorded instruments in one warm wooden room, played from a text file. Nothing h
 | `prove.py` | Measures every key of every instrument and writes a scale and a phrase for each |
 | `examples/dusk.txt` | A short piece for the foot of the tree, with every instrument in its place |
 | `examples/taps.txt` | Small wooden sounds, tuned to one chord |
+| `effects.py`, `effects/` | The small sounds of the app, and what makes them |
+| `music/` | "Two Warm Paws", the music of the tour, and its numbers |
 | `licences/` | The CC0 texts of both libraries |
 
-**Sources:** [VCSL](https://github.com/sgossner/VCSL) at `7f9e4b5` and [VSCO 2 CE](https://github.com/sgossner/VSCO-2-CE) at `52ceb82`, both CC0 1.0. No credit is required.
+**Sources:** [VCSL](https://github.com/sgossner/VCSL) at `7f9e4b5` and [VSCO 2 CE](https://github.com/sgossner/VSCO-2-CE) at `52ceb82`, both CC0 1.0. No credit is required. The small sounds and the music use nothing else.
 
 ## Use
 
@@ -99,7 +101,7 @@ What is said about tone comes from measurements and spectra, not from listening.
 - **Long notes:** wind players breathe after 4 to 8 seconds, and the violin changes its bow after about 4. Longer notes work, but end the phrase if you can.
 - **Fast slurs** below 0.15 s a note blur. The slurs are joined from separate notes, because the libraries have no recorded ones.
 - **Below g2 one instrument at a time.** Small speakers show only the overtones, so double an important bass note an octave higher.
-- **Effects:** wood, one pluck, one short chord. Write them in the key of the music (the examples use d f# a). `room 0.5` and `tail 0.6` keep them short. A clave falls by 30 dB in 0.15 s, a block in 0.2 s, a log in 0.4 s.
+- **Effects:** wood, one pluck, one short chord. Write them in the key of the music. The small sounds use f g a c d, see [effects.md](effects.md). The examples are older and use d f# a. `room 0.5` and `tail 0.6` keep them short. A clave falls by 30 dB in 0.15 s, a block in 0.2 s, a log in 0.4 s.
 
 ## What was done to the recordings
 
@@ -169,4 +171,17 @@ Nobody has listened to it yet. What numbers cannot tell: whether the old piano i
 | `lifts` | Bars after which the next loop begins. Left out, as many as fit. The rest of the file rings on over it |
 | `lands` | The sample of `leap.wav` at which Tip lands. He flies for 1.25 s, so the piece is entered 60,000 samples before that |
 
-`lift-3` lies between stops 3 and 4, and is used in both directions. A long way uses only the lift beside the stop where it ends. `signature.wav` is left out, because nothing in the app plays it yet. The music plays 6 dB below its own loudness, so that the small sounds are heard over it (`GAIN` in `crates/sound/src/score.rs`).
+**The music:** "Two Warm Paws", in 6/8 with 64 beats a minute, so a bar has 90,000 samples. F major, F major, D minor, B flat major, F major, F major from the foot of the tree up. Every loop has twelve bars, and every lift one. It was made with a later `band.py` than the one here, and its scores are not in this folder, so the files cannot be made again from it.
+
+**The joins** are those of the composer, in `crates/sound/src/score.rs`:
+
+- A loop can be left at every bar line. It fades on one S curve from 7,200 samples before the line to 6,720 after it. All pieces have 7,680 samples before their first beat, so no beat of the old one is heard over the new one.
+- The lift begins on the line, at full loudness. One bar later the next loop fades in over 6,720 samples, while the rest of the lift rings on. The first loop of all comes in the same way.
+- Whoever moves on too late for the whole fade leaves at the next line.
+- A loop is always entered from the lift that was written to lead into it, also on the way down and after a long way: `lift-3` leads to stop 4 from everywhere, and `lift-1` to stops 1 and 2.
+- Whoever turns back before the fade hears nothing of it. After that the lift is played to its end, and the way goes on from there.
+- The leap does not wait for a bar line, because Tip does not. The loop is gone 0.29 s after he leaps.
+
+The test `the_app_joins_the_music_as_its_composer_did` compares the way up with the composer's own, sample by sample, apart from the 0.29 s after the leap. The composer wrote no way down and no change of mind. Those have tests of their own beside it, with pretended music.
+
+`signature.wav` is left out, because nothing in the app plays it yet. The music plays 6 dB below its own loudness, so that the small sounds are heard over it (`GAIN` in `crates/sound/src/score.rs`).
