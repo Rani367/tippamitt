@@ -751,7 +751,7 @@ class Player:
         if ups and until is not None and until - t < 6:
             u = min(bank()["piano"]["ups"], key=lambda u: abs(u["root"] - pitch))
             fall = amp(-6 * max(0, until - t))
-            v = np.array(sound(u["key"])) * amp(min(level, -7) + inst.level - 5) * fall
+            v = np.array(sound(u["key"])) * amp(min(level, -7) + inst.level - 10) * fall
             self.seat(v, int((until + 0.004) * SR), pan)
 
     # blown and bowed -----------------------------------------------------------------------------------
@@ -790,7 +790,7 @@ class Player:
             tt = (np.arange(n) + a) / SR
             # The pitch path: a small, quick slide at each slurred step, shared by both notes.
             bend = np.zeros(n)
-            reach = 1.6 if inst.glide > 0.04 else 0.7
+            reach = 0.55 if inst.glide > 0.04 else 0.35
             if i and step:
                 d = np.clip(notes[i - 1][2] - pitch, -reach, reach)
                 bend += d * (1 - ramp((tt - t0) / inst.glide + 0.5))
@@ -800,7 +800,7 @@ class Player:
             pos = begin + np.concatenate([[0], np.cumsum(rate * 2 ** (bend / 12))[:-1]])
             y = self.hold(z, pos)
             fall = None
-            if not nxt:
+            if not nxt and self.name != "clarinet":
                 y, fall = self.let_go(z, y, pos, rate)
                 n = y.shape[1]
                 tt = (np.arange(n) + a) / SR
@@ -819,7 +819,7 @@ class Player:
             if nxt:
                 env *= np.cos(ramp((k - (n / SR - x_out)) / x_out) * np.pi / 2)
             elif fall is None:
-                env *= 1 - ramp((k - (n / SR - 0.06)) / 0.06)
+                env *= 1 - ramp((k - (n / SR - 0.09)) / 0.09)
             self.seat(y * env.astype(np.float32), a)
 
     def hold(self, z, pos):
@@ -861,7 +861,9 @@ class Player:
         j = int(np.argmax(c / e))
         start = want - 2400 + j * rate
         m = int((snd.shape[1] - start) / rate) - 2
-        m = min(m, int(1.6 * SR))
+        # Trim bow resets. The clarinet fades before its noisy key release.
+        release = {"cello": 0.25, "viola": 0.26}.get(self.name, 1.6)
+        m = min(m, int(release * SR))
         tail = read(snd, start + np.arange(m) * rate)
         g = np.sqrt((probe**2).mean() / ((tail[0][:x] ** 2).mean() + 1e-12))
         tail *= np.clip(g, 0.35, 2.0)
@@ -942,7 +944,7 @@ TOKEN = re.compile(
 
 
 def parse(text, where="score"):
-    head = dict(title="", tempo="1=72", meter="4/4", lead="", room="1", life="1", seed="1", lufs="-18", ride="0.35", pickup="0", tail="3", rubato="1")
+    head = dict(title="", tempo="1=72", meter="4/4", lead="", room="1", life="1", seed="1", lufs="-18", ride="0.35", pickup="0", tail="3", rubato="1", lockbars="0")
     parts, part, state = [], None, None
     for no, raw in enumerate(text.splitlines(), 1):
         line = re.sub(r"(^|\s)#.*", "", raw).strip()
@@ -1088,6 +1090,13 @@ class Clock:
         w = np.hanning(33)
         push = np.convolve(np.pad(push, 16, "edge"), w / w.sum(), "valid")
         self.sec = np.concatenate([[0], np.cumsum(60 / (bpm * push) / 32 + extra)[:-1]])
+        if r and int(score.head["lockbars"]):
+            # Borrow time only within a bar. Return it at the next cue point.
+            nominal = np.concatenate([[0], np.cumsum(60 / bpm / 32 + extra)[:-1]])
+            edges = np.unique(np.r_[0., np.arange(pick, self.grid[-1], bar), self.grid[-1]])
+            played = np.interp(edges, self.grid, self.sec)
+            target = np.interp(edges, self.grid, nominal)
+            self.sec = np.interp(self.sec, played, target)
 
     def __call__(self, beat):
         return np.interp(beat, self.grid, self.sec)
@@ -1215,7 +1224,7 @@ def play_part(part, player, score, clock, lead_in, life, rng, seconds):
             player.strike(t, q, lev, until, damp, ups=player.name == "piano" and damp != 0.05)
         if part.pedal and spans and life:
             for a, _ in spans:
-                player.strike(a + 0.02, 60, -31, None, name="wood/pedaldown")
+                player.strike(a + 0.02, 60, -40, None, name="wood/pedaldown")
         return
 
     # Blown and bowed: group the slurs, breathe between the phrases.

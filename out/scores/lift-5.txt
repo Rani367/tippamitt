@@ -1,0 +1,19 @@
+title Through the door
+meter 6/8
+tempo 1=96
+rubato 0
+life 1
+seed 5
+room 1
+ride 0.27
+lufs -18
+tail 5
+
+[piano] gain=0
+pp r:.5 e4:.5 g4 c5:1.5~ |
+
+[harp] gain=-2
+pp /[c3 g3 e4]:1.5 e4:1.5 |
+
+[clarinet] gain=-4
+pp (g4:1.5 bb4:.75) , r:.75 |

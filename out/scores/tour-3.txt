@@ -1,0 +1,35 @@
+title The bending branch
+meter 6/8
+tempo 1=96
+rubato 1.45
+lockbars 1
+life 1
+seed 7
+room 1
+ride 0.27
+lufs -18.4
+tail 5
+
+[clarinet] gain=-1 far=0.62
+p r:.5 (f4:.5 a4 d5:1 c5:.5 | a4:1 f4:.5 bb4:1.5) , | (g4:1.5 a4:.5 bb4 c5 |
+a4:1.5) , r:1.5 | r:1.5 (c5:1 a4:.5 | bb4:1 g4:.5 e4:1.5) , |
+pp (c4:.5 < f4:.5 g4 p a4:1 c5:.5 | > d5:2) , pp r:1 | r:3 |
+r:1.5 p (bb4:1 g4:.5 | a4:1 e4:.5 > d4:1.5) pp , | r:3 |
+
+[piano] gain=-3
+pp & [d3 a3]:3 | & bb2:1 f3:.5 d4:1.5 | & [g2 d3]:1.5 f3:1.5 |
+& [a2 f3]:1.5 c4:.5 f4 a4 | & [bb2 f3]:1.5 d4:1.5 | & c3:1 g3:.5 bb3:1.5 |
+& [a2 e3]:3 | & [d3 a3]:2 &0 r:1 | p r:.5 a4:.5 c5 e5:.5 pp f5:1 |
+pp & [bb2 f3]:1.5 d4:1.5 | & [c3 g3]:1.5 & [f3 c4]:1.5 | & [a2 e3]:2 &0 r:1 |
+
+[harp] gain=-5
+pp r:3 | r:1.5 d4:1 a4:.5 | r:3 |
+r:1.5 c5:1 a4:.5 | r:.5 d4:.5 f4 a4:1.5 | r:3 |
+r:1.5 e4:1.5 | r:2 a4:.5 f4 | p [d3 a3]:3 |
+r:3 | pp r:3 | r:.5 a3:1 e4:.5 c4:1 |
+
+[violin.pizz] gain=-3
+p r:3 | r:1 f4:.5 r:1 d4:.5 | r:1 d4:.5 r:1.5 |
+r:3 | r:1 f4:.5 r:1 f4:.5 | r:1 e4:.5 r:1.5 |
+r:1 c4:.5 r:1.5 | r:1 f4:.5 a4:1.5 | r:3 |
+r:1 d4:.5 f4:1.5 | r:3 | r:1.5 e4:1.5 |

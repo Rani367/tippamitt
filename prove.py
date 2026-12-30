@@ -107,6 +107,8 @@ def main():
             continue
         long = inst.kind == "long"
         notes, times, out = scale(name)
+        # Keep the exact dry take used for the measurements for listening too.
+        band.write(to / f"{name}.scale.wav", out * (band.amp(-5) / np.max(abs(out))))
         m = out.mean(0).astype(float)
         off, loud = [], []
         for n, t in zip(notes, times):
