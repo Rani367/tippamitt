@@ -86,6 +86,26 @@ Holo4-35B-A3B, about 600 new tokens per text step, quiet Mac, synthetic screens.
 - **History is append-only.** Editing earlier text makes hybrid-attention models read it all again. Fold old history in one step, while idle.
 - **WKWebView runs at 60 fps by default.** One private preference, set before the webview exists, gives 120. Guard it and fall back.
 
+## Coming and going
+
+What Tip thinks with takes up to 20 GB, and the better recogniser nearly one. Both are only there while somebody needs him. On the first day the engine was loaded for more than three hours without a single request.
+
+| | |
+|---|---|
+| **Goes** | After ten minutes in which nobody has needed him. People who go on do so sooner, and coming back takes 3 to 6 seconds, most of which pass while they speak. The process ends, because that is the only way to be sure of the memory. The engine's own timer is off: it cannot know that a card still waits |
+| **Stays** | During a task, a lesson, a question, a card or a hand-off, while the microphone is open for the person, while anything is on the panel, and while a question from the background is being answered |
+| **Does not hold it** | What he waits for, a routine that is due later, the open main window, the microphone that waits for his name |
+| **Memory is short** | He goes at once, or a few seconds after his work. Then he comes only when somebody really calls. A start that nobody waits for is given up. Whoever is reading a result does not need him, and whoever writes in the panel does |
+| **Comes back** | With the shortcut, the menu, his name, the first words in hands-free mode, typed words, a routine that needs a thought a minute before its time, or what he waited for. Also when somebody opens Tippamitt, or writes in the panel |
+| **At the start** | Opened by hand, he gets ready at once. Opened by macOS after a login, or within three minutes of the Mac starting, he waits for the first call |
+
+- `agent/rest.rs` knows who needs him, and `agent/brain.rs` acts on it. Both decide with the same lock held, so a call either keeps the engine or starts a new one, and there are never two.
+- As soon as an engine has started, the harness lets it read what every request begins with, and begins again with words that came too early (`Handle::engine_has_started`).
+- Words that are finished first are kept by the harness, which asks again until the engine answers. Tip says that he needs a moment to wake up.
+- The recogniser loads itself again with the next turn. That should take a tenth of a second, which has not been measured after a rest yet.
+- A start that failed is tried again when somebody calls, and never while they only write or open the window.
+- `EngineState::Stopped` is the usual state at rest. Only the hidden view for support shows it, and only `Failed` is a problem.
+
 ## macOS 27.3 permissions
 
 Agents are no longer listed under Accessibility. They use System & App Protection Override, for the whole Mac or for chosen apps. The whole Mac is the usual case. With chosen apps, `AXIsProcessTrusted()` can return true while events posted globally are dropped without an error. So:

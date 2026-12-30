@@ -103,6 +103,16 @@ impl Recognizer for Pair {
             .prepare()
     }
 
+    fn rest(&mut self) {
+        self.quick.rest();
+        if let Some(careful) = &self.careful {
+            careful
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .rest();
+        }
+    }
+
     fn begin(&mut self, vocabulary: &[String]) -> Result<Box<dyn Utterance>, VoiceError> {
         let misses = self.misses.load(Ordering::Relaxed);
         let trusted = !(MISSES..MISSES + REST).contains(&misses);
@@ -545,6 +555,26 @@ mod tests {
         NeverAnswers,
         DoesNotStart,
         HearsNothing,
+    }
+
+    #[test]
+    fn both_rest_when_memory_is_wanted_elsewhere() {
+        struct Rests(Arc<AtomicUsize>);
+        impl Recognizer for Rests {
+            fn prepare(&mut self) -> Result<(), VoiceError> {
+                Ok(())
+            }
+            fn rest(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+            fn begin(&mut self, _: &[String]) -> Result<Box<dyn Utterance>, VoiceError> {
+                Err(VoiceError::Stopped)
+            }
+        }
+        let rests = Arc::<AtomicUsize>::default();
+        let one = || Box::new(Rests(rests.clone())) as Box<dyn Recognizer>;
+        Pair::new(Some(one()), one(), true).rest();
+        assert_eq!(rests.load(Ordering::Relaxed), 2);
     }
 
     /// Repeats how many samples it heard.

@@ -226,6 +226,8 @@ export interface Settings {
   keep_history: boolean;
   onboarding_step: number;
   onboarded: boolean;
+  /** Tip has said once that he stays when the window closes. */
+  told_where: boolean;
 }
 
 /** Live voice, up to 60 times a second. Read it in requestAnimationFrame, never through React state. */

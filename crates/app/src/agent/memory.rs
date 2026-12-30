@@ -15,10 +15,11 @@ unsafe impl Send for MemoryWatch {}
 unsafe impl Sync for MemoryWatch {}
 
 impl MemoryWatch {
-    /// `short` runs on a system thread, with `true` when it is urgent.
+    /// `short` runs on a system thread, with `false` once there is enough again.
     pub fn start(short: impl Fn(bool) + Send + Sync + 'static) -> Self {
-        let wanted =
+        let is_short =
             Pressure::DISPATCH_MEMORYPRESSURE_WARN.0 | Pressure::DISPATCH_MEMORYPRESSURE_CRITICAL.0;
+        let wanted = is_short | Pressure::DISPATCH_MEMORYPRESSURE_NORMAL.0;
         let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
             dispatch2::DispatchQoS::Utility,
         ));
@@ -33,8 +34,7 @@ impl MemoryWatch {
         };
         let heard = source.clone();
         let handler = RcBlock::new(move || {
-            let level = heard.data();
-            short(level & Pressure::DISPATCH_MEMORYPRESSURE_CRITICAL.0 as usize != 0);
+            short(heard.data() & is_short as usize != 0);
         });
         // SAFETY: the source copies the block, which captures only thread-safe values.
         unsafe { source.set_event_handler_with_block(RcBlock::as_ptr(&handler)) };

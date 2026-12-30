@@ -165,7 +165,6 @@ async fn starts_answers_and_stops_without_leftovers() {
         engine.run(request(), &|_| {}).await.unwrap().text,
         "{\"colour\":\"red\"}"
     );
-    assert!(engine.release_memory().await.unwrap());
 
     let key = fs::read_to_string(lab.path("key")).unwrap();
     assert_eq!(key.len(), 64);
@@ -378,7 +377,6 @@ async fn a_failed_self_test_falls_back_to_the_other_engine() {
             .contains("blue instead of red")
     );
     assert!(!lab.path("overlap").exists());
-    assert!(!engine.release_memory().await.unwrap());
     drop(fake);
     engine.stop().await;
 }
@@ -693,6 +691,36 @@ async fn dropping_the_engine_stops_the_process() {
     drop(Engine::start(lab.setup(Some(splash), None)).await.unwrap());
     let pid = lab.pids("splash")[0];
     eventually("the engine ends", || !alive(pid)).await;
+}
+
+/// The app stops the engine whenever nobody needs it, and may change its mind in the middle of a start.
+#[tokio::test]
+async fn an_engine_that_comes_and_goes_leaves_nothing_behind() {
+    let lab = Lab::new();
+    let _fake = Fake::start(lab.dir.path(), healthy);
+    let splash = lab.script(
+        "splash",
+        "[ -e slow ] && exec sleep 60\nready\nexec sleep 60",
+    );
+    let start = || Engine::start(lab.setup(Some(splash.clone()), None));
+    for round in 1..=3 {
+        let engine = start().await.unwrap();
+        assert_eq!(engine.stop().await, Status::Stopped);
+        assert_eq!(lab.pids("splash").len(), round);
+        assert!(lab.pids("splash").iter().all(|pid| !alive(*pid)));
+    }
+
+    fs::write(lab.path("slow"), "").unwrap();
+    tokio::select! {
+        _ = start() => panic!("it never gets ready"),
+        () = eventually("the start", || lab.pids("splash").len() == 4) => {}
+    }
+    fs::remove_file(lab.path("slow")).unwrap();
+    // The one that nobody waits for is gone before the next one loads.
+    let engine = start().await.unwrap();
+    assert!(!alive(lab.pids("splash")[3]) && alive(lab.pids("splash")[4]));
+    engine.stop().await;
+    assert!(lab.pids("splash").iter().all(|pid| !alive(*pid)));
 }
 
 /// Run the guard for an "app" that is really a `sleep`, and return both once the engine is up.

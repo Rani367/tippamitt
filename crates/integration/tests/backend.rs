@@ -1528,3 +1528,218 @@ async fn removing_the_app_in_the_middle_of_a_download_leaves_no_file_behind() {
     assert_eq!(stage.files_left(), Vec::<String>::new());
     assert_eq!(stage.phase(), Phase::Resting);
 }
+
+// Resting and waking up.
+
+const PATIENCE: Duration = Duration::from_millis(400);
+
+fn resting(setup: impl FnOnce(&mut rig::mac::Mac), settings: Settings) -> Stage {
+    Stage::resting_after(PATIENCE, &serde_json::json!([]), setup, settings)
+}
+
+fn is_trouble(e: &UiEvent) -> bool {
+    matches!(e, UiEvent::Problem { .. })
+}
+
+/// The first real evening: the window was closed, and 20 GB were held for three hours without a single request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tip_that_nobody_needs_holds_no_memory_and_is_back_with_the_first_press() {
+    let mut stage = resting(note, held());
+    stage.always(|_| steps(&[op("ask", "question", "What now?")]));
+    stage.send(submit("change it"));
+    let is_question = |e: &UiEvent| matches!(e, UiEvent::Question { .. });
+    stage.until("the question", is_question).await;
+    wait(1_200).await;
+    assert_eq!(stage.engines.running(), 1, "it waits for an answer");
+
+    stage.send(UiCommand::Stop);
+    stage.until("rest", is_phase(Phase::Resting)).await;
+    stage
+        .when("free memory", |s| s.engines.running() == 0)
+        .await;
+    let state = stage.with(|b| b.engine().state).await;
+    assert_eq!(state, EngineState::Stopped, "which is no failure");
+
+    let before = stage.read_ahead();
+    stage.press();
+    stage.recording(true).await;
+    stage.when("the engine", |s| s.engines.running() == 1).await;
+    stage
+        .when("the prompt", |s| s.read_ahead() == before + 1)
+        .await;
+    wait(1_000).await;
+    assert_eq!(stage.engines.running(), 1, "somebody is about to speak");
+    speak(&stage.person, "tell me about this note").await;
+    stage.let_go();
+    let events = stage.until("the question", is_question).await;
+    let is_talk = |e: &UiEvent| matches!(e, UiEvent::Say { .. });
+    assert!(!events.iter().any(|e| is_trouble(e) || is_talk(e)));
+    assert_eq!((stage.engines.started(), stage.engines.most()), (2, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_that_are_finished_first_are_kept_and_the_work_begins_by_itself() {
+    let mut stage = resting(note, held());
+    stage.engines.load_for(Duration::from_millis(1_500));
+    stage.always(|all| {
+        assert!(all.contains("Tell me about this note"), "{all}");
+        steps(&[op("ask", "question", "What now?")])
+    });
+    stage.press();
+    stage.recording(true).await;
+    speak(&stage.person, "tell me about this note").await;
+    stage.let_go();
+    let events = stage
+        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
+        .await;
+    let told: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            UiEvent::Say { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, ["I need a moment to wake up. Then I’ll go on."]);
+    assert!(!events.iter().any(is_trouble), "{events:#?}");
+    assert_eq!((stage.engines.started(), stage.asked()), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_he_wakes_up_starts_nothing_and_the_memory_goes_again() {
+    let mut stage = resting(note, held());
+    stage.engines.load_for(Duration::from_millis(200));
+    stage.always(|_| steps(&[op("ask", "question", "What now?")]));
+    stage.send(submit("change it"));
+    stage
+        .until("the notice", |e| matches!(e, UiEvent::Say { .. }))
+        .await;
+    stage.send(UiCommand::Stop);
+    let events = stage.until("rest", is_phase(Phase::Resting)).await;
+    assert!(!events.iter().any(is_trouble), "{events:#?}");
+    let is_ready = |s: &Stage| s.read_ahead() > 0;
+    stage.when("the end of loading", is_ready).await;
+    stage
+        .when("free memory", |s| s.engines.running() == 0)
+        .await;
+    assert_eq!((stage.asked(), stage.phase()), (0, Phase::Resting));
+
+    // The next request is a new one.
+    stage.send(submit("change it"));
+    stage
+        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
+        .await;
+    assert_eq!((stage.engines.started(), stage.engines.most()), (2, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_start_that_fails_says_what_helps_and_that_helps() {
+    let mut stage = resting(note, held());
+    stage.always(|_| steps(&[op("ask", "question", "What now?")]));
+    stage.with(|b| b.get_ready()).await;
+    stage.when("the engine", |s| s.engines.running() == 1).await;
+    stage
+        .when("free memory", |s| s.engines.running() == 0)
+        .await;
+    stage.engines.refuse(true);
+    stage.press();
+    stage.recording(true).await;
+    speak(&stage.person, "tell me about this note").await;
+    stage.let_go();
+    let events = stage.until("the reason", is_trouble).await;
+    assert!(
+        matches!(events.last(), Some(UiEvent::Problem { title, .. }) if title == "I could not wake up"),
+        "{events:#?}"
+    );
+    assert_eq!(stage.engines.running(), 0);
+    stage.engines.refuse(false);
+    stage.send(UiCommand::Resume);
+    stage
+        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lesson_holds_the_memory_for_as_long_as_it_takes() {
+    let mut stage = resting(
+        |m| {
+            m.open("Zoom", "Zoom", vec![el("button", "Leave")]);
+        },
+        held(),
+    );
+    stage.turn(|all| {
+        let r = r(all, "Leave");
+        steps(&[serde_json::json!({"op": "click", "on": "Leave", "r": r}).to_string()])
+    });
+    stage.send(submit("Show me how to leave this meeting"));
+    stage
+        .until("their turn", |e| matches!(e, UiEvent::YourTurn { .. }))
+        .await;
+    wait(1_200).await;
+    assert_eq!(stage.engines.running(), 1);
+    stage.send(UiCommand::Stop);
+    stage.until("rest", is_phase(Phase::Resting)).await;
+    stage
+        .when("free memory", |s| s.engines.running() == 0)
+        .await;
+}
+
+/// It may lie hours ahead. What comes after it needs a thought, so he is back in time for that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_holds_no_memory_and_the_work_after_it_goes_on() {
+    let mut stage = resting(
+        |m| {
+            m.open("Zoom", "Zoom", vec![el("button", "Leave")]);
+        },
+        held(),
+    );
+    stage.turn(|_| {
+        steps(&[
+            serde_json::json!({"op": "watch", "until": "appears", "text": "Join", "then": "go_on"})
+                .to_string(),
+        ])
+    });
+    stage.send(submit("When Join appears, ask me what to do"));
+    let is_waiting = |e: &UiEvent| matches!(e, UiEvent::Waits { items } if !items.is_empty());
+    stage.until("a wait", is_waiting).await;
+    stage
+        .when("free memory", |s| s.engines.running() == 0)
+        .await;
+    wait(1_000).await;
+    assert_eq!(stage.engines.started(), 1, "nothing is asked meanwhile");
+    stage.always(|_| steps(&[op("ask", "question", "What now?")]));
+    stage.mac.change(|m| m.add(0, el("button", "Join")));
+    let events = stage
+        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
+        .await;
+    assert!(!events.iter().any(is_trouble), "{events:#?}");
+    assert_eq!((stage.engines.started(), stage.engines.most()), (2, 1));
+}
+
+/// It writes something new each time, so it needs the model. It is due long after the last request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_routine_brings_him_back_after_a_long_rest() {
+    let mut routines = due_routine();
+    routines[0]["acts"][1] = serde_json::json!({
+        "op": "type", "at": {"role": "text_area", "name": ["Note"]}, "text": ["hello"], "mode": "replace", "origin": "anew"
+    });
+    let mut stage = Stage::resting_after(PATIENCE, &routines, note, held());
+    stage
+        .system
+        .film
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    stage.with(|b| b.get_ready()).await;
+    stage.when("the engine", |s| s.engines.running() == 1).await;
+    stage
+        .when("free memory", |s| s.engines.running() == 0)
+        .await;
+    stage.always(|_| steps(&[op("ask", "question", "What now?")]));
+    stage
+        .system
+        .film
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let events = stage.until("the work", is_phase(Phase::Thinking)).await;
+    assert!(!events.iter().any(is_trouble), "{events:#?}");
+    stage.when("the engine", |s| s.engines.running() == 1).await;
+    stage.when("a question", |s| s.asked() > 0).await;
+    assert_eq!((stage.engines.started(), stage.engines.most()), (2, 1));
+}

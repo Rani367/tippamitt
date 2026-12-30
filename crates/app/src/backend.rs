@@ -47,6 +47,10 @@ pub trait Backend: Send + Sync + 'static {
     /// Called on the same queue as [`send`](Backend::send), after the new settings are on disk.
     fn settings_changed(&self, settings: Settings);
 
+    /// Somebody has opened Tippamitt or is writing to Tip, and probably wants him soon. Called on the same queue as
+    /// [`send`](Backend::send), and returns as quickly.
+    fn get_ready(&self) {}
+
     /// The shortcut stays down after [`UiCommand::StartListening`], so what the person says ends when they let go, however
     /// long they pause. `StopListening` follows. Called on the same queue.
     fn hold(&self) {}

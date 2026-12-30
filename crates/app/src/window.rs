@@ -26,8 +26,18 @@ const DUSK: Color = Color(0x27, 0x32, 0x4E, 0xFF);
 /// The app the person was in when they opened the window.
 static BEFORE: AtomicI32 = AtomicI32::new(0);
 
-/// May be called from any thread. Opens the page, or brings the open window to that page.
+pub fn is_open(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL).is_some()
+}
+
+/// May be called from any thread. Opens the page, or brings the open window to that page. Without a page somebody has opened
+/// Tippamitt itself.
 pub fn open(app: &AppHandle, page: Option<Page>) {
+    if page.is_none()
+        && let Some(shell) = app.try_state::<Arc<Shell>>()
+    {
+        shell.get_ready();
+    }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(window) = handle.get_webview_window(LABEL) {

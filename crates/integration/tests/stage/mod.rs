@@ -191,6 +191,8 @@ pub struct Garage {
     started: AtomicUsize,
     running: Arc<AtomicUsize>,
     most: Arc<AtomicUsize>,
+    /// How long loading takes, beyond a moment.
+    loading: Mutex<Duration>,
     server: Mutex<Option<PathBuf>>,
     /// Of the engine that runs now.
     status: Mutex<Option<watch::Sender<Status>>>,
@@ -204,6 +206,9 @@ impl Garage {
     }
     pub fn refuse(&self, refuse: bool) {
         self.refuse.store(refuse, SeqCst);
+    }
+    pub fn load_for(&self, loading: Duration) {
+        *self.loading.lock().unwrap() = loading;
     }
     pub fn started(&self) -> usize {
         self.started.load(SeqCst)
@@ -224,10 +229,11 @@ impl Engines for Garage {
             Place::take(&self.running, &self.most)
         });
         let socket = self.server.lock().unwrap().clone().unwrap();
+        let loading = *self.loading.lock().unwrap();
         let status = watch::channel(Status::Ready).0;
         *self.status.lock().unwrap() = Some(status.clone());
         Box::pin(async move {
-            wait(30).await;
+            tokio::time::sleep(Duration::from_millis(30) + loading).await;
             if place.is_none() {
                 return Err(EngineError::AllFailed("it said no".into()));
             }
@@ -285,9 +291,6 @@ impl Running for Car {
     }
     fn status(&self) -> watch::Receiver<Status> {
         self.status.subscribe()
-    }
-    fn release_memory(&self) -> BoxFuture<'_, Result<bool, ModelError>> {
-        Box::pin(async { Ok(true) })
     }
     fn stop(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
@@ -369,6 +372,20 @@ fn serve(data: &[u8], seen: &Seen, slow: bool) -> Vec<Act> {
     acts
 }
 
+/// How long things take that nobody wants to wait for in a test.
+#[derive(Clone, Copy)]
+struct Times {
+    /// Each step is shown for so long before it happens.
+    shown: Duration,
+    /// Nobody has needed Tip for so long when he gives his memory back.
+    patience: Duration,
+}
+
+const AT_ONCE: Times = Times {
+    shown: Duration::ZERO,
+    patience: Duration::from_secs(600),
+};
+
 /// Where the voice session reports to, so that a test can send a word that was already on its way.
 type Heard = Arc<Mutex<Option<voice::EventSink>>>;
 
@@ -413,7 +430,22 @@ impl Stage {
 
     /// Each step is shown for so long before it happens. Everywhere else in these tests it happens at once.
     pub fn slowly(shown: Duration, setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
-        Self::prepared(&serde_json::json!([]), setup, settings, shown)
+        let times = Times { shown, ..AT_ONCE };
+        Self::prepared(&serde_json::json!([]), setup, settings, times)
+    }
+
+    /// Tip gives his memory back after so long.
+    pub fn resting_after(
+        patience: Duration,
+        routines: &serde_json::Value,
+        setup: impl FnOnce(&mut Mac),
+        settings: Settings,
+    ) -> Self {
+        let times = Times {
+            patience,
+            ..AT_ONCE
+        };
+        Self::prepared(routines, setup, settings, times)
     }
 
     /// These were taught before.
@@ -422,14 +454,14 @@ impl Stage {
         setup: impl FnOnce(&mut Mac),
         settings: Settings,
     ) -> Self {
-        Self::prepared(routines, setup, settings, Duration::ZERO)
+        Self::prepared(routines, setup, settings, AT_ONCE)
     }
 
     fn prepared(
         routines: &serde_json::Value,
         setup: impl FnOnce(&mut Mac),
         settings: Settings,
-        shown: Duration,
+        times: Times,
     ) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
         let file = own_model(dir.path(), "mine");
@@ -439,25 +471,25 @@ impl Stage {
         fs::write(data(dir.path()).join("agent.json"), notes.to_string()).unwrap();
         let routines = serde_json::json!({ "routines": routines }).to_string();
         fs::write(data(dir.path()).join("routines.json"), routines).unwrap();
-        Self::open(dir, setup, settings, shown, false)
+        Self::open(dir, setup, settings, times, false)
     }
 
     pub fn without_model(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
-        Self::open(dir, setup, settings, Duration::ZERO, false)
+        Self::open(dir, setup, settings, AT_ONCE, false)
     }
 
     /// The same with something to fetch that makes Tip hear better.
     pub fn with_better_ears(setup: impl FnOnce(&mut Mac)) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
-        Self::open(dir, setup, Settings::default(), Duration::ZERO, true)
+        Self::open(dir, setup, Settings::default(), AT_ONCE, true)
     }
 
     fn open(
         dir: Arc<TempDir>,
         setup: impl FnOnce(&mut Mac),
         settings: Settings,
-        shown: Duration,
+        times: Times,
         with_ears: bool,
     ) -> Self {
         let live = Arc::new(Liveness::new());
@@ -510,7 +542,8 @@ impl Stage {
                     .clone()
             }),
             carry: Box::new(|_| {}),
-            shown,
+            shown: times.shown,
+            patience: times.patience,
             mac: system.clone(),
             voice: Box::new(move |events| {
                 *ears.lock().unwrap() = Some(events);
@@ -590,7 +623,7 @@ impl Stage {
                 crate::rig::mac::note(m);
             },
             Settings::default(),
-            Duration::ZERO,
+            AT_ONCE,
             false,
         )
     }
@@ -645,6 +678,11 @@ impl Stage {
     }
     pub fn asked(&self) -> usize {
         self.script.asked.lock().unwrap().len()
+    }
+
+    /// How often Tip has read what every request begins with before anybody asked.
+    pub fn read_ahead(&self) -> usize {
+        self.script.read_ahead.load(SeqCst)
     }
 
     // What can be seen.

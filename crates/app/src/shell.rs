@@ -16,6 +16,7 @@ use crate::{
     shortcut,
     talk::{Act, DOUBLE, Escape, Escaping, HOLD, Stance, Talk},
     types::{Fault, HistoryItem},
+    window,
 };
 use contract::{
     Point, say,
@@ -43,6 +44,8 @@ use tokio::sync::oneshot;
 const CLOSING: Duration = Duration::from_millis(1_200);
 /// The app has just started, and everything else goes first.
 const BEFORE_NEWS: Duration = Duration::from_secs(4);
+/// The window goes first, and nobody who is quitting hears that Tip stays.
+const AFTER_WINDOW: Duration = Duration::from_millis(800);
 /// Time to read one sentence twice.
 const NEWS_SHOWN: Duration = Duration::from_secs(14);
 /// How long the backend gets to stop cleanly when the app quits.
@@ -52,6 +55,7 @@ const GRACE: Duration = Duration::from_secs(3);
 enum Job {
     Command(UiCommand, Option<oneshot::Sender<Result<(), Fault>>>),
     ClearDrawing,
+    GetReady,
     /// The shortcut is held down.
     Hold,
     Settings(Settings),
@@ -123,6 +127,13 @@ fn settle_shortcut(file: &mut SettingsFile) -> bool {
         return false;
     }
     true
+}
+
+/// Said at the notch, or at the top of the screen where there is none.
+fn where_he_is() -> String {
+    say!(
+        "I’m staying up here and in the menu bar. To quit me, click my picture there and choose “Quit Tippamitt”"
+    )
 }
 
 impl Shell {
@@ -220,25 +231,56 @@ impl Shell {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(BEFORE_NEWS).await;
             // Whoever is busy with Tip already has found out how to wake him.
-            if !lock(&shell.talk).is_idle() {
-                return;
-            }
-            let turn = shell.phases.load(Ordering::Relaxed);
-            let epoch = shell.epoch.load(Ordering::Relaxed);
-            let phase = |phase| UiEvent::Phase { phase, epoch };
-            shell.hub.event(phase(Phase::Done));
-            shell.hub.event(UiEvent::Finished {
-                summary,
-                verified: true,
-                seconds: 0.0,
-                steps: 0,
-            });
-            tokio::time::sleep(NEWS_SHOWN).await;
-            // Showing it counts as one.
-            if shell.phases.load(Ordering::Relaxed) <= turn + 1 {
-                shell.hub.event(phase(Phase::Resting));
+            if lock(&shell.talk).is_idle() {
+                shell.mention(summary).await;
             }
         });
+    }
+
+    /// The main window is gone. Most apps would have quit, so the first time Tip says where he is and how to quit him.
+    pub fn say_where(self: &Arc<Self>) {
+        let shell = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(AFTER_WINDOW).await;
+            // Asked only now, because the window may have been closed twice in this time.
+            if shell.settings().told_where || shell.closing.load(Ordering::SeqCst) {
+                return;
+            }
+            // Somebody who is busy with him, or has opened the window again, knows. The next time is early enough.
+            if !lock(&shell.talk).is_idle() || window::is_open(&shell.app) {
+                return;
+            }
+            let writer = shell.clone();
+            let saved = tauri::async_runtime::spawn_blocking(move || {
+                let told = ("told_where".to_owned(), Value::Bool(true));
+                writer.change_settings(Map::from_iter([told]))
+            });
+            match saved.await {
+                Ok(Ok(_)) => shell.mention(where_he_is()).await,
+                // Otherwise he would say it every time.
+                Ok(Err(fault)) => tracing::warn!("Tip does not say where he is: {fault}"),
+                Err(e) => tracing::error!("Tip does not say where he is: {e}"),
+            }
+        });
+    }
+
+    /// Comes out for a moment with one sentence.
+    async fn mention(&self, summary: String) {
+        let turn = self.phases.load(Ordering::Relaxed);
+        let epoch = self.epoch.load(Ordering::Relaxed);
+        let phase = |phase| UiEvent::Phase { phase, epoch };
+        self.hub.event(phase(Phase::Done));
+        self.hub.event(UiEvent::Finished {
+            summary,
+            verified: true,
+            seconds: 0.0,
+            steps: 0,
+        });
+        tokio::time::sleep(NEWS_SHOWN).await;
+        // Showing it counts as one.
+        if self.phases.load(Ordering::Relaxed) <= turn + 1 {
+            self.hub.event(phase(Phase::Resting));
+        }
     }
 
     // What the person does.
@@ -269,6 +311,7 @@ impl Shell {
                     }
                 }
                 Job::ClearDrawing => self.backend.clear_drawing(),
+                Job::GetReady => self.backend.get_ready(),
                 Job::Hold => self.backend.hold(),
                 Job::Settings(settings) => self.backend.settings_changed(settings),
             }
@@ -299,6 +342,11 @@ impl Shell {
 
     pub fn command(&self, command: UiCommand) {
         self.queue(command, None);
+    }
+
+    /// Somebody has opened Tippamitt or is writing to Tip, and probably wants him soon.
+    pub fn get_ready(&self) {
+        let _ = self.jobs.send(Job::GetReady);
     }
 
     /// Like [`Self::command`], and reports what the backend said.
@@ -567,6 +615,9 @@ impl Shell {
                             let _ = sender.send(!current || companion::hide(&late.app));
                         });
                         waits = !hidden.await.unwrap_or(true);
+                        if waits {
+                            shell.get_ready();
+                        }
                     }
                 });
             }

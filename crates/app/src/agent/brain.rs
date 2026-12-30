@@ -1,6 +1,7 @@
-//! The model in use: started when it is needed, one at a time, and stopped before the next one or the end of the app.
+//! The model in use: started when it is needed, one at a time, and stopped when nobody has needed it for a while, before
+//! the next one and at the end of the app.
 
-use super::{director::NoAnswer, lock};
+use super::{director::NoAnswer, lock, rest::Rest};
 use crate::{
     hub::Hub,
     types::{EngineState, EngineStatus},
@@ -13,13 +14,16 @@ use engine::{
     select::Programs,
 };
 use std::{
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::Duration,
 };
 use tokio::{runtime::Handle, sync::watch};
 
 /// The app gives everything three seconds at the end, and the engine is only one part of that.
 const GRACE: Duration = Duration::from_secs(2);
+/// An engine may let go of the model by itself after such a time without a question. It cannot know that a card still waits
+/// for an answer, so [`Rest`] decides that, and this only has to be longer than any card.
+const NEVER_BY_ITSELF: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Everything one start needs.
 #[derive(Clone, Debug)]
@@ -41,8 +45,6 @@ pub trait Running: Planner {
     /// For example `Splash`.
     fn name(&self) -> String;
     fn status(&self) -> watch::Receiver<Status>;
-    /// False if this engine cannot give its memory back while it runs.
-    fn release_memory(&self) -> BoxFuture<'_, Result<bool, ModelError>>;
     /// Resolves when its memory is free.
     fn stop(&self) -> BoxFuture<'_, ()>;
 }
@@ -62,6 +64,7 @@ impl Engines for System {
                 order.profile,
             );
             setup.mode = order.mode;
+            setup.idle_release = NEVER_BY_ITSELF;
             setup.options = Options {
                 grace: GRACE,
                 ..Options::default()
@@ -81,9 +84,6 @@ impl Running for Engine {
     }
     fn status(&self) -> watch::Receiver<Status> {
         Engine::status(self)
-    }
-    fn release_memory(&self) -> BoxFuture<'_, Result<bool, ModelError>> {
-        Box::pin(Engine::release_memory(self))
     }
     fn stop(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
@@ -110,16 +110,23 @@ struct State {
     closed: bool,
 }
 
+type Ready = Box<dyn Fn() + Send + Sync>;
+
 pub struct Brain {
     me: Weak<Self>,
+    /// Who needs it, and since when nobody does.
+    rest: Arc<Rest>,
     engines: Arc<dyn Engines>,
     runtime: Handle,
     hub: Arc<Hub>,
     state: Mutex<State>,
     /// Held while an engine is started or stopped, so that two never share the memory.
     one_at_a_time: tokio::sync::Mutex<()>,
-    /// Counts choices. A start for an older one is dropped, which ends its processes.
+    /// Counts choices, and starts that nobody waits for any more. A start for an older number is dropped, which ends its
+    /// processes. Changes only while `state` is locked.
     choices: watch::Sender<u64>,
+    /// Told whenever an engine has started and has read nothing yet.
+    ready: OnceLock<Ready>,
 }
 
 /// The name of the chosen model is the detail.
@@ -136,9 +143,15 @@ fn stopped(choice: Option<&str>) -> EngineStatus {
 }
 
 impl Brain {
-    pub fn new(engines: Arc<dyn Engines>, runtime: Handle, hub: Arc<Hub>) -> Arc<Self> {
+    pub fn new(
+        engines: Arc<dyn Engines>,
+        runtime: Handle,
+        hub: Arc<Hub>,
+        rest: Arc<Rest>,
+    ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
+            rest,
             engines,
             runtime,
             hub,
@@ -152,7 +165,14 @@ impl Brain {
             }),
             one_at_a_time: tokio::sync::Mutex::default(),
             choices: watch::Sender::new(0),
+            ready: OnceLock::new(),
         })
+    }
+
+    /// Set once. Runs whenever an engine has started and has read nothing yet.
+    pub fn on_ready(&self, ready: impl Fn() + Send + Sync + 'static) {
+        let is_first = self.ready.set(Box::new(ready)).is_ok();
+        debug_assert!(is_first, "one listener is enough");
     }
 
     pub fn status(&self) -> EngineStatus {
@@ -172,12 +192,11 @@ impl Brain {
     /// Use another model. Whatever ran before is stopped first. With `now` it starts at once, and otherwise with the
     /// first request.
     pub fn choose(&self, choice: Option<Choice>, now: bool) {
-        self.set_choice(choice);
-        let number = *self.choices.borrow();
+        let number = self.set_choice(choice);
         if let Some(me) = self.me.upgrade() {
             self.runtime.spawn(async move {
                 // A request can be quicker than this, and has started the new one already.
-                me.put_down(Some(number)).await;
+                me.put_down(|state| state.runs_for < number).await;
                 if now {
                     me.wake();
                 }
@@ -189,25 +208,44 @@ impl Brain {
     /// its guard.
     pub async fn let_go(&self) {
         self.set_choice(None);
-        self.put_down(None).await;
+        self.put_down(|_| true).await;
     }
 
-    fn set_choice(&self, choice: Option<Choice>) {
-        {
+    /// The number of the new choice.
+    fn set_choice(&self, choice: Option<Choice>) -> u64 {
+        let number = {
             let mut state = lock(&self.state);
-            state.status = stopped(choice.as_ref().map(|c| c.name.as_str()));
             state.choice = choice;
-            state.starting = false;
-        }
-        self.choices.send_modify(|n| *n += 1);
+            self.drop_start(&mut state)
+        };
         self.tell();
+        number
     }
 
-    /// Starts the chosen model unless it runs or starts already. A start that failed is tried again.
+    /// Whatever is starting is not wanted any more.
+    fn drop_start(&self, state: &mut State) -> u64 {
+        state.status = stopped(state.choice.as_ref().map(|c| c.name.as_str()));
+        state.starting = false;
+        self.choices.send_modify(|n| *n += 1);
+        *self.choices.borrow()
+    }
+
+    /// Somebody may turn to Tip soon, or is writing to him, and then this comes about once a second. Keeps an engine that is
+    /// here. Starts one only if the Mac has the memory to spare and the last start did not fail: that one waits for
+    /// [`Self::wake`].
+    pub fn get_ready(&self) {
+        self.rest.touch();
+        if !self.rest.is_short() && self.status().state != EngineState::Failed {
+            self.wake();
+        }
+    }
+
+    /// Somebody turns to Tip. Starts the chosen model unless it runs or starts already. A start that failed is tried again.
     pub fn wake(&self) {
-        let number = *self.choices.borrow();
-        let choice = {
+        let (choice, number) = {
             let mut state = lock(&self.state);
+            // While the state is locked, so that `rest` either sees this or has taken the engine already.
+            self.rest.touch();
             if state.closed || state.starting || state.running.is_some() {
                 return;
             }
@@ -220,7 +258,7 @@ impl Brain {
                 name: String::new(),
                 detail: choice.name.clone(),
             };
-            choice
+            (choice, *self.choices.borrow())
         };
         self.tell();
         if let Some(me) = self.me.upgrade() {
@@ -240,6 +278,7 @@ impl Brain {
             _ = choices.changed() => return,
             started = self.engines.start(choice.order) => started,
         };
+        let mut is_ready = false;
         let unwanted = {
             let mut state = lock(&self.state);
             if state.closed || *self.choices.borrow() != number {
@@ -257,6 +296,9 @@ impl Brain {
                             .spawn(self.clone().follow(engine.clone(), choice.name));
                         state.running = Some(engine);
                         state.runs_for = number;
+                        is_ready = true;
+                        // The first start after an update can take minutes, and those do not count.
+                        self.rest.touch();
                     }
                     Err(e) => {
                         tracing::error!("the model did not start: {e}");
@@ -270,6 +312,15 @@ impl Brain {
             engine.stop().await;
         }
         self.tell();
+        if is_ready {
+            self.tell_ready();
+        }
+    }
+
+    fn tell_ready(&self) {
+        if let Some(ready) = self.ready.get() {
+            ready();
+        }
     }
 
     /// Passes on what happens to a running engine until it is replaced or gives up.
@@ -277,7 +328,7 @@ impl Brain {
         let mut updates = engine.status();
         loop {
             let status = updates.borrow_and_update().clone();
-            let has_ended = {
+            let (has_ended, is_back) = {
                 let mut state = lock(&self.state);
                 if !state
                     .running
@@ -286,6 +337,7 @@ impl Brain {
                 {
                     return;
                 }
+                let was_away = state.status.state == EngineState::Starting;
                 let show = |state| EngineStatus {
                     state,
                     name: engine.name(),
@@ -308,9 +360,13 @@ impl Brain {
                 if has_ended {
                     state.running = None;
                 }
-                has_ended
+                let is_back = was_away && state.status.state == EngineState::Ready;
+                (has_ended, is_back)
             };
             self.tell();
+            if is_back {
+                self.tell_ready();
+            }
             // Holding on to one that is over would keep whatever it still owns.
             if has_ended || updates.changed().await.is_err() {
                 return;
@@ -318,26 +374,25 @@ impl Brain {
         }
     }
 
-    /// macOS is short of memory. The weights come back by themselves with the next request.
-    pub async fn release(&self, urgent: bool) {
-        let Some(engine) = lock(&self.state).running.clone() else {
-            return;
-        };
-        match engine.release_memory().await {
-            Ok(true) => tracing::info!("gave the model's memory back"),
-            Ok(false) if urgent => self.put_down(None).await,
-            Ok(false) => {}
-            Err(e) => tracing::warn!("the memory was not released: {e}"),
+    /// Gives the memory back if nobody needs Tip any more, and returns once it is free. The next [`Self::wake`] starts the
+    /// model again.
+    pub async fn rest(&self) {
+        {
+            let mut state = lock(&self.state);
+            if state.starting && self.rest.is_due() {
+                self.drop_start(&mut state);
+            }
         }
+        self.put_down(|_| self.rest.is_due()).await;
+        self.tell();
     }
 
-    /// Stops the engine and waits until its memory is free. The choice stays, and so does an engine for
-    /// the choice `newest` or a later one.
-    async fn put_down(&self, newest: Option<u64>) {
+    /// Stops the engine, if there is one and it `may` go, and waits until its memory is free. The choice stays.
+    async fn put_down(&self, may: impl Fn(&State) -> bool) {
         let _turn = self.one_at_a_time.lock().await;
         let running = {
             let mut state = lock(&self.state);
-            if newest.is_some_and(|n| state.runs_for >= n) && state.running.is_some() {
+            if !may(&state) {
                 return;
             }
             let running = state.running.take();
@@ -354,9 +409,12 @@ impl Brain {
 
     /// For the end of the app.
     pub async fn close(&self) {
-        lock(&self.state).closed = true;
-        self.choices.send_modify(|n| *n += 1);
-        self.put_down(None).await;
+        {
+            let mut state = lock(&self.state);
+            state.closed = true;
+            self.drop_start(&mut state);
+        }
+        self.put_down(|_| true).await;
     }
 
     fn tell(&self) {
@@ -371,6 +429,7 @@ impl Planner for Brain {
         on_text: &'a (dyn Fn(&str) + Send + Sync),
     ) -> BoxFuture<'a, Result<Reply, ModelError>> {
         Box::pin(async move {
+            let _question = self.rest.question();
             let running = lock(&self.state).running.clone();
             if let Some(engine) = running {
                 return engine.run(request, on_text).await;

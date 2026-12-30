@@ -49,6 +49,8 @@ pub trait Recognizer: Send {
     /// Loads the model, so that the first utterance starts quickly. May block, but not for ever: the
     /// session can do nothing else meanwhile.
     fn prepare(&mut self) -> Result<(), VoiceError>;
+    /// Lets go of whatever holds much memory and can be loaded again in a moment. The next utterance does that by itself.
+    fn rest(&mut self) {}
     /// `vocabulary` lists names likely to be said, such as apps and contacts.
     fn begin(&mut self, vocabulary: &[String]) -> Result<Box<dyn Utterance>, VoiceError>;
 }

@@ -11,7 +11,6 @@ use crate::{
     splash,
 };
 use contract::{BoxFuture, ModelError, Planner, Reply, Request};
-use hyper::Method;
 use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
@@ -284,22 +283,6 @@ impl Engine {
     fn client(&self) -> Result<Client, ModelError> {
         let client = self.current.borrow().client.borrow().clone();
         client.ok_or(ModelError::NotReady)
-    }
-
-    /// Free the weights now, for example under memory pressure. The next request loads them again.
-    /// Returns `false` for llama-server, which can only do this by itself after its idle time.
-    pub async fn release_memory(&self) -> Result<bool, ModelError> {
-        if self.kind() != EngineKind::Splash {
-            return Ok(false);
-        }
-        match self
-            .client()?
-            .quick(Method::POST, "/v1/memory/release")
-            .await?
-        {
-            (200..=299, _) => Ok(true),
-            (status, body) => Err(crate::wire::http_error(status, &body)),
-        }
     }
 
     /// Stop the engine and wait until its memory is free. Others may still hold this engine as their planner;

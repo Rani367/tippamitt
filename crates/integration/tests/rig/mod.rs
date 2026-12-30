@@ -21,7 +21,10 @@ use server::{Act, Fake, Seen, USAGE, chunk, delta, finish, stream_head};
 use std::{
     collections::VecDeque,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -189,6 +192,8 @@ pub struct Script {
     pub always: Arc<Mutex<Option<Answer>>>,
     /// Requests that wanted an answer, as opposed to those that only warm the cache.
     pub asked: Arc<Mutex<Vec<String>>>,
+    /// Those that only warm the cache.
+    pub read_ahead: Arc<AtomicUsize>,
 }
 
 impl Script {
@@ -212,6 +217,7 @@ impl Script {
         };
         let text: Vec<String> = messages[1..].iter().flat_map(parts).collect();
         let answer = if body["max_tokens"] == 1 {
+            self.read_ahead.fetch_add(1, SeqCst);
             String::new()
         } else {
             let all = text.join("\n");

@@ -105,7 +105,7 @@ pub enum Trouble {
 #[serde(rename_all = "snake_case")]
 pub enum EngineState {
     NoModel,
-    /// A model is chosen, and starts with the next request.
+    /// The usual state at rest. A model is chosen, and starts as soon as somebody turns to Tip.
     Stopped,
     Starting,
     Ready,

@@ -100,6 +100,12 @@ At the start Tip looks whether macOS or another app has the shortcut. If so he t
 
 "Open Tippamitt", "Ask something" with the shortcut, "Stop" while there is something to stop, what Tip waits for with "Stop waiting", "Settings…" and "Quit Tippamitt". What Tip is doing is in the picture, and in words when the pointer or VoiceOver rests on it. "About Tippamitt" is in the menu of the app and in Settings. With Option held it also shows the technical details.
 
+## When the window closes
+
+Tip stays, in the menu bar and at the notch, because that is where he is used. Most apps would have quit, so the first time he comes out for a moment and says so in one sentence, with the way to quit him. Never again after that. Command Q in the window quits, as everywhere, and nothing of him stays in memory.
+
+A Tip whom nobody has needed for a while gives his memory back. Nothing shows it: he is asleep, as always at rest. If somebody finishes speaking before he is back, he thinks with his acorn as usual and says "I need a moment to wake up. Then I’ll go on." That is no new state and no error.
+
 ## The panel
 
 The hollow is drawn inside one clear panel of 900 x 1200 points that never moves or changes size while it is visible. It has no animation of macOS. Clicks go through it wherever the hollow is not. While Tip works it is on the level of the mitt, so that Tip's own clicks pass as well.

@@ -227,6 +227,16 @@ impl Session {
 
     // ---- While the engine is away ----
 
+    /// The engine has started, and nothing that was asked before has reached it. No task runs.
+    pub(super) async fn read_again(&mut self) {
+        let ahead = self.ahead.take();
+        let request = self.context.prefill();
+        self.start_prefill(request);
+        if let Some(ahead) = ahead {
+            self.think_ahead(&ahead.words).await;
+        }
+    }
+
     /// The engine is not running. Wait a moment before trying again. `false` once that has gone on for too long.
     pub(super) async fn engine_may_return(
         &mut self,

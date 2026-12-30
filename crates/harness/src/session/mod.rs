@@ -203,6 +203,12 @@ impl Handle {
         self.send(Inbound::AskMe(ask_me));
     }
 
+    /// The engine has started, for the first time or again, and has read nothing yet. Unless a task runs, it reads what every
+    /// request begins with, so that the next one is answered sooner.
+    pub fn engine_has_started(&self) {
+        self.send(Inbound::Engine);
+    }
+
     pub fn journal(&self) -> Vec<Entry> {
         lock(&self.journal).entries()
     }
@@ -584,6 +590,7 @@ impl Session {
             Inbound::Met { id, met } => self.waits.has_come(&id, met),
             Inbound::Forget => self.keeping = Keeping::default(),
             Inbound::Apps(apps, others) => self.take_in_apps(apps, others),
+            Inbound::Engine => self.read_again().await,
             Inbound::Ui(UiCommand::StartListening) => {
                 self.look_for_new_apps();
                 self.forget_request();
