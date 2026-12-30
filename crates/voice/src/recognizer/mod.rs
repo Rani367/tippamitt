@@ -49,8 +49,13 @@ pub trait Recognizer: Send {
     /// Loads the model, so that the first utterance starts quickly. May block, but not for ever: the
     /// session can do nothing else meanwhile.
     fn prepare(&mut self) -> Result<(), VoiceError>;
-    /// Gives back the memory that [`prepare`](Self::prepare) took. The next use loads everything again.
-    fn let_go(&mut self) {}
+    /// Lets go of whatever holds much memory and can be loaded again in a moment. The next utterance does that by itself.
+    fn rest(&mut self) {}
+    /// Gives back all the memory that [`prepare`](Self::prepare) took, for somebody who no longer speaks. What macOS holds
+    /// goes as well, and takes longer to come back.
+    fn let_go(&mut self) {
+        self.rest();
+    }
     /// `vocabulary` lists names likely to be said, such as apps and contacts.
     fn begin(&mut self, vocabulary: &[String]) -> Result<Box<dyn Utterance>, VoiceError>;
 }

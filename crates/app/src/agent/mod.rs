@@ -24,6 +24,7 @@ mod name;
 mod notes;
 mod pace;
 mod programs;
+mod rest;
 mod shelf;
 mod speech;
 #[cfg(test)]
@@ -69,6 +70,7 @@ use notes::{Kept, Notes, Rules};
 use objc2_foundation::MainThreadMarker;
 use pace::{Aim, Paced};
 use policy::{Execute, Gate};
+use rest::{Need, Rest};
 use speech::{Retry, Talk};
 use std::{
     path::Path,
@@ -134,6 +136,8 @@ pub struct Parts {
     pub catalogue: Catalogue,
     pub downloader: MakeDownloader,
     pub sounds: Arc<dyn Sounds>,
+    /// How long nobody has to need Tip before he gives his memory back.
+    pub patience: Duration,
     /// Rules, history limit and our own bundle id are filled in at the start.
     pub harness: harness::Config,
 }
@@ -191,6 +195,18 @@ impl Desk {
             && !self.is_lesson
             && !self.drawing
     }
+
+    fn need(&self) -> Need {
+        let phase = self.director.phase();
+        let is_busy = self.director.in_task() || phase == Phase::Listening || self.is_lesson;
+        if is_busy || !self.talk.is_closed() || self.writing.is_open {
+            Need::Busy
+        } else if phase == Phase::Resting {
+            Need::Nothing
+        } else {
+            Need::Shown
+        }
+    }
 }
 
 struct Core {
@@ -203,6 +219,7 @@ struct Core {
     harness: harness::Handle,
     paced: Arc<Paced>,
     brain: Arc<Brain>,
+    rest: Arc<Rest>,
     library: Arc<Library>,
     places: Places,
     rules: Kept<Rules>,
@@ -263,6 +280,7 @@ impl Agent {
             catalogue,
             downloader: Box::new(|models| Downloader::new(models)),
             sounds: Arc::new(Speaker::system()),
+            patience: rest::PATIENCE,
             harness: harness::Config {
                 locale: mac::locale(),
                 ..harness::Config::default()
@@ -496,8 +514,10 @@ impl Core {
 
     /// The person's own hand on the mouse or the keyboard holds the work, but only while there is work. Not while they
     /// answer a card, which takes the mouse, not while they hold the talk key, which repeats like any other key, or write to
-    /// Tip, and not in a lesson, in which the work is theirs. For as long as there is work, the display stays on.
+    /// Tip, and not in a lesson, in which the work is theirs. For as long as there is work, the display stays on. Called
+    /// whenever one of these facts has changed, and they also say whether Tip is needed.
     fn watch_person(&self, desk: &Desk) {
+        self.rest.need(desk.need());
         let works = matches!(desk.director.phase(), Phase::Thinking | Phase::Driving);
         let mut awake = lock(&self.awake);
         if !works {
@@ -701,6 +721,7 @@ impl Core {
             Retry::Nothing => self.put_away(desk),
             Retry::Listen if self.types_only() => self.begin_writing(desk),
             Retry::Listen => {
+                self.brain.wake();
                 self.harness.command(UiCommand::StartListening);
                 self.listen(desk, Origin::Page);
             }
@@ -793,19 +814,23 @@ impl Core {
         }
     }
 
-    /// The weights of an idle model are the first thing to go. During a task they are needed.
-    fn memory_is_short(self: &Arc<Self>, urgent: bool) {
-        // The Mac has a voice of its own, so the better one goes first.
-        self.with_voice(|voice| {
-            voice.free_memory();
-            Ok(())
-        });
-        let core = self.clone();
-        self.runtime.spawn(async move {
-            if !lock(&core.desk).director.in_task() {
-                core.brain.release(urgent).await;
-            }
-        });
+    /// What Tip thinks with is the first thing to go, as soon as nobody needs him.
+    fn memory_is_short(&self, is_short: bool) {
+        self.rest.memory_is_short(is_short);
+        // The Mac has a voice of its own, and what hears better is back in a moment.
+        if is_short {
+            self.with_voice(VoiceSession::free_memory);
+        }
+    }
+
+    /// Nobody has needed Tip for a while.
+    async fn give_back(self: Arc<Self>) {
+        self.brain.rest().await;
+        // Whoever turns to him does so with the desk locked.
+        let _desk = lock(&self.desk);
+        if self.rest.is_due() {
+            self.with_voice(VoiceSession::free_memory);
+        }
     }
 
     /// Asks macOS. Never for a microphone that nobody is going to use.
@@ -872,7 +897,8 @@ impl Backend for Agent {
         (self.remember)(notes.clone());
         let rules = Kept::<Rules>::open(places.rules.clone());
         let hardware = parts.mac.hardware(&places.models).map_err(|e| inside(&e))?;
-        let brain = Brain::new(parts.engines, handle.clone(), hub.clone());
+        let rest = Rest::new(parts.patience);
+        let brain = Brain::new(parts.engines, handle.clone(), hub.clone(), rest.clone());
         let paced = Arc::new(Paced::new(
             parts.execute,
             parts.live.clone(),
@@ -921,6 +947,9 @@ impl Backend for Agent {
         );
 
         let hearing = Hearing::new(!settings.typing_only);
+        let reader = harness.clone();
+        brain.on_ready(move || reader.engine_has_started());
+
         let voice_changed = Arc::new(OnceLock::<std::sync::Weak<Core>>::new());
         let library = Library::new(library::Setup {
             downloader: (parts.downloader)(&places.models).map_err(|e| inside(&e))?,
@@ -953,6 +982,7 @@ impl Backend for Agent {
             harness,
             paced,
             brain,
+            rest: rest.clone(),
             library,
             places,
             rules,
@@ -1026,11 +1056,13 @@ impl Backend for Agent {
         core.follow_name();
         core.follow_clock();
         let short = Arc::downgrade(&core);
-        *lock(&core.memory) = Some(MemoryWatch::start(move |urgent| {
+        *lock(&core.memory) = Some(MemoryWatch::start(move |is_short| {
             if let Some(core) = short.upgrade() {
-                core.memory_is_short(urgent);
+                core.memory_is_short(is_short);
             }
         }));
+        let resting = core.clone();
+        handle.spawn(rest::follow(rest, move || resting.clone().give_back()));
         #[cfg(feature = "dev")]
         if let Some((order, config)) = trial {
             dev::carry_out(&core, order, config);
@@ -1042,6 +1074,17 @@ impl Backend for Agent {
 
     fn send(&self, command: UiCommand, from: Origin) -> Result<(), Fault> {
         self.core()?.obey(command, from)
+    }
+
+    fn get_ready(&self) {
+        // Looking at the screen from a command line needs no model.
+        #[cfg(feature = "dev")]
+        if matches!(dev::order(), Ok(Some(_))) {
+            return;
+        }
+        if let Ok(core) = self.core() {
+            core.brain.get_ready();
+        }
     }
 
     fn hold(&self) {

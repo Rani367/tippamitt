@@ -234,7 +234,7 @@ impl Core {
                     }
                     Look::Later { pause, wakes_model } => {
                         if wakes_model {
-                            self.brain.wake();
+                            self.brain.get_ready();
                         }
                         Some(pause)
                     }

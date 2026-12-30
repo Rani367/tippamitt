@@ -233,6 +233,7 @@ impl Stage {
             catalogue: Catalogue::built_in().unwrap(),
             downloader: Box::new(|models| Downloader::new(models)),
             sounds: Arc::new(Quiet),
+            patience: rest::PATIENCE,
             harness: harness::Config::default(),
         });
         let hub = Arc::new(Hub::default());
@@ -459,6 +460,40 @@ fn a_drawing_is_told_once_and_goes_with_a_stop_or_with_esc_alone() {
     stage.agent.send(UiCommand::Stop, Origin::Shortcut).unwrap();
     assert!(lock(&stage.sheet.marks).is_empty(), "within the call");
     stage.until("a clean screen", told(false));
+}
+
+// What holds the memory.
+
+#[test]
+fn he_is_needed_while_he_works_listens_teaches_or_has_asked() {
+    let stage = Stage::new();
+    let need = || lock(&stage.core().desk).need();
+    assert_eq!(need(), Need::Nothing);
+    for busy in [
+        Phase::Listening,
+        Phase::Thinking,
+        Phase::Driving,
+        Phase::Asking,
+        Phase::Yielded,
+    ] {
+        stage.says([phase(busy)]);
+        assert_eq!(need(), Need::Busy, "{busy:?}");
+    }
+    stage.says([phase(Phase::Stuck)]);
+    assert_eq!(need(), Need::Shown);
+    stage.says([phase(Phase::Resting), waits(&["w1"])]);
+    assert_eq!(need(), Need::Nothing, "a wait can take all day");
+    stage.core().draw.draw(vec![mark()]);
+    assert_eq!(need(), Need::Nothing);
+
+    // In the tour, where no phase tells of it.
+    let practice = UiCommand::Practice { on: true };
+    stage.agent.send(practice, Origin::Page).unwrap();
+    let listen = UiCommand::StartListening;
+    stage.agent.send(listen, Origin::Page).unwrap();
+    assert_eq!(need(), Need::Busy, "a word is being heard");
+    stage.agent.send(UiCommand::Stop, Origin::Page).unwrap();
+    assert_eq!(need(), Need::Nothing);
 }
 
 // Routines.

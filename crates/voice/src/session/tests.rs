@@ -29,6 +29,7 @@ struct World {
     words: Vec<&'static str>,
     fed: Vec<f32>,
     utterances: usize,
+    rests: usize,
     paused: usize,
     resumed: usize,
     /// Says what it heard after every pause, a little later.
@@ -119,6 +120,9 @@ impl Recognizer for FakeRecognizer {
     fn prepare(&mut self) -> Result<(), VoiceError> {
         self.0.lock().unwrap().is_loaded = true;
         Ok(())
+    }
+    fn rest(&mut self) {
+        self.0.lock().unwrap().rests += 1;
     }
     fn let_go(&mut self) {
         self.0.lock().unwrap().is_loaded = false;
@@ -1628,6 +1632,26 @@ fn other_languages_get_another_recogniser_after_the_turn() {
     assert!(rig.take_events().contains(&last("one")));
     let same = vec!["en-US".into(), "he-IL".into()];
     upgrade.set_languages(same, &mut rig.engine);
+}
+
+#[test]
+fn the_recogniser_never_rests_while_somebody_is_heard() {
+    let mut rig = Rig::new(&["one"]);
+    rig.engine.rest();
+    assert_eq!(rig.get(|w| w.rests), 1);
+    for mode in [Mode::PushToTalk, Mode::HandsFree] {
+        rig.start(mode);
+        rig.engine.rest();
+        rig.speak(300);
+        rig.engine.rest();
+        rig.finish();
+        rig.engine.rest();
+        assert_eq!(rig.get(|w| w.rests), 1, "{mode:?}");
+        rig.quiet(1_500);
+        assert!(rig.take_events().contains(&last("one")), "{mode:?}");
+    }
+    rig.engine.rest();
+    assert_eq!(rig.get(|w| w.rests), 2);
 }
 
 #[test]

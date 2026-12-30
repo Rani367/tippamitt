@@ -837,6 +837,7 @@
   "There is no setting called “{name}”.": "אין הגדרה בשם \"{name}\".",
   "Your settings could not be saved. Your disk may be full: make some room, and try again.": "לא הצלחתי לשמור את ההגדרות. אולי הדיסק מלא: פנו קצת מקום ונסו שוב.",
   "Something else on this Mac uses {before}, so from now on you wake me with {keys}": "משהו אחר ב-Mac הזה משתמש ב-{before}, אז מעכשיו מעירים אותי עם {keys}",
+  "I’m staying up here and in the menu bar. To quit me, click my picture there and choose “Quit Tippamitt”": "אני נשאר כאן למעלה ובשורת התפריטים. כדי לסגור אותי, לחצו שם על התמונה שלי ובחרו \"סיום Tippamitt\"",
   "Another app already uses {keys}. Try another one.": "יישום אחר כבר משתמש ב-{keys}. נסו קיצור אחר.",
   "Tippamitt is closing.": "Tippamitt נסגר.",
   "macOS already uses {keys}. Try another one.": "macOS כבר משתמש ב-{keys}. נסו קיצור אחר.",

@@ -683,7 +683,7 @@ let history: HistoryItem[] = has("empty") || fresh ? [] : [
 
 let settings: Settings = {
   shortcut: has("moved") ? "opt+shift+space" : "ctrl+shift+space", shortcut_before: has("moved") ? "ctrl+shift+space" : null, typing_only: params.get("typing") === "1" ? true : false, hands_free: true, spoken_replies: false, sounds: true, music: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", text_size: "normal", language: null, wake_word: false, open_at_login: false, keep_history: true,
-  onboarding_step: 0, onboarded: params.has("onboarded") ? params.get("onboarded") === "1" : !fresh && !has("downloading") && !has("paused") && !has("denied") && !has("some_apps"),
+  onboarding_step: 0, onboarded: params.has("onboarded") ? params.get("onboarded") === "1" : !fresh && !has("downloading") && !has("paused") && !has("denied") && !has("some_apps"), told_where: false,
 };
 
 let memory: Memory = has("empty") || fresh ? { instructions: "", notes: [] } : {

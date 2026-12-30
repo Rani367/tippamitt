@@ -31,6 +31,8 @@ pub(super) enum Inbound {
     Forget,
     /// The apps on this Mac by now, and their other names.
     Apps(Vec<AppInfo>, Vec<AppInfo>),
+    /// The engine has started, and has read nothing yet.
+    Engine,
 }
 
 /// What there is to do between two tasks.
@@ -195,6 +197,8 @@ impl Session {
                 self.take_in_apps(apps, others);
                 None
             }
+            // The task asks again by itself, and its question has everything in it.
+            Inbound::Engine => None,
             Inbound::Ui(UiCommand::Stop) => Some(self.halt()),
             Inbound::Ui(UiCommand::Submit { text }) if self.partial.running => {
                 self.defer(Inbound::Ui(UiCommand::Submit { text }))

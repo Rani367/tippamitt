@@ -3,10 +3,11 @@
 mod common;
 use common::*;
 use contract::{
-    ui::{Phase, UiEvent},
+    ui::{Phase, UiCommand, UiEvent},
+    voice::VoiceEvent,
     *,
 };
-use std::time::Duration;
+use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
 fn told(rig: &Rig, what: &str) -> usize {
     rig.seen
@@ -154,6 +155,45 @@ async fn a_side_question_waits_for_the_engine_as_well() {
     let (summary, verified) = rig.finished().await;
     assert!(verified, "{summary}");
     assert_eq!(rig.model.turn_count(), 1);
+}
+
+/// The engine rests when nobody needs it, so most requests begin while it starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_engine_that_has_just_started_reads_ahead_and_hears_what_it_missed() {
+    let mut rig = rig(note);
+    let read = |rig: &Rig| rig.model.prefills.load(SeqCst);
+    rig.handle.engine_has_started();
+    rig.when("the prompt alone", |r| read(r) == 1).await;
+    rig.handle.command(UiCommand::StartListening);
+    rig.when("the screen", |r| read(r) == 2).await;
+
+    // They pause, and the answer that is begun for them reaches nobody.
+    rig.model
+        .errors
+        .lock()
+        .unwrap()
+        .push_back(ModelError::NotReady);
+    let words = "tell me about this note";
+    let paused = VoiceEvent::Paused { text: words.into() };
+    rig.handle.voice(paused);
+    rig.when("the first try", |r| {
+        r.model.errors.lock().unwrap().is_empty()
+    })
+    .await;
+    rig.turn(|_| steps(&[op("ask", "question", "What about it?")]));
+    rig.handle.engine_has_started();
+    rig.when("the second try", |r| r.model.turn_count() == 1)
+        .await;
+    assert_eq!(read(&rig), 3);
+    rig.hear(words, true);
+    rig.phase(Phase::Asking).await;
+    assert_eq!(told(&rig, "wake up"), 0, "he was awake in time");
+    assert_eq!(rig.model.turn_count(), 1, "it was ready with the last word");
+
+    // A task has everything in its own question.
+    rig.handle.engine_has_started();
+    rig.quiet().await;
+    assert_eq!(read(&rig), 3);
 }
 
 #[test]

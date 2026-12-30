@@ -12,6 +12,11 @@ describe("settling in, under Tip", () => {
     expect(settling({ state: "here" }, ready)).toBeNull();
   });
 
+  it("does not call it a problem when he rests or wakes up", () => {
+    // He gives his memory back when nobody needs him, so this is how he is most of the day.
+    for (const state of ["stopped", "starting"] as const) expect(settling({ state: "here" }, { state, name: "", detail: "Holo4" })).toBeNull();
+  });
+
   it("starts with one button, and shows time and not parts", () => {
     expect(settling({ state: "new", room: "21 GB" }, null)).toMatchObject({ words: "Tip needs about 21 GB of room, and a while to settle in.", action: { label: "Settle in", does: "begin" } });
     expect(settling({ state: "coming", share: 0.25, left: "about 3 minutes left", cut: false }, null)).toMatchObject({ title: "Settling in", words: "About 3 minutes left.", share: 0.25, action: null });

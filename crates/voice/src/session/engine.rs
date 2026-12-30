@@ -308,6 +308,13 @@ impl Engine {
         Err(VoiceError::TypingOnly)
     }
 
+    /// Memory is wanted elsewhere. Nothing changes for somebody who is speaking.
+    pub fn rest(&mut self) {
+        if self.listening.is_none() && self.turns.is_empty() {
+            self.parts.recognizer.rest();
+        }
+    }
+
     pub fn set_vocabulary(&mut self, words: Vec<String>) {
         self.vocabulary = words;
     }

@@ -57,6 +57,7 @@ enum Command {
     Stop,
     Say(String, Option<String>),
     Hush,
+    Rest,
     Vocabulary(Vec<String>),
     Languages(Vec<String>),
     WaitForName(Option<Box<dyn NameCheck>>),
@@ -269,12 +270,14 @@ impl VoiceSession {
         }
     }
 
-    /// Memory is short: lets go of the better voice until it is needed again.
-    pub fn free_memory(&self) {
+    /// Lets go of the better voice and of the downloaded recogniser until they are needed again, which costs that turn a
+    /// moment. A turn that is under way keeps its recogniser.
+    pub fn free_memory(&self) -> Result<(), VoiceError> {
         #[cfg(feature = "phonon")]
         if let Some(phonon) = &self.phonon {
             phonon.rest();
         }
+        self.send(Command::Rest)
     }
 
     /// Stops talking, with a short fade.
@@ -386,6 +389,7 @@ impl Worker {
             Command::Stop => engine.stop(now),
             Command::Say(text, language) => engine.say(&text, language.as_deref()),
             Command::Hush => engine.hush(),
+            Command::Rest => engine.rest(),
             Command::Vocabulary(words) => engine.set_vocabulary(words),
             Command::WaitForName(check) => engine.wait_for_name(check),
             Command::Languages(languages) => {

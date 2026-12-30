@@ -57,6 +57,8 @@ pub struct Settings {
     pub keep_history: bool,
     pub onboarding_step: u32,
     pub onboarded: bool,
+    /// Tip has said once that he stays when the window closes.
+    pub told_where: bool,
 }
 
 impl Default for Settings {
@@ -77,6 +79,7 @@ impl Default for Settings {
             keep_history: true,
             onboarding_step: 0,
             onboarded: false,
+            told_where: false,
         }
     }
 }
@@ -366,6 +369,7 @@ mod tests {
                 keep_history: false,
                 onboarding_step: 5,
                 onboarded: true,
+                told_where: false,
             }
         );
         assert!(!dir.path().join("settings.damaged.json").exists());

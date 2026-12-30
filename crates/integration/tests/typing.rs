@@ -111,6 +111,23 @@ async fn the_shortcut_waits_for_a_typed_request_for_as_long_as_it_takes() {
     assert!(!stage.heard().iter().any(|c| calls.contains(c)));
 }
 
+/// Somebody who thinks about their words for a while should not lose Tip in the middle of the sentence.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_field_holds_the_engine_and_an_empty_one_that_closes_lets_it_go() {
+    let patience = Duration::from_millis(400);
+    let mut stage = Stage::resting_after(patience, &serde_json::json!([]), note, types());
+    stage.press();
+    stage.until("a field", is_phase(Phase::Listening)).await;
+    stage.when("the engine", |s| s.engines.running() == 1).await;
+    wait(1_500).await;
+    assert_eq!(stage.engines.running(), 1, "somebody is writing");
+    stage.send(UiCommand::StopListening);
+    stage
+        .when("free memory", |s| s.engines.running() == 0)
+        .await;
+    assert_eq!((stage.engines.started(), opened(&stage)), (1, 0));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_opens_the_microphone_whatever_is_pressed() {
     let mut stage = Stage::new(note, types());

@@ -78,6 +78,7 @@ pub fn run() -> ExitCode {
                 forget(app, window.label());
                 if window.label() == window::LABEL {
                     window::closed(app);
+                    app.state::<Arc<Shell>>().say_where();
                 }
             }
         })
@@ -90,6 +91,10 @@ pub fn run() -> ExitCode {
             )?;
             companion::build(app.handle())?;
             shell.hub.notch(companion::notch(app.handle()));
+            // After a login nobody has asked for Tip yet, and the Mac has better uses for its memory.
+            if login::is_opened_by_hand() {
+                shell.get_ready();
+            }
             // Everything is on screen or hidden by now, so this cannot take the keyboard from anyone.
             app.set_activation_policy(ActivationPolicy::Accessory);
             if !shell.settings().onboarded {

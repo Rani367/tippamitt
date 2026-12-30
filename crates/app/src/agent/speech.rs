@@ -321,6 +321,7 @@ impl Core {
         desk.talk.stage = Stage::Closed;
         (desk.talk.is_ending, desk.talk.is_owed) = (false, false);
         desk.talk.deaf = true;
+        self.rest.need(desk.need());
         self.with_voice(VoiceSession::stop);
         self.ear_is_closed();
     }
@@ -448,6 +449,8 @@ impl Core {
             }
             VoiceEvent::Final { text } => {
                 desk.by_voice = true;
+                // If he could not wake up while they spoke, he tries once more.
+                self.brain.wake();
                 if !desk.director.in_task() {
                     desk.retry = Retry::Ask(text.clone());
                 }

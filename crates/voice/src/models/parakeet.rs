@@ -61,6 +61,11 @@ impl Recognizer for ParakeetRecognizer {
         Ok(())
     }
 
+    /// Nearly a gigabyte.
+    fn rest(&mut self) {
+        self.worker = None;
+    }
+
     fn begin(&mut self, vocabulary: &[String]) -> Result<Box<dyn Utterance>, VoiceError> {
         self.prepare()?;
         let Some(worker) = &mut self.worker else {
