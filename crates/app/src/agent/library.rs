@@ -35,6 +35,7 @@ use tokio::{
     task::JoinHandle,
     time::{Instant, MissedTickBehavior, interval},
 };
+use voice::Hearing;
 
 /// How often the pages hear about a download.
 const TICK: Duration = Duration::from_millis(250);
@@ -67,6 +68,7 @@ pub struct Library {
     /// What waits for a connection that costs nothing.
     held: Mutex<BTreeSet<String>>,
     hears_only_english: fn() -> bool,
+    hearing: Hearing,
     /// Runs when a voice file has arrived or was removed.
     voice_changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -108,6 +110,8 @@ pub struct Setup {
     pub network: watch::Receiver<Network>,
     /// The person speaks nothing else to Tip.
     pub hears_only_english: fn() -> bool,
+    /// Off for somebody who only types.
+    pub hearing: Hearing,
     pub voice_changed: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -124,6 +128,7 @@ impl Library {
             runtime,
             network,
             hears_only_english,
+            hearing,
             voice_changed,
         } = setup;
         let library = Arc::new_cyclic(|me| Self {
@@ -143,6 +148,7 @@ impl Library {
             agreed: AtomicBool::new(false),
             held: Mutex::default(),
             hears_only_english,
+            hearing,
             voice_changed,
         });
         let follower = Self::follow_network(library.me.clone(), library.network.clone());
@@ -275,7 +281,19 @@ impl Library {
     fn helps(&self, voice: &VoiceModel) -> bool {
         // Beside a language model there is no room for it on the smallest Macs.
         self.hardware.memory_bytes >= 24 * GIB
-            && (!is_ears(&voice.id) || (self.hears_only_english)())
+            && (!is_ears(&voice.id) || (self.hearing.is_on() && (self.hears_only_english)()))
+    }
+
+    /// The person has chosen to type only, and what makes Tip hear better rests where it is. Or they speak again, and it
+    /// goes on.
+    pub fn follow_hearing(&self) {
+        if self.hearing.is_on() {
+            return self.fetch_better_ears();
+        }
+        let running = lock(&self.running);
+        for (_, run) in running.iter().filter(|(id, _)| is_ears(id)) {
+            run.controller.pause();
+        }
     }
 
     /// Once Tip has settled in, what makes him hear better comes as well. Nobody is asked or told, and it stays away where
@@ -455,6 +473,9 @@ impl Library {
             && self.engines(model).is_empty()
         {
             return Err(Fault::new("This Mac cannot run that model."));
+        }
+        if what == Work::Fetch && is_ears(id) && !self.hearing.is_on() {
+            return Ok(());
         }
         if what == Work::Fetch && self.is_too_dear() {
             self.wait_for_better(id, &entry);

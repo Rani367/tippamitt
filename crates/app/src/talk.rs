@@ -1,5 +1,6 @@
 //! What the shortcut and Esc mean. Hold to talk for as long as you hold, or tap once to start and once more to send.
-//! While Tip is asking, a tap moves the keyboard to the card instead, so an approval can be given without a mouse.
+//! While Tip is asking, a tap moves the keyboard to the card instead, so an approval can be given without a mouse. For
+//! somebody who only types, each press is one: he comes with a field that has the keyboard, or leaves.
 
 use contract::ui::{Phase, UiEvent};
 use std::time::{Duration, Instant};
@@ -20,6 +21,10 @@ pub enum Act {
     Focus,
     /// Do nothing yet, and call [`Talk::still_held`] with this number after [`HOLD`].
     CheckLater(u64),
+    /// Come with a field that has the keyboard. Work rests meanwhile.
+    Write,
+    /// The field goes again. If work has rested for it, that goes on.
+    PutAway,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +35,8 @@ enum Press {
     Ends,
     /// Tip is asking. Not decided yet.
     Waiting(u64),
+    /// From somebody who types. Everything has happened on the way down.
+    Written,
 }
 
 #[derive(Debug, Default)]
@@ -84,6 +91,28 @@ impl Talk {
         Some(Act::Listen(self.count))
     }
 
+    /// The same key for somebody who only types. `has_keyboard`: what they type arrives in the field now.
+    pub fn press_to_write(&mut self, has_keyboard: bool) -> Option<Act> {
+        if self.press.is_some() {
+            return None; // Key repeat.
+        }
+        self.press = Some(Press::Written);
+        Some(match self.phase {
+            // The answer has a field of its own, and a card has buttons.
+            Phase::Asking => Act::Focus,
+            _ if self.open && has_keyboard => {
+                self.open = false;
+                Act::PutAway
+            }
+            // They were elsewhere for a moment.
+            Phase::Listening if self.open => Act::Focus,
+            _ => {
+                self.open = true;
+                Act::Write
+            }
+        })
+    }
+
     pub fn still_held(&mut self, count: u64, now: Instant) -> Option<Act> {
         match self.press {
             Some(Press::Began(_, begun)) if begun == count => self.open.then_some(Act::Hold),
@@ -101,6 +130,7 @@ impl Talk {
 
     pub fn release(&mut self, now: Instant) -> Option<Act> {
         match self.press.take()? {
+            Press::Written => None,
             Press::Waiting(_) => Some(Act::Focus),
             Press::Began(at, _) if now.duration_since(at) < HOLD => Some(Act::Focus),
             Press::Began(..) | Press::Ends => {
@@ -130,9 +160,14 @@ pub struct Stance {
     drawing: bool,
     /// The step that the person is about to do is a press of Esc.
     is_their_escape: bool,
+    types_only: bool,
 }
 
 impl Stance {
+    pub fn types_only(&mut self, on: bool) {
+        self.types_only = on;
+    }
+
     /// False for events that change nothing here.
     pub fn follow(&mut self, event: &UiEvent) -> bool {
         match event {
@@ -152,6 +187,9 @@ impl Stance {
     /// `None` when Esc belongs to the other apps, which is most of the time.
     pub fn escape(&self) -> Option<Escaping> {
         match self.phase {
+            // Nothing moves while they write, and the page knows better what Esc means there: in an input method it takes
+            // back a word.
+            Phase::Listening if self.types_only => None,
             Phase::Listening | Phase::Thinking | Phase::Driving if self.lesson => {
                 Some(Escaping::Once)
             }
@@ -325,6 +363,46 @@ mod tests {
     }
 
     #[test]
+    fn whoever_types_presses_once_to_begin_and_once_to_leave() {
+        let (mut talk, t) = (Talk::default(), Instant::now());
+        assert_eq!(talk.press_to_write(false), Some(Act::Write));
+        assert_eq!(talk.press_to_write(false), None, "key repeat");
+        assert_eq!(talk.still_held(0, t + HOLD), None, "holding means nothing");
+        assert_eq!(talk.release(t + ms(2_000)), None);
+        talk.phase(Phase::Listening);
+        assert!(!talk.is_idle());
+        assert_eq!(talk.press_to_write(true), Some(Act::PutAway));
+        talk.release(t);
+        talk.phase(Phase::Resting);
+        assert_eq!(talk.press_to_write(false), Some(Act::Write));
+        talk.release(t);
+        // Quicker than the rest of the app.
+        assert_eq!(talk.press_to_write(true), Some(Act::PutAway));
+    }
+
+    #[test]
+    fn the_shortcut_leads_back_into_the_field_and_into_a_question() {
+        let (mut talk, t) = (Talk::default(), Instant::now());
+        let mut press = |phase, has_keyboard| {
+            talk.phase(phase);
+            let act = talk.press_to_write(has_keyboard);
+            talk.release(t);
+            act
+        };
+        for works in [Phase::Thinking, Phase::Driving, Phase::Yielded] {
+            assert_eq!(press(works, false), Some(Act::Write), "{works:?}");
+            assert_eq!(press(Phase::Listening, false), Some(Act::Focus));
+            assert_eq!(press(Phase::Listening, true), Some(Act::PutAway));
+        }
+        for has_keyboard in [false, true] {
+            assert_eq!(press(Phase::Asking, has_keyboard), Some(Act::Focus));
+        }
+        for over in [Phase::Done, Phase::Stuck, Phase::Resting] {
+            assert_eq!(press(over, true), Some(Act::Write), "{over:?}");
+        }
+    }
+
+    #[test]
     fn esc_needs_two_presses_close_together() {
         let (mut esc, t) = (Escape::default(), Instant::now());
         assert!(!esc.press(t));
@@ -374,6 +452,18 @@ mod tests {
                 assert_eq!(stance(drawn).escape(), Some(Escaping::Twice), "{busy:?}");
             }
         }
+    }
+
+    #[test]
+    fn esc_belongs_to_the_field_while_somebody_writes() {
+        let mut stance = stance(&[phase(Phase::Listening)]);
+        stance.types_only(true);
+        assert_eq!(stance.escape(), None);
+        stance.follow(&phase(Phase::Driving));
+        assert_eq!(stance.escape(), Some(Escaping::Twice));
+        stance.types_only(false);
+        stance.follow(&phase(Phase::Listening));
+        assert_eq!(stance.escape(), Some(Escaping::Twice));
     }
 
     #[test]

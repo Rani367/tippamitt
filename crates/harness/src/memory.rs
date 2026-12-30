@@ -414,7 +414,7 @@ pub fn refusal(text: &str, longest: usize) -> Option<String> {
         ))
     } else if text.chars().count() > longest {
         Some(say!(
-            "That is a lot to remember. Say it in one sentence, or write it under Memory."
+            "That is a lot to remember. Tell me in one sentence, or write it under Memory."
         ))
     } else {
         None

@@ -336,7 +336,7 @@ impl Home {
         let (s, _) = self.answer("Remember how you did that").await;
         assert_eq!(
             s,
-            "I’ll do it the same way when you say “send the weekly report to Sam”"
+            "I’ll do it the same way when you ask for “send the weekly report to Sam”"
         );
     }
 
@@ -1055,7 +1055,7 @@ async fn a_quick_command_needs_no_routine() {
     });
     home.answer("open Mail").await;
     let (s, _) = home.answer("remember how you did that").await;
-    assert_eq!(s, "I know that one already. Just say “open Mail”");
+    assert_eq!(s, "I know that one already. Just ask for “open Mail”");
     assert!(home.shelf.routines().is_empty());
 }
 
@@ -1148,7 +1148,7 @@ async fn what_was_shown_by_hand_is_done_again_without_a_question() {
     assert!(ok, "{s}");
     assert_eq!(
         s,
-        "I’ll do it the same way when you say “weekly report Sam”"
+        "I’ll do it the same way when you ask for “weekly report Sam”"
     );
     home.verify(&[("the mail", true, "message sent")]);
     home.say("weekly report for Dana");

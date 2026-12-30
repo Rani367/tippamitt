@@ -5,7 +5,7 @@ use super::{Session, input::Inbound, input::Interrupt};
 use crate::fastpath::{Control, control};
 use contract::{
     ui::{Phase, UiCommand, UiEvent},
-    voice::{VoiceEvent, VoiceFailure},
+    voice::{EndedReason, VoiceEvent, VoiceFailure},
 };
 use std::time::{Duration, Instant};
 use tokio::time::{MissedTickBehavior, interval};
@@ -175,7 +175,9 @@ impl Session {
             }
             // Until the microphone opens, this can only be the end of listening before.
             Inbound::Voice(VoiceEvent::Ended { .. }) if h.asked && !h.live && !h.closed => None,
-            Inbound::Voice(VoiceEvent::Ended { .. }) => unless_said(true),
+            Inbound::Voice(VoiceEvent::Ended { reason }) => {
+                unless_said(*reason != EndedReason::Failed)
+            }
             _ => None,
         }
     }

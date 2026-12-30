@@ -17,7 +17,7 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 | `control` | Accessibility, capture, OCR, input, watching windows and downloads, drawing over other apps, permissions, takeover, stop | Post input without a `Permit` |
 | `engine` | Hardware tiers, model catalogue, verified downloads, engine processes, HTTP client | Listen on the network, send telemetry |
 | `harness` | Prompt layout, snapshots and diffs, state machine, fast path, verification, loop breaking, journal, waits, lessons, memory and routines | Post input directly |
-| `voice` | Microphone, voice activity, speech-to-text in up to two languages, end of turn, speech output | Keep the mic open after stop, unless it waits for its name. Store audio |
+| `voice` | Microphone and who may open it, voice activity, speech-to-text in up to two languages, end of turn, speech output | Keep the mic open after stop, unless it waits for its name. Open it for somebody who only types. Store audio |
 | `sound` | Tip's sounds and the music of the tour: one at a time, by rank, and never over anybody | Know what a task is. Keep anything open or in memory at rest |
 | `app` | Windows, tray, hotkeys, IPC, settings, the files for memory and routines, the clock, everything about models | Contain agent logic |
 | `integration` | Tests that run harness, voice, engine client and epoch counter together | Ship |
@@ -35,6 +35,8 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 7. **No network for the work itself.** What Tip runs on is downloaded, pinned to a revision and a SHA-256. A download that was cut off or stopped goes on by itself, and a damaged file is fetched again, without a question. macOS fetches the recognition of the person's own languages from Apple. On a connection that costs something, such as a phone's, nothing is fetched without a yes, and what is on its way rests until there is a better one (`app/src/network.rs`). Nothing else leaves the Mac.
 8. **Nothing sensitive in logs.** No audio, screenshots or typed text on disk. A routine keeps what it types, because the person asked for it to be kept. Text that was read on the screen is not kept, and passwords never are.
 9. **`policy` and `control` read keys alike.** Every name for a key or a modifier that `control` understands has to mean the same to `policy`, or a key becomes a way round a check. `fn` was one for a day.
+
+10. **Whoever only types has no open microphone.** Every way to a microphone wants a `Leave`, only `voice::Hearing` makes one, and not in this mode, so a new way in does not compile without it (`voice/src/hearing.rs`). Choosing the mode closes an open microphone and drops what was half said. The recognisers leave the memory, nothing for listening is fetched, and macOS is not asked for the microphone.
 
 ## Decisions backed by measurement on the target Mac (M5, 32 GB, macOS 27.3)
 
@@ -152,6 +154,7 @@ What the person wants remembered stands at the end of block 2 as `MEMORY` lines,
 | **Routines** | Learnt from what was done. Each step finds its control in the live window and passes the same gate as any other. At the first one that does not fit, the model takes over. A wait keeps its place, and nothing behind it is done before its time | `routine.rs`, `session/replay.rs` |
 | **Languages** | The language comes with the words, spoken or typed, and belongs to that one request. Typed words that could be in several count as the Mac's first language. Whoever speaks only English to Tip has a second recogniser beside Apple's, and one text is made of both | `route.rs`, `app/src/agent/tongues.rs` |
 
+- **Typing only** (`app/src/agent/writing.rs`). For the harness, somebody who writes is somebody who has begun to speak: work rests for as long as it takes. An ending that failed means that there were words nobody has read, and the task is held.
 - **One order for reading a request**, in `route.rs`, for final words, for answers begun early and for early commands.
 - **Stop ends everything**: the step, the waits, the lesson and the drawing. Work that has turned into waiting less than a second ago counts as work, because nobody presses faster than that. Closing the hollow later leaves waits alone.
 - **A question is answered, not proven.** If somebody only wants to know something, a line that was on the screen all along is proof enough, as long as the answer says what stands there. Otherwise the answer is still given, and marked as not checked.

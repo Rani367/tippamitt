@@ -276,7 +276,7 @@ fn checked(memory: Memory, before: &Memory, now: SystemTime) -> Result<Memory, F
             note.text = policy::clean(&note.text);
             if note.text.chars().count() > LONGEST_NOTE {
                 return Err(Fault::new(say!(
-                    "That is a lot to remember. Say it in one sentence of at most {n} letters.",
+                    "That is a lot to remember. Put it in one sentence of at most {n} letters.",
                     n = LONGEST_NOTE
                 )));
             }

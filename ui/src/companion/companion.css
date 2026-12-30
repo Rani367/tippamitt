@@ -89,6 +89,13 @@
 .waits li { display: flex; align-items: center; justify-content: space-between; gap: 0.625rem; font-size: var(--size-ui); }
 .composer-input { flex: 1 1 13rem; width: auto; max-height: 7rem; resize: none; }
 
+/* Writing: the question in large letters, and below it nothing but the field */
+.view-writing .composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.625rem; }
+.asks { font-family: var(--font-head); font-size: 1.5rem; font-weight: var(--weight-head); line-height: 1.16; letter-spacing: -0.01em; }
+:is(:lang(he), :lang(ar), :lang(ja)) .asks { line-height: 1.3; letter-spacing: 0; }
+.view-writing .composer-input { width: 100%; min-height: 2.75rem; max-height: 14rem; padding: 0.5rem 0.75rem; font-size: 1.125rem; }
+.view-writing .row { min-height: 2.25rem; }
+
 /* Driving: the mitt marks the step in progress */
 .view:is(.view-driving, .view-lesson) { padding-left: 6.25rem; }
 .now { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem; }

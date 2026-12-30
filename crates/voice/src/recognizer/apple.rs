@@ -19,6 +19,7 @@ type Release = unsafe extern "C" fn(*mut c_void);
 
 unsafe extern "C" {
     fn sky_asr_prepare(languages: *const c_char) -> i32;
+    safe fn sky_asr_let_go();
     fn sky_asr_open(
         languages: *const c_char,
         words: *const c_char,
@@ -62,6 +63,8 @@ pub struct AppleRecognizer {
 
 /// Loading the model takes a few seconds at worst. Beyond this the system service hangs.
 const PREPARE_LIMIT: Duration = Duration::from_secs(30);
+/// Nobody waits for the memory to be free, so this only keeps a service that hangs from holding up the rest.
+const LET_GO_LIMIT: Duration = Duration::from_secs(5);
 
 /// Runs `work` on a thread of its own and gives up on it after `limit`. A system call that never
 /// returns cannot be ended, so its thread is left behind.
@@ -113,6 +116,12 @@ impl Recognizer for AppleRecognizer {
             _ => Err(VoiceError::Recognition(
                 "the system speech service did not start".into(),
             )),
+        }
+    }
+
+    fn let_go(&mut self) {
+        if let Err(e) = within(LET_GO_LIMIT, || sky_asr_let_go()) {
+            tracing::warn!(error = %e, "the models of macOS stay in memory");
         }
     }
 

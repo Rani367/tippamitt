@@ -178,8 +178,9 @@ impl Waiting {
 }
 
 impl Engine {
-    /// `None` stops waiting for good.
+    /// `None` stops waiting for good. Nobody is waited for who only types.
     pub fn wait_for_name(&mut self, check: Option<Box<dyn NameCheck>>) {
+        let check = check.filter(|_| self.hearing.is_on());
         match (&self.name, check) {
             (Some(_), Some(_)) | (None, None) => {}
             (None, Some(check)) => self.name = Some(Name::new(check)),
@@ -194,10 +195,10 @@ impl Engine {
 
     /// Opens the microphone for the name. Only when nothing else is going on.
     pub(super) fn begin_waiting(&mut self, now: Instant) {
-        let Some(name) = self.name.as_mut().filter(|n| n.may_open(now)) else {
+        if !self.name.as_ref().is_some_and(|n| n.may_open(now)) {
             return;
-        };
-        let opened = self.parts.input.open_quietly().and_then(|format| {
+        }
+        let opened = self.open_input(true).and_then(|format| {
             Ok(Waiting {
                 front: FrontEnd::new(format, Way::default())?,
                 wake: Wake::new()
@@ -209,6 +210,7 @@ impl Engine {
                 last_audio: now,
             })
         });
+        let Some(name) = &mut self.name else { return };
         match opened {
             Ok(waiting) => {
                 (name.waiting, name.again, name.failures) = (Some(waiting), None, 0);

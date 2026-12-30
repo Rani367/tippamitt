@@ -24,7 +24,7 @@ const clock = new Clock();
 let ids = 0;
 const waiting: (() => Promise<void>)[] = [];
 
-const PHASES: TipPhase[] = ["resting", "listening", "thinking", "driving", "ready", "asking", "yielded", "done", "stuck", "asleep"];
+const PHASES: TipPhase[] = ["resting", "listening", "reading", "thinking", "driving", "ready", "asking", "yielded", "done", "stuck", "asleep"];
 const GROUNDS = ["light", "dark", "hollow", "amber"] as const;
 type Ground = (typeof GROUNDS)[number];
 
@@ -171,14 +171,27 @@ await section("strips", "Movement", "Frames at a fixed interval, left to right. 
   }
 });
 
-const COMPANIONS: [string, Phase | "heads_up", TaskScene, ((companion: Companion) => void)?][] = [
+const write = (words: string) => (companion: Companion): void => {
+  const input = companion.element.querySelector("textarea")!;
+  input.value = words;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+/** For somebody who only types. */
+const WRITERS: Shown[] = [
+  ["Typing only", "listening", "move"],
+  ["Typing only, with words", "listening", "move", write("Tell Sam that Friday works")],
+  ["Typing only, several lines", "listening", "move", write("Write to Priya:\n\nThe March invoice is in the budget sheet now, next to Travel. Could you check that this is the amount you expected?\nThanks")],
+  ["Typing only, while Tip waits", "listening", "wait"],
+  ["Typing only, a question", "asking", "question"],
+  ["Typing only, they have the mouse", "yielded", "takeover"],
+];
+
+type Shown = [string, Phase | "heads_up", TaskScene, ((companion: Companion) => void)?];
+const COMPANIONS: Shown[] = [
   ["Listening", "listening", "move"],
   ["Listening, a long request", "listening", "long"],
-  ["Typing instead", "listening", "reply", (companion) => {
-    const input = companion.element.querySelector("textarea")!;
-    input.value = "Tell Sam that Friday works";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  }],
+  ["Typing instead", "listening", "reply", write("Tell Sam that Friday works")],
   ["Thinking", "thinking", "move"],
   ["Driving", "driving", "move"],
   ["A heads-up", "heads_up", "reply"],
@@ -201,14 +214,14 @@ const COMPANIONS: [string, Phase | "heads_up", TaskScene, ((companion: Companion
 ];
 
 await section("companion", "The companion", "Every state on a light and a dark desktop, with a notch and once without.", (into) => {
-  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion) => void): void => {
-    const agent = new MockAgent(scene);
+  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion) => void, typesOnly = false): void => {
+    const agent = new MockAgent(scene, 1, undefined, () => typesOnly);
     if (phase === "heads_up") agent.holdHeadsUp(scene);
     else agent.hold(phase, scene);
     const desk = el("div", `desk desk-${kind}`, el("div", "desk-bar"));
     if (notch) desk.append(el("div", "desk-notch"));
     into.querySelector(`.desks-${kind}`)!.append(captioned(desk, name));
-    const bridge: Bridge = { ...mockBridge, onEvent: (handler) => agent.events.on(handler), onSignal: (handler) => agent.signal.on(handler), send: async (command) => agent.handle(command) };
+    const bridge: Bridge = { ...mockBridge, onEvent: (handler) => agent.events.on(handler), onSignal: (handler) => agent.signal.on(handler), onSettings: (handler) => mockBridge.onSettings((now) => handler({ ...now, typing_only: typesOnly })), send: async (command) => agent.handle(command) };
     const companion = new Companion(desk, bridge, { notch: notch ? { width: 185, height: 32 } : null, passive: true, reducedMotion: reduce });
     pending.push(() => {
       after?.(companion);
@@ -227,6 +240,7 @@ await section("companion", "The companion", "Every state on a light and a dark d
   into.append(el("div", "desks desks-light"), el("div", "desks desks-dark"));
   for (const kind of ["light", "dark"] as const) {
     for (const [name, phase, scene, after] of COMPANIONS) make(kind, name, phase, scene, true, after);
+    for (const [name, phase, scene, after] of WRITERS) make(kind, name, phase, scene, true, after, true);
     make(kind, "No notch", "stuck", "stuck", false);
   }
   // Events arrive after this script, as they would from another process.

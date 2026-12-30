@@ -94,7 +94,7 @@ function Empty({ shortcut, cleared }: { shortcut: string; cleared: boolean }) {
   return (
     <div className="empty">
       <h2>{cleared ? t("The list is empty") : t("Nothing here yet")}</h2>
-      {shortcut && <p><Sentence text={t("Press {keys} and say what you want done:")} keys={<Keys shortcut={shortcut} />} /></p>}
+      {shortcut && <p><Sentence text={t("Press {keys} and tell Tip what you want done:")} keys={<Keys shortcut={shortcut} />} /></p>}
       <ul>
         <li>{t("“What is on my calendar tomorrow?”")}</li>
         <li>{t("“Put the screenshots on my desktop into one folder.”")}</li>

@@ -327,7 +327,7 @@ impl Session {
             Heard::KeepOffer => match offer {
                 Some(text) => kept(self.keep_note(&text)),
                 None => stuck(say!(
-                    "Remember what? Say it in one sentence, such as “Remember that I use Safari”."
+                    "Remember what? Tell me in one sentence, such as “Remember that I use Safari”."
                 )),
             },
             Heard::Forget { what } => self.forget_one(&what),
@@ -337,7 +337,7 @@ impl Session {
                 Some(last) if self.is_known_anyway(&last) => {
                     let words = last.words.first().map(String::as_str);
                     done(say!(
-                        "I know that one already. Just say “{words}”",
+                        "I know that one already. Just ask for “{words}”",
                         words = words.unwrap_or_default()
                     ))
                 }
@@ -592,12 +592,12 @@ impl Session {
         self.keeping.just_learnt = Some(id);
         Ok(done(if is_unnamed {
             say!(
-                "I’ll do it the same way when you say “{words}”. Say “call it” and a better name if you like",
+                "I’ll do it the same way when you ask for “{words}”. Tell me “call it” and a better name if you like",
                 words = words
             )
         } else {
             say!(
-                "I’ll do it the same way when you say “{words}”",
+                "I’ll do it the same way when you ask for “{words}”",
                 words = words
             )
         }))
@@ -802,7 +802,7 @@ impl Session {
         let is_right = time.fits && is_time && time.days.last().is_some_and(|d| *d < 7);
         if !is_right {
             return Ok(stuck(say!(
-                "I can do it daily or on certain days of the week. Say it that way, or set it under Routines."
+                "I can do it daily or on certain days of the week. Ask for it that way, or set it under Routines."
             )));
         }
         // Said back in full, so that a mistake is heard.
@@ -876,7 +876,7 @@ impl Session {
             Err(e) => {
                 tracing::debug!(error = %e, "cannot watch");
                 return Ok(stuck(say!(
-                    "I learn from what I do myself. Ask me for it, and then say “remember how you did that”."
+                    "I learn from what I do myself. Ask me for it, and then tell me “remember how you did that”."
                 )));
             }
         };

@@ -8,8 +8,9 @@ use contract::voice::{EndedReason, VoiceEvent};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 use voice::{
-    AppleRecognizer, AudioInput, EnergyVad, InputFormat, Mode, Parts, RATE, Recognizer,
-    SessionConfig, Speaker, TextTurn, Transcript, Update, Utterance, VoiceError, VoiceSession,
+    AppleRecognizer, AudioInput, EnergyVad, Hearing, InputFormat, Leave, Mode, Parts, RATE,
+    Recognizer, SessionConfig, Speaker, TextTurn, Transcript, Update, Utterance, VoiceError,
+    VoiceSession,
 };
 
 const BLOCK: usize = 160;
@@ -242,7 +243,7 @@ struct Recording {
 }
 
 impl AudioInput for Recording {
-    fn open(&mut self) -> Result<InputFormat, VoiceError> {
+    fn open(&mut self, _: Leave) -> Result<InputFormat, VoiceError> {
         (self.opened, self.sent) = (Some(Instant::now()), 0);
         Ok(InputFormat {
             rate: 48_000,
@@ -315,6 +316,7 @@ fn a_hands_free_session_hears_one_request_despite_a_pause() {
     let (sender, events) = channel();
     let session = VoiceSession::spawn(
         parts,
+        Hearing::new(true),
         SessionConfig::default(),
         Box::new(move |e| drop(sender.send(e))),
     )

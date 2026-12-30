@@ -1,8 +1,8 @@
 //! Microphone input. The audio callback only copies samples into a lock-free ring.
 
-use crate::VoiceError;
 use crate::devices::quiet_microphone;
 use crate::permission::{Access, microphone_access};
+use crate::{Leave, VoiceError};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, DeviceId, ErrorKind, SupportedBufferSize};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -27,12 +27,13 @@ pub struct InputFormat {
 
 /// A source of live audio.
 pub trait AudioInput: Send {
-    /// Starts capturing from the current default input.
-    fn open(&mut self) -> Result<InputFormat, VoiceError>;
+    /// Starts capturing from the current default input. Nobody can call this without a [`Leave`], see
+    /// [`Hearing`](crate::Hearing).
+    fn open(&mut self, leave: Leave) -> Result<InputFormat, VoiceError>;
     /// Starts capturing from a microphone that costs nobody anything: built in or wired, never Bluetooth. Fails with
     /// [`VoiceError::NoMicrophone`] if there is none. Uses large buffers, because nobody waits for the sound.
-    fn open_quietly(&mut self) -> Result<InputFormat, VoiceError> {
-        self.open()
+    fn open_quietly(&mut self, leave: Leave) -> Result<InputFormat, VoiceError> {
+        self.open(leave)
     }
     /// Appends the interleaved samples captured since the last call.
     /// Fails with [`VoiceError::DeviceLost`] once the device is gone or audio went missing.
@@ -77,7 +78,7 @@ fn choose(quiet: bool) -> Option<cpal::Device> {
 }
 
 impl Microphone {
-    fn start(&mut self, quiet: bool) -> Result<InputFormat, VoiceError> {
+    fn start(&mut self, quiet: bool, _: Leave) -> Result<InputFormat, VoiceError> {
         self.close()?;
         // Without access macOS delivers silence instead of an error, so ask first.
         match microphone_access() {
@@ -154,12 +155,12 @@ impl Microphone {
 }
 
 impl AudioInput for Microphone {
-    fn open(&mut self) -> Result<InputFormat, VoiceError> {
-        self.start(false)
+    fn open(&mut self, leave: Leave) -> Result<InputFormat, VoiceError> {
+        self.start(false, leave)
     }
 
-    fn open_quietly(&mut self) -> Result<InputFormat, VoiceError> {
-        self.start(true)
+    fn open_quietly(&mut self, leave: Leave) -> Result<InputFormat, VoiceError> {
+        self.start(true, leave)
     }
 
     fn read(&mut self, out: &mut Vec<f32>) -> Result<(), VoiceError> {
@@ -286,7 +287,9 @@ mod tests {
     #[ignore = "needs microphone access"]
     fn live_microphone_opens_delivers_and_closes() {
         let mut microphone = Microphone::default();
-        let format = microphone.open().unwrap();
+        let format = microphone
+            .open(crate::Hearing::new(true).leave().unwrap())
+            .unwrap();
         assert!(microphone.is_open());
         std::thread::sleep(Duration::from_millis(500));
         let mut samples = Vec::new();

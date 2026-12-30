@@ -95,6 +95,8 @@ pub struct Shell {
     /// The tour is open. Listening is only for show, so the hollow stays closed.
     practising: AtomicBool,
     closing: AtomicBool,
+    /// The person has pressed the shortcut to type, and the field is not there yet.
+    awaits_field: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -153,6 +155,7 @@ impl Shell {
             epoch: AtomicU64::new(0),
             practising: AtomicBool::new(false),
             closing: AtomicBool::new(false),
+            awaits_field: AtomicBool::new(false),
             backend,
             data_dir,
         });
@@ -162,6 +165,7 @@ impl Shell {
             shell.rename_menus();
         }
         pointer::set_text_size(shell.settings().text_size.scale());
+        shell.follow_choice(shell.settings().typing_only)?;
         shell.hub.settings(shell.settings_now());
 
         let listener = Arc::downgrade(&shell);
@@ -330,6 +334,23 @@ impl Shell {
                 companion::take_keyboard(&self.app);
             }
             Some(Act::CheckLater(count)) => self.check_later(count),
+            Some(Act::Write) => {
+                if !self.practising.load(Ordering::Relaxed) {
+                    self.phases.fetch_add(1, Ordering::Relaxed);
+                    companion::open(&self.app);
+                    // At once, so that the first letters are not typed into another app. The page keeps them for the field.
+                    self.awaits_field.store(true, Ordering::Relaxed);
+                    let app = self.app.clone();
+                    let _ = self
+                        .app
+                        .run_on_main_thread(move || companion::take_keyboard(&app));
+                }
+                self.command(UiCommand::StartListening);
+            }
+            Some(Act::PutAway) => {
+                self.awaits_field.store(false, Ordering::Relaxed);
+                self.command(UiCommand::StopListening);
+            }
         }
     }
 
@@ -346,10 +367,21 @@ impl Shell {
     pub fn talk_from_menu(self: &Arc<Self>) {
         let now = Instant::now();
         // The same as a tap on the shortcut.
-        for act in [lock(&self.talk).press(now), lock(&self.talk).release(now)] {
+        let presses = [self.pressed(now), lock(&self.talk).release(now)];
+        for act in presses {
             if !matches!(act, Some(Act::CheckLater(_))) {
                 self.act(act);
             }
+        }
+    }
+
+    /// The shortcut went down. On the main thread.
+    fn pressed(&self, now: Instant) -> Option<Act> {
+        if self.settings().typing_only {
+            let has_keyboard = companion::has_keyboard(&self.app);
+            lock(&self.talk).press_to_write(has_keyboard)
+        } else {
+            lock(&self.talk).press(now)
         }
     }
 
@@ -361,7 +393,7 @@ impl Shell {
                 let Some(shell) = shell.upgrade() else { return };
                 let now = Instant::now();
                 let act = match event.state {
-                    ShortcutState::Pressed => lock(&shell.talk).press(now),
+                    ShortcutState::Pressed => shell.pressed(now),
                     ShortcutState::Released => lock(&shell.talk).release(now),
                 };
                 shell.act(act);
@@ -554,6 +586,9 @@ impl Shell {
         }
         match phase {
             Phase::Resting => {
+                if self.settings().typing_only {
+                    companion::give_keyboard_back(&self.app);
+                }
                 let shell = self.clone();
                 tauri::async_runtime::spawn(async move {
                     // As long as nothing has happened since, and longer while the person writes in the panel.
@@ -570,6 +605,14 @@ impl Shell {
                     }
                 });
             }
+            // Something of Tip's may have taken it since the press, such as a click that was under way.
+            Phase::Listening if self.awaits_field.swap(false, Ordering::Relaxed) => {
+                companion::take_keyboard(&self.app);
+            }
+            // Whoever typed goes on in their own app, and does not have to click there first.
+            Phase::Done | Phase::Stuck if self.settings().typing_only => {
+                companion::give_keyboard_back(&self.app);
+            }
             Phase::Driving => companion::give_keyboard_back(&self.app),
             Phase::Yielded if is_their_turn => companion::give_keyboard_back(&self.app),
             _ => {}
@@ -577,6 +620,27 @@ impl Shell {
     }
 
     // Settings and history.
+
+    /// Whether the person speaks or only types changes what the shortcut and Esc mean, and what the menu bar says.
+    fn follow_choice(&self, types_only: bool) -> tauri::Result<()> {
+        lock(&self.stance).types_only(types_only);
+        // Somebody who speaks again waits for no field.
+        self.awaits_field.store(false, Ordering::Relaxed);
+        self.menu_bar.show_choice(types_only)
+    }
+
+    /// From the menu bar, which has nobody to tell when it does not work but its own picture. On the main thread.
+    pub fn switch_typing(self: &Arc<Self>) {
+        let shell = self.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let on = !shell.settings().typing_only;
+            let patch = [("typing_only".to_owned(), Value::Bool(on))];
+            if let Err(fault) = shell.change_settings(patch.into_iter().collect()) {
+                let _ = shell.menu_bar.show_choice(!on);
+                shell.report(&say!("Tip could not do that"), fault);
+            }
+        });
+    }
 
     pub fn settings(&self) -> Settings {
         lock(&self.settings).get().clone()
@@ -614,7 +678,13 @@ impl Shell {
             if login_moved {
                 login::set(next.open_at_login)?;
             }
-            lock(&self.settings).replace(next.clone())
+            // The backend hears of it before anybody else can act on it. Whoever has just chosen to type and presses the
+            // shortcut must not be heard first.
+            let mut settings = lock(&self.settings);
+            settings.replace(next.clone())?;
+            words::set(next.tongue(&languages()));
+            let _ = self.jobs.send(Job::Settings(next.clone()));
+            Ok(())
         })();
         if let Err(fault) = saved {
             if moved {
@@ -631,15 +701,18 @@ impl Shell {
             }
             let _ = self.menu_bar.show_shortcut(Some(&new_keys));
         }
-        words::set(next.tongue(&languages()));
         if before.language != next.language {
             self.rename_menus();
         }
         if before.text_size != next.text_size {
             pointer::set_text_size(next.text_size.scale());
         }
+        if before.typing_only != next.typing_only
+            && let Err(e) = self.follow_choice(next.typing_only)
+        {
+            tracing::warn!("the menu bar item was not updated: {e}");
+        }
         self.hub.settings(next.clone());
-        let _ = self.jobs.send(Job::Settings(next.clone()));
         Ok(next)
     }
 

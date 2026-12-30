@@ -174,7 +174,7 @@ impl Core {
 
     /// In hands-free mode a question can be answered by simply speaking, also after a long task.
     pub(super) fn listen_for_answer(self: &Arc<Self>, desk: &mut Desk) {
-        let hands_free = lock(&self.settings).hands_free;
+        let hands_free = lock(&self.settings).hands_free && self.hearing.is_on();
         if hands_free && desk.by_voice && !desk.practice && desk.talk.may_open_for_answer() {
             desk.talk.mode = Mode::HandsFree;
             (desk.talk.single, desk.talk.unasked) = (false, true);
@@ -353,7 +353,7 @@ impl Core {
         self.practised(desk, false, "", "", false);
     }
 
-    fn practised(
+    pub(super) fn practised(
         self: &Arc<Self>,
         desk: &mut Desk,
         listening: bool,
@@ -389,6 +389,9 @@ impl Core {
         if desk.talk.deaf && is_speech {
             // The recogniser works on its own thread, and this was on its way when the person stopped.
             return;
+        }
+        if !self.hearing.is_on() {
+            return self.heard_after_all(desk, event);
         }
         if matches!(event, VoiceEvent::Final { .. } | VoiceEvent::Ended { .. }) {
             (desk.talk.announced, desk.talk.by_key) = (false, false);
@@ -476,6 +479,28 @@ impl Core {
         }
     }
 
+    /// The person only types by now, and this was still on its way. It must not disturb what they write.
+    fn heard_after_all(self: &Arc<Self>, desk: &mut Desk, event: VoiceEvent) {
+        match event {
+            VoiceEvent::NameWatch { on } => {
+                desk.talk.name.on = on;
+                self.publish(desk, UiEvent::NameWatch { on, off: None });
+            }
+            VoiceEvent::Mic { open } => {
+                desk.talk.name.takes_microphone(false);
+                self.show_microphone(desk, open);
+            }
+            VoiceEvent::Talking { on } => self.sounds.tip(on),
+            VoiceEvent::Ended { .. } => self.ear_is_closed(),
+            // It could not be switched off, which nobody may keep from them.
+            VoiceEvent::Failed {
+                kind: VoiceFailure::Microphone,
+                ..
+            } => self.harness.voice(event),
+            _ => {}
+        }
+    }
+
     /// The name was heard. The same as pressing the shortcut, only that the microphone is open already and nobody will let
     /// go of a key.
     fn called(self: &Arc<Self>, desk: &mut Desk) {
@@ -525,13 +550,13 @@ impl Core {
     }
 
     /// The first time, macOS can still ask by itself.
-    fn ask_for_microphone(&self, kind: VoiceFailure) {
+    fn ask_for_microphone(self: &Arc<Self>, kind: VoiceFailure) {
         use crate::types::PermissionState;
         if kind == VoiceFailure::MicrophoneAccess {
-            let mac = self.mac.clone();
+            let core = self.clone();
             self.runtime.spawn_blocking(move || {
-                if mac.permissions().microphone == PermissionState::Unknown
-                    && let Err(fault) = mac.request(Permission::Microphone)
+                if core.mac.permissions().microphone == PermissionState::Unknown
+                    && let Err(fault) = core.request(Permission::Microphone)
                 {
                     tracing::warn!("{fault}");
                 }
@@ -602,12 +627,14 @@ impl Core {
         });
     }
 
-    /// Uses the voice files that are here. The session checks each one, and does without those it does not like.
+    /// Uses the voice files that are here. The session checks each one, and does without those it does not like. Whoever only
+    /// types needs none for listening.
     pub(super) fn use_voice_files(&self) {
         #[cfg(feature = "parakeet")]
         self.with_voice(|voice| {
             voice.use_phonon(super::ears::better_voice(&self.library));
-            voice.use_models(Some(super::ears::files(&self.library, &self.places)))
+            let hears = self.hearing.is_on();
+            voice.use_models(hears.then(|| super::ears::files(&self.library, &self.places)))
         });
     }
 }

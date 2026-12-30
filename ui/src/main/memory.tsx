@@ -85,7 +85,7 @@ export function MemoryPage() {
           <section className="group">
             <h2>{t("What you told Tip")}</h2>
             <Add change={change} />
-            {rows.length === 0 ? <p className="quiet">{t("Nothing yet. Say “Remember that Sam means Sam Okafor”, or write it here.")}</p> : (
+            {rows.length === 0 ? <p className="quiet">{t("Nothing yet. Tell Tip “Remember that Sam means Sam Okafor”, or write it here.")}</p> : (
               <ul className="rows">
                 {rows.map((note) => (
                   <li key={note.id} className="note">

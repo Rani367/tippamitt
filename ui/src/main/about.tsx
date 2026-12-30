@@ -28,7 +28,7 @@ function Inside({ details }: { details: boolean }) {
   const here = models?.filter((m) => m.state === "ready") ?? [];
   return (
     <>
-      <p>{t("Tip lives on this Mac. What you say and what is on your screen stay here.")}</p>
+      <p>{t("Tip lives on this Mac. What you tell him and what is on your screen stay here.")}</p>
       {version && <p className="quiet">{t("Version {version}", { version })}</p>}
       {details && <Details here={here} mac={mac} engine={engine} />}
       <h3>{t("With thanks to")}</h3>

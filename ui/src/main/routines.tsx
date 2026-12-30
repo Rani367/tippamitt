@@ -96,7 +96,7 @@ export function Routines({ busy }: { busy: boolean }) {
             <h2>{t("Nothing learnt yet")}</h2>
             <ol className="steps">
               <li><span>{t("Ask Tip for something you need often, such as “Put my screenshots into one folder.”")}</span></li>
-              <li><span>{t("When it’s done, say “Remember how you did that.”")}</span></li>
+              <li><span>{t("When it’s done, tell him “Remember how you did that.”")}</span></li>
               <li><span>{t("From then on Tip does it whenever you ask, or by the clock.")}</span></li>
             </ol>
           </div>

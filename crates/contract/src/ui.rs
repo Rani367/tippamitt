@@ -233,10 +233,16 @@ pub enum UiEvent {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiCommand {
-    /// Open the microphone. During work this is the person speaking up, and while a question is open it is their answer.
+    /// Open the microphone. During work this is the person speaking up, and while a question is open it is their answer. If
+    /// they only type, no microphone is opened, and the work rests until they have written.
     StartListening,
-    /// Close the microphone. What was said until now counts, as if the person had let go of the key.
+    /// Close the microphone. What was said until now counts, as if the person had let go of the key. If they only type, they
+    /// have left the field.
     StopListening,
+    /// The person only types, and there are words in the field that were not sent, or no longer.
+    Draft {
+        on: bool,
+    },
     /// Typed words. They replace anything that is being said.
     Submit {
         text: String,
@@ -256,7 +262,8 @@ pub enum UiCommand {
     Stop,
     /// The person has read the result or the problem. Changes nothing else.
     Dismiss,
-    /// While on, listening only shows the words as `UiEvent::Practice`, and nothing said becomes a request.
+    /// While on, listening only shows the words as `UiEvent::Practice`, and nothing said becomes a request. If the person
+    /// only types, the shortcut shows as a `Practice` that listens and is over at once.
     Practice {
         on: bool,
     },

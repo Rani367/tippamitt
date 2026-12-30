@@ -113,6 +113,20 @@ describe("reduce", () => {
     expect(viewOf(START, true)).toBe("listening");
     expect(viewOf(START, false)).toBe("hidden");
   });
+
+  it("has a field for somebody who only types, and it goes when he does", () => {
+    const writes = fold({ type: "phase", phase: "listening", epoch: 1 });
+    expect([viewOf(writes, false, true), viewOf(START, true, true)]).toEqual(["writing", "hidden"]);
+  });
+
+  it("knows whether there is work that rests while they write", () => {
+    const listening = (epoch: number): UiEvent => ({ type: "phase", phase: "listening", epoch });
+    expect(fold(listening(1)).amid).toBe(false);
+    const amid = fold({ type: "phase", phase: "driving", epoch: 1 }, listening(2), listening(3));
+    expect(amid.amid).toBe(true);
+    expect(fold({ type: "phase", phase: "done", epoch: 1 }, listening(2)).amid).toBe(false);
+    expect(reduce(reduce(amid, { type: "phase", phase: "resting", epoch: 4 }), listening(5)).amid).toBe(false);
+  });
 });
 
 describe("words", () => {

@@ -38,6 +38,9 @@ pub struct Settings {
     pub shortcut: String,
     /// What woke Tip until something else on this Mac turned out to use it. `None` once the person has picked one.
     pub shortcut_before: Option<String>,
+    /// The person never speaks to Tip, and no microphone is ever opened.
+    pub typing_only: bool,
+    /// Counts while they speak.
     pub hands_free: bool,
     pub spoken_replies: bool,
     pub sounds: bool,
@@ -61,6 +64,7 @@ impl Default for Settings {
         Self {
             shortcut: shortcut::CANDIDATES[0].into(),
             shortcut_before: None,
+            typing_only: false,
             hands_free: true,
             spoken_replies: false,
             sounds: true,
@@ -349,6 +353,7 @@ mod tests {
             &Settings {
                 shortcut: "ctrl+opt+space".into(),
                 shortcut_before: None,
+                typing_only: false,
                 hands_free: false,
                 spoken_replies: true,
                 sounds: false,
@@ -381,6 +386,41 @@ mod tests {
         })
         .unwrap();
         assert!(!SettingsFile::open(dir.path()).get().hands_free);
+    }
+
+    /// Nobody who speaks loses the microphone over an update, and nobody who types gets one.
+    #[test]
+    fn typing_only_is_never_a_default_and_never_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        for old in [
+            r#"{ "hands_free": false }"#,
+            r#"{ "edition": 2, "hands_free": true }"#,
+            r#"{ "edition": 2, "typing_only": "sometimes" }"#,
+        ] {
+            std::fs::write(&path, old).unwrap();
+            assert!(!SettingsFile::open(dir.path()).get().typing_only, "{old}");
+        }
+        let mut file = SettingsFile::open(dir.path());
+        let typing = Settings {
+            typing_only: true,
+            hands_free: false,
+            ..file.get().clone()
+        };
+        file.replace(typing.clone()).unwrap();
+        assert_eq!(SettingsFile::open(dir.path()).get(), &typing);
+        // A later version, with one setting more.
+        let text = std::fs::read_to_string(&path).unwrap();
+        let later = text.replacen('{', r#"{ "from_the_future": 3,"#, 1);
+        std::fs::write(&path, later).unwrap();
+        let mut file = SettingsFile::open(dir.path());
+        assert_eq!(file.get(), &typing);
+        let speaks = file.get().with(patch(json!({ "typing_only": false })));
+        file.replace(speaks.unwrap()).unwrap();
+        assert!(
+            !file.get().typing_only && !file.get().hands_free,
+            "as before"
+        );
     }
 
     #[test]

@@ -226,7 +226,7 @@ impl Stage {
             carry: Box::new(|_| {}),
             shown: Duration::ZERO,
             mac: mac.clone(),
-            voice: Box::new(|_| Err(VoiceError::NoMicrophone)),
+            voice: Box::new(|_, _| Err(VoiceError::NoMicrophone)),
             hears_only_english: || false,
             network: tokio::sync::watch::channel(Default::default()).1,
             engines: Arc::new(NoEngine),

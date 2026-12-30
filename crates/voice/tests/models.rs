@@ -6,9 +6,9 @@ use common::{models, noise, spoken};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use voice::{
-    AppleRecognizer, FRAME, Pair, ParakeetRecognizer, RATE, Recognizer, SessionConfig, SileroVad,
-    SmartTurn, SpeechModels, Stage, Transcript, TurnModel, Update, Utterance, VoiceActivity,
-    VoiceSession,
+    AppleRecognizer, FRAME, Hearing, Pair, ParakeetRecognizer, RATE, Recognizer, SessionConfig,
+    SileroVad, SmartTurn, SpeechModels, Stage, Transcript, TurnModel, Update, Utterance,
+    VoiceActivity, VoiceSession,
 };
 
 /// Waits for the end and returns what came before it too.
@@ -310,8 +310,15 @@ fn wait_for(session: &VoiceSession, stages: &[Stage]) {
 #[test]
 fn a_session_uses_each_model_while_its_file_is_there() {
     let Some(real) = models() else { return };
-    let session =
-        |locale| VoiceSession::system(locale, SessionConfig::default(), Box::new(|_| ())).unwrap();
+    let session = |locale| {
+        VoiceSession::system(
+            locale,
+            Hearing::new(true),
+            SessionConfig::default(),
+            Box::new(|_| ()),
+        )
+        .unwrap()
+    };
     let look = |session: &VoiceSession, folder: &Folder| {
         session.use_models(Some(folder.models.clone())).unwrap();
     };
@@ -353,6 +360,39 @@ fn a_session_uses_each_model_while_its_file_is_there() {
     wait_for(&german, &[Stage::Activity, Stage::Turn]);
 }
 
+/// They take up a gigabyte, and nobody is going to speak.
+#[test]
+fn a_session_lets_go_of_every_model_while_the_person_only_types() {
+    let Some(real) = models() else { return };
+    let folder = Folder::new("typing", &real);
+    let hearing = Hearing::new(false);
+    let session = VoiceSession::system(
+        "en-US",
+        hearing.clone(),
+        SessionConfig::default(),
+        Box::new(|_| ()),
+    )
+    .unwrap();
+    session.use_models(Some(folder.models.clone())).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(session.downloaded_stages(), []);
+    let turn = |on| {
+        hearing.set(on);
+        session.follow_hearing().unwrap();
+    };
+    turn(true);
+    wait_for(&session, &Stage::ALL);
+    turn(false);
+    wait_for(&session, &[]);
+    // Off again before anything was loaded.
+    turn(true);
+    turn(false);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(session.downloaded_stages(), []);
+    let left = std::fs::read_dir(&folder.root).unwrap().count();
+    assert_eq!(left, 3, "loading leaves nothing behind");
+}
+
 #[test]
 fn a_damaged_model_changes_nothing() {
     let Some(real) = models() else { return };
@@ -363,8 +403,13 @@ fn a_damaged_model_changes_nothing() {
         // Right size, wrong content, and no space on the disk.
         std::fs::File::create(path).unwrap().set_len(size).unwrap();
     }
-    let session =
-        VoiceSession::system("en-US", SessionConfig::default(), Box::new(|_| ())).unwrap();
+    let session = VoiceSession::system(
+        "en-US",
+        Hearing::new(true),
+        SessionConfig::default(),
+        Box::new(|_| ()),
+    )
+    .unwrap();
     session.use_models(Some(folder.models.clone())).unwrap();
     wait_for(&session, &[Stage::Turn]);
     std::thread::sleep(Duration::from_millis(500));

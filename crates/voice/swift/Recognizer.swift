@@ -55,6 +55,14 @@ public func asrPrepare(_ languages: UnsafePointer<CChar>) -> Int32 {
     return blocking(.failed) { await AnalyzerUtterance.prepare(locales) }.rawValue
 }
 
+/// Lets go of the models that were kept for the next time. Blocks.
+@_cdecl("sky_asr_let_go")
+public func asrLetGo() {
+    // The older recogniser keeps nothing in here.
+    guard #available(macOS 26.0, *) else { return }
+    blocking(()) { await SpeechModels.endRetention() }
+}
+
 /// Calls `found` at once for each language: its place in the list, its `Readiness`, and the code that macOS has for it, such
 /// as `en-US` for `en-IL`. Loads nothing. Blocks.
 @_cdecl("sky_asr_languages")

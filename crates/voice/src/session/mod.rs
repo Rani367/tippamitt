@@ -18,8 +18,8 @@ use crate::recognizer::Pair;
 use crate::speaker::Phonon;
 use crate::speaker::Polyglot;
 use crate::{
-    AppleSynthesizer, EnergyVad, LevelMeter, Microphone, PlayerSpeaker, Recognizer, Speakers,
-    TextTurn, VoiceError,
+    AppleSynthesizer, EnergyVad, Hearing, LevelMeter, Microphone, PlayerSpeaker, Recognizer,
+    Speakers, TextTurn, VoiceError,
 };
 #[cfg(feature = "parakeet")]
 use crate::{SpeechModels, Stage, TurnModel, VoiceActivity};
@@ -48,6 +48,7 @@ pub(crate) enum Part {
 
 enum Command {
     WarmUp,
+    Hearing,
     Start(Mode),
     Join(Mode),
     Share(Box<dyn OwnSounds>),
@@ -95,9 +96,11 @@ struct System<'a> {
 
 impl VoiceSession {
     /// Uses the Mac's microphone, on-device Apple recognition and the system voice.
-    /// Opens nothing yet. `locale` is an identifier such as `en-US`.
+    /// Opens nothing yet. `locale` is an identifier such as `en-US`. While `hearing` is off, no microphone is opened and
+    /// nothing that understands speech is loaded.
     pub fn system(
         locale: &str,
+        hearing: Hearing,
         config: SessionConfig,
         events: EventSink,
     ) -> Result<Self, VoiceError> {
@@ -115,7 +118,7 @@ impl VoiceSession {
             activity: Box::new(EnergyVad::new()),
             turn: Box::new(TextTurn),
         };
-        let session = Self::assemble(parts, Some(system), config, events)?;
+        let session = Self::assemble(parts, Some(system), hearing, config, events)?;
         session.send(Command::WarmUp)?;
         Ok(session)
     }
@@ -123,16 +126,18 @@ impl VoiceSession {
     /// Uses the given stages and no others.
     pub fn spawn(
         parts: Parts,
+        hearing: Hearing,
         config: SessionConfig,
         events: EventSink,
     ) -> Result<Self, VoiceError> {
-        Self::assemble(parts, None, config, events)
+        Self::assemble(parts, None, hearing, config, events)
     }
 
     /// With a `system`, downloaded models may replace stages later on.
     fn assemble(
         parts: Parts,
         system: Option<System<'_>>,
+        hearing: Hearing,
         config: SessionConfig,
         events: EventSink,
     ) -> Result<Self, VoiceError> {
@@ -141,7 +146,7 @@ impl VoiceSession {
         #[cfg(feature = "parakeet")]
         let downloaded = Arc::default();
         let worker = Worker {
-            engine: Engine::new(parts, config, events, meter.clone()),
+            engine: Engine::new(parts, hearing, config, events, meter.clone()),
             #[cfg(feature = "parakeet")]
             upgrade: system.as_ref().map(|s| {
                 upgrade::Upgrade::new(
@@ -188,7 +193,14 @@ impl VoiceSession {
             .clone()
     }
 
-    /// Opens the microphone, and silences the app if it is talking.
+    /// The [`Hearing`] was switched. If it is off now, an open microphone closes, what was half said is dropped, which ends
+    /// with `Ended { reason: Stopped }`, and what understands speech leaves the memory. If it is on, that is loaded again.
+    pub fn follow_hearing(&self) -> Result<(), VoiceError> {
+        self.send(Command::Hearing)
+    }
+
+    /// Opens the microphone, and silences the app if it is talking. If the person only types, `Ended { reason: Stopped }`
+    /// is all that follows.
     pub fn start(&self, mode: Mode) -> Result<(), VoiceError> {
         self.send(Command::Start(mode))
     }
@@ -345,6 +357,18 @@ impl Worker {
         let hush = !matches!(command, Command::Join(_));
         match command {
             Command::WarmUp => engine.warm_up(),
+            Command::Hearing => {
+                // Off: gives back the models of our own, too.
+                #[cfg(feature = "parakeet")]
+                if let Some(upgrade) = &mut self.upgrade {
+                    upgrade.check(engine);
+                }
+                if engine.hearing.is_on() {
+                    engine.prepare_to_hear();
+                } else {
+                    engine.stop_hearing(now);
+                }
+            }
             Command::Start(mode) | Command::Join(mode) => {
                 #[cfg(feature = "parakeet")]
                 if let Some(upgrade) = &mut self.upgrade {

@@ -11,7 +11,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{
     AppHandle, Manager, Wry,
     image::Image,
-    menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder},
+    menu::{
+        CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItem, MenuItemBuilder,
+        SubmenuBuilder,
+    },
     tray::{TrayIcon, TrayIconBuilder},
 };
 use tauri_plugin_global_shortcut::Shortcut;
@@ -27,8 +30,10 @@ pub enum Pose {
 }
 
 impl Pose {
-    fn of(phase: Phase) -> Pose {
+    fn of(phase: Phase, types_only: bool) -> Pose {
         match phase {
+            // His mitt is behind his ear only for somebody who speaks.
+            Phase::Listening if types_only => Pose::Perched,
             Phase::Resting | Phase::Done => Pose::Perched,
             Phase::Listening => Pose::Listening,
             Phase::Thinking | Phase::Driving => Pose::Gliding,
@@ -59,8 +64,10 @@ const WORK_AT: usize = 2;
 const LONGEST: usize = 70;
 
 /// What VoiceOver and the pointer are told about the item, because the picture is never the only signal.
-fn status(phase: Phase, hears_name: bool) -> String {
+fn status(phase: Phase, hears_name: bool, types_only: bool) -> String {
     match phase {
+        Phase::Resting if types_only => say!("Tip is ready"),
+        Phase::Listening if types_only => say!("Tip is reading along"),
         Phase::Resting if hears_name => say!("Tip is listening for its name"),
         Phase::Resting => say!("Tip is resting"),
         Phase::Listening => say!("Tip is listening"),
@@ -78,6 +85,7 @@ pub struct MenuBar {
     menu: Menu<Wry>,
     open: MenuItem<Wry>,
     ask: MenuItem<Wry>,
+    typing: CheckMenuItem<Wry>,
     settings: MenuItem<Wry>,
     quit: MenuItem<Wry>,
     line: Mutex<Line>,
@@ -92,6 +100,8 @@ struct Line {
     shortcut: String,
     /// The microphone is open for Tip's name and nothing else.
     hears_name: bool,
+    /// The person never speaks.
+    types_only: bool,
     waits: Vec<Wait>,
 }
 
@@ -105,10 +115,11 @@ impl MenuBar {
         let item = |id: &str| MenuItemBuilder::with_id(id, "").build(app);
         let (open, ask) = (item("open")?, item("ask")?);
         let (settings, quit) = (item("settings")?, item("quit")?);
+        let typing = CheckMenuItemBuilder::with_id("typing", "").build(app)?;
         let menu = MenuBuilder::new(app)
             .items(&[&open, &ask])
             .separator()
-            .items(&[&settings, &quit])
+            .items(&[&typing, &settings, &quit])
             .build()?;
         let icon = TrayIconBuilder::with_id("tip")
             .icon_templated(Pose::Perched.image())
@@ -120,6 +131,7 @@ impl MenuBar {
             menu,
             open,
             ask,
+            typing,
             settings,
             quit,
             line: Mutex::default(),
@@ -132,6 +144,7 @@ impl MenuBar {
     /// Everything again, in the language of now. On the main thread, like all that follows.
     pub fn write_words(&self) -> tauri::Result<()> {
         self.open.set_text(say!("Open Tippamitt"))?;
+        self.typing.set_text(say!("Type only, microphone off"))?;
         self.settings.set_text(say!("Settings…"))?;
         self.quit.set_text(say!("Quit Tippamitt"))?;
         self.write_ask()?;
@@ -150,11 +163,28 @@ impl MenuBar {
         self.write_status()
     }
 
+    /// macOS has set the mark by itself when the item was chosen, and here it follows what is so.
+    pub fn show_choice(&self, types_only: bool) -> tauri::Result<()> {
+        let line = {
+            let mut line = lock(&self.line);
+            line.types_only = types_only;
+            line.clone()
+        };
+        self.typing.set_checked(types_only)?;
+        self.icon
+            .set_icon_templated(Some(Pose::of(line.phase, types_only).image()))?;
+        self.write_status()?;
+        self.write_ask()
+    }
+
     pub fn show_phase(&self, phase: Phase) -> tauri::Result<()> {
-        let before = std::mem::replace(&mut lock(&self.line).phase, phase);
-        if Pose::of(before) != Pose::of(phase) {
-            self.icon
-                .set_icon_templated(Some(Pose::of(phase).image()))?;
+        let (before, types_only) = {
+            let mut line = lock(&self.line);
+            (std::mem::replace(&mut line.phase, phase), line.types_only)
+        };
+        let pose = Pose::of(phase, types_only);
+        if Pose::of(before, types_only) != pose {
+            self.icon.set_icon_templated(Some(pose.image()))?;
         }
         if works(before) != works(phase) {
             self.write_work()?;
@@ -172,13 +202,14 @@ impl MenuBar {
     fn write_status(&self) -> tauri::Result<()> {
         let line = lock(&self.line).clone();
         self.icon
-            .set_tooltip(Some(status(line.phase, line.hears_name)))
+            .set_tooltip(Some(status(line.phase, line.hears_name, line.types_only)))
     }
 
     /// The shortcut is plain text, because a real menu key would fire a second time while the menu is open.
     fn write_ask(&self) -> tauri::Result<()> {
         let line = lock(&self.line).clone();
-        self.ask.set_text(ask_line(line.phase, &line.shortcut))
+        let speaks = line.phase == Phase::Listening && !line.types_only;
+        self.ask.set_text(ask_line(speaks, &line.shortcut))
     }
 
     fn write_work(&self) -> tauri::Result<()> {
@@ -225,8 +256,9 @@ fn work_lines(phase: Phase, waits: &[Wait]) -> Vec<(String, String, bool)> {
         .collect()
 }
 
-fn ask_line(phase: Phase, shortcut: &str) -> String {
-    let action = if phase == Phase::Listening {
+/// `speaks`: they are in the middle of a sentence.
+fn ask_line(speaks: bool, shortcut: &str) -> String {
+    let action = if speaks {
         say!("That’s all I wanted to say")
     } else {
         say!("Ask something")
@@ -283,6 +315,7 @@ pub fn chosen(app: &AppHandle, id: &str) {
     match id {
         "open" => window::open(app, None),
         "ask" => shell.talk_from_menu(),
+        "typing" => shell.switch_typing(),
         "stop" => shell.command(UiCommand::Stop),
         "about" => window::open(app, Some(about_page(NSEvent::modifierFlags_class()))),
         "settings" => window::open(app, Some(Page::Settings)),
@@ -329,11 +362,8 @@ mod tests {
 
     #[test]
     fn the_menu_line_names_the_action_and_the_shortcut() {
-        assert_eq!(
-            ask_line(Phase::Resting, "⌃⇧Space"),
-            "Ask something (⌃⇧Space)"
-        );
-        assert_ne!(ask_line(Phase::Listening, ""), ask_line(Phase::Resting, ""));
+        assert_eq!(ask_line(false, "⌃⇧Space"), "Ask something (⌃⇧Space)");
+        assert_ne!(ask_line(true, ""), ask_line(false, ""));
     }
 
     #[test]
@@ -384,18 +414,28 @@ mod tests {
 
     #[test]
     fn an_open_microphone_is_never_called_rest() {
-        assert_eq!(status(Phase::Resting, false), "Tip is resting");
+        assert_eq!(status(Phase::Resting, false, false), "Tip is resting");
         assert_eq!(
-            status(Phase::Resting, true),
+            status(Phase::Resting, true, false),
             "Tip is listening for its name"
         );
-        assert_eq!(status(Phase::Driving, true), "Tip is using your Mac");
+        assert_eq!(status(Phase::Driving, true, false), "Tip is using your Mac");
+    }
+
+    #[test]
+    fn nobody_is_listened_to_who_only_types() {
+        assert_eq!(Pose::of(Phase::Listening, true), Pose::Perched);
+        for phase in [Phase::Resting, Phase::Listening] {
+            let words = status(phase, false, true);
+            assert!(!words.contains("listening") && !words.contains("resting"));
+        }
+        assert_eq!(status(Phase::Stuck, false, true), "Tip is stuck");
     }
 
     #[test]
     fn waiting_for_the_person_never_looks_like_resting() {
         for phase in [Phase::Asking, Phase::Stuck, Phase::Yielded] {
-            assert_ne!(Pose::of(phase), Pose::of(Phase::Resting));
+            assert_ne!(Pose::of(phase, false), Pose::of(Phase::Resting, false));
         }
     }
 }

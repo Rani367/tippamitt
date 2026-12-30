@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::sync::watch;
 use voice::{
-    AppleRecognizer, EventSink, Heard, Languages, Recognizer, SessionConfig, VoiceError,
+    AppleRecognizer, EventSink, Heard, Hearing, Languages, Recognizer, SessionConfig, VoiceError,
     VoiceSession,
 };
 
@@ -52,17 +52,23 @@ fn primary(code: &str) -> &str {
 }
 
 /// The voice of this Mac. It hears the person's first language at once, and the second as soon as macOS has told which ones
-/// it knows.
+/// it knows. For somebody who only types nothing is loaded or fetched before they speak again.
 pub fn voice(
     events: EventSink,
+    hearing: Hearing,
     network: watch::Receiver<Network>,
 ) -> Result<VoiceSession, VoiceError> {
-    let session = VoiceSession::system(&mac::locale(), SessionConfig::default(), events)?;
+    let session = VoiceSession::system(
+        &mac::locale(),
+        hearing.clone(),
+        SessionConfig::default(),
+        events,
+    )?;
     let languages = session.languages();
     let looking = thread::Builder::new()
         .name("languages".into())
         .spawn(move || {
-            if let Err(e) = follow(&languages, &network) {
+            if let Err(e) = follow(&languages, &hearing, &network) {
                 tracing::debug!("the languages stay as they are: {e}");
             }
         });
@@ -73,7 +79,12 @@ pub fn voice(
 }
 
 /// Ends when every language is there, or when the voice session is gone.
-fn follow(session: &Languages, network: &watch::Receiver<Network>) -> Result<(), VoiceError> {
+fn follow(
+    session: &Languages,
+    hearing: &Hearing,
+    network: &watch::Receiver<Network>,
+) -> Result<(), VoiceError> {
+    hearing.wait();
     let wanted = heard(voice::find_languages(own())?.into_iter().flatten());
     let (ready, missing): (Vec<Heard>, Vec<Heard>) =
         wanted.iter().cloned().partition(|l| l.is_ready);
@@ -82,12 +93,13 @@ fn follow(session: &Languages, network: &watch::Receiver<Network>) -> Result<(),
     for language in missing {
         let mut waits = RETRIES.iter();
         let mut wait = RETRIES[RETRIES.len() - 1];
-        while let Err(e) = fetch(&language.code, network) {
+        while let Err(e) = fetch(&language.code, hearing, network) {
             wait = waits.next().copied().unwrap_or(wait);
             tracing::info!("{} is not here yet: {e}", language.code);
             thread::sleep(wait);
         }
         // Those that are still missing are left out by themselves.
+        hearing.wait();
         listen(session, codes(&wanted))?;
     }
     Ok(())
@@ -105,10 +117,16 @@ fn listen(session: &Languages, languages: Vec<String>) -> Result<(), VoiceError>
     session.listen_for(languages)
 }
 
-/// Never at the person's expense.
-fn fetch(code: &str, network: &watch::Receiver<Network>) -> Result<(), VoiceError> {
+/// Never at the person's expense, and not while they only type.
+fn fetch(
+    code: &str,
+    hearing: &Hearing,
+    network: &watch::Receiver<Network>,
+) -> Result<(), VoiceError> {
+    hearing.wait();
     while network.borrow().costly {
         thread::sleep(GLANCE);
+        hearing.wait();
     }
     lock(&COMING).push(code.to_owned());
     let done = voice::fetch_language(code);

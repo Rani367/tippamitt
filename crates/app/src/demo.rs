@@ -39,6 +39,7 @@ pub struct Demo {
     performer: Mutex<Option<JoinHandle<()>>>,
     /// Something would be drawn over other apps now.
     drawing: Arc<AtomicBool>,
+    types_only: Arc<AtomicBool>,
 }
 
 struct Shared {
@@ -256,6 +257,7 @@ impl Demo {
             commands: Mutex::new(None),
             performer: Mutex::new(None),
             drawing: Arc::default(),
+            types_only: Arc::default(),
         }
     }
 
@@ -321,6 +323,7 @@ impl Default for Demo {
 impl Backend for Demo {
     fn start(&self, hub: Arc<Hub>, settings: Settings, data_dir: &Path) -> Result<(), Fault> {
         let (sender, receiver) = mpsc::channel();
+        self.types_only.store(settings.typing_only, SeqCst);
         let shelf = Arc::new(Files::open(&Places::new(data_dir)));
         if *shelf.memory() == Memory::default() && shelf.routines().is_empty() {
             fill_shelf(&shelf);
@@ -356,6 +359,7 @@ impl Backend for Demo {
             practice: Cell::new(false),
             shelf,
             drawing: self.drawing.clone(),
+            types_only: self.types_only.clone(),
             waits: RefCell::default(),
             offer: RefCell::default(),
         };
@@ -374,7 +378,12 @@ impl Backend for Demo {
             .ok_or_else(|| Fault::new("Tip is not running. Quit Tippamitt and open it again."))
     }
 
-    fn settings_changed(&self, _: Settings) {}
+    fn settings_changed(&self, settings: Settings) {
+        if self.types_only.swap(settings.typing_only, SeqCst) != settings.typing_only {
+            // Whoever was speaking or writing begins again in the other way.
+            let _ = self.send(UiCommand::StopListening, Origin::Page);
+        }
+    }
 
     fn clear_drawing(&self) {
         let hub = lock(&self.shared).hub.clone();
@@ -417,6 +426,9 @@ impl Backend for Demo {
     }
 
     fn request_permission(&self, kind: PermissionKind) -> Result<(), Fault> {
+        if kind == PermissionKind::Microphone && self.types_only.load(SeqCst) {
+            return Ok(());
+        }
         self.later(1_600, move |shared, hub| {
             match kind {
                 PermissionKind::Microphone => {
@@ -744,6 +756,7 @@ struct Player {
     practice: Cell<bool>,
     shelf: Arc<Files>,
     drawing: Arc<AtomicBool>,
+    types_only: Arc<AtomicBool>,
     waits: RefCell<Vec<Awaited>>,
     /// Id and words of what can be remembered now.
     offer: RefCell<Option<(String, String)>>,
@@ -883,6 +896,13 @@ impl Player {
                 return Ok(());
             }
             Break::Dismiss => {
+                self.phase(Phase::Resting);
+                return Ok(());
+            }
+            Break::Listen if self.types_only.load(SeqCst) => {
+                self.phase(Phase::Listening);
+                // Until they send something. Esc and leaving the field end it as well.
+                self.until(|command| matches!(command, UiCommand::StopListening).then_some(()))?;
                 self.phase(Phase::Resting);
                 return Ok(());
             }
@@ -1232,7 +1252,7 @@ impl Player {
             _ => None,
         });
         match answer {
-            Err(Break::Listen) => {
+            Err(Break::Listen) if !self.types_only.load(SeqCst) => {
                 self.listen(spoken_answer)?;
                 Ok(spoken_answer.into())
             }
@@ -1296,6 +1316,17 @@ impl Player {
 
     /// Words that never become a request.
     fn rehearse(&self) -> Played {
+        if self.types_only.load(SeqCst) {
+            for listening in [true, false] {
+                self.hub.event(UiEvent::Practice {
+                    listening,
+                    committed: String::new(),
+                    tentative: String::new(),
+                    done: false,
+                });
+            }
+            return Ok(());
+        }
         let show = |committed: &str, listening, done| {
             self.hub.event(UiEvent::Practice {
                 listening,
@@ -1485,6 +1516,27 @@ mod tests {
 
     fn submit(text: &str) -> UiCommand {
         UiCommand::Submit { text: text.into() }
+    }
+
+    #[test]
+    fn whoever_types_sees_no_open_microphone_and_is_waited_for() {
+        let stage = Stage::new();
+        let types = Settings {
+            typing_only: true,
+            ..Settings::default()
+        };
+        stage.demo.settings_changed(types);
+        stage.send(UiCommand::StartListening);
+        stage.until_phase(Phase::Listening);
+        stage.send(UiCommand::StopListening);
+        stage.until_phase(Phase::Resting);
+        stage.send(UiCommand::StartListening);
+        stage.until_phase(Phase::Listening);
+        stage.send(submit("Move the design review to Friday"));
+        let events = stage.until_phase(Phase::Done);
+        assert!(events.iter().any(|e| matches!(e, UiEvent::Step { .. })));
+        let is_open = |e: &UiEvent| matches!(e, UiEvent::Microphone { .. });
+        assert!(!events.iter().any(is_open), "{events:#?}");
     }
 
     #[test]

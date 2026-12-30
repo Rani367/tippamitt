@@ -30,6 +30,7 @@ mod speech;
 mod tests;
 mod tongues;
 mod words;
+mod writing;
 
 pub use brain::{Engines, Order, Running};
 pub use mac::{Mac, Watch, languages};
@@ -86,7 +87,8 @@ use tokio::{
         watch,
     },
 };
-use voice::{EventSink, VoiceError, VoiceSession};
+use voice::{EventSink, Hearing, VoiceError, VoiceSession};
+use writing::Writing;
 
 /// How long a result stays on screen. One that was not checked stays longer, because the person should look.
 const CHECKED_SHOWN: Duration = Duration::from_secs(8);
@@ -103,7 +105,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-type MakeVoice = Box<dyn Fn(EventSink) -> Result<VoiceSession, VoiceError> + Send + Sync>;
+type MakeVoice = Box<dyn Fn(EventSink, Hearing) -> Result<VoiceSession, VoiceError> + Send + Sync>;
 type MakeDownloader = Box<dyn Fn(&Path) -> Result<Downloader, DownloadError> + Send + Sync>;
 type Remember = Box<dyn Fn(Arc<Kept<Notes>>) + Send + Sync>;
 /// To be told whether anything is drawn, from any thread and whenever that changes. Returns at once.
@@ -150,6 +152,7 @@ pub struct Agent {
 struct Desk {
     director: Director,
     talk: Talk,
+    writing: Writing,
     /// The tour is open: words are shown and lead to nothing.
     practice: bool,
     retry: Retry,
@@ -183,6 +186,7 @@ impl Desk {
     fn is_free(&self) -> bool {
         self.director.phase() == Phase::Resting
             && self.talk.is_closed()
+            && !self.writing.is_open
             && !self.practice
             && !self.is_lesson
             && !self.drawing
@@ -207,6 +211,8 @@ struct Core {
     settings: Mutex<Settings>,
     desk: Mutex<Desk>,
     voice: Mutex<Option<VoiceSession>>,
+    /// Gives leave to open the microphone. Off for somebody who only types.
+    hearing: Hearing,
     /// The microphone is really open.
     mic: AtomicBool,
     /// Counts how often Tip was silenced.
@@ -248,7 +254,9 @@ impl Agent {
             carry: Box::new(crate::pointer::carry),
             shown: pace::SHOWN,
             mac: mac.clone(),
-            voice: Box::new(move |events| tongues::voice(events, listener.clone())),
+            voice: Box::new(move |events, hearing| {
+                tongues::voice(events, hearing, listener.clone())
+            }),
             network,
             hears_only_english: tongues::hears_only_english,
             engines: Arc::new(brain::System(programs::find())),
@@ -317,6 +325,7 @@ impl Core {
 
     /// The only way to the pages. Sounds, speech and the takeover watch follow what is published.
     fn publish(self: &Arc<Self>, desk: &mut Desk, event: UiEvent) {
+        let event = desk.writing.retell(event);
         match &event {
             UiEvent::Phase { phase, .. } => {
                 desk.turn += 1;
@@ -486,8 +495,8 @@ impl Core {
     }
 
     /// The person's own hand on the mouse or the keyboard holds the work, but only while there is work. Not while they
-    /// answer a card, which takes the mouse, not while they hold the talk key, which repeats like any other key, and not
-    /// in a lesson, in which the work is theirs. For as long as there is work, the display stays on.
+    /// answer a card, which takes the mouse, not while they hold the talk key, which repeats like any other key, or write to
+    /// Tip, and not in a lesson, in which the work is theirs. For as long as there is work, the display stays on.
     fn watch_person(&self, desk: &Desk) {
         let works = matches!(desk.director.phase(), Phase::Thinking | Phase::Driving);
         let mut awake = lock(&self.awake);
@@ -497,7 +506,8 @@ impl Core {
             *awake = self.mac.stay_awake();
         }
         drop(awake);
-        let wanted = works && !desk.talk.holds_key() && !desk.is_lesson;
+        let is_with_us = desk.talk.holds_key() || desk.writing.is_open;
+        let wanted = works && !is_with_us && !desk.is_lesson;
         let mut watch = lock(&self.watch);
         if !wanted {
             *watch = None;
@@ -594,6 +604,17 @@ impl Core {
         let mut desk = lock(&self.desk);
         let desk = &mut *desk;
         match command {
+            UiCommand::StartListening if self.types_only() => {
+                if desk.practice {
+                    // The page says what the shortcut does, and that is all there is to it.
+                    self.practised(desk, true, "", "", false);
+                    self.end_practice(desk);
+                } else {
+                    self.begin_writing(desk);
+                }
+            }
+            UiCommand::StopListening if self.types_only() => self.end_writing(desk),
+            UiCommand::Draft { on } => self.has_draft(desk, on),
             UiCommand::StartListening => {
                 if !desk.practice {
                     // Loading takes a few seconds, about as long as a sentence.
@@ -611,18 +632,23 @@ impl Core {
             // The tour answers typed words by itself.
             UiCommand::Submit { .. } if desk.practice => {}
             UiCommand::Submit { text } => {
+                let writing = std::mem::take(&mut desk.writing);
                 self.typed_instead(desk);
                 desk.by_voice = false;
-                if !desk.director.in_task() {
+                if !desk.director.in_task() && !writing.amid_work {
                     desk.retry = Retry::Ask(text.clone());
                 }
                 self.ask(desk, text);
             }
             UiCommand::Answer { .. } => {
+                desk.writing = Writing::default();
                 self.typed_instead(desk);
                 self.harness.command(command);
             }
-            UiCommand::Resume if desk.director.in_task() => self.harness.command(command),
+            UiCommand::Resume if desk.director.in_task() || desk.writing.is_open => {
+                desk.writing = Writing::default();
+                self.harness.command(command);
+            }
             UiCommand::Resume => self.try_again(desk),
             UiCommand::Stop => self.stop(desk),
             UiCommand::Dismiss => self.put_away(desk),
@@ -648,6 +674,7 @@ impl Core {
                 "I am busy. Try again when I have finished."
             )));
         }
+        desk.writing = Writing::default();
         let routines = self.shelf.routines();
         let routine = routines
             .iter()
@@ -672,6 +699,7 @@ impl Core {
     fn try_again(self: &Arc<Self>, desk: &mut Desk) {
         match desk.retry.clone() {
             Retry::Nothing => self.put_away(desk),
+            Retry::Listen if self.types_only() => self.begin_writing(desk),
             Retry::Listen => {
                 self.harness.command(UiCommand::StartListening);
                 self.listen(desk, Origin::Page);
@@ -698,9 +726,11 @@ impl Core {
         // First, because this raises the epoch here and now.
         self.harness.command(UiCommand::Stop);
         self.draw.draw(Vec::new());
-        let is_working = desk.director.in_task();
-        let was_busy =
-            is_working || desk.director.phase() == Phase::Listening || !desk.talk.is_closed();
+        let writing = std::mem::take(&mut desk.writing);
+        let is_working = desk.director.in_task() || writing.amid_work;
+        let has_listened = desk.director.phase() == Phase::Listening || !desk.talk.is_closed();
+        // Whoever only closes an empty field needs no answer to that.
+        let was_busy = is_working || (has_listened && !self.types_only());
         self.close_microphone(desk);
         // Also what was to be said in a moment.
         self.hushed.fetch_add(1, Ordering::SeqCst);
@@ -751,7 +781,8 @@ impl Core {
             let allowed = |s: PermissionState| {
                 matches!(s, PermissionState::Granted | PermissionState::SomeApps)
             };
-            let complete = allowed(now.microphone) && allowed(now.screen) && allowed(now.control);
+            let can_hear = allowed(now.microphone) || self.types_only();
+            let complete = can_hear && allowed(now.screen) && allowed(now.control);
             self.hub.permissions(now);
             tokio::time::sleep(if complete {
                 POLL_COMPLETE
@@ -775,6 +806,14 @@ impl Core {
                 core.brain.release(urgent).await;
             }
         });
+    }
+
+    /// Asks macOS. Never for a microphone that nobody is going to use.
+    fn request(&self, kind: PermissionKind) -> Result<(), Fault> {
+        if kind == PermissionKind::Microphone && self.types_only() {
+            return Ok(());
+        }
+        self.mac.request(kind)
     }
 
     /// Closes the microphone and drops the session, which can take a while if the speech service hangs.
@@ -881,6 +920,7 @@ impl Backend for Agent {
             config,
         );
 
+        let hearing = Hearing::new(!settings.typing_only);
         let voice_changed = Arc::new(OnceLock::<std::sync::Weak<Core>>::new());
         let library = Library::new(library::Setup {
             downloader: (parts.downloader)(&places.models).map_err(|e| inside(&e))?,
@@ -893,6 +933,7 @@ impl Backend for Agent {
             runtime: handle.clone(),
             network: parts.network,
             hears_only_english: parts.hears_only_english,
+            hearing: hearing.clone(),
             voice_changed: {
                 let core = voice_changed.clone();
                 Box::new(move || {
@@ -921,6 +962,7 @@ impl Backend for Agent {
             desk: Mutex::new(Desk {
                 director: Director::default(),
                 talk: Talk::default(),
+                writing: Writing::default(),
                 practice: false,
                 retry: Retry::Nothing,
                 asked: None,
@@ -937,6 +979,7 @@ impl Backend for Agent {
                 drawing: false,
             }),
             voice: Mutex::default(),
+            hearing,
             mic: AtomicBool::new(false),
             hushed: AtomicU64::new(0),
             watch: Mutex::default(),
@@ -960,11 +1003,12 @@ impl Backend for Agent {
         });
 
         let listener = Arc::downgrade(&core);
-        let voice = (parts.voice)(Box::new(move |event: VoiceEvent| {
+        let sink: EventSink = Box::new(move |event: VoiceEvent| {
             if let Some(core) = listener.upgrade() {
                 core.heard(event);
             }
-        }));
+        });
+        let voice = (parts.voice)(sink, core.hearing.clone());
         match voice {
             Ok(voice) => *lock(&core.voice) = Some(voice),
             // Typing works without it.
@@ -1020,6 +1064,9 @@ impl Backend for Agent {
         if before.spoken_replies && !settings.spoken_replies {
             core.with_voice(VoiceSession::hush);
         }
+        if before.typing_only != settings.typing_only {
+            core.follow_choice(settings.typing_only);
+        }
         if before.hands_free && !settings.hands_free {
             core.finish_listening(&mut lock(&core.desk));
         }
@@ -1046,7 +1093,7 @@ impl Backend for Agent {
     }
 
     fn request_permission(&self, kind: PermissionKind) -> Result<(), Fault> {
-        self.core()?.mac.request(kind)
+        self.core()?.request(kind)
     }
 
     fn open_permission_settings(&self, kind: PermissionKind) -> Result<(), Fault> {

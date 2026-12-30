@@ -11,6 +11,7 @@ mod devices;
 mod echo;
 mod endpoint;
 mod error;
+mod hearing;
 mod levels;
 #[cfg(feature = "parakeet")]
 mod models;
@@ -29,6 +30,7 @@ pub use capture::{AudioInput, InputFormat, Microphone};
 pub use devices::{has_quiet_microphone, is_locked, microphone_users, saves_power};
 pub use endpoint::{Decision, EndReason, Endpoint, EndpointConfig, TextTurn, TurnModel};
 pub use error::VoiceError;
+pub use hearing::{Hearing, Leave};
 pub use levels::LevelMeter;
 #[cfg(feature = "parakeet")]
 pub use models::{ParakeetRecognizer, SileroVad, SmartTurn, SpeechModels};

@@ -26,8 +26,8 @@ use std::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use voice::{
-    AudioInput, EnergyVad, EventSink, InputFormat, Mode, Parts, Recognizer, SessionConfig, Speaker,
-    TextTurn, Transcript, Update, Utterance, VoiceError, VoiceSession,
+    AudioInput, EnergyVad, EventSink, Hearing, InputFormat, Leave, Mode, Parts, Recognizer,
+    SessionConfig, Speaker, TextTurn, Transcript, Update, Utterance, VoiceError, VoiceSession,
 };
 
 /// What the person says and how the recogniser behaves.
@@ -42,6 +42,10 @@ pub struct Person {
     pub refused: bool,
     /// The microphone is open.
     pub recording: bool,
+    /// How often it was opened, by anything.
+    pub opened: usize,
+    /// What understands speech is in memory.
+    pub is_loaded: bool,
     /// The names the recogniser was last told to expect.
     pub names: Vec<String>,
     /// What the app said out loud.
@@ -59,12 +63,13 @@ struct Microphone {
 }
 
 impl AudioInput for Microphone {
-    fn open(&mut self) -> Result<InputFormat, VoiceError> {
+    fn open(&mut self, _: Leave) -> Result<InputFormat, VoiceError> {
         let mut person = self.person.lock().unwrap();
         if person.refused {
             return Err(VoiceError::MicrophoneDenied);
         }
         person.recording = true;
+        person.opened += 1;
         (self.opened, self.sent) = (Some(Instant::now()), 0);
         Ok(InputFormat {
             rate: RATE,
@@ -106,7 +111,11 @@ struct Ear(Shared);
 
 impl Recognizer for Ear {
     fn prepare(&mut self) -> Result<(), VoiceError> {
+        self.0.lock().unwrap().is_loaded = true;
         Ok(())
+    }
+    fn let_go(&mut self) {
+        self.0.lock().unwrap().is_loaded = false;
     }
     fn begin(&mut self, names: &[String]) -> Result<Box<dyn Utterance>, VoiceError> {
         self.0.lock().unwrap().names = names.to_vec();
@@ -253,7 +262,11 @@ pub fn start_engine(dir: &Path, script: &Script) -> Fake {
 }
 
 /// The real session on this person's microphone and ears.
-pub fn voice_of(person: &Shared, events: EventSink) -> Result<VoiceSession, VoiceError> {
+pub fn voice_of(
+    person: &Shared,
+    hearing: Hearing,
+    events: EventSink,
+) -> Result<VoiceSession, VoiceError> {
     let parts = Parts {
         input: Box::new(Microphone {
             person: person.clone(),
@@ -265,7 +278,7 @@ pub fn voice_of(person: &Shared, events: EventSink) -> Result<VoiceSession, Voic
         activity: Box::new(EnergyVad::new()),
         turn: Box::new(TextTurn),
     };
-    VoiceSession::spawn(parts, SessionConfig::default(), events)
+    VoiceSession::spawn(parts, hearing, SessionConfig::default(), events)
 }
 
 /// Says this for half a second.
@@ -316,7 +329,13 @@ pub fn rig(setup: impl FnOnce(&mut Mac)) -> Rig {
         ..Person::default()
     }));
     let listener = handle.clone();
-    let voice = voice_of(&person, Box::new(move |event| listener.voice(event))).unwrap();
+    let hearing = Hearing::new(true);
+    let voice = voice_of(
+        &person,
+        hearing,
+        Box::new(move |event| listener.voice(event)),
+    )
+    .unwrap();
     Rig {
         mac,
         live,

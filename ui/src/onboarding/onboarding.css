@@ -85,6 +85,11 @@
 .stop-5 .stop-text { max-width: 27rem; }
 .link.is-small { font-size: var(--size-ui); }
 
+/* Speaking or typing: as large as any button here, because neither is the usual one */
+.way { display: grid; gap: var(--s2); justify-items: start; margin-block: var(--s1); }
+.way legend { margin-bottom: var(--s2); font-size: var(--size-body); }
+.way .segmented label { min-height: 2.5rem; padding-inline: 1.125rem; font-size: var(--size-body); }
+
 /* What macOS wants a yes for: a list, and one line once there is a drawing below it */
 .wants { display: grid; gap: var(--s3); }
 .wants li { display: grid; grid-template-columns: 1.5rem 1fr; align-items: center; gap: var(--s3); }

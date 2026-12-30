@@ -103,6 +103,14 @@ impl Recognizer for Pair {
             .prepare()
     }
 
+    fn let_go(&mut self) {
+        self.quick.let_go();
+        if let Some(careful) = &self.careful {
+            let mut careful = careful.lock().unwrap_or_else(PoisonError::into_inner);
+            careful.let_go();
+        }
+    }
+
     fn begin(&mut self, vocabulary: &[String]) -> Result<Box<dyn Utterance>, VoiceError> {
         let misses = self.misses.load(Ordering::Relaxed);
         let trusted = !(MISSES..MISSES + REST).contains(&misses);
