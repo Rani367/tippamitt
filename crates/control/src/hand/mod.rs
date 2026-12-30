@@ -9,11 +9,10 @@ mod quartz;
 
 pub(crate) use keys::{Chord, Mods, codes};
 pub(crate) use layout::KeyMap;
-pub(crate) use quartz::{Kind, OwnPosts, Quartz, pointer};
+pub(crate) use quartz::{Quartz, pointer};
 
 use crate::{
     ax::{Fault, element::Element, moment::Moment},
-    coords,
     liveness::Liveness,
     lock,
 };
@@ -263,18 +262,6 @@ const NUDGE: f64 = 12.0;
 /// How long a drag travels. The mitt takes the same time, so that both arrive together.
 pub fn carry_time(distance: f64) -> Duration {
     Duration::from_secs_f64((0.22 + distance / 3000.0).clamp(0.22, 0.6))
-}
-
-/// How far `p` is from the line between two points.
-fn off_line(p: Point, a: Point, b: Point) -> f64 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let length = dx * dx + dy * dy;
-    let share = if length > 0.0 {
-        (((p.x - a.x) * dx + (p.y - a.y) * dy) / length).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (p.x - a.x - dx * share).hypot(p.y - a.y - dy * share)
 }
 
 /// Carries out one permitted action. Every effect checks the epoch immediately before it.
@@ -628,24 +615,11 @@ impl Hand {
         } = way;
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         let distance = dx.hypot(dy);
-        let displays = coords::displays();
-        // Between two displays of different heights the pointer cannot follow the line.
-        let can_be = |p: Point| displays.is_empty() || displays.iter().any(|d| d.contains(p));
-        let (mut before, mut at) = (from, from);
+        let mut at = from;
         let mut go = |next: Point| {
             self.rest(FRAME)?;
-            if route == Route::System
-                && can_be(at)
-                && let Some(p) = self.held.sink.pointer()
-                // It may still be on its way to the last place.
-                && off_line(p, before, at) > NUDGE
-            {
-                // Their hand is on the mouse. The watch cannot tell it from our own moves, but this can.
-                self.live.take_over();
-                return Err(ControlError::UserTakeover);
-            }
             let by = (next.x - at.x, next.y - at.y);
-            (before, at) = (at, next);
+            at = next;
             self.post(&Stroke::Drag { at, by }, route)
         };
         self.rest(grip)?;
@@ -1199,9 +1173,10 @@ pub(crate) mod tests {
         }
     }
 
+    /// Each move says where the pointer is, so a hand on the mouse shoves it aside for a moment and no more.
     #[test]
-    fn the_persons_hand_on_the_mouse_ends_a_drag() {
-        for (shoved_after, expected) in [(0, Ok(())), (12, Err(ControlError::UserTakeover))] {
+    fn the_persons_hand_on_the_mouse_does_not_end_a_drag() {
+        for shoved_after in [0, 12] {
             let sink = Arc::new(Desk {
                 shoved_after,
                 ..Desk::default()
@@ -1211,15 +1186,11 @@ pub(crate) mod tests {
                 epoch: live.begin(),
             };
             let held = Arc::new(Held::new(sink.clone()));
-            let hand = Hand::new(
-                authority,
-                live.clone(),
-                held,
-                Instant::now() + Duration::from_secs(5),
-            );
-            assert_eq!(hand.drag(way(), Route::System, &ok, &on), expected);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let hand = Hand::new(authority, live, held, deadline);
+            assert_eq!(hand.drag(way(), Route::System, &ok, &on), Ok(()));
             let all = lock(&sink.strokes).clone();
-            assert_eq!(ups(&all), [if expected.is_ok() { B } else { A }]);
+            assert_eq!(ups(&all), [B]);
             assert!(matches!(all.last(), Some(Stroke::Restore { .. })));
         }
     }
@@ -1246,15 +1217,6 @@ pub(crate) mod tests {
         assert_eq!(legs[0], (Leg::Lifted, 6));
         assert_eq!((legs[1].0, legs.len()), (Leg::Arrived, 2));
         assert_eq!(ups(&strokes(&sink)), [A]);
-    }
-
-    #[test]
-    fn a_pointer_that_lags_behind_is_not_the_person() {
-        let (a, b) = (Point { x: 0.0, y: 0.0 }, Point { x: 60.0, y: 0.0 });
-        assert_eq!(off_line(a, a, b), 0.0);
-        assert_eq!(off_line(Point { x: 30.0, y: 5.0 }, a, b), 5.0);
-        assert_eq!(off_line(Point { x: 90.0, y: 0.0 }, a, b), 30.0);
-        assert_eq!(off_line(Point { x: 3.0, y: 4.0 }, a, a), 5.0);
     }
 
     fn at_the_desk(sink: &Arc<Desk>) -> (Hand, Arc<Held>, Arc<Liveness>) {

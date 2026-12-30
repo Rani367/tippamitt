@@ -12,10 +12,7 @@ use contract::{
 };
 use engine::hardware::{GIB, HardwareError};
 use policy::Permit;
-use std::sync::{
-    atomic::{AtomicU32, AtomicUsize},
-    mpsc::Receiver,
-};
+use std::sync::{atomic::AtomicU32, mpsc::Receiver};
 
 fn nothing<T>() -> Result<T, ControlError> {
     Err(ControlError::Failed {
@@ -27,7 +24,6 @@ fn nothing<T>() -> Result<T, ControlError> {
 struct Desktop {
     hands: Mutex<Entry>,
     film: AtomicBool,
-    watching: Arc<AtomicUsize>,
 }
 
 fn still() -> Entry {
@@ -78,14 +74,6 @@ impl Execute for Desktop {
     fn release_all(&self) {}
 }
 
-struct Counted(Arc<AtomicUsize>);
-
-impl Drop for Counted {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 impl Mac for Desktop {
     fn permissions(&self) -> Permissions {
         Permissions {
@@ -118,10 +106,6 @@ impl Mac for Desktop {
             macos: (27, 3),
             free_disk_bytes: 500 * GIB,
         })
-    }
-    fn watch(&self, _: Arc<Liveness>) -> Result<Watch, ControlError> {
-        self.watching.fetch_add(1, Ordering::SeqCst);
-        Ok(Box::new(Counted(self.watching.clone())))
     }
     fn keeps_display_awake(&self) -> bool {
         self.film.load(Ordering::SeqCst)
@@ -182,6 +166,7 @@ impl Draw for Sheet {
 
 struct Stage {
     agent: Agent,
+    live: Arc<Liveness>,
     mac: Arc<Desktop>,
     sheet: Arc<Sheet>,
     events: Receiver<UiEvent>,
@@ -207,12 +192,12 @@ impl Stage {
         let mac = Arc::new(Desktop {
             hands: Mutex::new(hands),
             film: AtomicBool::new(false),
-            watching: Arc::default(),
         });
         let place = Arc::new(OnceLock::<Arc<Sheet>>::new());
         let sheet = place.clone();
+        let live = Arc::new(Liveness::new());
         let agent = Agent::with(Parts {
-            live: Arc::new(Liveness::new()),
+            live: live.clone(),
             perceive: mac.clone(),
             execute: mac.clone(),
             draw: Box::new(move |drawn| {
@@ -258,6 +243,7 @@ impl Stage {
         let sheet = sheet.get().unwrap().clone();
         Self {
             agent,
+            live,
             mac,
             sheet,
             events,
@@ -297,10 +283,6 @@ impl Stage {
 
     fn seen(&self) -> Vec<UiEvent> {
         self.events.try_iter().collect()
-    }
-
-    fn watching(&self) -> usize {
-        self.mac.watching.load(Ordering::SeqCst)
     }
 }
 
@@ -412,31 +394,6 @@ fn an_offer_gives_time_and_comes_only_with_a_result() {
 // Lessons and drawings.
 
 #[test]
-fn nobody_takes_over_in_a_lesson() {
-    let stage = Stage::new();
-    stage.says([phase(Phase::Thinking)]);
-    assert_eq!(stage.watching(), 1);
-    // In the middle of ordinary work: "let me do it".
-    stage.says([UiEvent::Lesson { on: true }]);
-    assert_eq!(stage.watching(), 0);
-    stage.says([
-        phase(Phase::Yielded),
-        phase(Phase::Thinking),
-        phase(Phase::Driving),
-    ]);
-    assert_eq!(stage.watching(), 0, "their mouse is theirs");
-    // "Do the rest for me."
-    stage.says([UiEvent::Lesson { on: false }]);
-    assert_eq!(stage.watching(), 1);
-    stage.says([
-        UiEvent::Lesson { on: true },
-        phase(Phase::Resting),
-        phase(Phase::Thinking),
-    ]);
-    assert_eq!(stage.watching(), 1, "a lesson does not outlive its task");
-}
-
-#[test]
 fn a_drawing_is_told_once_and_goes_with_a_stop_or_with_esc_alone() {
     let stage = Stage::new();
     let told = |on: bool| {
@@ -450,10 +407,10 @@ fn a_drawing_is_told_once_and_goes_with_a_stop_or_with_esc_alone() {
     thread::sleep(Duration::from_millis(100));
     assert_eq!(stage.seen(), [], "there was one already");
 
-    let before = stage.core().live.current();
+    let before = stage.live.current();
     stage.agent.clear_drawing();
     stage.until("a clean screen", told(false));
-    assert_eq!(stage.core().live.current(), before, "nothing was stopped");
+    assert_eq!(stage.live.current(), before, "nothing was stopped");
 
     draw.draw(vec![mark()]);
     stage.until("a drawing", told(true));

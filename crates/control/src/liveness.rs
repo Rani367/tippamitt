@@ -11,7 +11,7 @@ const RUNNING: u64 = 0;
 const TAKEN_OVER: u64 = 1;
 const STOPPED: u64 = 2;
 
-/// Shared by the executor, the takeover watch, the stop key and the harness.
+/// Shared by the executor, the stop key and the harness.
 #[derive(Debug, Default)]
 pub struct Liveness(AtomicU64);
 

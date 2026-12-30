@@ -457,31 +457,6 @@ async fn a_stop_before_the_microphone_opens_keeps_it_closed() {
     assert!(!stage.person.lock().unwrap().recording);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_persons_hand_is_watched_for_only_while_tip_works() {
-    let mut stage = busy(held()).await;
-    stage.when("the watch", |s| s.system.watching() == 1).await;
-    // The held key repeats, and must not count as taking over.
-    stage.press();
-    assert_eq!(stage.system.watching(), 0);
-    stage.recording(true).await;
-    stage.let_go();
-    stage
-        .when("the watch again", |s| s.system.watching() == 1)
-        .await;
-
-    stage.live.take_over();
-    stage.until("letting go", is_phase(Phase::Yielded)).await;
-    assert_eq!(stage.system.watching(), 0);
-    assert_eq!(stage.landed(200).await, 0);
-    stage.always(|_| steps(&[op("ask", "question", "Which one?")]));
-    stage.send(UiCommand::Resume);
-    stage
-        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
-        .await;
-    assert_eq!(stage.system.watching(), 0, "answering takes the mouse");
-}
-
 /// A long task must not end on a dark and locked display, and a question must not keep it bright all night.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_display_stays_on_for_as_long_as_tip_works() {
@@ -925,7 +900,7 @@ async fn a_click_that_was_waited_for_is_no_takeover_and_its_result_waits_for_the
         }),
         "{events:#?}"
     );
-    assert_eq!((stage.mac.inputs(), stage.system.watching()), (1, 0));
+    assert_eq!(stage.mac.inputs(), 1);
     assert!(!events.iter().any(is_phase(Phase::Driving)));
 }
 
@@ -1025,11 +1000,10 @@ async fn in_a_lesson_the_mouse_is_theirs_and_one_stop_ends_it_all() {
     stage.send(submit("Show me how to turn on dark mode"));
     let turn = |wanted: u32| move |e: &UiEvent| matches!(e, UiEvent::YourTurn { number, .. } if *number == wanted);
     stage.until("the first step", turn(1)).await;
-    assert_eq!(stage.system.watching(), 0);
     stage.mac.by_hand("Appearance", |_| {});
     let events = stage.until("the second step", turn(2)).await;
     assert!(events.iter().any(is_phase(Phase::Thinking)));
-    assert_eq!((stage.system.watching(), stage.mac.inputs()), (0, 0));
+    assert_eq!(stage.mac.inputs(), 0);
     assert!(stage.sheet.marks() > 0);
     stage.send(UiCommand::Stop);
     assert_eq!(stage.sheet.marks(), 0, "within the call");
@@ -1089,7 +1063,6 @@ async fn a_routine_runs_when_its_time_has_come_and_nobody_is_there() {
         tentative: String::new(),
         done: true,
     }));
-    assert_eq!(stage.system.watching(), 1, "taking over works as always");
     let routines = stage.with(|b| b.routines().unwrap()).await;
     let next = routines[0].next.unwrap();
     let now = std::time::SystemTime::now()
@@ -1185,14 +1158,13 @@ async fn the_person_is_asked_as_often_as_they_chose() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_hand_on_the_mouse_counts_during_a_heads_up() {
+async fn a_hold_counts_during_a_heads_up() {
     let mut stage = Stage::new(rig::mac::draft, held());
     stage.always(|all| steps(&[click(&r(all, "Send"))]));
     stage.send(submit("send this to sam"));
     stage
         .until("the heads-up", |e| matches!(e, UiEvent::HeadsUp { .. }))
         .await;
-    assert_eq!(stage.system.watching(), 1, "somebody is watching for it");
     stage.live.take_over();
     stage
         .until("the end of it", |e| {
@@ -1314,7 +1286,6 @@ async fn a_stop_ends_the_work_in_every_state() {
         stage.recording(false).await;
         assert_eq!(stage.landed(300).await, 0, "{state}");
         assert_eq!(stage.phase(), Phase::Resting, "{state}");
-        assert_eq!(stage.system.watching(), 0, "{state}");
     }
 }
 

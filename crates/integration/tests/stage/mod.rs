@@ -9,8 +9,7 @@ use crate::rig::{
     voice_of, wait,
 };
 use contract::{
-    BoxFuture, ControlError, Draw, Mark, ModelError, Planner, Reply, Request, Sight, ui::*,
-    voice::VoiceEvent,
+    BoxFuture, Draw, Mark, ModelError, Planner, Reply, Request, Sight, ui::*, voice::VoiceEvent,
 };
 use control::Liveness;
 use engine::{
@@ -66,7 +65,7 @@ pub fn r(all: &str, name: &str) -> String {
     line.split(' ').next().unwrap().to_string()
 }
 
-/// Permissions, and who is being watched.
+/// Permissions, and what macOS is asked to do.
 pub struct System {
     pub permissions: Mutex<Permissions>,
     pub allowed: Arc<Mutex<Vec<String>>>,
@@ -74,14 +73,13 @@ pub struct System {
     pub requested: Mutex<Vec<PermissionKind>>,
     /// Somebody watches a film.
     pub film: AtomicBool,
-    watching: Arc<AtomicUsize>,
     /// How many wishes there are that the display stays on.
     awake: Arc<AtomicUsize>,
 }
 
-struct Watching(Arc<AtomicUsize>);
+struct Wish(Arc<AtomicUsize>);
 
-impl Drop for Watching {
+impl Drop for Wish {
     fn drop(&mut self) {
         self.0.fetch_sub(1, SeqCst);
     }
@@ -100,14 +98,10 @@ impl System {
             allowed: Arc::default(),
             requested: Mutex::default(),
             film: AtomicBool::new(false),
-            watching: Arc::default(),
             awake: Arc::default(),
         }
     }
 
-    pub fn watching(&self) -> usize {
-        self.watching.load(SeqCst)
-    }
     pub fn is_kept_awake(&self) -> bool {
         self.awake.load(SeqCst) > 0
     }
@@ -143,16 +137,12 @@ impl agent::Mac for System {
             free_disk_bytes: 500 * GIB,
         })
     }
-    fn watch(&self, _: Arc<Liveness>) -> Result<Watch, ControlError> {
-        self.watching.fetch_add(1, SeqCst);
-        Ok(Box::new(Watching(self.watching.clone())))
-    }
     fn keeps_display_awake(&self) -> bool {
         self.film.load(SeqCst)
     }
     fn stay_awake(&self) -> Option<Watch> {
         self.awake.fetch_add(1, SeqCst);
-        Some(Box::new(Watching(self.awake.clone())))
+        Some(Box::new(Wish(self.awake.clone())))
     }
 }
 

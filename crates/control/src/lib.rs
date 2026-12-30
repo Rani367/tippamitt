@@ -11,6 +11,7 @@ mod capture;
 mod control;
 mod coords;
 mod hand;
+mod idle;
 mod liveness;
 mod marks;
 mod ocr;
@@ -22,7 +23,6 @@ mod protected;
 mod refs;
 mod stop;
 mod sys;
-mod takeover;
 mod text;
 mod watch;
 mod windows;
@@ -35,7 +35,6 @@ pub use objc2::MainThreadMarker;
 pub use ocr::warm_up as warm_up_text_recognition;
 pub use pointer::{Mitt, PointerOverlay};
 pub use stop::{DOUBLE_PRESS, StopKey, StopSignal};
-pub use takeover::TakeoverWatch;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

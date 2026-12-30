@@ -1030,7 +1030,7 @@ impl Player {
                     (1272.0, 196.0, 96.0, 88.0),
                 )?;
                 self.phase(Phase::Yielded);
-                self.say("You have the mouse, so I let go.");
+                self.say("I’m paused.");
                 self.until(|command| matches!(command, UiCommand::Resume).then_some(()))?;
                 self.phase(Phase::Driving);
                 self.check("Check that nothing is left behind")?;

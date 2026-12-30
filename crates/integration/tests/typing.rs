@@ -246,8 +246,6 @@ async fn work_rests_while_somebody_writes_and_goes_on_with_an_empty_field() {
     let mut stage = busy(types()).await;
     stage.press();
     stage.until("a field", is_phase(Phase::Listening)).await;
-    // Their keys are for Tip, and nobody takes over.
-    assert_eq!(stage.system.watching(), 0);
     assert_eq!(stage.landed(300).await, 0);
     stage.let_go();
     stage.until("work", is_phase(Phase::Driving)).await;

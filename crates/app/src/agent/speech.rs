@@ -111,11 +111,6 @@ impl Talk {
             && words.iter().any(|w| !w.trim().is_empty())
     }
 
-    /// The talk key may be down. It repeats like any other key, which must not count as taking over.
-    pub fn holds_key(&self) -> bool {
-        !self.is_closed() && (self.mode == Mode::PushToTalk || self.by_key)
-    }
-
     /// The name was heard, and the microphone that was open for it now listens to the person. False if the shortcut came at
     /// the same moment: then its own microphone is about to open, and this one to close.
     fn is_called(&mut self, hands_free: bool) -> bool {
@@ -189,7 +184,7 @@ impl Core {
         desk.talk.number += 1;
         desk.talk.stage = Stage::Opening { finish: false };
         (desk.talk.is_ending, desk.talk.is_owed) = (false, false);
-        self.watch_person(desk);
+        self.follow_work(desk);
         let number = desk.talk.number;
         self.sounds.ear(Ear::Opening);
         let core = self.clone();
@@ -426,7 +421,7 @@ impl Core {
             VoiceEvent::Ended { .. } if desk.talk.stage == Stage::Open => {
                 is_owed = desk.talk.ended();
                 self.ear_is_closed();
-                self.watch_person(desk);
+                self.follow_work(desk);
             }
             _ => {}
         }
@@ -516,7 +511,7 @@ impl Core {
         if !desk.talk.is_called(hands_free) {
             return;
         }
-        self.watch_person(desk);
+        self.follow_work(desk);
         self.brain.wake();
         self.harness.command(UiCommand::StartListening);
         self.show_microphone(desk, true);
@@ -604,7 +599,7 @@ impl Core {
                 && matches!(phase, Phase::Thinking | Phase::Driving)
             {
                 desk.talk.by_key = false;
-                self.watch_person(&desk);
+                self.follow_work(&desk);
             }
         }
     }
@@ -663,7 +658,7 @@ mod tests {
             assert!(talk.is_called(hands_free));
             assert_eq!((talk.stage, talk.mode), (Stage::Open, Mode::HandsFree));
             assert_eq!(talk.single, !hands_free, "one request, unless hands-free");
-            assert!(!talk.deaf && !talk.unasked && !talk.holds_key());
+            assert!(!talk.deaf && !talk.unasked && !talk.by_key);
             assert!(talk.number > before, "an older start is out of date");
             assert!(
                 !talk.name.takes_microphone(false),
@@ -735,23 +730,5 @@ mod tests {
         assert!(!talk.begins_next(Phase::Done, &["", " "]), "no words yet");
         talk.announced = true;
         assert!(!talk.begins_next(Phase::Done, &["open", "Safari"]));
-    }
-
-    #[test]
-    fn the_held_key_is_no_hand_on_the_mac_in_either_mode() {
-        for mode in [Mode::PushToTalk, Mode::HandsFree] {
-            let mut talk = Talk {
-                stage: Stage::Open,
-                mode,
-                by_key: true,
-                ..Talk::default()
-            };
-            assert!(talk.holds_key(), "{mode:?}");
-            talk.by_key = false;
-            // Without a key nobody holds one, although the microphone stays open.
-            assert_eq!(talk.holds_key(), mode == Mode::PushToTalk);
-            talk.stage = Stage::Closed;
-            assert!(!talk.holds_key());
-        }
     }
 }

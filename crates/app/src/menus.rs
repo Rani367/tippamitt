@@ -74,7 +74,7 @@ fn status(phase: Phase, hears_name: bool, types_only: bool) -> String {
         Phase::Thinking => say!("Tip is thinking"),
         Phase::Driving => say!("Tip is using your Mac"),
         Phase::Asking => say!("Tip needs your answer"),
-        Phase::Yielded => say!("Tip let go, you have the mouse"),
+        Phase::Yielded => say!("Tip is paused"),
         Phase::Done => say!("Tip is done"),
         Phase::Stuck => say!("Tip is stuck"),
     }

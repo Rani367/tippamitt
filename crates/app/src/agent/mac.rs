@@ -6,9 +6,8 @@ use super::{
 };
 use crate::types::{Fault, PermissionKind, PermissionState, Permissions};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use contract::{ControlError, Epoch};
 use control::{
-    Control, Liveness, TakeoverWatch,
+    Control,
     permissions::{self, ControlScope, Grant, Pane},
 };
 use dispatch2::DispatchQueue;
@@ -45,8 +44,6 @@ pub trait Mac: Send + Sync {
     fn open_settings(&self, kind: PermissionKind) -> bool;
     fn icon(&self, bundle_id: &str) -> Option<String>;
     fn hardware(&self, models: &Path) -> Result<Hardware, HardwareError>;
-    /// Holds all work as soon as the person uses the mouse or the keyboard.
-    fn watch(&self, live: Arc<Liveness>) -> Result<Watch, ControlError>;
     /// A task is about to begin.
     fn prepare(&self) {}
     /// Some app keeps the display on, as for a film or a talk.
@@ -192,12 +189,6 @@ impl Mac for System {
 
     fn hardware(&self, models: &Path) -> Result<Hardware, HardwareError> {
         Hardware::probe(models)
-    }
-
-    fn watch(&self, live: Arc<Liveness>) -> Result<Watch, ControlError> {
-        // The harness hears of it from `live`, and reports the new phase itself.
-        let told = |epoch: Epoch| tracing::debug!(epoch = epoch.0, "the person took over");
-        Ok(Box::new(TakeoverWatch::start(&self.control, live, told)?))
     }
 
     fn prepare(&self) {

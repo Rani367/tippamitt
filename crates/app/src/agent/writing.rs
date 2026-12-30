@@ -53,7 +53,7 @@ impl Core {
         self.harness.voice(VoiceEvent::Mic { open: true });
         desk.writing.amid_work |= desk.director.in_task();
         desk.writing.is_open = true;
-        self.watch_person(desk);
+        self.follow_work(desk);
     }
 
     pub(super) fn has_draft(&self, desk: &mut Desk, on: bool) {
@@ -80,7 +80,7 @@ impl Core {
                 EndedReason::Finished
             },
         });
-        self.watch_person(desk);
+        self.follow_work(desk);
     }
 
     /// The person has chosen to type only, or to speak again. In this call the microphone loses its leave, so nothing can

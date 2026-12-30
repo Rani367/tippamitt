@@ -48,7 +48,7 @@ use contract::{
     AppInfo, ControlError, Guard, Input, Loading, Notice, Perceive, Point, Rect, Ref, Snapshot,
     WindowInfo, WindowRef,
 };
-use control::{Control, Liveness, MainThreadMarker, PointerOverlay, StopKey, TakeoverWatch};
+use control::{Control, Liveness, MainThreadMarker, PointerOverlay, StopKey};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, kCGColorSpaceSRGB,
@@ -237,7 +237,6 @@ fn control_starts_without_prompts(main: MainThreadMarker) {
         }
     }
     control.release_all();
-    drop(TakeoverWatch::start(&control, live, |_| {}).expect("the watch needs no permission"));
 }
 
 fn the_active_keyboard_layout_is_readable(main: MainThreadMarker) {

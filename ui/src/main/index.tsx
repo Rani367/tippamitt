@@ -98,7 +98,7 @@ function status(agent: State, shortcut: string, typesOnly: boolean): [string, st
     case "yielded":
       if (agent.learning) return [t("Watching you"), t("Tell Tip “that’s it” when you’re done.")];
       if (agent.yourTurn) return [t("Showing you how"), t("Do the step, and Tip goes on.")];
-      return [t("You have the mouse"), t("Tip carries on when you want.")];
+      return [t("Paused"), t("Tip carries on when you want.")];
     case "done": return [t("Done"), t("Look at the top of the screen.")];
     case "stuck": return [t("Stuck"), t("Look at the top of the screen.")];
     case "resting": {
