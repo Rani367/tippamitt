@@ -3,6 +3,7 @@
 
 use serde::Deserialize;
 use std::{
+    cell::Cell,
     collections::HashMap,
     sync::{
         LazyLock,
@@ -39,7 +40,12 @@ impl Tongue {
 
     /// The first of the person's languages, given as `he-IL`, that we have.
     pub fn of(languages: &[String]) -> Self {
-        let one = |l: &String| match l.split(['-', '_']).next()? {
+        let one = |l: &String| Self::from_code(l);
+        languages.iter().find_map(one).unwrap_or_default()
+    }
+
+    fn from_code(language: &str) -> Option<Self> {
+        match language.split(['-', '_']).next()? {
             "en" => Some(Self::En),
             "he" | "iw" => Some(Self::He),
             "es" => Some(Self::Es),
@@ -47,8 +53,7 @@ impl Tongue {
             "de" => Some(Self::De),
             "ja" => Some(Self::Ja),
             _ => None,
-        };
-        languages.iter().find_map(one).unwrap_or_default()
+        }
     }
 }
 
@@ -91,9 +96,25 @@ pub fn now() -> Tongue {
     Tongue::ALL.get(index).copied().unwrap_or_default()
 }
 
+thread_local! {
+    /// The language of one answer, while it is put together.
+    static HERE: Cell<Option<Tongue>> = const { Cell::new(None) };
+}
+
+/// What `answer` says through [`say!`](crate::say), in the language in which somebody has asked, such as `he-IL`. Stays in
+/// the language that they read if there are no words for the other one.
+pub fn spoken_in(language: &str, answer: impl FnOnce() -> String) -> String {
+    let has_words = |t: &Tongue| *t == Tongue::En || !ALL[*t as usize].is_empty();
+    HERE.set(Tongue::from_code(language).filter(has_words));
+    let answer = answer();
+    HERE.set(None);
+    answer
+}
+
 /// Use [`say!`](crate::say), which finds the names for you.
 pub fn tr(english: &'static str, with: &[(&str, &dyn std::fmt::Display)]) -> String {
-    fill(&ALL[NOW.load(Ordering::Relaxed) as usize], english, with)
+    let tongue = HERE.get().unwrap_or_else(now);
+    fill(&ALL[tongue as usize], english, with)
 }
 
 fn fill(words: &Words, english: &'static str, with: &[(&str, &dyn std::fmt::Display)]) -> String {
@@ -181,6 +202,15 @@ mod tests {
             ),
             "TにV"
         );
+    }
+
+    #[test]
+    fn an_answer_is_in_the_language_of_the_question_if_there_are_words() {
+        let copy = || say!("Copy");
+        assert_eq!(spoken_in("he-IL", copy), "העתקה");
+        assert_eq!(spoken_in("en-GB", copy), "Copy");
+        assert_eq!(spoken_in("pt-BR", copy), "Copy");
+        assert_eq!(copy(), "Copy", "only for that one answer");
     }
 
     #[test]

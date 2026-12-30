@@ -904,5 +904,12 @@
   "Tip could not do that": "טיפ לא הצליח לעשות את זה",
   "You wrote something and did not send it, so I stopped. Send it, or let me carry on.": "כתבתם משהו ולא שלחתם, אז עצרתי. שלחו, או תנו לי להמשיך.",
   "You were in the middle of a sentence, so I stopped. Write to me, or let me carry on.": "הייתם באמצע משפט, אז עצרתי. כתבו לי, או תנו לי להמשיך.",
-  "You chose to type only, so my microphone stays off. Type to me.": "בחרתם רק לכתוב, אז המיקרופון שלי נשאר כבוי. הקלידו לי."
+  "You chose to type only, so my microphone stays off. Type to me.": "בחרתם רק לכתוב, אז המיקרופון שלי נשאר כבוי. הקלידו לי.",
+  "I’m Tip, a little flying squirrel. I live in the notch, and I do things on this Mac for you.": "אני טיפ, סנאי מעופף קטן. אני גר במגרעת של המסך, ועושה בשבילכם דברים ב-Mac הזה.",
+  "No, I’m Tip. I live in the notch, and I run entirely on this Mac.": "לא, אני טיפ. אני גר במגרעת של המסך, ופועל כולי על ה-Mac הזה.",
+  "I’m Tip, an AI helper and not a person. I run entirely on this Mac.": "אני טיפ, עוזר בינה מלאכותית ולא בן אדם. אני פועל כולי על ה-Mac הזה.",
+  "I think with an open model that runs on this Mac. “About Tippamitt” names it.": "אני חושב בעזרת מודל פתוח שפועל על ה-Mac הזה. השם שלו מופיע תחת \"אודות Tippamitt\".",
+  "I’m Tip, and my app is called Tippamitt. I think with an open model that others have made. It runs on this Mac, and “About Tippamitt” names it.": "אני טיפ, והיישום שלי נקרא Tippamitt. אני חושב בעזרת מודל פתוח שאחרים יצרו. הוא פועל על ה-Mac הזה, והשם שלו מופיע תחת \"אודות Tippamitt\".",
+  "No. My microphone only opens when you call me or when I ask you something, and it closes when I leave or you stay quiet. I never keep recordings. What you asked for is listed under “Activity”, unless you switch that off.": "לא. המיקרופון שלי נפתח רק כשקוראים לי או כשאני שואל משהו, ונסגר כשאני הולך או כשיש שקט. אני אף פעם לא שומר הקלטות. מה שביקשתם מופיע תחת \"פעילות\", אלא אם תכבו את זה.",
+  "I can use your Mac for you: open apps, write mails and notes, find files and change settings. Just tell me what you need.": "אני יכול להשתמש ב-Mac בשבילכם: לפתוח יישומים, לכתוב מיילים ופתקים, למצוא קבצים ולשנות הגדרות. פשוט אמרו לי מה אתם צריכים."
 }

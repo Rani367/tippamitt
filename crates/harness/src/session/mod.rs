@@ -790,6 +790,14 @@ impl Session {
         })
     }
 
+    /// The answer to a question about Tip himself. `None` if these words are anything else.
+    fn about_himself(&self, words: &str) -> Option<String> {
+        self.routed(words, |route| match route {
+            Route::Myself(asked) => Some(asked.answer()),
+            _ => None,
+        })
+    }
+
     /// What these words are, by the one order in which requests are read.
     fn routed<T>(&self, words: &str, read: impl FnOnce(Route<'_>) -> T) -> T {
         let routines = self.world.shelf.routines();
@@ -898,7 +906,11 @@ impl Session {
     /// New words from the person change the running task.
     fn steer(&mut self, words: &str) -> Result<(), Interrupt> {
         self.renew()?;
-        let rest = self.keep_along(words);
+        let mut rest = self.keep_along(words);
+        if let Some(answer) = self.about_himself(&rest) {
+            self.say(&answer);
+            rest.clear();
+        }
         if rest.is_empty() {
             // Nothing about the task has changed, apart from what the model knows now.
             self.context.sync(&self.world.shelf.memory(), "");

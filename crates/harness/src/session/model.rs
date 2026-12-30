@@ -154,8 +154,11 @@ impl Session {
         let is_next = self.task.lesson.is_on && is_next(words);
         // What is to be remembered comes first, and the answer would not know of it yet.
         let is_note = matches!(heard(words), Some(Heard::Keep { .. }));
-        let is_control =
-            fastpath::control(words).is_some() || self.is_aside(words) || is_next || is_note;
+        let is_control = fastpath::control(words).is_some()
+            || self.is_aside(words)
+            || self.about_himself(words).is_some()
+            || is_next
+            || is_note;
         if words.trim().is_empty() || is_control {
             return;
         }
