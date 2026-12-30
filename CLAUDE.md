@@ -24,6 +24,6 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 
 ## Now
-30 December 2026: `.bench/final` (branch `final`) joins `release`, the tour music (`next`) and text-only mode (`typing`). Still to join: `rest` (gives memory back when idle) and `honest` (fewer false "done"s). After that: all tests, the sealed exam once, install, merge into `main`.
+30 December 2026: `.bench/final` (branch `final`) joins `release`, the tour music, text-only mode and giving the memory back when idle. Still to join: `honest` (fewer false "done"s). After that: all tests, the sealed exam once, install, merge into `main`.
 
 Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.
