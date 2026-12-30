@@ -28,7 +28,7 @@ impl Area {
 
 /// The panel for the hollow. It never changes while it is on screen, so it is as wide as the widest card with the largest
 /// text, and as high as the longest card, or as the display. It is clear, and clicks go through wherever it is empty.
-pub const PANEL: (f64, f64) = (900.0, 1200.0);
+pub const PANEL: (f64, f64) = (720.0, 1200.0);
 
 /// Whether the hollow is no bigger than the notch, or than nothing where there is no notch.
 pub fn is_closed((width, height): (f64, f64), notch: Option<Notch>) -> bool {
@@ -315,10 +315,10 @@ mod tests {
 
     #[test]
     fn the_panel_holds_every_card_and_stays_on_its_display() {
-        // The widest card is 520 points, at one and a half times the size, with the shadow on both sides.
-        assert!(PANEL.0 >= 520.0 * 1.5 + 60.0);
+        // The widest card is 440 points, at one and a half times the size, with the shadow on both sides.
+        assert!(PANEL.0 >= 440.0 * 1.5 + 60.0);
         let small = built_in().hang(PANEL.0, PANEL.1).unwrap();
-        assert_eq!((small.y, small.h, small.w), (0.0, 982.0, 900.0));
+        assert_eq!((small.y, small.h, small.w), (0.0, 982.0, 720.0));
         let large = external().hang(PANEL.0, PANEL.1).unwrap();
         assert_eq!((large.top(), large.h), (1740.0, 1200.0));
     }
@@ -327,11 +327,19 @@ mod tests {
     fn only_the_hollow_takes_the_mouse() {
         let screen = built_in();
         let panel = screen.hang(PANEL.0, PANEL.1).unwrap();
-        let hole = hollow(&panel, (542.0, 173.0));
-        assert_eq!(hole.top(), screen.frame.top());
-        assert!(hole.contains(756.0, 982.0 - 100.0));
-        for (x, y) in [(756.0, 982.0 - 180.0), (756.0 - 280.0, 982.0 - 100.0)] {
-            assert!(panel.contains(x, y) && !hole.contains(x, y));
+        // The strip while he works, and the longest that he shows.
+        for (w, h) in [(301.0, 62.0), (440.0, 480.0)] {
+            let hole = hollow(&panel, (w, h));
+            assert_eq!(hole.top(), screen.frame.top());
+            assert!(hole.contains(756.0 - w / 2.0 + 1.0, 982.0 - h + 1.0));
+            // Right below it, and the menus and status items right beside it.
+            for (x, y) in [
+                (756.0, 982.0 - h - 1.0),
+                (756.0 - w / 2.0 - 1.0, 970.0),
+                (756.0 + w / 2.0 + 1.0, 970.0),
+            ] {
+                assert!(panel.contains(x, y) && !hole.contains(x, y));
+            }
         }
     }
 
@@ -339,7 +347,7 @@ mod tests {
     fn a_hollow_as_big_as_the_notch_is_closed() {
         let notch = built_in().notch();
         assert!(is_closed((185.0, 32.0), notch) && is_closed((150.0, 1.0), None));
-        assert!(!is_closed((542.0, 173.0), notch) && !is_closed((150.0, 40.0), None));
+        assert!(!is_closed((301.0, 62.0), notch) && !is_closed((300.0, 34.0), None));
     }
 
     #[test]

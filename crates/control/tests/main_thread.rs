@@ -48,7 +48,7 @@ use contract::{
     AppInfo, ControlError, Guard, Input, Loading, Notice, Perceive, Point, Rect, Ref, Snapshot,
     WindowInfo, WindowRef,
 };
-use control::{Control, Liveness, MainThreadMarker, PointerOverlay, StopKey};
+use control::{Control, Liveness, MainThreadMarker, PointerOverlay};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, kCGColorSpaceSRGB,
@@ -74,7 +74,7 @@ fn main() {
     }
     let main = MainThreadMarker::new().expect("this test runs on the main thread");
     control_starts_without_prompts(main);
-    stop_key_installs_without_taking_esc(main);
+    a_mitt_that_never_came_can_land_and_go(main);
     the_active_keyboard_layout_is_readable(main);
     pointer_draws_at_the_target();
     a_view_shows_the_target_where_it_is(main);
@@ -249,11 +249,7 @@ fn the_active_keyboard_layout_is_readable(main: MainThreadMarker) {
     assert!(('0'..='9').all(|c| map.find(c, false).is_some()));
 }
 
-fn stop_key_installs_without_taking_esc(main: MainThreadMarker) {
-    let key = StopKey::new(main, Arc::new(Liveness::new()), |_| {})
-        .expect("installing the handler needs no permission");
-    assert!(!key.is_armed());
-    key.disarm();
+fn a_mitt_that_never_came_can_land_and_go(main: MainThreadMarker) {
     let mut overlay = PointerOverlay::new(main, None);
     overlay.land(true);
     overlay.hide();

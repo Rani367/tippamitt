@@ -26,8 +26,8 @@ commands.allow = [
 
 [[permission]]
 identifier = "bridge-companion"
-description = "Only the companion may size its own window"
-commands.allow = ["resize_companion", "companion_visible"]
+description = "Only the companion has a hollow"
+commands.allow = ["on_hover", "resize_companion", "companion_visible"]
 
 [[permission]]
 identifier = "bridge-main"

@@ -13,7 +13,7 @@ const THINKS: Duration = Duration::from_secs(3);
 const NOD: Duration = Duration::from_millis(120);
 /// Whoever is over within this time needs no other sound than the last one.
 const QUICK: Duration = Duration::from_millis(1_500);
-/// The harness says right after the phase why the person has the mouse. If it says nothing, they took it.
+/// The harness says right after the phase what the person has to do. If it says nothing, he was told to pause.
 const WHY: Duration = Duration::from_millis(30);
 /// Somebody who comes back after this long wakes him.
 const SLEEP: Duration = Duration::from_secs(60 * 60);
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn taking_the_mouse_is_heard_and_being_asked_for_it_is_not() {
+    fn a_pause_is_heard_and_being_asked_for_something_is_not() {
         let mut task = Task::new();
         task.phase(0, Phase::Driving);
         assert_eq!(

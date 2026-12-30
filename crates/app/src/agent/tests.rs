@@ -290,9 +290,12 @@ fn phase(phase: Phase) -> UiEvent {
     UiEvent::Phase { phase, epoch: 1 }
 }
 
+/// Longer to read than a wait is shown.
+const READ: &str = "Clicked “Join” in Zoom, and the meeting with Priya and Sam has begun";
+
 fn finished() -> UiEvent {
     UiEvent::Finished {
-        summary: "Clicked “Join” in Zoom".into(),
+        summary: READ.into(),
         verified: true,
         seconds: 1.0,
         steps: 1,
@@ -331,7 +334,7 @@ fn the_hollow_closes_soon_after_tip_begins_to_wait() {
     let stage = Stage::new();
     stage.says([phase(Phase::Thinking), waits(&["w1"]), phase(Phase::Done)]);
     let took = stage.until("rest", |s| s.phase() == Phase::Resting);
-    assert!((LONG..CHECKED_SHOWN).contains(&took), "{took:?}");
+    assert!((LONG..time_to_read(READ, true)).contains(&took), "{took:?}");
     // The list alone is not news that puts anything on screen.
     stage.says([waits(&[])]);
     assert_eq!(stage.phase(), Phase::Resting);
@@ -348,7 +351,7 @@ fn a_result_beside_a_new_wait_stays_as_long_as_any_other() {
     ]);
     let took = stage.until("rest", |s| s.phase() == Phase::Resting);
     assert!(
-        took >= CHECKED_SHOWN - Duration::from_millis(100),
+        took >= time_to_read(READ, true) - Duration::from_millis(100),
         "{took:?}"
     );
 }
@@ -360,14 +363,24 @@ fn what_came_stays_on_screen_until_the_person_is_back() {
         request: "click Join when it appears".into(),
     };
     stage.says([happened, finished(), phase(Phase::Done)]);
-    thread::sleep(CHECKED_SHOWN + Duration::from_secs(3));
+    thread::sleep(time_to_read(READ, true) + Duration::from_secs(3));
     assert_eq!(stage.phase(), Phase::Done, "they are still away");
     lock(&stage.mac.hands).since_touch = Duration::ZERO;
     let took = stage.until("rest", |s| s.phase() == Phase::Resting);
     assert!(
-        took >= CHECKED_SHOWN - Duration::from_millis(100),
+        took >= time_to_read(READ, true) - Duration::from_millis(100),
         "{took:?}"
     );
+}
+
+#[test]
+fn a_result_goes_once_it_can_have_been_read() {
+    let secs = |text: &str, verified| time_to_read(text, verified).as_secs_f32();
+    assert_eq!(secs("Opened Photos", true), 4.0);
+    assert_eq!(secs("Moved “Design review” to Friday, 3 pm", true), 5.5);
+    assert_eq!(secs("Sent, but I could not confirm it", false), 14.0);
+    assert_eq!(secs(&"word ".repeat(100), true), 52.0);
+    assert_eq!(secs(&"word ".repeat(9_000), true), 122.0);
 }
 
 #[test]

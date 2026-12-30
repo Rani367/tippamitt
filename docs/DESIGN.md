@@ -10,14 +10,14 @@ Tip is modelled and rigged in Blender and rendered live in the app, so he can tu
 
 - **Source of truth:** scripts and `.blend` files in `assets/tip/`. Everything the app uses is exported from them.
 - **In the app:** one glTF model with a skeleton and shape keys, drawn with three.js, bundled locally. It is driven by the same poses, springs and gestures as the stand-in, through the same `Tip` class. Code outside `ui/src/shared/tip` must not know or care how Tip is drawn.
-- **Small and native uses:** the menu bar, sizes under 48 px and the mitt that acts as the pointer are images rendered from the same model, simplified by hand where needed.
+- **Small and native uses:** the menu bar, sizes under 48 px outside the hollow and the mitt that acts as the pointer are images rendered from the same model, simplified by hand where needed.
 - **Shape:** a big round head, small egg body, round ears, a wide flat paddle tail, and mitts about 1.4 times too large. The skin between wrist and ankle must read clearly when he glides. Resting mitts must read as mitts, not as a heart.
 - **Cost:** 120 fps on a base M1 while moving, one shared WebGL context, and no drawing at all when nothing moves.
 - **Fallback:** if WebGL is unavailable, use still renders of each pose.
 
 ## The one bold idea: the notch is the hollow
 
-Tip lives in the Mac's notch. The companion panel grows out of the notch as a tree hollow, and Tip leans out of it. On a display without a notch, the same hollow hangs from the top edge of the screen. When Tip acts, it leaves the hollow and its mitt becomes the pointer on the desktop. An empty hollow means Tip is out working. When there is nothing to do, nothing is on screen.
+Tip lives in the Mac's notch. The companion panel grows out of the notch as a tree hollow, and Tip leans out of it. While he works it is no more than a strip. On a display without a notch, the same hollow hangs from the top edge of the screen. When Tip acts, it leaves the hollow and its mitt becomes the pointer on the desktop. A mitt in the strip instead of him means Tip is out working. When there is nothing to do, nothing is on screen.
 
 Everything else stays quiet so that this reads.
 
@@ -43,7 +43,7 @@ Mascot-only tints: belly `#FFF1DC`, cheeks `#FFB59E`, line `#1C2233`. The hollow
 
 - **Anybody** (variable, widths 50 to 150) for headlines and live speech. The words widen with the person's voice. This is the only typographic trick.
 - **Atkinson Hyperlegible Next** (variable) for everything else. Many people will use this app because they cannot use their hands, or cannot see small text well.
-- Interface text 14 px, body 16 px, minimum 12 px. Headlines 28, 40 and 56 px. Sentence case everywhere. No all-caps labels, no monospaced decoration, no eyebrow text above headings.
+- Interface text 14 px, body 16 px, minimum 12 px. Headlines 28, 40 and 56 px, and 18 to 22 px at the notch, where room is short. Sentence case everywhere. No all-caps labels, no monospaced decoration, no eyebrow text above headings.
 
 ## Shape and surface
 
@@ -56,17 +56,23 @@ Mascot-only tints: belly `#FFF1DC`, cheeks `#FFB59E`, line `#1C2233`. The hollow
 Companion, seen at the top centre of the screen:
 
 ```
- resting     listening                     driving                    asking
- [notch]     ╭[notch]──────────────╮      ╭[notch]─────────────╮     ╭[notch]──────────────╮
-             │ Tip   "Move the 3pm  │      │ (empty) Opening    │     │ Tip    Send this?     │
-             │       to Friday…"    │      │         Calendar   │     │ To     sam@acme.test  │
-             │       [      ●] Stop │      │   [      ○]  Stop  │     │ Text   See you Friday │
-             ╰──────────────────────╯      ╰────────────────────╯     │     Don't send   Send │
-                                                                      │ [                 ○]  │
-                                                                      ╰───────────────────────╯
+ resting     working                    pointed at                 listening
+ [notch]   ╭Tip  [notch] Stop ╮       ╭Mitt [notch] Stop╮        ╭       [notch] Stop     ╮
+           ╰  Opening Calendar╯       │  Opening Calendar│        │ Tip  Move the 3pm to…  │
+                                      │  ✓ Found "Review"│        │      [            ●]   │
+                                      │ [             ○] │        ╰────────────────────────╯
+                                      ╰──────────────────╯
+ about to send              asking                         done
+ ╭     [notch] Stop  ╮      ╭ Tip   [notch]          ╮     ╭       [notch] Close     ╮
+ │ Tip Sending to Sam│      │       Send this?       │     │ Tip  Moved it to Friday │
+ ╰     ▬▬▬▬▬▬▬▬▬▬────╯      │ To    sam@acme.test    │     │      ✓ Checked          │
+                            │ Text  See you Friday   │     │      [            ○]    │
+                            │  Don't send   Send     │     ╰─────────────────────────╯
+                            │ [                  ○]  │
+                            ╰────────────────────────╯
 ```
 
-The field is at the bottom in every state, with the microphone in it: on (●) or off (○).
+The microphone is in the field: on (●) or off (○). "The panel" has the sizes.
 
 Main window, 1080 x 720, left aligned:
 
@@ -87,7 +93,9 @@ Hands-free is on by default. One press of the shortcut opens the microphone. It 
 
 ## The field and the microphone
 
-Whenever Tip is at the notch there is a place to type: below everything he shows, on the lip of the hollow, the same one all the time. Words and caret stay where they are when he goes on to something else. The microphone button is in the field, and what ends his work ("Stop", "Close") stands beside it. AUTONOMY.md has the owner's rule.
+Whenever Tip is at the notch there is a place to type: below everything he shows, on the lip of the hollow, the same one all the time. Words and caret stay where they are when he goes on to something else. The microphone button is in the field, and what goes on with his work ("Carry on", "Try again") stands beside it. AUTONOMY.md has the owner's rule.
+
+- **While he works the field is folded in,** because the screen is needed for something else: when he thinks, acts, announces, teaches and looks on. It is one press of the shortcut, one click on the strip or a pointer that rests there away. Whoever has the keyboard in the hollow just types, and VoiceOver and the Tab key find the field all the time. See "The panel".
 
 - **Typing closes the microphone.** While he listens, people just begin to type, without a click. With the first letter the button goes off, what was half heard is gone, and Tip takes his sheet and reads along. On a question, a card or a result nothing else changes: it stays until something is sent.
 - **Taken back, all is as it was.** Without letters he listens again after 0.6 s, or goes on with his work after 3 s, because many people delete only to begin anew. Whoever looks elsewhere for a second has left. The words stay in the field for as long as he is there, and after that the arrow up brings them back.
@@ -127,7 +135,32 @@ A Tip whom nobody has needed for a while gives his memory back. Nothing shows it
 
 ## The panel
 
-The hollow is drawn inside one clear panel of 900 x 1200 points that never moves or changes size while it is visible. It has no animation of macOS. Clicks go through it wherever the hollow is not. While Tip works it is on the level of the mitt, so that Tip's own clicks pass as well.
+**It hides as little of the screen as it can.** The owner: "it should hide less of the screen." It lies over the tabs, the address bar and the tools of the very app that he works in. Sizes in points at normal text size, with a notch of 185 x 32 in them:
+
+| | Size | |
+|---|---|---|
+| Working, thinking | 301 x 62, or 300 x 34 without a notch | The strip. Tip or his mitt on the left of the notch, Stop on the right, one line below |
+| The same, pointed at | 301 x 137 | The whole sentence, the step before, the field. No wider than the strip |
+| Listening, typing | 440 x 117 | Each further line of what was said adds 24 |
+| Heads-up | 301 x 86 | As wide as the strip |
+| Done, stuck, waiting, paused | 420 x 115 to 151 | One or two lines and the field |
+| A question | 420 x 137 | |
+| A lesson | 360 x 106 | The step, and its two buttons beside its number |
+| A long answer | 420 x 288 | Never larger |
+| A card | 440 x 333 or more | Everything that has to be seen before a yes |
+
+- **The strip belongs to the notch.** Each side of it is no wider than Tip or "Stop", because menus are on the left and status items on the right. Two others were drawn: a belt right below the notch leaves the menu bar alone, but wastes the room beside the notch and is as deep. Sleeves beside the notch hide nothing of the app, but cover 150 points of menus and have room for two words.
+- **It grows** when a pointer rests on it for 0.16 s, when somebody clicks it, when the keyboard comes to it and with the first letter. It shrinks half a second after the pointer has left, when the keyboard goes, and after 8 s under a pointer that somebody has forgotten there. New work begins small, wherever pointer and keyboard are.
+- **While he works it only grows downwards.** The strip, the strip that is pointed at and the heads-up are equally wide. So the first line, Tip and above all Stop stay exactly where they are. Below them comes the field, across the whole width.
+- **The way out is one button** ("Stop", "Close", "Stop waiting"), right of the notch, and it hangs on the notch and not on the edge of the hollow. It never moves, whatever the hollow does, so whoever aims at it hits it. Where there is no notch it hangs on the right edge, and stays in its place for as long as he works. It is the same button from one state to the next, so the focus stays on it. A card has none: "Don't send" is its way out.
+- **Tip is as small as his face can be and still say what it has to.** 84 points with a question, 80 wherever he has something to tell, 72 on a card, 62 with a heads-up, 54 beside a single line and below a long answer. He is alive in each of them and is never a still picture.
+- **All of Tip is on the display, and he covers no words.** On a card he sits on the sheet, and the title above it is as high as he needs, whatever the notch and the text size. Where the strip is lower than he is, his feet hang over its lip.
+- **All of it moves in one piece.** Words, field and Tip hang on the edges of the hollow, and one spring moves them.
+- **A button stands beside the sentence that it belongs to,** and gets a row of its own only where the sentence would become too narrow to read.
+- **A result says what happened,** and right behind it whether it was checked. How many steps and seconds it took is for VoiceOver, for a pointer that rests there, and for the Activity page. A long answer is set like a text and has the whole width, with Tip beside the field below it. It shows seven lines, says that there are more, and scrolls.
+- **A result goes once it can have been read:** 2 s and half a second for each word, at least 4 s. One that was not checked stays for 14 s at least.
+
+The hollow is drawn inside one clear panel of 720 x 1200 points that never moves or changes size while it is visible. It has no animation of macOS. Clicks go through it wherever the hollow is not. While Tip works it is on the level of the mitt, so that Tip's own clicks pass as well, also those under the strip. The shell tells the page when the pointer is over the hollow, because WebKit only sees it while its window has the keyboard. What Tip does with the pointer is no news.
 
 ## The heads-up
 
@@ -143,7 +176,7 @@ One continuous scene, never a slideshow. A tall tree at dusk, with the camera cl
 2. **Settling in.** How much room he needs, that everything stays on this Mac, and one button. No names, sizes of parts, sources or choices, see "For everyone" in AUTONOMY.md. Acorns fall into his store while it goes on, and the climb never waits for it. A lost connection, a damaged file and a full disk are dealt with without a question. On a phone's internet he waits for Wi-Fi, unless the person says that he need not.
 3. **Your yes.** Microphone, screen and control of the Mac together at a single stop, with one button that walks through them in order. Whole-Mac access is the main route, with an exact drawing of the macOS 27.3 screens and its warnings, so that nothing surprises the person. Choosing single apps is a small link. Detect each grant live and move on without a click. Beside the big button stands "I’d rather type", a plain way past the microphone: it stays off, macOS is not asked for it, and its button waits in the field at the next stop. See AUTONOMY.md.
 4. **Say hello.** The headline widens with the person's voice. Typing works just as well.
-5. **Try it.** A practice window inside ours. Tip does one small job, then sends a pretend message with a two-second heads-up, then the person moves the mouse and Tip lets go at once.
+5. **Try it.** A practice window inside ours. Tip does one small job, then sends a pretend message with a two-second heads-up, then packs a basket until the person stops him, with Esc twice or with Stop. Moving the mouse or typing does not, and he says so.
 6. **Home.** The person learns the shortcut and Esc twice to stop. The words follow the setting for listening. What is still missing is the big button here. Tip leaps out of the top of the window and lands in the notch.
 
 Every step can be skipped and repeated, works from the keyboard and VoiceOver, and picks up where it stopped. "Skip to the end" leads to Home.
@@ -160,7 +193,8 @@ Springs, so that any state can interrupt any other without a jump.
 | Thinking | Tip rolls an acorn between its mitts. Never a fake progress bar |
 | Acting | Tip glides on a curved path, the outline snaps to the real control, a short label says what is next, then one pat of the mitt on the real click |
 | Asking | One change to amber, palms up, then **complete stillness**. Tip never points at "Send" |
-| Person takes over | Tip lets go within 120 ms, mitts up |
+| Stopped or paused | Tip lets go within 120 ms, mitts up |
+| Strip grows or shrinks | The same spring as the hollow, for its edges and for Tip's size. Never two movements |
 | Done | One clap, about 600 ms |
 | Teaching | The mitt draws a loop around the control and rests beside it. A fern tick shows that the person has done it |
 | Waiting for its name | One ear up, breathing. The microphone is on, so never asleep |

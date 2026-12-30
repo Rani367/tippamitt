@@ -26,6 +26,6 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 
 ## Now
-30 December 2026, evening: branch `final` (worktree `.bench/final`) has the tour music, typing at any time (typing turns the microphone off, its button turns it on), memory given back when idle, clicks shown in the right place, and no more guessing whose hands are on the Mac. In work: a real climb in the tour (`.bench/climb`), Tip knowing who he is (`.bench/paw`) and a much smaller panel. The sealed exam gave 52 of 60 with 3 false "done"s in 46, about as before, so more rules are not the way to 1 in 100. The owner runs a developer build (`DEV=1`). Next: join, measure, install, then merge `final` into `main`.
+30 December 2026, evening: branch `final` (worktree `.bench/final`) has the tour music, typing at any time (typing turns the microphone off, its button turns it on), memory given back when idle, clicks shown in the right place, no more guessing whose hands are on the Mac, and a much smaller hollow (not seen on a real Mac yet). In work: a real climb in the tour (`.bench/climb`) and Tip knowing who he is (`.bench/paw`). The sealed exam gave 52 of 60 with 3 false "done"s in 46, about as before, so more rules are not the way to 1 in 100. The owner runs a developer build (`DEV=1`). Next: join, measure, install, then merge `final` into `main`.
 
 Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.

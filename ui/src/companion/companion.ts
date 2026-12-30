@@ -1,6 +1,6 @@
 import { allowed } from "../onboarding/permission.ts";
 import type { Bridge, Notch, Permissions, Settings, Signal, UiCommand, UiEvent } from "../shared/bridge.ts";
-import acornUrl from "../shared/tip/stills/acorn.webp?url";
+import { MITT } from "../shared/mitt-picture.ts";
 import { openStage } from "../shared/tip/figure.ts";
 import { Tip, type TipPhase } from "../shared/tip/index.ts";
 import { t } from "../shared/words.ts";
@@ -8,17 +8,21 @@ import { Composer } from "./composer.ts";
 import { arch, Hollow, type Size } from "./hollow.ts";
 import { BOX, LEANS, Perch } from "./perch.ts";
 import { BETWEEN_STEPS_MS, reduce, START, type State, type View, viewOf } from "./state.ts";
-import { announce, type Made, type Panel, VIEWS } from "./views.ts";
+import { announce, APART, type Exit, EXIT_GAP, type Made, type Panel, VIEWS } from "./views.ts";
 import "../shared/base.css";
 import "../shared/controls/controls.css";
 import "./companion.css";
 
-/** Tip's size in pixels at normal text size. It grows with the text. */
-const TIP = 118;
+/** The size that Tip is drawn at, in points at normal text size. It grows with the text. Each view says how large he is in it. */
+const TIP = 84;
+/** The room on each side of the notch, for Tip on the left and the way out on the right. */
+const WING = 56;
 /** Room under the hollow for its shadow and for the feet and tail that hang over its lip. */
 const MARGIN = 30;
 /** How far feet and tail reach over the lip, as a share of Tip's size. */
 const HANG = 0.4;
+/** How far he sinks into whatever he sits on. */
+const SINKS = 3;
 /** Reduce Motion: everything fades in this many milliseconds. */
 const FADE = 120;
 
@@ -39,6 +43,15 @@ const EARLY_MS = 1_000;
 /** Whoever deletes everything often only begins anew. After this time without a letter all is as it was before the first one. */
 const ERASED = { listening: 600, working: 3_000 };
 
+/** How the field comes out while he works, and goes in again. */
+const TURNS = {
+  /** A pointer that only passes by on its way to the menus or a tab changes nothing. */
+  rests: 160,
+  leaves: 500,
+  /** A hand that was put aside must not hide the page for as long as the work takes. */
+  forgotten: 8_000,
+};
+
 const clamp = (n: number): number => Math.min(1, Math.max(0, n));
 
 const POSE: Record<View, TipPhase> = {
@@ -55,7 +68,7 @@ const GOES_ON: ReadonlySet<UiCommand["type"]> = new Set(["resume", "approve", "d
 /** Whatever Tip shows here is over, so he has time for the next request. */
 const READS: ReadonlySet<View> = new Set(["done", "stuck", "waiting"]);
 
-/** Tip is out on the desktop, and the acorn keeps his place. */
+/** Tip is out on the desktop, and one of his mitts keeps his place. */
 const isOut = (view: View): boolean => view === "driving" || view === "lesson";
 
 export interface CompanionOptions {
@@ -78,7 +91,8 @@ export class Companion {
   readonly #stage: HTMLDivElement;
   readonly #seat: HTMLDivElement;
   readonly #sprout: HTMLDivElement;
-  readonly #acorn: HTMLImageElement;
+  readonly #paw: HTMLImageElement;
+  readonly #exit: HTMLButtonElement;
   readonly #polite: HTMLDivElement;
   readonly #urgent: HTMLDivElement;
   readonly #tip: Tip;
@@ -117,6 +131,13 @@ export class Companion {
   /** How high the field is, with what stands around it. */
   #bar = 0;
   #between = 0;
+  /** What the button beside the notch does now. */
+  #way: Exit | null = null;
+  /** The pointer rests on the hollow. */
+  #isPointedAt = false;
+  #pointing = 0;
+  /** The keyboard has come to the hollow while the field was in. */
+  #isReached = false;
   #finished: State["finished"] = null;
 
   constructor(root: HTMLElement, bridge: Bridge, options: CompanionOptions) {
@@ -132,8 +153,8 @@ export class Companion {
     this.#measure();
     this.element.innerHTML = `
       <svg class="hollow" aria-hidden="true"><path class="hollow-dark"/><path class="hollow-amber"/></svg>
-      <div class="room"><div class="stage"></div></div>
-      <img class="acorn" src="${acornUrl}" alt="" draggable="false">
+      <div class="room"><div class="stage"><button type="button" class="exit" tabindex="0" hidden></button></div></div>
+      <img class="paw" src="${MITT}" alt="" draggable="false">
       <div class="seat"><div class="sprout"></div></div>
       <div class="sr-only" role="status"></div>
       <div class="sr-only" role="alert"></div>`;
@@ -142,7 +163,9 @@ export class Companion {
     this.#stage = pick(".stage");
     this.#seat = pick(".seat");
     this.#sprout = pick(".sprout");
-    this.#acorn = pick(".acorn");
+    this.#paw = pick(".paw");
+    this.#exit = pick(".exit");
+    this.#exit.addEventListener("click", () => this.#way?.press());
     this.#polite = pick('[role="status"]');
     this.#urgent = pick('[role="alert"]');
     root.append(this.element);
@@ -173,12 +196,11 @@ export class Companion {
     this.#hollow.onMove = ({ w, h }, outline) => {
       // Words are only ever seen inside the hollow, also while it is smaller than they are.
       this.#room.style.clipPath = `path("${outline}")`;
-      // The field rides on the lip, so that it is in the same place whatever Tip does, and glides there when the hollow
-      // takes a moment to make room.
-      this.#composer.element.style.transform = `translate(-50%, ${(h - this.#notch.height - this.#bar).toFixed(2)}px)`;
-      const left = -w / 2 + 4;
-      this.#seatTip({ w, h }, left, Math.min(h, this.#perch.y) - size + 1, size);
-      this.#acorn.style.transform = `translate(${(left + 34 * scale).toFixed(2)}px, ${(h - 42 * scale).toFixed(2)}px)`;
+      this.#hang({ w, h });
+      const now = size * this.#perch.scale, left = -w / 2 + 3 * scale;
+      // Where the strip is lower than he is, he keeps his head, and his feet hang over the lip.
+      const top = Math.max(1, Math.min(h, this.#perch.y) - now + 1);
+      this.#seatTip({ w, h }, left - (size - now) / 2, top - (size - now), size);
     };
     this.#hollow.onRest = () => {
       this.#room.style.clipPath = "";
@@ -186,18 +208,21 @@ export class Companion {
     };
     this.#hollow.close(true);
 
-    this.#off.push(bridge.onEvent(this.#receive), bridge.onSignal(this.#hear), bridge.onSettings(this.#choose), bridge.onPermissions(this.#allow));
+    this.#off.push(bridge.onEvent(this.#receive), bridge.onSignal(this.#hear), bridge.onSettings(this.#choose), bridge.onPermissions(this.#allow), bridge.onHover(this.#point));
     const { signal } = this.#abort;
     if (!this.#passive) {
       document.addEventListener("keydown", this.#key, { signal });
       for (const [type, has] of [["focus", true], ["blur", false]] as const) {
         addEventListener(type, () => {
           this.#hasKeyboard = has;
+          this.#reach(has);
           this.#follow();
           this.#leaveLater();
         }, { signal });
         this.#composer.input.addEventListener(type, () => this.#follow(), { signal });
       }
+      this.#composer.element.addEventListener("focusin", () => this.#reach(this.#hasKeyboard), { signal });
+      this.element.addEventListener("pointerdown", this.#touch, { signal });
     }
     // Nobody sees the page now, so a movement that has not ended may as well have.
     document.addEventListener("visibilitychange", () => { if (document.hidden && this.#view === "hidden") this.#hollow.close(true); }, { signal });
@@ -214,6 +239,7 @@ export class Companion {
 
   #measure(): void {
     this.element.style.setProperty("--notch", `${this.#notch.height}px`);
+    this.element.toggleAttribute("data-flat", !this.#notch.height);
     // The answers of a long card must never lie below the edge of the display.
     this.element.style.setProperty("--room", `${screen.height - this.#notch.height - MARGIN}px`);
   }
@@ -224,7 +250,7 @@ export class Companion {
    */
   async #rehearse(): Promise<void> {
     const gone = (): boolean => this.#abort.signal.aborted;
-    void this.#acorn.decode?.().catch(() => {});
+    void this.#paw.decode?.().catch(() => {});
     void Promise.all(FONTS.map((font) => document.fonts?.load(font))).then(() => { if (!gone()) this.#layout(); }, () => {});
     const live = await openStage();
     if (gone()) return;
@@ -246,6 +272,7 @@ export class Companion {
     clearTimeout(this.#between);
     clearTimeout(this.#leaving);
     clearTimeout(this.#telling);
+    clearTimeout(this.#pointing);
     this.#made?.destroy?.();
     this.#hollow.destroy();
     this.#tip.destroy();
@@ -273,6 +300,7 @@ export class Companion {
     words: () => this.#composer.text,
     lastWords: () => this.#last,
     resized: () => this.#layout(),
+    focusExit: () => this.#exit.focus(),
     reduced: () => this.#reduced(),
   };
 
@@ -285,6 +313,38 @@ export class Companion {
   get #isWritten(): boolean {
     return isWritten(this.#field);
   }
+
+  /** While he works the field stays in, so that he hides as little as he can. */
+  get #isFolded(): boolean {
+    return this.#made?.folds === true && !this.#isPointedAt && !this.#isReached && !this.#wantsMicrophone && !this.#composer.text;
+  }
+
+  /** The pointer has come to the hollow, or has left it. Rust says so, because WebKit does not while another app has the keyboard. */
+  #point = (isOver: boolean): void => {
+    clearTimeout(this.#pointing);
+    const turn = (on: boolean): void => {
+      this.#isPointedAt = on;
+      if (on && !this.#passive) this.#pointing = window.setTimeout(() => turn(false), TURNS.forgotten);
+      this.#layout();
+    };
+    if (isOver !== this.#isPointedAt) this.#pointing = window.setTimeout(() => turn(isOver), isOver ? TURNS.rests : TURNS.leaves);
+  };
+
+  /** The keyboard has come to the hollow, or has left it. */
+  #reach(on: boolean): void {
+    if (on === this.#isReached || (on && !this.#made?.folds)) return;
+    this.#isReached = on;
+    this.#layout();
+  }
+
+  /** While he works, a click beside the buttons is for the field, whether the pointer has brought it out already or not. */
+  #touch = (e: Event): void => {
+    if (!this.#made?.folds || (e.target as Element).closest("button, textarea")) return;
+    e.preventDefault();
+    this.#hasKeyboard = true;
+    this.#composer.input.focus({ preventScroll: true });
+    this.#reach(true);
+  };
 
   #choose = ({ microphone_off }: Settings): void => {
     if (microphone_off === this.#turnedOff) return;
@@ -384,6 +444,7 @@ export class Companion {
     if (event.type === "phase" && event.phase !== "listening") this.#isOver = this.#view === "writing";
     // Rust has forgotten the field, even if the next one is wanted before anything was drawn.
     if (event.type === "phase" && event.phase === "resting" && this.#view !== "hidden") this.#putAside();
+    if (event.type === "landed") this.#pat();
     if (this.#queued) return;
     this.#queued = true;
     queueMicrotask(() => {
@@ -403,6 +464,12 @@ export class Companion {
       this.#state = { ...this.#state, yourTurn: null };
       this.#draw();
     }, BETWEEN_STEPS_MS);
+  }
+
+  /** The mitt that keeps his place pats along with the one on the desktop. */
+  #pat(): void {
+    if (this.#reduced()) return;
+    this.#paw.animate?.([{ scale: "1" }, { scale: "0.8", offset: 0.35 }, { scale: "1" }], { duration: 260, easing: "ease-out" });
   }
 
   #lost = (cause: unknown): void => {
@@ -432,6 +499,7 @@ export class Companion {
     const made = this.#made;
     if (made) {
       this.#composer.show(made.ask(state), made.ends ?? []);
+      this.#showExit(made.exit(state));
       // About to open counts as well: whoever is asked to wait for a moment is about to be heard.
       this.#composer.hears(view === "listening" || (state.microphone && !state.forName));
       this.#composer.say(this.#wantsMicrophone ? this.#wayToMicrophone() : "");
@@ -444,6 +512,15 @@ export class Companion {
     if (made.takesKeys || this.#isWritten) this.#composer.input.focus({ preventScroll: true });
     else made.focus?.focus({ preventScroll: true });
     this.#follow();
+  }
+
+  #showExit(exit: Exit | null): void {
+    this.#way = exit;
+    this.#exit.hidden = !exit;
+    if (!exit) return;
+    if (this.#exit.textContent !== exit.label) this.#exit.textContent = exit.label;
+    if (exit.stops) this.#exit.setAttribute("aria-keyshortcuts", "Escape");
+    else this.#exit.removeAttribute("aria-keyshortcuts");
   }
 
   /** Below a result he reads what they write next. */
@@ -469,6 +546,7 @@ export class Companion {
       // Sent away with words in the field.
       this.#putAside();
       this.#composer.hide();
+      this.#showExit(null);
       this.#wantsMicrophone = false;
       if (this.#field.keyboard) this.#tell({ keyboard: false, words: false });
     } else if (from === "hidden" && performance.now() - this.#early >= EARLY_MS) this.#composer.fill("");
@@ -478,6 +556,7 @@ export class Companion {
     this.#leaveLater();
     this.element.dataset.view = view;
     const old = this.#made;
+    const wasFolding = old?.folds;
     this.#made = view === "hidden" ? null : VIEWS[view](this.#state, this.#panel);
     if (old) {
       old.destroy?.();
@@ -486,15 +565,22 @@ export class Companion {
       this.#leave(old.element);
     }
     if (this.#made) {
+      // Work begins folded, wherever the pointer and the keyboard were left.
+      if (!this.#made.folds || !wasFolding) {
+        clearTimeout(this.#pointing);
+        this.#isPointedAt = this.#isReached = false;
+      }
+      // Words are laid out as they come, so they need their room before the first one.
       this.#made.element.style.width = `${this.#made.width * rem()}px`;
+      for (const part of [this.#made.element, this.#composer.element]) part.style.setProperty("--seat", `${(this.#made.tip + APART) * rem()}px`);
       this.#stage.prepend(this.#made.element);
       this.#enter(this.#made.element, from === "hidden");
-      this.#composer.element.style.width = this.#made.element.style.width;
-      if (from === "hidden") this.#enter(this.#composer.element, true);
+      if (from === "hidden") for (const part of [this.#composer.element, this.#exit]) this.#enter(part, true);
+      this.#perch.size = this.#made.tip / TIP;
     }
 
     this.#tip.lookAt(null);
-    // While Tip works on the desktop the hollow is empty, and the acorn keeps his place.
+    // While Tip works on the desktop the hollow is empty, and one of his mitts keeps his place.
     this.#perch.mode = view === "hidden" ? "in" : isOut(view) ? "away" : "out";
     // Tip only claps for a result it has checked.
     this.#next = view === "done" && !this.#state.finished?.verified ? "resting" : POSE[view];
@@ -504,7 +590,7 @@ export class Companion {
   /** Puts Tip where he is in this frame: behind the rim, on it, or on the way to the desktop and back. */
   #seatTip({ w, h }: Size, left: number, top: number, size: number): void {
     const { rise, speed, gone, hidden } = this.#perch;
-    const unit = size / BOX;
+    const now = size * this.#perch.scale;
     this.#tip.setHidden(hidden);
     this.#sprout.style.opacity = hidden ? "0" : gone > 0 ? clamp((0.95 - gone) / 0.4).toFixed(3) : "";
     if (hidden) return;
@@ -516,17 +602,17 @@ export class Companion {
     this.#seat.style.transform = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px)`;
     // The rim hides what is still inside, along its own curve. Feet and tail swing over it last.
     const over = clamp((rise + 0.4) / 0.4);
-    const more = HANG * size * over;
+    const more = HANG * now * over;
     const rim = this.#perch.ledge === null
       ? `path("${arch(w + 2 * more, h + more, 1, -left, -top)}")`
       : `inset(-100% -100% ${(-more).toFixed(2)}px -100%)`;
     this.#seat.style.clipPath = over === 1 ? "" : rim;
     const stretch = 1 + Math.max(-0.07, Math.min(0.07, speed * 0.007));
-    const x = -0.45 * gone * size;
-    const y = (0.8 * gone * gone - 0.32 * Math.sin(Math.min(1, gone) * Math.PI)) * size;
+    const x = -0.45 * gone * now;
+    const y = (0.8 * gone * gone - 0.32 * Math.sin(Math.min(1, gone) * Math.PI)) * now;
     const turn = -5 * clamp(-rise) - 13 * gone;
-    const scale = 1 - 0.38 * gone;
-    this.#sprout.style.transform = `translate(${x.toFixed(2)}px, ${(y - rise * unit).toFixed(2)}px) rotate(${turn.toFixed(2)}deg) scale(${(scale / stretch).toFixed(4)}, ${(scale * stretch).toFixed(4)})`;
+    const scale = (1 - 0.38 * gone) * this.#perch.scale;
+    this.#sprout.style.transform = `translate(${x.toFixed(2)}px, ${(y - (rise / BOX) * now).toFixed(2)}px) rotate(${turn.toFixed(2)}deg) scale(${(scale / stretch).toFixed(4)}, ${(scale * stretch).toFixed(4)})`;
   }
 
   #enter(element: HTMLElement, opening: boolean): void {
@@ -542,19 +628,50 @@ export class Companion {
     out.onfinish = out.oncancel = () => element.remove();
   }
 
+  /** How wide the hollow is, with the same room on both sides of the notch for the way out. */
+  #width({ width: own, isStrip }: Made): number {
+    const { width, height } = this.#notch;
+    const aside = this.#way ? this.#exit.offsetWidth + 2 * EXIT_GAP * rem() : 0;
+    // Where there is no notch the way out takes its place from the words.
+    this.element.style.setProperty("--aside", `${height ? 0 : aside}px`);
+    const beside = height ? width + 2 * Math.max(WING * rem(), aside) : 0;
+    return isStrip && height ? beside : Math.max(own * rem(), beside);
+  }
+
   #layout(): void {
     const made = this.#made;
     const still = this.#reduced();
     this.element.classList.toggle("is-still", still);
     if (!made) return this.#close(still);
-    const w = made.width * rem();
-    this.#perch.ledge = made.ledge ? this.#notch.height + made.ledge.offsetTop + 3 : null;
-    this.#bar = this.#composer.element.offsetHeight;
+    const isFolded = this.#isFolded;
+    this.element.toggleAttribute("data-folded", isFolded);
+    const w = this.#width(made);
+    for (const part of [made.element, this.#composer.element]) part.style.width = `${w}px`;
+    this.element.style.setProperty("--head", `${Math.max(0, made.tip * rem() - SINKS - this.#notch.height)}px`);
+    this.#perch.ledge = made.ledge && !isFolded ? this.#notch.height + made.ledge.offsetTop + SINKS : null;
+    this.#bar = isFolded ? 0 : this.#composer.element.offsetHeight;
     this.element.style.setProperty("--bar", `${this.#bar}px`);
     const h = this.#notch.height + made.element.offsetHeight + this.#bar;
     this.#report({ w, h });
     if (still && (this.#fading || this.#hollow.isClosed)) this.#fade(1);
+    this.#hang(this.#hollow.size);
     this.#hollow.to({ w, h }, still);
+  }
+
+  /**
+   * Words and field hang on the edges of the hollow, so that they move in one piece when it grows. The way out hangs on
+   * the notch: whoever aims at it hits it, whatever the hollow does meanwhile.
+   */
+  #hang({ w, h }: Size): void {
+    const words = this.#made?.element;
+    if (!words) return;
+    // The words begin where the eye does, and what is not there yet comes in on the other side.
+    const from = document.documentElement.dir === "rtl" ? w / 2 - parseFloat(words.style.width) : -w / 2;
+    words.style.transform = `translateX(${from.toFixed(2)}px)`;
+    this.#composer.element.style.transform = `translate(${from.toFixed(2)}px, ${(h - this.#notch.height - this.#bar).toFixed(2)}px)`;
+    const { width, height } = this.#notch, gap = EXIT_GAP * rem();
+    this.#exit.style.transform = height ? `translateX(${width / 2 + gap}px)` : `translateX(calc(${(w / 2 - gap).toFixed(2)}px - 100%))`;
+    this.#paw.style.transform = `translateX(${(-w / 2).toFixed(2)}px)`;
   }
 
   #close(still: boolean): void {

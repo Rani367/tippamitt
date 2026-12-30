@@ -1,5 +1,43 @@
-.desktop { display: contents; }
-.desktop::before { content: ""; position: fixed; inset: 0; z-index: -1; background: light-dark(#b9c8da, #161d30); }
-.desktop-bar { position: fixed; inset: 0 0 auto; height: 32px; z-index: -1; background: light-dark(#e6edf5, #0f1524); }
-.desktop-notch { position: absolute; top: 0; left: 50%; transform: translateX(-50%); border-radius: 0 0 9px 9px; background: #000; z-index: 2; pointer-events: none; }
-.desktop-note { position: absolute; left: 1.5rem; bottom: 1.5rem; }
+/* A stand-in for a real desktop, in px, because larger text in Tippamitt changes nothing about other apps. */
+.desktop {
+  --bar: 32px;
+  --sheet: light-dark(#ffffff, #1f2126);
+  --tools: light-dark(#eef0f3, #2c2f36);
+  --ink: light-dark(#23262d, #e6e8ec);
+  --faint: light-dark(#d5dae1, #3a3e47);
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: light-dark(#7f9bb8, #161d30);
+  color: var(--ink);
+  font: 400 13px / 1 system-ui, sans-serif;
+  cursor: default;
+}
+.desktop.is-flat { --bar: 24px; }
+.desktop-bar { display: flex; align-items: center; gap: 20px; height: var(--bar); padding: 0 16px; background: light-dark(#dfe7f0, #0f1524); }
+.desktop-mark { width: 13px; height: 15px; border-radius: 6px; background: var(--ink); }
+.desktop-status { display: flex; align-items: center; gap: 14px; margin-left: auto; white-space: pre; }
+.desktop-status i { width: 17px; height: 11px; border: 1.5px solid var(--ink); border-radius: 3px; }
+.desktop-status i:nth-child(even) { width: 12px; border-radius: 6px; }
+.desktop-window { height: 100%; background: var(--sheet); }
+.desktop-tools { display: flex; align-items: center; gap: 18px; height: 44px; padding: 0 16px; background: var(--tools); }
+.desktop-lights { display: flex; gap: 8px; }
+.desktop-lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+.desktop-lights i:nth-child(2) { background: #febc2e; }
+.desktop-lights i:nth-child(3) { background: #28c840; }
+.desktop-arrows { font-size: 20px; letter-spacing: 8px; }
+.desktop-address { flex: 1; max-width: 660px; margin: 0 auto; padding: 8px; border-radius: 8px; background: var(--sheet); text-align: center; }
+.desktop-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 30px; background: var(--tools); border-block: 1px solid var(--faint); }
+.desktop-tabs span { display: grid; place-items: center; border-inline-end: 1px solid var(--faint); }
+.desktop-tabs span[data-open] { background: var(--sheet); font-weight: 600; }
+.desktop-page { width: 940px; margin: 0 auto; padding: 40px 0; line-height: 1.5; }
+.desktop-page h2 { font: 700 34px / 1.2 system-ui, sans-serif; letter-spacing: -0.02em; }
+.desktop-page p { margin: 8px 0 24px; font-size: 16px; }
+.desktop-shelf { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
+.desktop-shelf div { display: grid; gap: 2px; }
+.desktop-shelf i { height: 150px; margin-bottom: 6px; border-radius: 10px; background: light-dark(#c9d8c2, #3d4a3e); }
+.desktop-shelf div:nth-child(even) i { background: light-dark(#e6d5bd, #55493a); }
+.desktop-line { display: block; height: 9px; margin-bottom: 12px; border-radius: 4px; background: var(--faint); }
+.desktop-notch { position: fixed; z-index: 2; pointer-events: none; top: 0; left: 50%; transform: translateX(-50%); border-radius: 0 0 9px 9px; background: #000; }
+.desktop-note { position: fixed; left: 24px; bottom: 24px; }

@@ -11,6 +11,7 @@ import { VoiceText } from "../shared/voice-text.ts";
 import type { Climb } from "./climb.ts";
 import type { StopName } from "./moments.ts";
 import { Mitt } from "../shared/mitt.tsx";
+import { useEscape } from "./escape.ts";
 import { OverrideGuide, SwitchGuide } from "./guide.tsx";
 import { allowed, LATE_MS, nextOf, paneOf, viewOf, VITAL, wanted } from "./permission.ts";
 import { ACORNS, acornsOf, howFar, type Settle, type Settling } from "./settle.ts";
@@ -33,7 +34,7 @@ export function Foot({ onNext }: { onNext: () => void }) {
   return (
     <Words title={t("Hi, I’m Tip.")} hero>
       <p className="stop-lead">{t("I can use your Mac for you.")}</p>
-      <p className="stop-text">{t("Tell me what you need, and I do the clicking and typing. Touch the mouse, and it’s all yours again.")}</p>
+      <p className="stop-text">{t("Tell me what you need, and I do the clicking and typing. Press Esc twice, and I stop at once.")}</p>
       <div className="stop-actions"><Onward words={t("Climb up")} onClick={onNext} /></div>
     </Words>
   );
@@ -507,25 +508,16 @@ export interface HomeProps {
   onFinish: () => void;
 }
 
-/** Two presses of Esc within this time stop everything, as `DOUBLE` in crates/app/src/talk.rs. */
-const DOUBLE_MS = 500;
-
 export function Home({ shortcut, before, handsFree, isOff, notch, settling: { now, begin }, keys, current, onGo, onFinish }: HomeProps) {
   const [started, setStarted] = useState(false);
   const [escapes, setEscapes] = useState<0 | 1 | 2>(0);
   const row = useKeepFocus();
   useEffect(() => {
     if (!current) return;
-    let last = -Infinity;
     const key = (e: KeyboardEvent): void => {
-      if (matches(e, shortcut)) {
-        e.preventDefault();
-        setStarted(true);
-      } else if (e.code === "Escape" && !e.repeat) {
-        const twice = performance.now() - last < DOUBLE_MS;
-        setEscapes((before) => (twice || before === 2 ? 2 : 1));
-        last = performance.now();
-      }
+      if (!matches(e, shortcut)) return;
+      e.preventDefault();
+      setStarted(true);
     };
     addEventListener("keydown", key);
     // In the app the shortcut belongs to the whole Mac, so it arrives as listening and not as a key.
@@ -536,6 +528,7 @@ export function Home({ shortcut, before, handsFree, isOff, notch, settling: { no
     });
     return () => { removeEventListener("keydown", key); off(); };
   }, [current, shortcut]);
+  useEscape(current, (isSecond) => setEscapes((before) => (isSecond || before === 2 ? 2 : 1)));
   // One thing at a time, and the big button does it. Whoever reads nothing and presses it still ends up with a Tip that works.
   const first: [string, () => void] | null = now.state === "new" ? [t("Settle in"), begin] : keys ? [t("Turn on"), () => onGo("permissions")] : null;
   return (
@@ -548,7 +541,7 @@ export function Home({ shortcut, before, handsFree, isOff, notch, settling: { no
         </div>
         <div>
           <dt><Keys shortcut="Esc+Esc" lit={escapes === 2} /></dt>
-          <dd role="status">{escapes === 2 ? <span className="stays"><Check />{t("That’s it. I stop.")}</span> : escapes === 1 ? t("Now twice, quickly.") : t("Stops me. So does moving the mouse.")}</dd>
+          <dd role="status">{escapes === 2 ? <span className="stays"><Check />{t("That’s it. I stop.")}</span> : escapes === 1 ? t("Now twice, quickly.") : t("Stops me, in any app. So does the Stop button up there.")}</dd>
         </div>
       </dl>
       {(before || keys || now.state === "new" || now.state === "full" || now.state === "costly" || now.state === "coming") && (

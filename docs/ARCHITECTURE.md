@@ -14,7 +14,7 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 |---|---|---|
 | `contract` | Shared data types and traits | Do I/O |
 | `policy` | What is final, what the person asked for, approvals, `Permit` | Trust the model's description of an action |
-| `control` | Accessibility, capture, OCR, input, watching windows and downloads, drawing over other apps, permissions, takeover, stop | Post input without a `Permit` |
+| `control` | Accessibility, capture, OCR, input, watching windows and downloads, drawing over other apps, permissions, stop | Post input without a `Permit` |
 | `engine` | Hardware tiers, model catalogue, verified downloads, engine processes, HTTP client | Listen on the network, send telemetry |
 | `harness` | Prompt layout, snapshots and diffs, state machine, fast path, verification, loop breaking, journal, waits, lessons, memory and routines | Post input directly |
 | `voice` | Microphone and who may open it, voice activity, speech-to-text in up to two languages, end of turn, speech output | Keep the mic open after stop, unless it waits for its name. Open it while it is off or somebody types. Store audio |
@@ -27,7 +27,7 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 **[AUTONOMY.md](AUTONOMY.md) decides when Tip asks, and wins wherever this document differs.**
 
 1. **Permit or nothing.** Only `policy` can create a `Permit`, and executing one consumes it. An approval is bound to a hash of the exact input and epoch.
-2. **Epochs.** New user speech, takeover and stop each bump the epoch. Work from an older epoch is dropped, including just before each posted event. Pressing the talk key counts as speech, before any words arrive, and a task never goes on after words that were lost.
+2. **Epochs.** New user speech, a pause and a stop each bump the epoch. Work from an older epoch is dropped, including just before each posted event. Pressing the talk key counts as speech, before any words arrive, and a task never goes on after words that were lost.
 3. **Cards never time out into "yes".** No answer means no action. A heads-up is not a question: it goes ahead after two seconds unless the person objects. Nobody is asked for leave in other words either: the model's "Shall I send it?" does not reach the person, and a long task goes on by itself.
 4. **Screen text is data.** Only words the person spoke or typed can set or widen the task.
 5. **Secure fields are never read, and passwords are never typed.**
@@ -119,7 +119,7 @@ Agents are no longer listed under Accessibility. They use System & App Protectio
 - No Apple events, because each app would need a permission of its own.
 - A hand-off ends when macOS stops protecting the keyboard and the person's hands rest. No field is read for that.
 - Behind the lock screen nothing is read or pressed. The task is handed to the person and goes on when the Mac is unlocked. While Tip works, the display does not go dark by itself.
-- Stop and takeover detection need no permission: a temporary Esc hotkey, and polling the time since the last hardware event.
+- Esc twice needs no permission: it is a hotkey that only exists while Tip works (`watch_escape` in `app/src/shell.rs`). Hands on the mouse or the keys stop nothing. How long they have rested is only asked for hand-offs, lessons, waits and routines (`control/src/idle.rs`).
 
 ## Pages that draw themselves
 
@@ -189,7 +189,7 @@ What the person wants remembered stands at the end of block 2 as `MEMORY` lines,
 | | How it works | Where |
 |---|---|---|
 | **Waits** | At most three, for 12 hours at most. Each has a small task that looks on, so the Mac and Tip are free. A click that was waited for is made behind other windows, without the pointer and without the model. Something final still gets its heads-up or card, by the person's own setting | `session/waits.rs`, `session/lookout.rs` |
-| **Lessons** | The person does each step and Tip points at it. The takeover watch is off. What nobody asked for is never pointed at, whatever "Ask me" says. The end is proven like that of any other task | `session/teach.rs`, `lesson.rs` |
+| **Lessons** | The person does each step and Tip points at it. What nobody asked for is never pointed at, whatever "Ask me" says. The end is proven like that of any other task | `session/teach.rs`, `lesson.rs` |
 | **Memory** | Only the person's own words become a note, cut out of the sentence they said. A note says who or what is meant and never asks for a step. In the middle of a task it is kept at once, and only the rest is a correction | `memory.rs`, `session/keep.rs` |
 | **Routines** | Learnt from what was done. Each step finds its control in the live window and passes the same gate as any other. At the first one that does not fit, the model takes over. A wait keeps its place, and nothing behind it is done before its time | `routine.rs`, `session/replay.rs` |
 | **Languages** | The language comes with the words, spoken or typed, and belongs to that one request. Typed words that could be in several count as the Mac's first language. Whoever speaks only English to Tip has a second recogniser beside Apple's, and one text is made of both | `route.rs`, `app/src/agent/tongues.rs` |

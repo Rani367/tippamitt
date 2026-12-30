@@ -49,7 +49,7 @@ describe("reduce", () => {
     expect(viewOf(reduce(early, { type: "finished", summary: "Moved", verified: true, seconds: 3, steps: 1 }))).toBe("done");
   });
 
-  it("tells lost words from a takeover", () => {
+  it("tells lost words from a pause", () => {
     const listening: UiEvent[] = [{ type: "phase", phase: "driving", epoch: 1 }, { type: "phase", phase: "listening", epoch: 2 }];
     const lost = fold(...listening, { type: "say", text: "I did not get that" }, { type: "phase", phase: "yielded", epoch: 3 });
     expect(lost.lost).toBe("I did not get that");
@@ -149,13 +149,13 @@ describe("words", () => {
   });
 
   it("never says checked for an unchecked result", () => {
-    expect(result({ summary: "", verified: false, seconds: 9, steps: 4 })).toMatch(/^Not checked/);
-    expect(result({ summary: "", verified: true, seconds: 61.4, steps: 1 })).toBe("Checked. 1\u00a0step, 1\u00a0min 1\u00a0s");
+    expect(result({ summary: "", verified: false, seconds: 9, steps: 4 }).word).toBe("Not checked");
+    expect(result({ summary: "", verified: true, seconds: 61.4, steps: 1 })).toEqual({ word: "Checked", detail: "1 step, 1 min 1 s" });
   });
 
   it("says nothing about checking when nothing was done", () => {
     const kept = { summary: "I’ll remember that", verified: true, seconds: 0, steps: 0 };
-    expect([result(kept), result(kept, true)]).toEqual(["", "Esc clears the drawing"]);
+    expect([result(kept).word, result(kept, true).word]).toEqual(["", "Esc clears the drawing"]);
   });
 
   it("makes one sentence of a heads-up where the language needs one", () => {

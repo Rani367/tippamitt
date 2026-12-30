@@ -184,17 +184,19 @@ const WRITERS: Shown[] = [
   ["Microphone off, several lines", "listening", "move", write("Write to Priya:\n\nThe March invoice is in the budget sheet now, next to Travel. Could you check that this is the amount you expected?\nThanks")],
   ["Microphone off, while Tip waits", "listening", "wait"],
   ["Microphone off, a question", "asking", "question", write("Thursday")],
-  ["Microphone off, they have the mouse", "yielded", "takeover"],
+  ["Microphone off, he is paused", "yielded", "held"],
   ["Microphone off, the next request below a result", "done", "move", write("And tell Sam about it")],
 ];
 
-type Shown = [string, Phase | "heads_up", TaskScene, ((companion: Companion) => void)?];
+/** The last one: the pointer rests on it. */
+type Shown = [string, Phase | "heads_up", TaskScene, ((companion: Companion) => void)?, boolean?];
 const COMPANIONS: Shown[] = [
   ["Listening", "listening", "move"],
   ["Listening, a long request", "listening", "long"],
   ["Typing instead", "listening", "reply", write("Tell Sam that Friday works")],
   ["Thinking", "thinking", "move"],
   ["Driving", "driving", "move"],
+  ["Driving, pointed at", "driving", "move", undefined, true],
   ["A heads-up", "heads_up", "reply"],
   ["A longer one", "heads_up", "long"],
   ["Asking, with “Before anything final”", "asking", "reply"],
@@ -202,9 +204,10 @@ const COMPANIONS: Shown[] = [
   ["Asking, a long message", "asking", "long"],
   ["A password, so it is their turn", "yielded", "password"],
   ["A question", "asking", "question"],
-  ["The person took over", "yielded", "takeover"],
+  ["Paused", "yielded", "held"],
   ["Done and checked", "done", "move"],
   ["Done, not checked", "done", "reply"],
+  ["A long answer", "done", "answer"],
   ["Stuck, with a fix", "stuck", "stuck"],
   ["A lesson", "yielded", "lesson"],
   ["Tip watches", "yielded", "learn"],
@@ -215,15 +218,18 @@ const COMPANIONS: Shown[] = [
 ];
 
 await section("companion", "The companion", "Every state on a light and a dark desktop, with a notch and once without.", (into) => {
-  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion) => void, off = false): void => {
+  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion) => void, off = false, isPointedAt = false): void => {
     const agent = new MockAgent(scene, 1, undefined, () => off);
     if (phase === "heads_up") agent.holdHeadsUp(scene);
     else agent.hold(phase, scene);
+    let point: (isOver: boolean) => void = () => {};
     const desk = el("div", `desk desk-${kind}`, el("div", "desk-bar"));
     if (notch) desk.append(el("div", "desk-notch"));
     into.querySelector(`.desks-${kind}`)!.append(captioned(desk, name));
-    const bridge: Bridge = { ...mockBridge, onEvent: (handler) => agent.events.on(handler), onSignal: (handler) => agent.signal.on(handler), onSettings: (handler) => mockBridge.onSettings((now) => handler({ ...now, microphone_off: off })), send: async (command) => agent.handle(command) };
+    const bridge: Bridge = { ...mockBridge, onEvent: (handler) => agent.events.on(handler), onSignal: (handler) => agent.signal.on(handler), onSettings: (handler) => mockBridge.onSettings((now) => handler({ ...now, microphone_off: off })), onHover: (handler) => { point = handler; return () => {}; }, send: async (command) => agent.handle(command) };
     const companion = new Companion(desk, bridge, { notch: notch ? { width: 185, height: 32 } : null, passive: true, reducedMotion: reduce });
+    // It rests there for as long as it takes to grow.
+    if (isPointedAt) setTimeout(() => point(true), 1000);
     pending.push(() => {
       after?.(companion);
       clock.advance(1500);
@@ -241,9 +247,10 @@ await section("companion", "The companion", "Every state on a light and a dark d
   const pending: (() => void)[] = [];
   into.append(el("div", "desks desks-light"), el("div", "desks desks-dark"));
   for (const kind of ["light", "dark"] as const) {
-    for (const [name, phase, scene, after] of COMPANIONS) make(kind, name, phase, scene, true, after);
+    for (const [name, phase, scene, after, isPointedAt] of COMPANIONS) make(kind, name, phase, scene, true, after, false, isPointedAt);
     for (const [name, phase, scene, after] of WRITERS) make(kind, name, phase, scene, true, after, true);
-    make(kind, "No notch", "stuck", "stuck", false);
+    make(kind, "No notch, driving", "driving", "move", false);
+    make(kind, "No notch, stuck", "stuck", "stuck", false);
   }
   // Events arrive after this script, as they would from another process.
   waiting.push(async () => {

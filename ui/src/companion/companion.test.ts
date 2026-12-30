@@ -27,7 +27,7 @@ function open(phase: Held, scene: TaskScene, more: Partial<Bridge> = {}): MockAg
   companion = new Companion(document.body, bridge, { notch: { width: 185, height: 32 }, reducedMotion: true });
   return agent;
 }
-const buttons = (): HTMLButtonElement[] => [...companion.element.querySelectorAll<HTMLButtonElement>(":is(.view:not([inert]), .bar) .btn")].filter((b) => !b.closest("[hidden]"));
+const buttons = (): HTMLButtonElement[] => [...companion.element.querySelectorAll<HTMLButtonElement>(":is(.view:not([inert]), .bar) .btn, .exit")].filter((b) => !b.closest("[hidden]"));
 const named = (name: string): HTMLButtonElement => buttons().find((b) => b.textContent === name)!;
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 
@@ -47,6 +47,70 @@ describe("a small display", () => {
     open("asking", "long");
     await flush();
     expect(companion.element.style.getPropertyValue("--room")).toBe(`${screen.height - 32 - 30}px`);
+  });
+});
+
+describe("what has to be read", () => {
+  afterEach(() => { vi.restoreAllMocks(); document.documentElement.style.fontSize = ""; });
+  /** From the top of the display. He is drawn at 84 points, and made smaller from his feet up. */
+  const tipAt = (scale: number): { head: number; feet: number } => {
+    const style = (part: string): string => companion.element.querySelector<HTMLElement>(part)!.style.transform;
+    const feet = parseFloat(/, ([-\d.]+)px\)$/.exec(style(".seat"))![1]!) + 84 * scale;
+    return { feet, head: feet - 84 * scale * parseFloat(/ scale\(([\d.]+)/.exec(style(".sprout"))![1]!) };
+  };
+
+  it("is never under Tip, who sits on the card with his head on the display, with any notch and text size", async () => {
+    // As the page lays it out: the sheet begins below the title, or lower if he needs more room.
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      const head = parseFloat(companion.element.style.getPropertyValue("--head"));
+      return this.classList.contains("sheet") ? Math.max(56, head) : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    for (const [size, scale] of [["", 1], ["24px", 1.5], ["32px", 2]] as const) {
+      document.documentElement.style.fontSize = size;
+      open("asking", "reply");
+      await flush();
+      for (const notch of [{ width: 185, height: 32 }, null]) {
+        companion.setNotch(notch);
+        const sheet = (notch?.height ?? 0) + companion.element.querySelector<HTMLElement>(".sheet")!.offsetTop;
+        const { head, feet } = tipAt(scale);
+        expect(head, `${size} ${notch?.height}`).toBeGreaterThan(0);
+        expect(feet - sheet, "only his feet touch it").toBeLessThan(5);
+      }
+      if (scale < 2) companion.destroy();
+    }
+  });
+
+  it("leaves him his ears in a strip that is lower than he is", async () => {
+    document.documentElement.style.fontSize = "24px";
+    open("thinking", "move");
+    await flush();
+    for (const notch of [{ width: 185, height: 32 }, null]) {
+      companion.setNotch(notch);
+      expect(tipAt(1.5).head).toBeGreaterThan(0);
+    }
+  });
+
+  it("says that there is more of it, until its end was seen", async () => {
+    let high = 400;
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => high);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+    for (const [phase, scene, part] of [["asking", "long", ".details"], ["done", "answer", ".answer"]] as const) {
+      high = 400;
+      open(phase, scene);
+      await flush();
+      const hint = companion.element.querySelector<HTMLElement>(".rest")!, text = companion.element.querySelector<HTMLElement>(part)!;
+      expect([hint.hidden, hint.classList.contains("is-read")], scene).toEqual([false, false]);
+      text.scrollTop = 200;
+      text.dispatchEvent(new Event("scroll"));
+      expect(hint.classList.contains("is-read")).toBe(true);
+      companion.destroy();
+      high = 200;
+      open(phase, scene);
+      await flush();
+      expect(companion.element.querySelector<HTMLElement>(".rest")!.hidden, "all of it is there").toBe(true);
+      if (scene === "long") companion.destroy();
+    }
   });
 });
 
@@ -172,6 +236,7 @@ describe("when Tip cannot go on alone", () => {
     open("stuck", "stuck", { allowApp: async (id) => void allowed.push(id) });
     await flush();
     expect(title()).toBe("macOS keeps me out of Figma");
+    expect(named("Allow Figma").previousElementSibling?.textContent, "it stands beside what it is for").toBe("Let me in, and I’ll finish this.");
     named("Allow Figma").click();
     named("Try again").click();
     expect(allowed).toEqual(["com.figma.Desktop"]);
@@ -308,7 +373,7 @@ describe("waiting for something", () => {
     agent.events.emit({ type: "happened", request: "Click Join when it appears" });
     agent.events.emit({ type: "finished", summary: "Clicked “Join” in Zoom", verified: true, seconds: 1, steps: 1 });
     await flush();
-    expect(companion.element.querySelector(".view:not([inert]) h1")?.textContent).toBe("Clicked “Join” in Zoom");
+    expect(companion.element.querySelector(".view:not([inert]) h1 bdi")?.textContent).toBe("Clicked “Join” in Zoom");
   });
 });
 
@@ -351,19 +416,19 @@ describe("other states", () => {
   it("says that the microphone is still open after a request, for as long as it is", async () => {
     const agent = open("done", "move");
     await flush();
-    const ears = () => companion.element.querySelector<HTMLElement>(".view-done .ears")!.hidden;
-    expect(ears()).toBe(true);
+    const hint = (): string => companion.element.querySelector("textarea")!.placeholder;
+    expect(hint()).toBe("What’s next?");
     agent.events.emit({ type: "microphone", open: true });
     await flush();
-    expect(ears()).toBe(false);
+    expect(hint()).toBe("I’m still listening.");
     agent.events.emit({ type: "microphone", open: false });
     await flush();
-    expect(ears()).toBe(true);
+    expect(hint()).toBe("What’s next?");
     // Waiting for his name is not the same as listening.
     agent.events.emit({ type: "name_watch", on: true, off: null });
     agent.events.emit({ type: "microphone", open: true });
     await flush();
-    expect(ears()).toBe(true);
+    expect(hint()).toBe("What’s next?");
   });
 
   it("shows nothing at rest and asks for the size of the notch", async () => {

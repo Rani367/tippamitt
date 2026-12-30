@@ -58,6 +58,8 @@ struct State {
     /// Tip is about to click something under the panel.
     stands_aside: bool,
     lets_clicks_through: bool,
+    /// The person's pointer is over the hollow, as the page was told.
+    pointed_at: bool,
     /// The timer that looks where the mouse is runs.
     watched: bool,
 }
@@ -295,15 +297,24 @@ fn let_mouse_in(app: &AppHandle, mouse: NSPoint) {
     if NSEvent::pressedMouseButtons() != 0 && !state.stands_aside {
         return;
     }
-    let over = state.shown
-        && !state.stands_aside
+    let inside = state.shown
         && !state.is_closed()
         && state.hollow.is_some_and(|size| {
             geometry::hollow(&area(panel.as_panel().frame()), size).contains(mouse.x, mouse.y)
         });
-    if std::mem::replace(&mut state.lets_clicks_through, !over) == over {
-        drop(state);
-        panel.set_ignores_mouse_events(!over);
+    let takes_clicks = inside && !state.stands_aside;
+    let turns = std::mem::replace(&mut state.lets_clicks_through, !takes_clicks) == takes_clicks;
+    // While Tip clicks under the panel the pointer is his, and tells nothing about the person.
+    let is_news = !state.stands_aside && state.pointed_at != inside;
+    if is_news {
+        state.pointed_at = inside;
+    }
+    drop(state);
+    if turns {
+        panel.set_ignores_mouse_events(!takes_clicks);
+    }
+    if is_news && let Some(shell) = app.try_state::<Arc<Shell>>() {
+        shell.hub.hover(inside);
     }
 }
 
@@ -485,7 +496,7 @@ mod tests {
             ..State::default()
         };
         assert!(state.is_closed(), "before the page has spoken");
-        state.hollow = Some((542.0, 173.0));
+        state.hollow = Some((301.0, 62.0));
         assert!(!state.is_closed());
         state.hollow = Some((185.0, 32.0));
         assert!(state.is_closed());
