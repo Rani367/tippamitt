@@ -51,6 +51,8 @@ pub trait Mac: Send + Sync {
     fn prepare(&self) {}
     /// Some app keeps the display on, as for a film or a talk.
     fn keeps_display_awake(&self) -> bool;
+    /// Keeps the display on and the Mac unlocked for as long as the answer is held. Tip can do nothing on a dark one.
+    fn stay_awake(&self) -> Option<Watch>;
 }
 
 pub struct System {
@@ -210,12 +212,53 @@ impl Mac for System {
     fn keeps_display_awake(&self) -> bool {
         display_assertions() > 0
     }
+
+    fn stay_awake(&self) -> Option<Watch> {
+        Some(Box::new(Awake::new()?))
+    }
+}
+
+/// A wish of ours that the display stays on, which ends with this value and with the app.
+struct Awake(u32);
+
+impl Awake {
+    fn new() -> Option<Self> {
+        const ON: u32 = 255;
+        let mut id = 0;
+        // SAFETY: both strings live through the call, and `id` is a place for one number.
+        let result = unsafe {
+            IOPMAssertionCreateWithName(
+                ns_string!("PreventUserIdleDisplaySleep"),
+                ON,
+                ns_string!("Tip is working"),
+                &raw mut id,
+            )
+        };
+        if result != 0 {
+            tracing::warn!("the display may go dark while Tip works: {result}");
+        }
+        (result == 0).then_some(Self(id))
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // SAFETY: the number of an assertion that is ours, released once.
+        unsafe { IOPMAssertionRelease(self.0) };
+    }
 }
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
     /// Shows no prompt and needs no permission.
     fn IOPMCopyAssertionsStatus(status: *mut *mut NSDictionary<NSString, NSNumber>) -> i32;
+    fn IOPMAssertionCreateWithName(
+        kind: &NSString,
+        level: u32,
+        name: &NSString,
+        id: *mut u32,
+    ) -> i32;
+    fn IOPMAssertionRelease(id: u32) -> i32;
 }
 
 /// How many apps keep the display on.
@@ -319,7 +362,10 @@ mod tests {
     }
 
     #[test]
-    fn the_display_can_be_asked_without_a_prompt() {
+    fn the_display_stays_on_while_somebody_wants_it() {
+        let awake = Awake::new().unwrap();
+        assert!(display_assertions() > 0);
+        drop(awake);
         assert!(display_assertions() >= 0);
     }
 

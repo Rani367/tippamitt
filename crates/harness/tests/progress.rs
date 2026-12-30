@@ -1082,3 +1082,86 @@ async fn a_drag_ends_in_the_folder_that_was_named() {
     rig.phase(Phase::Asking).await;
     assert_eq!(rig.mac.inputs(), 1);
 }
+
+/// "Partial" is no way to tell somebody that their mail went out.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_hears_that_something_was_sent_when_nothing_was() {
+    let partial = r#"{"op":"done","status":"partial","evidence":"The mail was sent to Sam, but I could not see it arrive"}"#;
+    let mut rig = rig(draft);
+    rig.turn(move |_| steps(&[partial.into()]));
+    rig.turn(move |v| {
+        assert!(v.last.contains("Nothing was sent"), "{}", v.last);
+        steps(&[partial.into()])
+    });
+    rig.say("send this mail to Sam");
+    let (summary, verified) = rig.finished().await;
+    assert_eq!(summary, "I could not finish this. Nothing was sent.");
+    assert!(!verified);
+}
+
+/// The reasons are for the planner, and full of orders.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_not_proven_is_said_in_words_for_the_person() {
+    let mut rig = rig(note);
+    rig.always(|_| steps(&[done("The lamp is on")]));
+    for _ in 0..4 {
+        rig.verify(&[("the lamp on", true, "Notes")]);
+    }
+    rig.say("turn the lamp on");
+    let (summary, verified) = rig.finished().await;
+    assert!(!verified);
+    assert!(!summary.contains(['(', ';']), "{summary}");
+    assert!(!summary.contains("proof that"), "{summary}");
+}
+
+/// Whoever has their mails signed does not want their name in the search field of a shop.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_mail_is_signed() {
+    let mut rig = rig(|m| {
+        let all = vec![
+            field("Note for the driver", ""),
+            el("button", "Place order"),
+        ];
+        m.open("Safari", "Checkout", all);
+    });
+    rig.shelf
+        .set_memory(contract::keep::Memory {
+            instructions: "Sign my mails with Cheers, Mo".into(),
+            notes: Vec::new(),
+        })
+        .unwrap();
+    rig.turn(|v| {
+        let note = typing(&v.r("Note for the driver"), "Ring twice");
+        steps(&[note, click(&v.r("Place order"))])
+    });
+    rig.turn(|_| ask("Anything else?"));
+    rig.say("place the order and tell the driver to ring twice");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 2, "nothing was in the way");
+}
+
+/// Finder keeps the name of a file in a field inside its row, and calls the row by everything else about it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_called_by_its_name() {
+    let mut rig = rig(|m| {
+        let row = el("row", "Yesterday at 18:20 -- Folder");
+        let mut name = field("", "Invoices");
+        name.depth = 2;
+        m.open("Finder", "Documents", vec![row, name]);
+    });
+    rig.turn(|v| {
+        let r = v.r("Invoices");
+        steps(&[format!(
+            r#"{{"op":"double_click","on":"Invoices","r":"{r}"}}"#
+        )])
+    });
+    rig.turn(|_| ask("Anything else?"));
+    rig.say("open the invoices folder please");
+    let label = rig
+        .until("the step", |e| match e {
+            UiEvent::Step { label, .. } => Some(label.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(label, "Double-click \"Invoices\"");
+}

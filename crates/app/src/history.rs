@@ -9,6 +9,7 @@ use contract::{
     say,
     ui::{Phase, UiCommand, UiEvent, Wait},
 };
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -28,8 +29,12 @@ pub struct History {
 impl History {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("history.json");
-        let items = match store::read(&path) {
-            Ok(Loaded::Read(items)) => items,
+        let items = match store::read::<Vec<Value>>(&path) {
+            // One that this version cannot read costs that one, and not all the others.
+            Ok(Loaded::Read(items)) => items
+                .into_iter()
+                .filter_map(|item| serde_json::from_value(item).ok())
+                .collect(),
             Ok(Loaded::Missing) => Vec::new(),
             Ok(Loaded::Damaged(_)) => {
                 tracing::warn!("history.json was damaged and has been set aside");
@@ -68,8 +73,10 @@ impl History {
         if self.closed {
             return Ok(());
         }
-        store::write(&self.path, &self.items)
-            .map_err(|e| Fault::new(format!("Your history could not be saved: {e}.")))
+        store::write(&self.path, &self.items).map_err(|e| {
+            tracing::warn!("cannot write the history: {e}");
+            Fault::new("Your history could not be saved. Check that the disk is not full.")
+        })
     }
 
     /// Removes the file as well, so nothing is left to read.
@@ -77,9 +84,8 @@ impl History {
         for path in [self.path.clone(), store::aside(&self.path)] {
             match std::fs::remove_file(path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(Fault::new(format!(
-                        "Your history could not be cleared: {e}."
-                    )));
+                    tracing::warn!("cannot delete the history: {e}");
+                    return Err(Fault::new("Your history could not be cleared. Try again."));
                 }
                 _ => {}
             }
@@ -428,6 +434,20 @@ mod tests {
             steps: vec![],
             seconds: 1.0,
         }
+    }
+
+    /// As the version of 29 December wrote it.
+    #[test]
+    fn an_update_keeps_what_was_done_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = r#"[{ "id": "19b-2", "outcome": "from the future" },
+            { "id": "19b-1", "at": 1798560000, "request": "open Mail", "summary": "Opened Mail", "outcome": "unverified",
+            "steps": [{ "label": "Open Mail", "ok": true, "approved": false }], "seconds": 1.5 }]"#;
+        std::fs::write(dir.path().join("history.json"), file).unwrap();
+        let history = History::open(dir.path());
+        assert_eq!(history.items().len(), 1);
+        assert_eq!(history.items()[0].steps.len(), 1);
+        assert!(!dir.path().join("history.damaged.json").exists());
     }
 
     #[test]

@@ -224,7 +224,17 @@ impl Library {
     /// about something that they wanted.
     pub fn open(&self) {
         let mut ready = None;
-        for stored in self.stored() {
+        let here = self.stored();
+        // Somebody has cleared out the disk. He has to settle in again, and the pages can only say so if nothing else
+        // claims to be in use.
+        if let Some(id) = self.notes.get().active
+            && !here.iter().any(|(known, ..)| *known == id)
+            && self.choice(&id).is_none()
+            && let Err(fault) = self.notes.change(|n| n.active = None)
+        {
+            tracing::warn!("{fault}");
+        }
+        for stored in here {
             let is_agent = matches!(self.entry(&stored.0), Some(Entry::Agent(_)));
             match stored.1 {
                 StoredState::Ready if is_agent => ready = ready.or(Some(stored.0)),
@@ -700,7 +710,8 @@ impl Library {
             ),
             None => {
                 let notes = self.notes.get();
-                let local = notes.local.iter().find(|m| m.paths.id == id)?;
+                let mut own = notes.local.iter();
+                let local = own.find(|m| m.paths.id == id && m.paths.weights.exists())?;
                 (local.name.clone(), local.paths.clone())
             }
         };

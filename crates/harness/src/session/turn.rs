@@ -14,8 +14,9 @@ use super::{
 use crate::codec::{CodecError, Piece, TurnReader};
 use crate::diff::{Change, between};
 use crate::effects::{
-    Silence, Told, all_named, also_selects, called, drawn_again, is_meant, is_only_selected,
-    likely, named_exactly, needs_a_look, picked, target_of, tell, told_as_text, way_out, ways_on,
+    Silence, Told, all_named, also_selects, called, drawn_again, goes_back, is_meant,
+    is_only_selected, likely, named_exactly, needs_a_look, picked, target_of, tell, told_as_text,
+    way_out, ways_on,
 };
 use crate::fastpath::{Command, gives_up, spoken_address, spoken_url};
 use crate::grammar::{
@@ -71,6 +72,7 @@ const WORDS_WORTH_A_PLAN: usize = 12;
 const MAX_REMEMBERED: usize = 40;
 /// Whoever goes from app to app so often without doing anything there has lost the thread.
 const MOST_HOPS: u32 = 3;
+const FINDER: &str = "com.apple.finder";
 
 /// What one turn did. Written into the conversation even if the turn was cut short.
 #[derive(Default)]
@@ -111,7 +113,7 @@ pub(super) struct Log {
     /// Another window or a menu has come up since the model looked.
     opened: bool,
     /// The window in which something was found by its name, after the last one that the model saw.
-    now: Option<Arc<Snapshot>>,
+    pub now: Option<Arc<Snapshot>>,
     /// The next result needs the whole window, because refs went stale.
     full_screen: bool,
     running: Option<String>,
@@ -1320,6 +1322,8 @@ impl Session {
         let slip = match slip {
             None if matches!(&step, Step::Key { keys } if normalise(keys) == "cmd shift n") => {
                 let now = self.glance().await?.ok();
+                // In other apps the same keys do something else.
+                let now = now.filter(|s| s.app.bundle_id == FINDER);
                 now.and_then(|now| goes_deeper(&request, &now))
             }
             slip => slip,
@@ -1380,6 +1384,14 @@ impl Session {
             log.passed.push(self.describe_screen(&screen));
             self.known.extend(screen.elements.iter().map(|e| e.r));
             self.shown = Some(screen);
+        }
+        if let Step::Open { app } = &step
+            && self.find_app(app).is_err()
+            && self.task.mistakes.insert("an app that nobody knows".into())
+            && let Ok((apps, others)) = self.read(super::read_apps).await?
+        {
+            // It may be there since this morning.
+            self.take_in_apps(apps, others);
         }
         log.running = Some(what.clone());
         let mut ran = self.carry_out(&Plan::Step(step.clone()), *expected).await?;
@@ -1810,14 +1822,12 @@ impl Session {
             return false;
         };
         let mut buttons = screen.elements.iter();
-        let can_go_back =
-            buttons.any(|e| e.role == "button" && e.name == "Back" && !e.states.disabled);
+        let can_go_back = buttons.any(|e| goes_back(e) && !e.states.disabled);
         can_go_back && called(name, screen).is_empty() && self.task.witness.has_shown(name)
     }
 
     /// Finder moves what was copied only with one shortcut. The usual one leaves everything where it was as well.
     fn leaves_copies(&self, step: &Step) -> Option<String> {
-        const FINDER: &str = "com.apple.finder";
         let is_paste = matches!(step, Step::Key { keys } if keys.eq_ignore_ascii_case("cmd+v"));
         let is_list = |s: &Snapshot| s.app.bundle_id == FINDER && !is_renaming(s);
         let is_file = self.shown.as_deref().is_some_and(is_list);
@@ -2031,7 +2041,6 @@ impl Session {
 
     /// Why something cannot be put down there. The place may be in a window behind this one, whose names are not at hand.
     fn is_wrong_goal(&self, onto: &str, to: Ref) -> Option<String> {
-        const FINDER: &str = "com.apple.finder";
         let name = quote(onto, 50);
         let is_list = self
             .shown
@@ -2654,7 +2663,7 @@ impl Session {
         }
         // "The message was not sent" is no success, whatever the model calls it.
         let request = self.task.words.join(". ");
-        let is_failure = says_it_failed(evidence)
+        let is_failure = says_it_failed(evidence, &request)
             && !policy::rules_something_out(&request)
             && !asks_to_know(&request);
         let status = match status {
@@ -2697,6 +2706,9 @@ impl Session {
                 }
             }
             DoneStatus::Partial => {
+                if self.is_unsent(&summary, "") {
+                    return Ok(self.nothing_went_out(log));
+                }
                 return Ok(End::Finished(Outcome::Done {
                     summary,
                     verified: false,
@@ -2716,6 +2728,10 @@ impl Session {
             }
         }
         if let Some((seen, is_read_back)) = self.see_for_itself().await? {
+            // No picture of a document shows whether it went out.
+            if self.is_unsent(&summary, &request) {
+                return Ok(self.nothing_went_out(log));
+            }
             let shows = clean(&seen.shows);
             if seen.done && is_read_back {
                 log.push(
@@ -2826,7 +2842,8 @@ impl Session {
             self.task.refused_done + 1
         };
         self.task.claims += 1;
-        let missing = missing.join("; ");
+        let unproven = missing;
+        let missing = unproven.join("; ");
         self.note(Event::Refused, &format!("done without proof of: {missing}"));
         log.doubted = true;
         let again = self.task.witness.pressed_again();
@@ -2856,7 +2873,7 @@ impl Session {
             }));
         }
         // What is missing was written down in English, for the check and not for them.
-        let missing = is_english(&words).then_some(missing);
+        let missing = for_the_person(&unproven).filter(|_| is_english(&words));
         // Work that cannot be read back may well be done. It is reported, and never as checked.
         let unsure = self.task.witness.acted() && (is_real || self.task.witness.is_blind());
         Ok(End::Finished(if unsure {
@@ -2875,6 +2892,30 @@ impl Session {
                 },
             }
         }))
+    }
+
+    /// Whether this says that something went out, or the request wants it to, and nothing did.
+    fn is_unsent(&self, summary: &str, request: &str) -> bool {
+        let is_about_it =
+            policy::boasts_of_sending(summary) || policy::asks_to_reach_others(request);
+        // In a lesson the person sends it, and "I sent that on Monday" can be the answer to a question.
+        let is_ours = !self.task.lesson.is_on && !asks_to_know(&self.task.words.join(". "));
+        is_about_it && is_ours && !self.task.witness.has_sent()
+    }
+
+    /// The model is told once, and after that the person, because nothing else would be true.
+    fn nothing_went_out(&mut self, log: &mut Log) -> End {
+        log.doubted = true;
+        log.push(
+            false,
+            "done refused. Nothing was sent or paid for in this task. Do that now, or say with status blocked what is in the way".into(),
+        );
+        if self.task.mistakes.insert("nothing went out".into()) {
+            return End::Batch;
+        }
+        End::Finished(Outcome::Stuck {
+            summary: say!("I could not finish this. Nothing was sent."),
+        })
     }
 
     /// An answer to a question is compared with what somebody else reads on the same window. `None` if this was no
@@ -3007,6 +3048,27 @@ impl Session {
         }
         proof
     }
+}
+
+/// What was not proven, in words that say something to whoever asked for it: the parts of their request, without what the
+/// planner was told to do about them. `None` if nothing of the kind is left.
+fn for_the_person(missing: &[String]) -> Option<String> {
+    /// How the check speaks of itself, and not of the request.
+    const OWN: &[&str] = &[
+        "proof that ",
+        "a check of ",
+        "a readable ",
+        "a change",
+        "the change",
+        "anything ",
+    ];
+    let parts = missing.iter().filter_map(|m| {
+        let part = m.split(" (").next().unwrap_or_default().trim();
+        let is_own = OWN.iter().any(|own| m.starts_with(own));
+        (!is_own && !part.is_empty()).then_some(part)
+    });
+    let parts = parts.collect::<Vec<_>>().join("; ");
+    (!parts.is_empty()).then_some(parts)
 }
 
 /// Everything in the window that is called so, also what is out of view, and whether that is the whole name. Otherwise

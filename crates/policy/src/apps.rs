@@ -23,6 +23,14 @@ pub(crate) fn is_system_prompt(bundle_id: &str) -> bool {
     )
 }
 
+/// What is in front while the Mac is locked, or while its screen saver runs.
+pub fn is_lock_screen(app: &contract::AppInfo) -> bool {
+    starts_with_any(
+        &app.bundle_id,
+        &["com.apple.loginwindow", "com.apple.screensaver"],
+    )
+}
+
 /// These start on "Never", because Tip has nothing to do there. The person can change that.
 pub(crate) fn is_password_manager(bundle_id: &str) -> bool {
     let id = bundle_id.to_ascii_lowercase();

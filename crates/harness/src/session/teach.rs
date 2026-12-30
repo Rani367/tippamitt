@@ -2,7 +2,7 @@
 
 use super::{
     Outcome, Session,
-    act::{Ran, aim_at, as_shown, label},
+    act::{Ran, aim_at, as_shown, label, name_shown},
     hear::Hearing,
     input::{Inbound, Interrupt},
     turn::{End, Log},
@@ -205,7 +205,12 @@ impl Session {
         log: &mut Log,
     ) -> Option<End> {
         let r = target.r;
-        let name = shorten(&clean(&target.name), 60);
+        let shown = {
+            let screens = [log.now.as_deref(), self.shown.as_deref()];
+            let mut names = screens.iter().flatten().map(|s| name_shown(r, s));
+            names.find_map(|name| name)
+        };
+        let name = shorten(&clean(shown.as_deref().unwrap_or(&target.name)), 60);
         let called = quote(&name, 60);
         if self.task.pointed.len() >= MOST_MARKS {
             log.push(

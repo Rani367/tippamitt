@@ -1,6 +1,6 @@
 //! Taking Tippamitt off the Mac, after a native confirmation.
 
-use crate::{login, shell::Shell, types::Fault};
+use crate::{login, shell::Shell, system, types::Fault};
 use contract::say;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 use std::{
@@ -81,8 +81,8 @@ fn traces(home: &Path) -> [PathBuf; 5] {
     ]
 }
 
-/// Blocking. Stops at the first step that fails, so the person can try again. Only the permissions do not hold up the
-/// rest, because trying again would fail in the same way for ever.
+/// Blocking. Stops at the first step that fails, so the person can try again. Only what macOS has to do does not hold up
+/// the rest, because trying again could fail in the same way for ever.
 pub fn run(shell: &Arc<Shell>) -> Result<(), Fault> {
     shell.keep_no_history(true);
     let result = remove(shell);
@@ -98,14 +98,17 @@ fn remove(shell: &Arc<Shell>) -> Result<(), Fault> {
     for step in plan(demo, &shell.data_dir, bundle()) {
         match step {
             Step::EraseAgentFiles => shell.backend.erase()?,
-            Step::LeaveLoginItems => login::set(false)?,
+            // Without the app there is nothing left that macOS could open.
+            Step::LeaveLoginItems => {
+                if let Err(fault) = login::set(false) {
+                    tracing::warn!("{fault}");
+                }
+            }
             Step::DeleteFolder(folder) if may_delete(&folder) => {
                 match std::fs::remove_dir_all(&folder) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                        return Err(Fault::new(format!(
-                            "Some files could not be deleted: {e}. They are in {}.",
-                            folder.display()
-                        )));
+                        tracing::warn!("cannot delete {}: {e}", folder.display());
+                        return Err(Fault::new("Some files could not be deleted. Try again."));
                     }
                     _ => {}
                 }
@@ -144,7 +147,19 @@ fn remove(shell: &Arc<Shell>) -> Result<(), Fault> {
             }
         }
     }
+    if !demo {
+        // The windows are still open, and whatever they write until we have quit has to go as well.
+        let again = written_until_the_end(std::env::home_dir().as_deref(), &shell.data_dir);
+        if let Err(e) = system::delete_afterwards(&again) {
+            tracing::warn!("some traces may stay: {e}");
+        }
+    }
     left.map_or(Ok(()), Err)
+}
+
+fn written_until_the_end(home: Option<&Path>, data: &Path) -> Vec<PathBuf> {
+    let own = Some(data).filter(|d| may_delete(d)).map(Path::to_owned);
+    home.map(traces).into_iter().flatten().chain(own).collect()
 }
 
 #[cfg(test)]
@@ -193,6 +208,21 @@ mod tests {
         ] {
             assert!(!may_delete(Path::new(path)), "{path}");
         }
+    }
+
+    #[test]
+    fn what_comes_back_while_we_quit_goes_as_well_and_nothing_else_does() {
+        let home = Path::new("/Users/x");
+        let data = home.join("Library/Application Support").join(BUNDLE_ID);
+        let all = written_until_the_end(Some(home), &data);
+        assert_eq!(all.len(), 6);
+        assert!(all.contains(&data) && all.contains(&home.join("Library/WebKit").join(BUNDLE_ID)));
+        for place in &all {
+            let name = place.file_name().unwrap().to_string_lossy();
+            assert!(place.starts_with("/Users/x/Library") && name.starts_with(BUNDLE_ID));
+        }
+        assert_eq!(written_until_the_end(Some(home), home).len(), 5);
+        assert!(written_until_the_end(None, home).is_empty());
     }
 
     #[test]

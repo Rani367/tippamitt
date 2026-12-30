@@ -503,8 +503,9 @@ pub fn asks_for_a_part(words: &str) -> bool {
         || WITHIN.iter().any(|w| words.contains(w))
 }
 
-/// Whether a sentence about the end of a task admits that it did not work.
-pub fn says_it_failed(evidence: &str) -> bool {
+/// Whether a sentence about the end of a task admits that it did not work. What the person wanted to have said is no such
+/// thing, as in "Sam knows that you could not come".
+pub fn says_it_failed(evidence: &str, request: &str) -> bool {
     const FAILED: &[&str] = &[
         "not sent",
         "could not",
@@ -545,9 +546,24 @@ pub fn says_it_failed(evidence: &str) -> bool {
         "לא נמצא",
         "לא הצלחתי",
     ];
+    /// Leads over to what somebody was told.
+    const THAT: &[&str] = &["that", "dass", "que", "che"];
     let n = format!(" {} ", normalise(evidence));
-    FAILED.iter().any(|f| n.contains(&format!(" {f} ")))
-        || WITHIN.iter().any(|w| evidence.contains(w))
+    let said = telling(request);
+    // What comes after it, up to the end of the sentence, is what did not work.
+    let is_theirs = |rest: &str| {
+        let what = telling(rest);
+        let known = what.iter().filter(|w| said.iter().any(|s| same(w, s)));
+        !what.is_empty() && known.count() == what.len()
+    };
+    let failed = FAILED.iter().any(|f| {
+        let at = n.find(&format!(" {f} "));
+        at.is_some_and(|at| {
+            let is_reported = THAT.iter().any(|t| n[..at].contains(&format!(" {t} ")));
+            !(is_reported && is_theirs(&n[at + f.len() + 1..]))
+        })
+    });
+    failed || WITHIN.iter().any(|w| evidence.contains(w))
 }
 
 /// The mark that a request asks for by its name.
@@ -1335,14 +1351,25 @@ mod tests {
             "I could not open it",
             "Die Datei wurde nicht gefunden",
         ] {
-            assert!(says_it_failed(w), "{w}");
+            assert!(says_it_failed(w, "tidy up"), "{w}");
         }
         for w in [
             "The letter is sent",
             "Nothing else was changed",
             "The note says: not today",
         ] {
-            assert!(!says_it_failed(w), "{w}");
+            assert!(!says_it_failed(w, "tidy up"), "{w}");
+        }
+        let ask = "write Sam a mail that I could not open the shop";
+        assert!(!says_it_failed(
+            "Sam got a mail that you could not open the shop",
+            ask
+        ));
+        for w in [
+            "I could not open Mail",
+            "The mail that you could not come was not sent",
+        ] {
+            assert!(says_it_failed(w, ask), "{w}");
         }
     }
 }

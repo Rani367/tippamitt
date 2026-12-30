@@ -1613,3 +1613,89 @@ async fn a_window_that_asks_before_it_closes_is_not_closed() {
     rig.phase(Phase::Asking).await;
     assert_eq!(rig.mac.inputs(), 1);
 }
+
+/// People install apps while Tip runs, and he runs for weeks.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_came_later_can_be_opened_as_well() {
+    // By its name alone, without the model.
+    let mut quick = rig_with(note, |c| c.pace.apps = Duration::ZERO);
+    quick.phase(Phase::Resting).await;
+    quick.mac.mac().open("Radio", "Stations", vec![]);
+    quick.handle.command(UiCommand::StartListening);
+    quick.quiet().await;
+    quick.hear("open Radio", true);
+    let (summary, _) = quick.finished().await;
+    assert_eq!(summary, "Opened Radio");
+    assert_eq!(quick.model.turn_count(), 0);
+
+    // The list is young, and the model asks for something that is not on it.
+    let mut asked = rig(note);
+    asked.phase(Phase::Resting).await;
+    asked
+        .mac
+        .mac()
+        .open("Radio", "Stations", vec![el("button", "Play")]);
+    asked.turn(|_| steps(&[op("open", "app", "Radio")]));
+    asked.turn(|v| {
+        assert!(
+            v.all.contains("new apps on this Mac: \"Radio\""),
+            "{}",
+            v.last
+        );
+        assert!(v.last.contains("RESULT 1/1 ok"), "{}", v.last);
+        steps(&[done("The radio is open")])
+    });
+    asked.say("find something to listen to in the new radio thing");
+    asked.finished().await;
+}
+
+/// The Mac was locked or has slept in the middle of a task. Nobody works on blindly, and it goes on once they are back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_waits_behind_the_lock_screen() {
+    let mut rig = rig(|m| {
+        note(m);
+        let lock = m.open("Lock", "", vec![]);
+        m.windows[lock].app.bundle_id = "com.apple.loginwindow".into();
+    });
+    let locked = Entry {
+        protected: true,
+        ..Entry::default()
+    };
+    rig.mac.on(move |input, m| {
+        if matches!(input, Input::Type { .. }) {
+            // Right after this step.
+            (m.front, m.entry) = (1, Some(locked));
+        }
+        None
+    });
+    rig.turn(|v| steps(&[typing(&v.r("Note"), "Milk")]));
+    rig.turn(|v| {
+        assert!(v.last.contains("Milk"), "{}", v.last);
+        steps(&[done("The note says Milk")])
+    });
+    rig.verify(&[("a note with Milk", true, "Milk")]);
+    rig.say("write Milk in the note");
+    let reason = rig
+        .until("the hand-off", |e| match e {
+            UiEvent::HandOff { reason, .. } => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(reason.contains("locked"), "{reason}");
+    rig.quiet().await;
+    assert_eq!(
+        rig.model.turn_count(),
+        1,
+        "nothing is thought about a dark screen"
+    );
+    {
+        let mut m = rig.mac.mac();
+        let rested = Entry {
+            since_key: Duration::from_secs(9),
+            since_touch: Duration::from_secs(9),
+            ..Entry::default()
+        };
+        (m.front, m.entry) = (0, Some(rested));
+    }
+    assert!(rig.finished().await.1);
+}

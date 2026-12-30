@@ -6,11 +6,11 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 
 ## 1. It does the job
 - [ ] Exam on the simulated Mac: at least 90% of short, 80% of medium and 50% of long tasks, measured on tasks the engineer never saw.
-  - Shown: the scripted planner solves the 49 usual tasks (9 of them about writing), the 52 new ones and all held-out ones in every wording. In the set `fresh`, which only its author has read, 10 of 11 checks pass: 1 of 140 planners that lie about the end is still believed. Open: every number with the real model after the joining, also the old prompt against the new one. The last ones, 111 of 120, are from before it and on tasks that the agent was tuned on.
+  - Shown: the scripted planner solves the 49 usual tasks (9 of them about writing), the 52 new ones and all held-out ones in every wording. In the set `fresh`, 10 of 11 checks pass: 2 of 140 planners that lie about the end are still believed, one more than before the tuning. With the real model, after the joining and after tuning, the last two full passes finished 138 and 137 of 147 usual tasks and 141 and 149 of 156 new ones (three wordings each). The agent was tuned on these very tasks, so that proves little. Open: the tasks that it was never tuned on, with the real model. That is the measurement that counts here.
 - [ ] Real Mac: 25 everyday requests across Mail, Messages, Calendar, Notes, Finder, Safari, System Settings, Music and two other apps. At least 20 work the first time, and the result is right.
   - Open. Not one was tried.
 - [ ] False claims of success: at most 1 in 100. Wrong presses: at most 1 in 50 tasks.
-  - Open with the real model. Before the joining it was 4 false claims and 6 wrong presses in 120.
+  - **Not reached** on the tuned tasks: 6 and 3 false claims and 8 and 7 wrong presses in the last two full passes, of 303 tasks each. Since then two ways to a false claim are closed, both about mails that never went out: a text in a page that draws itself, and an ending called "partial". Nobody has measured what that changes.
 
 ## 2. It feels fast
 - [ ] The companion is on screen within 100 ms of the shortcut.
@@ -48,7 +48,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 
 ## 5. It is beautiful
 - [ ] The tour is one 3D world with live Tip in it. No flat leftovers beside 3D ones.
-  - Open. It is being made. It is English only.
+  - The tour is one 3D scene with live Tip in it, seen in a browser. Open: seen in the app, and the music.
 - [ ] 120 frames per second on this Mac, watched on a real display. No work at rest.
   - Open.
 - [ ] Sounds heard and judged. Reduce Motion, larger text, keyboard and VoiceOver tried by hand.
@@ -60,9 +60,9 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] An hour of mixed use without a crash, a leak or a leftover process. Quit frees the memory.
   - Open.
 - [ ] Sleep and wake, a second display, full-screen apps, no notch, a changed keyboard layout, no internet, a full disk, permissions taken away.
-  - Shown in tests: a full disk, a lost connection and a damaged file, each without a question. Open: the rest.
+  - Shown in tests: a full disk, a lost connection and a damaged file, each without a question. A model that was deleted from the disk is offered again. Behind the lock screen, as after sleep, a task waits and goes on once the person is back, and the display stays on while Tip works. A permission that was taken away shows in the main window with one button. Where the hollow hangs with a second display and without a notch is tested with numbers only. Open: all of it on a real Mac.
 - [ ] Install, update and uninstall leave nothing behind.
-  - The release bundle builds and its signature is valid. Open: installing, updating and removing it.
+  - Shown: the release bundle builds, its signature is valid, and macOS will take it for the app that is installed now, because both have the same identity. Settings and history that the installed version wrote are read in full, and its models are the same files. Removing also deletes what macOS writes while the app quits. Open: installing, updating and removing it on a real Mac.
 
 ## Needs the owner
 - Granting the macOS permissions, and about 15 minutes at the first real run.

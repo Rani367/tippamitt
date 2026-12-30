@@ -158,6 +158,11 @@ describe("settling in", () => {
     expect(settle(facts("failed", { known: some(10e9, 0, "offline") }))).toMatchObject({ state: "coming", cut: true });
     expect(settle(facts("failed", { known: some(10e9), cut: true }))).toMatchObject({ state: "coming", cut: true });
   });
+  it("does not seem well while something that is in use has to come again", () => {
+    const used = (state: Model["state"]): Settle => settle(facts(state, { models: [model(state, { active: true })], known: some(10e9, 35e6) }));
+    expect(used("ready")).toEqual({ state: "here" });
+    expect(used("downloading")).toMatchObject({ state: "coming", share: 0.5 });
+  });
   it("says how much room is missing, in the words that Rust counted", () => {
     const tight = (state: Model["state"], missing_bytes: number): Settle => settle(facts(state, { models: [model(state, { missing_bytes })] }));
     expect(tight("available", 21.7e9)).toEqual({ state: "full", missing: "22 GB" });

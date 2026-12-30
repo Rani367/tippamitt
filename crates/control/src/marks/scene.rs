@@ -632,6 +632,7 @@ fn beyond(
 mod tests {
     use super::*;
     use contract::Ref;
+    use objc2_quartz_core::CAMediaTiming;
 
     const SCREEN: Rect = Rect {
         x: 0.0,
@@ -923,6 +924,8 @@ mod tests {
         step.mark.is_step = true;
         sheet.show(std::slice::from_ref(&step), &around, &|_| 0.0);
         let layer = sheet.shown[&1].layer.clone();
+        // Its time stands still, or on a busy Mac the animation could be over before it is looked for.
+        layer.setSpeed(0.0);
         step.is_ticked = true;
         sheet.show(std::slice::from_ref(&step), &around, &|_| 0.0);
         assert!(sheet.shown[&1].is_ticked);

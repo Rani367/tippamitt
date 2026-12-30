@@ -634,13 +634,19 @@ pub fn likely(request: &str, s: &Snapshot) -> Vec<String> {
     }
 }
 
+/// A button that leads to the page before this one.
+pub fn goes_back(e: &Element) -> bool {
+    const BACK: &[&str] = &[
+        "back", "go back", "zuruck", "atras", "retour", "indietro", "voltar", "戻る", "返回",
+        "חזרה",
+    ];
+    e.role == "button" && BACK.contains(&normalise(&e.name).as_str())
+}
+
 /// Where to go on from here to something that this window does not show: back, a search field, and what is at least
 /// about the same thing.
 pub fn ways_on(what: &str, s: &Snapshot) -> Vec<String> {
     const MOST: usize = 5;
-    const BACK: &[&str] = &[
-        "back", "zuruck", "atras", "retour", "indietro", "voltar", "戻る", "返回", "חזרה",
-    ];
     let wanted = telling(what);
     let shown = prune(s.elements.iter());
     let fits = |e: &Element| {
@@ -651,9 +657,7 @@ pub fn ways_on(what: &str, s: &Snapshot) -> Vec<String> {
                 .iter()
                 .any(|w| wanted.iter().any(|o| same(w, o)))
         };
-        (e.role == "button" && BACK.contains(&own.as_str()))
-            || policy::finds(e)
-            || (is_way && is_about())
+        goes_back(e) || policy::finds(e) || (is_way && is_about())
     };
     let ways = shown
         .iter()

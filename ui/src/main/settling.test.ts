@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Settle } from "../onboarding/settle.ts";
-import { settling } from "./settling.ts";
+import type { Permissions } from "../shared/bridge.ts";
+import { locked, settling } from "./settling.ts";
 
 const ready = { state: "ready", name: "Splash", detail: "" } as const;
 const failed = { state: "failed", name: "Splash", detail: "exit status 1" } as const;
@@ -27,5 +28,19 @@ describe("settling in, under Tip", () => {
   it("never shows machinery, whatever happens", () => {
     const all: Settle[] = [{ state: "unfit", old: true }, { state: "new", room: "21 GB" }, { state: "full", missing: "2 GB" }, { state: "costly", rest: "21 GB" }, { state: "damaged" }, { state: "coming", share: 0.5, left: null, cut: false }, { state: "here" }];
     for (const now of all) expect(JSON.stringify(settling(now, failed))).not.toMatch(/Splash|exit|model|engine|download/i);
+  });
+});
+
+describe("a permission that is missing or was taken away", () => {
+  const all: Permissions = { microphone: "granted", screen: "granted", control: "granted", control_name: "System & App Protection Override", per_app_control: true };
+
+  it("is one sentence and one button", () => {
+    expect(locked({ ...all, control: "denied" })).toMatchObject({ words: "macOS doesn’t let Tip click and type for you at the moment.", action: { label: "Turn on", does: "control" } });
+    expect(locked({ ...all, screen: "denied" })).toMatchObject({ words: "macOS doesn’t let Tip see the screen at the moment.", action: { does: "screen" } });
+    expect(locked({ ...all, screen: "unknown", control: "unknown" })?.action?.does).toBe("control");
+  });
+
+  it("is not mentioned when Tip can work, or when somebody would rather type", () => {
+    for (const fine of [null, all, { ...all, control: "some_apps" as const }, { ...all, microphone: "denied" as const }]) expect(locked(fine)).toBeNull();
   });
 });

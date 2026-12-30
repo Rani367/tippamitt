@@ -26,6 +26,8 @@ use tokio::time::sleep;
 /// Marks that the model has been told once that the request is meant for later.
 pub(super) const HAS_TO_WAIT: &str = "has to wait";
 
+const LOCKED: &str = "The Mac is locked. Please unlock it.";
+
 /// How often the person is told or asked again because the window kept changing under it.
 const MAX_CARDS: u32 = 3;
 
@@ -90,16 +92,29 @@ impl Session {
         if let Some((app, window)) = self.sight.clone() {
             return self.glance_at(app, window).await;
         }
-        let front = match self.read(|p| p.frontmost()).await? {
-            Ok(front) => front,
-            Err(e) => return Ok(Err(e)),
-        };
-        if !self.gate.may_read(&front) {
-            return Ok(Ok(Arc::new(hidden(front))));
+        loop {
+            let front = match self.read(|p| p.frontmost()).await? {
+                Ok(front) => front,
+                Err(e) => return Ok(Err(e)),
+            };
+            if policy::is_lock_screen(&front) {
+                self.wait_until_unlocked().await?;
+                continue;
+            }
+            if !self.gate.may_read(&front) {
+                return Ok(Ok(Arc::new(hidden(front))));
+            }
+            let deadline = self.config.pace.snapshot_deadline;
+            match self.read(move |p| p.snapshot(deadline)).await? {
+                Err(ControlError::ScreenLocked) => self.wait_until_unlocked().await?,
+                snapshot => return Ok(or_bare(snapshot, front).map(|s| self.take_in(s))),
+            }
         }
-        let deadline = self.config.pace.snapshot_deadline;
-        let snapshot = self.read(move |p| p.snapshot(deadline)).await?;
-        Ok(or_bare(snapshot, front).map(|s| self.take_in(s)))
+    }
+
+    /// The Mac was locked over the work, or has slept. Nothing is there to see until the person is back.
+    async fn wait_until_unlocked(&mut self) -> Result<(), Interrupt> {
+        self.hand_over(LOCKED, Until::Entered).await
     }
 
     /// One window, wherever it is.
@@ -315,7 +330,7 @@ impl Session {
         })
     }
 
-    fn find_app(&self, name: &str) -> Result<String, ControlError> {
+    pub(super) fn find_app(&self, name: &str) -> Result<String, ControlError> {
         let wanted = name.trim().to_lowercase();
         let named =
             |a: &&AppInfo| a.name.to_lowercase() == wanted || a.bundle_id.to_lowercase() == wanted;
@@ -355,8 +370,10 @@ impl Session {
 
     /// What the person wants in all their mails and is not in this one. Said once. Only what can be looked for counts,
     /// such as the words to sign with.
-    fn is_unheeded(&mut self, input: &Input) -> Option<String> {
-        if matches!(input, Input::OpenApp { .. } | Input::Drag { .. }) {
+    fn is_unheeded(&mut self, input: &Input, screen: &Snapshot) -> Option<String> {
+        // An order in a shop is no mail, and nobody signs it.
+        let is_letter = screen.elements.iter().any(policy::is_address_line);
+        if !is_letter || matches!(input, Input::OpenApp { .. } | Input::Drag { .. }) {
             return None;
         }
         let memory = self.world.shelf.memory();
@@ -442,7 +459,7 @@ impl Session {
                             .into(),
                     )));
                 }
-                Verdict::HeadsUp(h) if let Some(why) = self.is_unheeded(&input) => {
+                Verdict::HeadsUp(h) if let Some(why) = self.is_unheeded(&input, &screen) => {
                     self.gate.decline(&h.id);
                     return Ok(Ran::Unfit(Unfit::Early(why)));
                 }
@@ -624,7 +641,7 @@ impl Session {
             ControlError::SecureEntryByOtherApp => {
                 "An app has secure keyboard entry switched on, which blocks all typing. Finish what you were entering there, or switch it off in that app's menu."
             }
-            ControlError::ScreenLocked => "The Mac is locked. Please unlock it.",
+            ControlError::ScreenLocked => LOCKED,
             e => return Ok(Ran::Failed(e)),
         };
         self.hand_over(reason, Until::Entered).await?;
@@ -774,9 +791,10 @@ impl Session {
 
     fn label_in(&self, input: &Input, screen: &Snapshot) -> String {
         match input {
-            Input::Drag { .. } | Input::Slide { .. } | Input::Select { .. } => {
-                label(&as_shown(input, screen), &self.apps)
-            }
+            Input::Click { .. }
+            | Input::Drag { .. }
+            | Input::Slide { .. }
+            | Input::Select { .. } => label(&as_shown(input, screen), &self.apps),
             _ => label(input, &self.apps),
         }
     }
@@ -1130,14 +1148,19 @@ pub(super) fn aim_at(t: &Target) -> Option<(contract::Point, Option<Rect>)> {
         .map(|p| (p, t.frame))
 }
 
+/// What the window shows as the name of a thing that has none itself, or another one.
+pub(super) fn name_shown(r: Ref, screen: &Snapshot) -> Option<String> {
+    let shown = prune(screen.elements.iter());
+    let found = shown.iter().find(|x| x.element.r == r)?;
+    found.label.map(str::to_string)
+}
+
 /// The same input with its things called as the window shows them. The name of a file stands in a field inside its row,
 /// and the row itself is called by everything else about it. Only for words, and never for the executor.
 pub(super) fn as_shown(input: &Input, screen: &Snapshot) -> Input {
-    let shown = prune(screen.elements.iter());
     let rename = |t: &mut Target| {
-        let label = shown.iter().find(|x| x.element.r == t.r);
-        if let Some(label) = label.and_then(|x| x.label) {
-            t.name = label.into();
+        if let Some(name) = name_shown(t.r, screen) {
+            t.name = name;
         }
     };
     let mut input = input.clone();

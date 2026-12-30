@@ -126,24 +126,29 @@ fn tongue(chosen: Option<Tongue>, languages: &[String], offered: &[Tongue]) -> T
 /// 2: hands-free is on.
 const EDITION: u32 = 2;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct File {
-    /// Files from before editions have none.
-    #[serde(default)]
     edition: u32,
     #[serde(flatten)]
     settings: Settings,
 }
 
-impl File {
-    /// Brings in the defaults that changed since the file was written.
-    fn up_to_date(self) -> Settings {
-        let mut settings = self.settings;
-        if self.edition < 2 {
-            settings.hands_free = Settings::default().hands_free;
+/// What a file says, with the defaults that changed since it was written. A choice that means nothing here, such as one
+/// from a newer version, costs that one choice and not all the others.
+fn up_to_date(mut file: Map<String, Value>) -> Settings {
+    // Files from before editions have none.
+    let edition = file.remove("edition").and_then(|e| e.as_u64()).unwrap_or(0);
+    let mut settings = Settings::default();
+    for (name, value) in file {
+        match settings.with([(name.clone(), value)].into_iter().collect()) {
+            Ok(next) => settings = next,
+            Err(_) => tracing::warn!("“{name}” in settings.json was left out"),
         }
-        settings
     }
+    if edition < 2 {
+        settings.hands_free = Settings::default().hands_free;
+    }
+    settings
 }
 
 pub struct SettingsFile {
@@ -154,8 +159,8 @@ pub struct SettingsFile {
 impl SettingsFile {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("settings.json");
-        let current = match store::read::<File>(&path) {
-            Ok(Loaded::Read(file)) => file.up_to_date(),
+        let current = match store::read::<Map<String, Value>>(&path) {
+            Ok(Loaded::Read(file)) => up_to_date(file),
             Ok(Loaded::Missing) => Settings::default(),
             Ok(Loaded::Damaged(_)) => {
                 tracing::warn!("settings.json was damaged and has been set aside");
@@ -315,9 +320,50 @@ mod tests {
                 ..Settings::default()
             }
         );
+        // Three that this version cannot read must not bring the tour back.
+        let odd = r#"{ "edition": 9, "onboarded": true, "ask_me": "on_mondays", "language": "tlh", "text_size": 7, "sounds": false }"#;
+        std::fs::write(&path, odd).unwrap();
+        assert_eq!(
+            SettingsFile::open(dir.path()).get(),
+            &Settings {
+                onboarded: true,
+                sounds: false,
+                ..Settings::default()
+            }
+        );
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(SettingsFile::open(dir.path()).get(), &Settings::default());
         assert!(dir.path().join("settings.damaged.json").exists());
+    }
+
+    /// As the version of 29 December wrote it, with two choices that are gone since then.
+    #[test]
+    fn an_update_keeps_every_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = r#"{ "edition": 2, "shortcut": "ctrl+opt+space", "hands_free": false, "spoken_replies": true,
+            "sounds": false, "ask_me": "always", "pace": "balanced", "engine_mode": "steady", "text_size": "large",
+            "open_at_login": true, "keep_history": false, "onboarding_step": 5, "onboarded": true }"#;
+        std::fs::write(dir.path().join("settings.json"), file).unwrap();
+        assert_eq!(
+            SettingsFile::open(dir.path()).get(),
+            &Settings {
+                shortcut: "ctrl+opt+space".into(),
+                shortcut_before: None,
+                hands_free: false,
+                spoken_replies: true,
+                sounds: false,
+                music: true,
+                ask_me: AskMe::Always,
+                text_size: TextSize::Large,
+                language: None,
+                wake_word: false,
+                open_at_login: true,
+                keep_history: false,
+                onboarding_step: 5,
+                onboarded: true,
+            }
+        );
+        assert!(!dir.path().join("settings.damaged.json").exists());
     }
 
     #[test]

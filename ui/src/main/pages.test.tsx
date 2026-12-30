@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type AppEntry, bridge, type Memory, type Routine, type UiCommand } from "../shared/index.ts";
+import { type AppEntry, bridge, type Memory, type Permissions, type Routine, type UiCommand } from "../shared/index.ts";
 import { putWords } from "../shared/words.ts";
 import Main from "./index.tsx";
 import { newest, put } from "./memory.tsx";
@@ -266,5 +266,24 @@ describe("the window", () => {
     for (const row of host.querySelectorAll(".task-title, .steps li")) expect(row.querySelector("bdi"), row.textContent!).not.toBeNull();
     await open("memory");
     for (const row of host.querySelectorAll(".note-words p:first-child")) expect(row.querySelector("bdi"), row.textContent!).not.toBeNull();
+  });
+});
+
+describe("Tip in the sidebar", () => {
+  it("leads to System Settings when macOS has taken something away", async () => {
+    const opened: string[] = [];
+    const asked: string[] = [];
+    vi.spyOn(bridge, "openPermissionSettings").mockImplementation(async (kind) => void opened.push(kind));
+    vi.spyOn(bridge, "requestPermission").mockImplementation(async (kind) => void asked.push(kind));
+    const all = { microphone: "granted", screen: "denied", control: "granted", control_name: "Accessibility", per_app_control: false } as const;
+    vi.spyOn(bridge, "permissions").mockImplementation(async () => all);
+    let tell: (p: Permissions) => void = () => {};
+    vi.spyOn(bridge, "onPermissions").mockImplementation((handler) => { tell = handler; handler(all); return () => {}; });
+    await open("activity");
+    expect(host.querySelector(".resident")!.textContent).toContain("Tip needs your yes");
+    await press("Turn on");
+    expect([opened, asked]).toEqual([["screen"], []]);
+    await act(async () => tell({ ...all, screen: "granted" }));
+    expect(host.querySelector(".resident")!.textContent).not.toContain("Tip needs your yes");
   });
 });

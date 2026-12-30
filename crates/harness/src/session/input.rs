@@ -4,7 +4,7 @@ use super::{Session, hear::Hearing, lookout::Met};
 use crate::fastpath::{Aside, Control, aside, control};
 use crate::journal::Event;
 use contract::{
-    ControlError, Entry,
+    AppInfo, ControlError, Entry,
     ui::{Approval, AskMe, Phase, UiCommand, UiEvent},
     voice::VoiceEvent,
 };
@@ -29,6 +29,8 @@ pub(super) enum Inbound {
     },
     /// The person has cleared the journal.
     Forget,
+    /// The apps on this Mac by now, and their other names.
+    Apps(Vec<AppInfo>, Vec<AppInfo>),
 }
 
 /// What there is to do between two tasks.
@@ -187,6 +189,10 @@ impl Session {
             }
             Inbound::Forget => {
                 self.keeping = Default::default();
+                None
+            }
+            Inbound::Apps(apps, others) => {
+                self.take_in_apps(apps, others);
                 None
             }
             Inbound::Ui(UiCommand::Stop) => Some(self.halt()),

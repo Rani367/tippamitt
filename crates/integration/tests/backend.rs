@@ -482,6 +482,25 @@ async fn the_persons_hand_is_watched_for_only_while_tip_works() {
     assert_eq!(stage.system.watching(), 0, "answering takes the mouse");
 }
 
+/// A long task must not end on a dark and locked display, and a question must not keep it bright all night.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_display_stays_on_for_as_long_as_tip_works() {
+    let mut stage = busy(held()).await;
+    stage.when("work", |s| s.system.is_kept_awake()).await;
+    stage.live.take_over();
+    stage.until("letting go", is_phase(Phase::Yielded)).await;
+    assert!(!stage.system.is_kept_awake(), "the person is here");
+    stage.always(|_| steps(&[op("ask", "question", "Which one?")]));
+    stage.send(UiCommand::Resume);
+    stage
+        .until("the question", |e| matches!(e, UiEvent::Question { .. }))
+        .await;
+    assert!(!stage.system.is_kept_awake());
+    stage.send(UiCommand::Stop);
+    stage.until("rest", is_phase(Phase::Resting)).await;
+    assert!(!stage.system.is_kept_awake());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn each_step_is_shown_first_and_a_stop_still_wins() {
     let shown = Duration::from_millis(1_300);
@@ -1429,6 +1448,31 @@ async fn a_damaged_model_is_repaired_without_a_question() {
     again
         .until("the question", |e| matches!(e, UiEvent::Question { .. }))
         .await;
+}
+
+/// Whoever clears out their disk is offered the one button again, and not a Tip who seems well and cannot think.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_that_somebody_has_deleted_is_offered_again() {
+    let mut stage = Stage::without_model(note, held());
+    stage
+        .with(|b| b.download_model("tiny", false).unwrap())
+        .await;
+    stage.download("tiny", ModelState::Ready).await;
+    stage.when("the engine", |s| s.engines.running() == 1).await;
+    stage.with(|b| b.shutdown(Duration::from_secs(2))).await;
+    stage.delete_models();
+
+    let mut again = stage.restart().await;
+    let tiny = again
+        .with(|b| b.models().into_iter().find(|m| m.id == "tiny").unwrap())
+        .await;
+    assert_eq!((tiny.state, tiny.active), (ModelState::Available, false));
+    assert_eq!(again.downloads(), 0, "that takes a yes");
+    again
+        .with(|b| b.download_model("tiny", false).unwrap())
+        .await;
+    again.download("tiny", ModelState::Ready).await;
+    again.when("the engine", |s| s.engines.running() == 1).await;
 }
 
 /// They pressed the one button there is, and quitting in between is no reason to ask for it again.

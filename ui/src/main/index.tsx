@@ -3,7 +3,7 @@ import type { MainProps } from "../window.tsx";
 import type { State } from "../companion/state.ts";
 import { Button } from "../shared/controls/index.tsx";
 import { spoken } from "../shared/controls/shortcut.ts";
-import { bridge, type Page } from "../shared/index.ts";
+import { bridge, type Page, type PermissionKind } from "../shared/index.ts";
 import { onTongue, t, tongue } from "../shared/words.ts";
 import type { TipPhase } from "../shared/tip/index.ts";
 import { TipView } from "../shared/tip/react.tsx";
@@ -11,8 +11,8 @@ import { Activity } from "./activity.tsx";
 import { Apps } from "./apps.tsx";
 import { useSettle } from "../onboarding/settle.ts";
 import { About } from "./about.tsx";
-import { useAgent, useEngine, useSettings } from "./data.ts";
-import { settling, type Settling } from "./settling.ts";
+import { useAgent, useEngine, usePermissions, useSettings } from "./data.ts";
+import { locked, settling, type Settling } from "./settling.ts";
 import { MemoryPage } from "./memory.tsx";
 import { Routines } from "./routines.tsx";
 import { SettingsPage } from "./settings.tsx";
@@ -80,6 +80,12 @@ export default function Main({ onRestart }: MainProps) {
   );
 }
 
+/** macOS asks once by itself. After that, and always for control, the way leads through System Settings. */
+async function turnOn(kind: PermissionKind, isNew: boolean): Promise<void> {
+  if (isNew) await bridge.requestPermission(kind);
+  if (!isNew || kind === "control") await bridge.openPermissionSettings(kind);
+}
+
 /** What Tip is doing, in two short lines. */
 function status(agent: State, shortcut: string): [string, string] {
   switch (agent.phase) {
@@ -104,7 +110,7 @@ function status(agent: State, shortcut: string): [string, string] {
 
 /** Tip at the foot of the sidebar. Asleep only when the microphone is truly off. */
 function Resident({ agent, shortcut }: { agent: State; shortcut: string }) {
-  const settle = useSettle(), engine = useEngine();
+  const settle = useSettle(), engine = useEngine(), permissions = usePermissions();
   const { phase } = agent;
   const resting = phase === "resting";
   const asleep = resting && !agent.microphone && agent.waits.length === 0;
@@ -118,9 +124,13 @@ function Resident({ agent, shortcut }: { agent: State; shortcut: string }) {
     return () => clearTimeout(timer);
   }, [asleep]);
   const pose: TipPhase = asleep ? "asleep" : phase === "done" && !agent.finished?.verified ? "resting" : phase;
-  // Settling in only shows while there is nothing else to say.
-  const needs = resting && !agent.microphone ? settling(settle.now, engine) : null;
-  const help = ({ does }: NonNullable<Settling["action"]>): void => (does === "storage" ? void bridge.openStorage().catch(() => {}) : settle[does]());
+  // What Tip lacks only shows while there is nothing else to say.
+  const needs = resting && !agent.microphone ? (locked(permissions) ?? settling(settle.now, engine)) : null;
+  const help = ({ does }: NonNullable<Settling["action"]>): void => {
+    if (does === "storage") void bridge.openStorage().catch(() => {});
+    else if (does === "control" || does === "screen" || does === "microphone") void turnOn(does, permissions?.[does] === "unknown").catch(() => {});
+    else settle[does]();
+  };
   const [title, words] = needs ? [needs.title, needs.words] : status(agent, shortcut);
   return (
     <div className="resident">

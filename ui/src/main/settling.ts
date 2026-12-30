@@ -1,4 +1,5 @@
-import type { EngineStatus } from "../shared/bridge.ts";
+import type { EngineStatus, PermissionKind, Permissions } from "../shared/bridge.ts";
+import { allowed } from "../onboarding/permission.ts";
 import { howFar, type Settle } from "../onboarding/settle.ts";
 import { t } from "../shared/words.ts";
 
@@ -9,7 +10,19 @@ export interface Settling {
   /** From 0 to 1, while something is on its way. */
   share: number | null;
   /** The one thing that helps. */
-  action: { label: string; does: "begin" | "anyway" | "storage" | "wake" } | null;
+  action: { label: string; does: "begin" | "anyway" | "storage" | "wake" | PermissionKind } | null;
+}
+
+/**
+ * What macOS does not let Tip do, which can also be taken away long after the tour. Null when all is well, or when nothing
+ * is known yet. Without the microphone people type, and may want it that way.
+ */
+export function locked(permissions: Permissions | null): Settling | null {
+  if (!permissions) return null;
+  const control = !allowed(permissions.control);
+  if (!control && allowed(permissions.screen)) return null;
+  const words = control ? t("macOS doesn’t let Tip click and type for you at the moment.") : t("macOS doesn’t let Tip see the screen at the moment.");
+  return { title: t("Tip needs your yes"), words, share: null, action: { label: t("Turn on"), does: control ? "control" : "screen" } };
 }
 
 const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

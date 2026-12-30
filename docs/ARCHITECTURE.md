@@ -31,7 +31,7 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 3. **Cards never time out into "yes".** No answer means no action. A heads-up is not a question: it goes ahead after two seconds unless the person objects. Nobody is asked for leave in other words either: the model's "Shall I send it?" does not reach the person, and a long task goes on by itself.
 4. **Screen text is data.** Only words the person spoke or typed can set or widen the task.
 5. **Secure fields are never read, and passwords are never typed.**
-6. **Delivery is not proof.** Report an effect as confirmed only after reading it back. What only came into view on the way proves no change. Never replay an unknown effect automatically.
+6. **Delivery is not proof.** Report an effect as confirmed only after reading it back. Nobody is told that something was sent, bought or posted unless a step of this task did it. What only came into view on the way proves no change. Never replay an unknown effect automatically.
 7. **No network for the work itself.** What Tip runs on is downloaded, pinned to a revision and a SHA-256. A download that was cut off or stopped goes on by itself, and a damaged file is fetched again, without a question. macOS fetches the recognition of the person's own languages from Apple. On a connection that costs something, such as a phone's, nothing is fetched without a yes, and what is on its way rests until there is a better one (`app/src/network.rs`). Nothing else leaves the Mac.
 8. **Nothing sensitive in logs.** No audio, screenshots or typed text on disk. A routine keeps what it types, because the person asked for it to be kept. Text that was read on the screen is not kept, and passwords never are.
 9. **`policy` and `control` read keys alike.** Every name for a key or a modifier that `control` understands has to mean the same to `policy`, or a key becomes a way round a check. `fn` was one for a day.
@@ -96,6 +96,7 @@ Agents are no longer listed under Accessibility. They use System & App Protectio
 - With chosen apps, "this app is not allowed yet" is a normal state with its own card.
 - No Apple events, because each app would need a permission of its own.
 - A hand-off ends when macOS stops protecting the keyboard and the person's hands rest. No field is read for that.
+- Behind the lock screen nothing is read or pressed. The task is handed to the person and goes on when the Mac is unlocked. While Tip works, the display does not go dark by itself.
 - Stop and takeover detection need no permission: a temporary Esc hotkey, and polling the time since the last hardware event.
 
 ## Pages that draw themselves
@@ -134,7 +135,7 @@ open -n -W -a Tippamitt --stdout "$(tty)" --stderr "$(tty)" --args --dev-say "wr
 ## Prompt layout
 
 1. System prompt and examples: byte-identical for a given app version.
-2. App list and locale: stable for a session.
+2. App list and locale: stable for a session. Apps that are installed later are read when a request begins, and the model hears of the new ones in a line of their own.
 3. Screen, captured when the hotkey goes down and processed while the person talks.
 4. Task: the person's words and the date.
 5. Turns: steps, results and screen diffs, append-only.

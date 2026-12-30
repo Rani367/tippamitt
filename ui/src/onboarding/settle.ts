@@ -53,7 +53,8 @@ const whole = (bytes: number): string => size(Math.max(1, Math.ceil(bytes / GB))
 export function settle({ models, known, mac, begun, cut }: Facts): Settle {
   if (!models || !mac) return { state: "unknown" };
   const main = mind(models);
-  if (main?.active || main?.state === "ready") return { state: "here" };
+  // One that is in use can be damaged or gone, and then it has to come again.
+  if (main?.state === "ready") return { state: "here" };
   // Rust could not look at this Mac. That says nothing about the Mac.
   if (!mac.memory_gb) return { state: "unknown" };
   if (!mac.supported) return { state: "unfit", old: !/^Apple/i.test(mac.chip) };

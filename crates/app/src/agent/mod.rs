@@ -212,6 +212,8 @@ struct Core {
     /// Counts how often Tip was silenced.
     hushed: AtomicU64,
     watch: Mutex<Option<Watch>>,
+    /// Held while Tip works, so that the display does not go dark over a long task.
+    awake: Mutex<Option<Watch>>,
     memory: Mutex<Option<MemoryWatch>>,
     app_names: OnceLock<Vec<String>>,
     closed: AtomicBool,
@@ -226,8 +228,10 @@ impl Agent {
         let live = Arc::new(Liveness::new());
         let control = Arc::new(Control::new(main, live.clone()));
         let mac = Arc::new(mac::System::new(control.clone()));
-        let catalogue = Catalogue::built_in()
-            .map_err(|e| Fault::new(format!("Tippamitt is damaged: {e}. Install it again.")))?;
+        let catalogue = Catalogue::built_in().map_err(|e| {
+            tracing::error!("the built-in catalogue cannot be read: {e}");
+            Fault::new("This copy of Tippamitt is damaged. Install it again.")
+        })?;
         let (tell, network) = watch::channel(Network::default());
         let monitor = Monitor::start(tell);
         let listener = network.clone();
@@ -483,11 +487,17 @@ impl Core {
 
     /// The person's own hand on the mouse or the keyboard holds the work, but only while there is work. Not while they
     /// answer a card, which takes the mouse, not while they hold the talk key, which repeats like any other key, and not
-    /// in a lesson, in which the work is theirs.
+    /// in a lesson, in which the work is theirs. For as long as there is work, the display stays on.
     fn watch_person(&self, desk: &Desk) {
-        let wanted = matches!(desk.director.phase(), Phase::Thinking | Phase::Driving)
-            && !desk.talk.holds_key()
-            && !desk.is_lesson;
+        let works = matches!(desk.director.phase(), Phase::Thinking | Phase::Driving);
+        let mut awake = lock(&self.awake);
+        if !works {
+            *awake = None;
+        } else if awake.is_none() {
+            *awake = self.mac.stay_awake();
+        }
+        drop(awake);
+        let wanted = works && !desk.talk.holds_key() && !desk.is_lesson;
         let mut watch = lock(&self.watch);
         if !wanted {
             *watch = None;
@@ -805,7 +815,8 @@ impl Backend for Agent {
             .take()
             .ok_or_else(|| Fault::new("Tip was started twice."))?;
         let inside = |e: &dyn std::fmt::Display| {
-            Fault::new(format!("{e}. Quit Tippamitt and open it again."))
+            tracing::error!("Tip could not start: {e}");
+            Fault::new("Quit Tippamitt and open it again. If that does not help, restart your Mac.")
         };
         let runtime = runtime::Builder::new_multi_thread()
             .worker_threads(3)
@@ -929,6 +940,7 @@ impl Backend for Agent {
             mic: AtomicBool::new(false),
             hushed: AtomicU64::new(0),
             watch: Mutex::default(),
+            awake: Mutex::default(),
             memory: Mutex::default(),
             app_names: OnceLock::new(),
             closed: AtomicBool::new(false),
@@ -1179,7 +1191,8 @@ impl Backend for Agent {
         core.runtime.block_on(core.brain.let_go());
         core.places.erase().map_err(|e| {
             core.shelf.close(false);
-            Fault::new(format!("Some files could not be deleted: {e}. Try again."))
+            tracing::warn!("cannot erase everything: {e}");
+            Fault::new("Some files could not be deleted. Try again.")
         })
     }
 
@@ -1190,6 +1203,7 @@ impl Backend for Agent {
             core.harness.command(UiCommand::Stop);
             core.draw.draw(Vec::new());
             *lock(&core.watch) = None;
+            *lock(&core.awake) = None;
             *lock(&core.memory) = None;
             core.library.close();
             // Both at once, so that a slow one does not use up the time of the other.

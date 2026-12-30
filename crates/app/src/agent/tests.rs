@@ -126,6 +126,9 @@ impl Mac for Desktop {
     fn keeps_display_awake(&self) -> bool {
         self.film.load(Ordering::SeqCst)
     }
+    fn stay_awake(&self) -> Option<Watch> {
+        None
+    }
 }
 
 struct NoEngine;

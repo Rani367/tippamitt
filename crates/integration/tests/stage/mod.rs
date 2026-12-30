@@ -73,6 +73,8 @@ pub struct System {
     /// Somebody watches a film.
     pub film: AtomicBool,
     watching: Arc<AtomicUsize>,
+    /// How many wishes there are that the display stays on.
+    awake: Arc<AtomicUsize>,
 }
 
 struct Watching(Arc<AtomicUsize>);
@@ -96,11 +98,15 @@ impl System {
             allowed: Arc::default(),
             film: AtomicBool::new(false),
             watching: Arc::default(),
+            awake: Arc::default(),
         }
     }
 
     pub fn watching(&self) -> usize {
         self.watching.load(SeqCst)
+    }
+    pub fn is_kept_awake(&self) -> bool {
+        self.awake.load(SeqCst) > 0
     }
 }
 
@@ -139,6 +145,10 @@ impl agent::Mac for System {
     }
     fn keeps_display_awake(&self) -> bool {
         self.film.load(SeqCst)
+    }
+    fn stay_awake(&self) -> Option<Watch> {
+        self.awake.fetch_add(1, SeqCst);
+        Some(Box::new(Watching(self.awake.clone())))
     }
 }
 
@@ -763,6 +773,10 @@ impl Stage {
         let mut bytes = fs::read(file).unwrap();
         bytes[1_000] ^= u8::from(damage);
         fs::write(file, bytes).unwrap();
+    }
+    /// As an app that cleans up the disk does.
+    pub fn delete_models(&self) {
+        fs::remove_dir_all(data(self.dir.path()).join("models")).unwrap();
     }
     pub fn files_of_models(&self) -> usize {
         files_below(&data(self.dir.path()).join("models")).len()

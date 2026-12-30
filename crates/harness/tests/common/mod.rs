@@ -884,6 +884,7 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
             slow_look: ms(40),
             rare_look: ms(10_000),
             unclear: ms(150),
+            apps: ms(60_000),
         },
         ..Config::default()
     };

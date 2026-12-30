@@ -97,6 +97,8 @@ pub struct Pace {
     pub rare_look: Duration,
     /// Several things have the name that is waited for. After this time the model decides which one is meant.
     pub unclear: Duration,
+    /// How old the list of apps may be when the person begins a request. They install some while Tip runs.
+    pub apps: Duration,
 }
 
 impl Default for Pace {
@@ -127,6 +129,7 @@ impl Default for Pace {
             slow_look: ms(2_000),
             rare_look: ms(30_000),
             unclear: ms(10_000),
+            apps: ms(60_000),
         }
     }
 }
@@ -240,6 +243,13 @@ pub fn spawn(world: World, config: Config) -> (Handle, UnboundedReceiver<UiEvent
     let own = handle.inbox.downgrade();
     tokio::spawn(Session::new(world, config, (own, inputs), events, journal).run());
     (handle, out)
+}
+
+/// The apps on this Mac, and the names that they have in the person's other languages.
+fn read_apps(
+    perceive: &dyn contract::Perceive,
+) -> Result<(Vec<AppInfo>, Vec<AppInfo>), contract::ControlError> {
+    Ok((perceive.installed_apps()?, perceive.other_names()))
 }
 
 /// How a task ended.
@@ -379,6 +389,8 @@ struct Session {
     apps: Vec<AppInfo>,
     /// The same, followed by the names that they have in the person's other languages. Only for reading a request.
     called: Vec<AppInfo>,
+    /// When these two were read.
+    learnt: Instant,
     epoch: Epoch,
     phase: Phase,
     /// The window as the model last saw it.
@@ -467,6 +479,7 @@ impl Session {
             gate,
             apps: Vec::new(),
             called: Vec::new(),
+            learnt: Instant::now(),
             epoch: Epoch::default(),
             phase: Phase::Resting,
             shown: None,
@@ -510,20 +523,55 @@ impl Session {
 
     async fn learn_apps(&mut self) {
         let perceive = self.world.perceive.clone();
-        let read = crate::world::blocking(move || {
-            let apps = perceive.installed_apps()?;
-            Ok((apps, perceive.other_names()))
-        });
+        let read = crate::world::blocking(move || read_apps(&*perceive));
         match crate::world::joined(read.await) {
             Ok((apps, others)) => {
-                self.gate.know_apps(&apps);
                 let (locale, budget) = (&self.config.locale, self.config.notes_budget);
                 self.context = Context::new(&apps, locale, &self.world.shelf.memory(), budget);
-                self.called = [apps.clone(), others].concat();
-                self.apps = apps;
+                self.know_apps(apps, others);
             }
             Err(e) => self.problem("I could not list your apps", &e.to_string(), None),
         }
+    }
+
+    fn know_apps(&mut self, apps: Vec<AppInfo>, others: Vec<AppInfo>) {
+        self.gate.know_apps(&apps);
+        self.called = [apps.clone(), others].concat();
+        self.apps = apps;
+        self.learnt = Instant::now();
+    }
+
+    /// Look beside everything else whether there are other apps by now. The answer comes as [`Inbound::Apps`].
+    fn look_for_new_apps(&mut self) {
+        if self.learnt.elapsed() < self.config.pace.apps {
+            return;
+        }
+        self.learnt = Instant::now();
+        let (perceive, inbox) = (self.world.perceive.clone(), self.inbox.clone());
+        tokio::task::spawn_blocking(move || match read_apps(&*perceive) {
+            Ok((apps, others)) => {
+                if let Some(inbox) = inbox.upgrade() {
+                    // Without a session nobody needs it.
+                    let _ = inbox.send(Inbound::Apps(apps, others));
+                }
+            }
+            Err(e) => tracing::debug!(error = %e, "no list of apps"),
+        });
+    }
+
+    /// Takes in a newer list. The model has the first one and hears only of what is new.
+    fn take_in_apps(&mut self, apps: Vec<AppInfo>, others: Vec<AppInfo>) {
+        let is_known = |a: &AppInfo| self.apps.iter().any(|k| k.bundle_id == a.bundle_id);
+        let new: Vec<String> = apps
+            .iter()
+            .filter(|a| !is_known(a))
+            .map(|a| crate::snapshot::quote(&a.name, 40))
+            .collect();
+        if !new.is_empty() {
+            self.context
+                .result(format!("RESULT new apps on this Mac: {}\n", new.join(", ")));
+        }
+        self.know_apps(apps, others);
     }
 
     // ---- Between tasks ----
@@ -535,12 +583,17 @@ impl Session {
             Inbound::AskMe(ask_me) => self.set_ask_me(ask_me),
             Inbound::Met { id, met } => self.waits.has_come(&id, met),
             Inbound::Forget => self.keeping = Keeping::default(),
+            Inbound::Apps(apps, others) => self.take_in_apps(apps, others),
             Inbound::Ui(UiCommand::StartListening) => {
+                self.look_for_new_apps();
                 self.forget_request();
                 self.phase(Phase::Listening);
                 self.warm_up().await;
             }
-            Inbound::Ui(UiCommand::Submit { text }) => return self.new_words(&text),
+            Inbound::Ui(UiCommand::Submit { text }) => {
+                self.look_for_new_apps();
+                return self.new_words(&text);
+            }
             // Closes a hollow that was perhaps opened by accident, so what is waited for goes on.
             Inbound::Ui(UiCommand::Stop) => {
                 self.forget_request();

@@ -613,3 +613,28 @@ async fn a_sheet_is_filled_in_one_step_and_the_last_cell_is_left() {
     rig.phase(Phase::Asking).await;
     assert_eq!(typed(&rig)[0].1, "Tree\tHeight\nOak\t30\n");
 }
+
+/// The text can be read again, and that says nothing about the mail.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_that_was_to_be_sent_as_well_is_not_done_when_it_is_written() {
+    let mut rig = rig(blank_document);
+    draws(&rig);
+    rig.model.stories.lock().unwrap().push_back(story());
+    *rig.model.sees.lock().unwrap() = Some(true);
+    rig.turn(|v| {
+        steps(&[
+            write(&v.r("Document content"), "a story"),
+            done("I wrote the story and sent it to Sam"),
+        ])
+    });
+    rig.always(|v| {
+        assert!(v.all.contains("Nothing was sent or paid for"), "{}", v.last);
+        steps(&[done("I wrote the story and sent it to Sam")])
+    });
+    rig.say("write a short story in this document and email it to Sam");
+    let end = rig.finished().await;
+    assert_eq!(
+        end,
+        ("I could not finish this. Nothing was sent.".into(), false)
+    );
+}

@@ -81,12 +81,16 @@ impl Context {
             .collect();
         names.sort_unstable();
         names.dedup();
+        let left_out = names.len().saturating_sub(MAX_APPS);
         names.truncate(MAX_APPS);
-        let list = names
-            .iter()
-            .map(|n| quote(n, 40))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let list: Vec<String> = names.iter().map(|n| quote(n, 40)).collect();
+        let mut list = list.join(", ");
+        if left_out > 0 {
+            // Or everything behind "S" would seem not to be there on a full Mac.
+            list.push_str(&format!(
+                " and {left_out} more, which open finds by their names as well"
+            ));
+        }
         let (remembered, held_back) = memory::standing(memory, notes_budget);
         let id_and_text = |i: usize| {
             let note = &memory.notes[i];

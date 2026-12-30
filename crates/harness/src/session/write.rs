@@ -189,10 +189,12 @@ impl Session {
 /// How the end of a writing step is told to the planner.
 pub(super) fn told(written: &Written, is_drawn: bool) -> String {
     let what = scribe::summary(&written.text);
-    let how = if written.is_confirmed || !is_drawn {
+    let how = if written.is_confirmed {
         "confirmed, the text is there: "
-    } else {
+    } else if is_drawn {
         "typed at the caret. This page draws its text, so PICTURE shows it and SCREEN does not: "
+    } else {
+        "typed, and nothing tells whether it arrived. Look for it in SCREEN: "
     };
     match &written.trouble {
         None => format!("{how}{what}"),
@@ -204,5 +206,23 @@ pub(super) fn told(written: &Written, is_drawn: bool) -> String {
             quote(&e.to_string(), 80)
         ),
         Some(Trouble::Step(_)) => format!("stopped in the middle. So far there are {what}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_was_read_back_is_called_confirmed() {
+        let written = |is_confirmed| Written {
+            text: "The Keeper".into(),
+            trouble: None,
+            is_confirmed,
+        };
+        assert!(told(&written(true), false).starts_with("confirmed"));
+        for is_drawn in [false, true] {
+            assert!(told(&written(false), is_drawn).starts_with("typed"));
+        }
     }
 }

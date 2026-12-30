@@ -100,9 +100,9 @@ impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned> Kept<T> {
             return Err(Fault::new(say!("Tippamitt is being removed.")));
         }
         store::write(&self.path, &next).map_err(|e| {
+            tracing::warn!("cannot write {}: {e}", self.path.display());
             Fault::new(say!(
-                "That could not be saved: {why}. Check that the disk is not full.",
-                why = e
+                "That could not be saved. Check that the disk is not full."
             ))
         })?;
         value.now = Arc::new(next);
