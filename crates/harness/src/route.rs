@@ -6,6 +6,7 @@
 use crate::fastpath::{self, Match, plain};
 use crate::lesson::{Wish, wish};
 use crate::memory::{Heard, heard};
+use crate::myself::{self, Asked};
 use crate::routine::{called, timed};
 use contract::{AppInfo, keep::Routine};
 
@@ -37,6 +38,8 @@ pub(crate) enum Route<'a> {
     Lesson,
     /// "Tell me when the download is done".
     Download,
+    /// Only about Tip himself, such as "who are you".
+    Myself(Asked),
     Quick(Match),
     Model,
 }
@@ -83,6 +86,10 @@ pub(crate) fn route<'a>(words: &str, known: &Known<'a>) -> Route<'a> {
     if DOWNLOAD.contains(&bare.strip_suffix(" please").unwrap_or(bare)) || is_about_a_download(bare)
     {
         return Route::Download;
+    }
+    // Whole questions in ten languages, whichever one they are in. No command and no name of an app is among them.
+    if let Some(asked) = myself::read(words) {
+        return Route::Myself(asked);
     }
     match fastpath::parse_in(words, known.apps, known.search_url, known.languages) {
         Some(quick) => Route::Quick(quick),
@@ -198,6 +205,7 @@ mod tests {
             Route::Routine(..) => "routine",
             Route::Lesson => "lesson",
             Route::Download => "download",
+            Route::Myself(_) => "himself",
             Route::Quick(_) => "quick",
             Route::Model => "model",
         }
@@ -238,6 +246,10 @@ mod tests {
             ("stop", "control"),
             ("wait", "control"),
             ("wait until the export is done", "model"),
+            ("who are you", "himself"),
+            ("what can you do", "himself"),
+            ("who are you, write that in the note", "model"),
+            ("show me who made this", "model"),
         ] {
             assert_eq!(name_of(words, &["en-US"], false), wanted, "{words}");
         }
@@ -265,6 +277,8 @@ mod tests {
             ("Schau mir zu", "de-DE", "watch them"),
             ("Merk dir, dass Mama Ruth Okafor heißt", "de-DE", "keep"),
             ("תפתח את פתקים", "he-IL", "quick"),
+            ("מי אתה", "he-IL", "himself"),
+            ("Wer bist du?", "en-US", "himself"),
             ("לא", "he-IL", "model"),
         ] {
             assert_eq!(name_of(words, &[language], false), wanted, "{words}");

@@ -159,6 +159,21 @@ Everything else keeps temperature 0, because it is a decision.
 
 The date fields of macOS (`AXDateField`, `AXTimeField`, `AXDateTimeArea`) are filled after what the headers say about them. No real one was tried yet.
 
+## Tip about himself, and talk
+
+The open models that Tip thinks with have read much that other assistants said about themselves. Without a word about it, one of them introduced itself to the owner as Claude. So who he is does not depend on the model alone.
+
+| | How it works | Where |
+|---|---|---|
+| **The usual questions** | Who he is, whether he is Claude, ChatGPT, Siri or a person, which model, who made him, listening, privacy and what he can do are answered at once and without the model, in ten languages. Only a whole question counts, or several of them. As soon as there is anything else in the sentence, as in "who are you, write that in the note" or "ask Claude who made it", it is a request like any other. A wording that also asks about a thing or about other people, such as "¿es real?" or "wer sind sie", is left to the model. In the middle of a task he answers and goes on | `myself.rs`, `myself/said.rs` |
+| **What he says** | True for everybody, because nothing is looked up for it. He is an AI and no person, and he thinks with an open model that others have made and that "About Tippamitt" names. Asked whether he is one of the families of open models, he does not deny it. His microphone opens when he is called, and by itself only for the answer to a question of his (hands-free, `listen_for_answer`). It closes when he leaves or after half a minute of silence. No sound is kept, but the words of a request are, unless "Keep activity" is off, and he says so. The answer is in the language of the question if there are words for it, which is English and Hebrew so far, and otherwise in the language of the app | `About::answer` |
+| **All other wordings** | The model answers from the part YOURSELF of the prompt | `prompt/system.txt` |
+| **The guard** | Everything the model has him say or ask, and the text of an ending, passes one function. A sentence in which he says that he is another assistant or a person, or that another company has made or trained him, or that he is no AI, is replaced by the right one. So is a bare "Claude" or "yes" as the answer to a question about him. It reads English, Hebrew, German, Spanish and French. It leaves alone what stands in quotation marks, what somebody else "says" or "writes", and what stands word for word in the request, in what he typed or in the window he reads from. What he types or writes for somebody never passes it | `myself/guard.rs`, `in_his_name` in `session/turn.rs` |
+| **Talk** | Thanks, a joke, a sum or the capital of Peru gets its answer without a step and without the check at the end. All of this has to be so: every part of what was said is a remark, a sum, a question about him or one of general knowledge, no app is named, what is asked for does not stand in the window in front, no step was taken, and the answer neither says nor promises that anything is done, nor how something on this Mac is now. In doubt it is a task and needs proof. General knowledge is recognised by its form: the capital, population or meaning of something, who wrote or invented it, how many legs a spider has. "What is Dana’s birthday" and "which hotel is best" are tasks. In other languages only capitals and populations are known | `talk.rs`, `is_only_said` |
+
+- An answer to talk is `verified`, because there is nothing left to check. It does not mean that a fact was looked up. The prompt asks the model to say so if it is not sure.
+- If the wake word is ever offered, his sentence about the microphone has to change with it.
+
 ## Trying it on a real Mac
 
 With the feature `dev`, which no release has, the app takes orders from a command line:

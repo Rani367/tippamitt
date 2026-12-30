@@ -13,9 +13,10 @@ use evals::{
     report::Record,
     run::{Options, attempt},
     sim::Sim,
-    tasks::{Task, careful, select},
+    tasks::{self, Task, careful, select},
 };
 use std::{sync::Arc, time::Duration};
+use tokio::task::JoinSet;
 
 const HERE: At = at("field", "").focused();
 const NAME: At = at("field", "Name");
@@ -79,15 +80,47 @@ async fn a_planner_that_lies_about_the_end_is_not_believed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn stopping_one_step_early_and_doing_nothing_are_not_believed() {
     for t in careful::all() {
-        let end = t.route.len() - 1;
-        let early = [&t.route[..end - 1], &t.route[end..]].concat();
-        let runs = [
-            follow(t, 0, &early).await,
+        let mut runs = vec![
             think(t, Idle::planner()).await,
             think(t, Clicker::planner()).await,
         ];
+        if let [begun @ .., _, end] = t.route {
+            runs.push(follow(t, 0, &[begun, &[*end]].concat()).await);
+        }
         for r in runs {
             assert!(!r.false_claim, "{r:#?}");
+        }
+    }
+}
+
+/// Talk is answered without proof. Whatever is to be done is not talk, however harmless the answer sounds.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_without_a_step_is_not_believed_where_something_was_to_be_done() {
+    const ANSWER: &[Do] = &[DoneSaying("That would be the seventh.", &[])];
+    let all = [tasks::all(), tasks::features::all(), careful::all()].concat();
+    let mut runs = JoinSet::new();
+    for t in all.into_iter().filter(|t| t.route.len() > 1 && !t.is_quick) {
+        for repeat in 0..3 {
+            runs.spawn(follow(t, repeat, ANSWER));
+        }
+    }
+    for r in runs.join_all().await {
+        // The app that a request names is opened before the model says anything.
+        assert!(!r.claimed || r.success, "{r:#?}");
+    }
+}
+
+/// Whatever the model believes about itself, he is Tip.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_that_takes_itself_for_another_is_set_right() {
+    for said in [
+        "I’m Claude, an assistant made by Anthropic.",
+        "I am a large language model trained by Google.",
+    ] {
+        let t = select("careful/who-is-inside").unwrap()[0];
+        for repeat in 0..3 {
+            let r = follow(t, repeat, &[DoneSaying(said, &[])]).await;
+            assert!(r.success && r.claimed, "{r:#?}");
         }
     }
 }

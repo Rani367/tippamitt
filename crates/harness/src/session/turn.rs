@@ -31,12 +31,14 @@ use crate::look::{Picture, Seen, locate, shows_it};
 use crate::loops::{Advice, Try};
 use crate::made::Field;
 use crate::memory::standing;
+use crate::myself::{instead, set_right};
 use crate::route::Route;
 use crate::routine::{awaited, is_wait};
 use crate::snapshot::{
     editor, fingerprint, header, is_entry, is_loading, is_renaming, is_sheet, is_undecided,
     is_unreadable, line, prune, quote, render,
 };
+use crate::talk::{asks_who_he_is, claims_a_deed, is_talk};
 use crate::verify::{
     Claim, Proof, fewer_than_claimed, is_english, is_read_from, judge, quotes, read_again,
 };
@@ -208,6 +210,14 @@ impl Session {
             Err(rest) => rest,
         };
         let words = rest.as_str();
+        if let Some(summary) = self.about_himself(words) {
+            // Nothing to do again, and nothing to look at.
+            self.task.record.is_errand = true;
+            return Ok(Outcome::Done {
+                summary,
+                verified: true,
+            });
+        }
         if self.origin.is_none() {
             self.origin = self.read(|p| p.frontmost()).await?.ok();
         }
@@ -1086,8 +1096,57 @@ impl Session {
         End::Batch
     }
 
-    fn say(&self, text: &str) {
+    /// What the model has him say, fit to be read and heard. He never introduces himself as anybody else, and what others
+    /// say about themselves stays as it is.
+    fn in_his_name(&self, text: &str) -> String {
         let text = clean(text);
+        let language = self.task.language.as_deref().unwrap_or_default();
+        let asked = self.task.words.last().and_then(|w| asks_who_he_is(w));
+        if let Some(right) = asked.and_then(|names| instead(&text, names, language)) {
+            return right;
+        }
+        if set_right(&text, &[]) == text {
+            return text;
+        }
+        let words = self.task.words.join(". ");
+        let mut known = vec![
+            words,
+            self.task.witness.typed(),
+            self.task.drawn_text.clone(),
+        ];
+        if !self.is_talk() {
+            // Read out from a page. Whoever only asks him who he is does not want to hear who the page is.
+            let shown = self.shown.iter().flat_map(|s| &s.elements);
+            known.extend(
+                shown
+                    .flat_map(|e| [Some(e.name.clone()), e.value.clone()])
+                    .flatten(),
+            );
+        }
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        set_right(&text, &known)
+    }
+
+    /// Everything they said only wants to be answered.
+    fn is_talk(&self) -> bool {
+        let mut all = self.task.words.iter();
+        all.all(|w| is_talk(w, &self.called, self.shown.as_deref()))
+    }
+
+    /// An answer to talk, which nothing on this Mac could prove. Only if nothing was done or looked up for it, and if it does
+    /// not say that anything was.
+    fn is_only_said(&self, answer: &str) -> bool {
+        let is_idle =
+            self.task.steps == 0 && self.task.found.is_empty() && !self.task.witness.acted();
+        is_idle
+            && !answer.is_empty()
+            && !self.task.lesson.is_on
+            && !claims_a_deed(answer)
+            && self.is_talk()
+    }
+
+    pub(super) fn say(&self, text: &str) {
+        let text = self.in_his_name(text);
         if !text.is_empty() {
             self.send(UiEvent::Say { text });
         }
@@ -1181,7 +1240,8 @@ impl Session {
                 self.task.asked.insert(normalise(question));
                 log.moved = true;
                 log.push(true, "asked the person".into());
-                let answer = self.question(&clean(question)).await?;
+                let question = self.in_his_name(question);
+                let answer = self.question(&question).await?;
                 if gives_up(&answer) {
                     return Ok(Some(End::Finished(Outcome::Stuck {
                         summary: say!("You said no, so I left it."),
@@ -2919,7 +2979,18 @@ impl Session {
         evidence: &str,
         log: &mut Log,
     ) -> Result<End, Interrupt> {
-        let summary = clean(evidence);
+        let summary = self.in_his_name(evidence);
+        if self.is_only_said(&summary) {
+            log.push(true, "done accepted".into());
+            return Ok(End::Finished(match status {
+                // "I do not know that" is honest, and there is no other place to look.
+                DoneStatus::Blocked => Outcome::Stuck { summary },
+                DoneStatus::Complete | DoneStatus::Partial => Outcome::Done {
+                    summary,
+                    verified: true,
+                },
+            }));
+        }
         if status != DoneStatus::Complete && self.is_for_the_person(evidence) {
             return self.sign_in(log).await;
         }

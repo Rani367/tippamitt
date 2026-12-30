@@ -10,7 +10,8 @@ use std::{sync::Arc, time::Duration};
 use tokio::{task::spawn_blocking, time::sleep};
 use voice::AppleNameCheck;
 
-/// Turn this on together with the row in Settings, once the detector has passed (voice-and-languages.md, section 3).
+/// Turn this on together with the row in Settings, once the detector has passed (voice-and-languages.md, section 3). Then
+/// Tip can no longer say that his microphone only opens when he is called (`About::Listening` in `harness/src/myself.rs`).
 const HAS_PASSED: bool = false;
 /// How often the Mac is asked whether anything speaks against it. One look takes about 4 ms.
 const LOOK: Duration = Duration::from_secs(3);

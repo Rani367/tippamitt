@@ -106,8 +106,8 @@ pub(super) struct Record {
     pub checks: Vec<Check>,
     /// The routine that is being done again.
     pub run: Option<super::replay::Run>,
-    /// It was about memory or routines themselves, so there is nothing to do again.
-    is_errand: bool,
+    /// It was about memory, routines or Tip himself, so there is nothing to do again.
+    pub is_errand: bool,
     /// The person said what to remember, so there is nothing left to offer.
     has_kept: bool,
 }
