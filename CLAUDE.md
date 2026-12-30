@@ -12,6 +12,7 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Made for everyone. No model names or technical words on screen, and no needless questions or permissions.
 - Tip controls the whole Mac by default.
 - Nobody is told that something works on a real Mac until it was seen there. Tests here use a simulated one.
+- For an update, quit Tippamitt yourself, without asking: only if it has been idle for a while (`logs/engine.log`), with `kill -TERM` on `Contents/MacOS/tippamitt`, and start it again afterwards.
 - No AI attribution or session links in commits or anywhere else.
 
 ## Traps
@@ -26,6 +27,6 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 
 ## Now
-30 December 2026, 22:30: branch `final` (worktree `.bench/final`) is installed on the owner's Mac as a developer build (`DEV=1`): tour music, typing at any time (typing turns the microphone off, its button turns it on), a slim panel, memory given back when idle, clicks shown in the right place, no guessing whose hands are on the Mac, and Tip knowing who he is. All tests pass. Still in work: the last round on Tip's climb in the tour (`.bench/climb`). Next: join and install the climb, hear what the owner finds, then merge `final` into `main`. Known weak points: about 1 in 15 "done"s on unseen tasks is wrong, and now and then he makes an entry twice.
+30 December 2026, 22:35: branch `final` (worktree `.bench/final`) is installed on the owner's Mac as a developer build (`DEV=1`): tour music, a real climb in the tour, typing at any time (typing turns the microphone off, its button turns it on), a slim panel, memory given back when idle, clicks shown in the right place, no guessing whose hands are on the Mac, and Tip knowing who he is. All tests pass. Next: hear what the owner finds, then merge `final` into `main`. Known weak points: about 1 in 15 "done"s on unseen tasks is wrong, and now and then he makes an entry twice.
 
 Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.
