@@ -97,7 +97,7 @@ impl Core {
         // The harness knows this as "they have begun, and I wait for as long as it takes". No microphone is open.
         self.harness.voice(VoiceEvent::Mic { open: true });
         desk.writing.is_open = true;
-        self.watch_person(desk);
+        self.follow_work(desk);
     }
 
     /// They have left the field without sending anything. A task goes on, unless there were words in the field.
@@ -118,7 +118,7 @@ impl Core {
                 EndedReason::Finished
             },
         });
-        self.watch_person(desk);
+        self.follow_work(desk);
     }
 
     /// Tip has gone, and the page has put aside what stood in the field. Nothing opens the microphone by itself any more,

@@ -5,7 +5,7 @@
 //! github.com/trycua/cua).
 
 use super::{MediaKey, Mods, Route, Sink, Stroke};
-use crate::{lock, permissions, sys};
+use crate::{permissions, sys};
 use contract::{Button, ControlError, Point, Rect};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_core_foundation::{CFRetained, CGPoint};
@@ -14,62 +14,10 @@ use objc2_core_graphics::{
     CGEventSourceStateID, CGEventTapLocation, CGEventType, CGMouseButton, CGScrollEventUnit,
     CGWarpMouseCursorPosition,
 };
-use std::{
-    ffi::c_void,
-    ptr::NonNull,
-    sync::{Mutex, OnceLock},
-    time::{Duration, Instant},
-};
+use std::{ffi::c_void, ptr::NonNull, sync::OnceLock};
 
 /// Marks our events, so that other tools and our own checks can tell them apart.
 pub(crate) const TAG: i64 = 0x4C6F_6361;
-
-/// When we last posted system-wide. Those events look like hardware input to the takeover watch.
-#[derive(Debug, Default)]
-pub(crate) struct OwnPosts(Mutex<[Option<(Instant, Instant)>; 4]>);
-
-/// Kept apart, because typing or clicking of ours must not hide what the person does with another device meanwhile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Key,
-    Button,
-    Wheel,
-    Move,
-}
-
-impl Kind {
-    fn of(stroke: &Stroke) -> Self {
-        match stroke {
-            Stroke::Key { .. } | Stroke::Media { .. } => Self::Key,
-            Stroke::Button { .. } => Self::Button,
-            Stroke::Wheel { .. } => Self::Wheel,
-            Stroke::Move { .. } | Stroke::Drag { .. } | Stroke::Restore { .. } => Self::Move,
-        }
-    }
-}
-
-impl OwnPosts {
-    /// Posts this close together are one action.
-    const SAME_ACTION: Duration = Duration::from_millis(200);
-    const SETTLE: Duration = Duration::from_millis(60);
-
-    pub fn record(&self, now: Instant, kind: Kind) {
-        let window = &mut lock(&self.0)[kind as usize];
-        *window = Some(match *window {
-            Some((start, end)) if now.saturating_duration_since(end) < Self::SAME_ACTION => {
-                (start, now)
-            }
-            _ => (now, now),
-        });
-    }
-
-    /// Whether an event of this kind at this moment was ours.
-    pub fn explains(&self, kind: Kind, event: Instant) -> bool {
-        lock(&self.0)[kind as usize].is_some_and(|(start, end)| {
-            event + Duration::from_millis(10) >= start && event <= end + Self::SETTLE
-        })
-    }
-}
 
 /// Fields that `CGEventField` does not name.
 mod field {
@@ -97,20 +45,11 @@ fn set_window_location() -> Option<SetWindowLocation> {
     })
 }
 
-pub(crate) struct Quartz {
-    own_posts: std::sync::Arc<OwnPosts>,
-}
-
-impl Quartz {
-    pub fn new(own_posts: std::sync::Arc<OwnPosts>) -> Self {
-        Self { own_posts }
-    }
-}
+pub(crate) struct Quartz;
 
 impl Sink for Quartz {
     fn post(&self, stroke: &Stroke, route: Route) -> Result<(), ControlError> {
         if let Stroke::Restore { at } = stroke {
-            self.own_posts.record(Instant::now(), Kind::of(stroke));
             CGWarpMouseCursorPosition(CGPoint::new(at.x, at.y));
             CGAssociateMouseAndMouseCursorPosition(true);
             return Ok(());
@@ -120,7 +59,6 @@ impl Sink for Quartz {
         })?;
         match route {
             Route::System => {
-                self.own_posts.record(Instant::now(), Kind::of(stroke));
                 CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
             }
             Route::App {
@@ -420,28 +358,5 @@ mod tests {
                 c.to_string()
             );
         }
-    }
-
-    #[test]
-    fn our_own_system_wide_posts_are_not_the_person() {
-        let posts = OwnPosts::default();
-        let explains = |t| posts.explains(Kind::Button, t);
-        let t = Instant::now() + Duration::from_secs(10);
-        assert!(!explains(t));
-        posts.record(t, Kind::Button);
-        posts.record(t + Duration::from_millis(100), Kind::Button);
-        assert!(
-            explains(t + Duration::from_millis(50)) && explains(t + Duration::from_millis(150))
-        );
-        assert!(
-            !posts.explains(Kind::Key, t + Duration::from_millis(50)),
-            "a key during our click is theirs"
-        );
-        assert!(!explains(t + Duration::from_millis(200)));
-        posts.record(t + Duration::from_secs(5), Kind::Button);
-        assert!(
-            !explains(t + Duration::from_secs(2)),
-            "separate actions leave a gap"
-        );
     }
 }

@@ -7,9 +7,8 @@ use crate::{
     control::Control,
     coords,
     hand::pointer,
-    protected,
+    idle, protected,
     refs::Owner,
-    takeover,
     windows::{self, Listed},
 };
 use contract::{AppInfo, ControlError, Rect, Ref};
@@ -30,11 +29,11 @@ impl Look for Desk {
     }
 
     fn hands(&self) -> Hands {
-        let since = takeover::since();
+        let since = idle::since();
         Hands {
             pointer: pointer().unwrap_or_default(),
-            left: takeover::let_go(false),
-            is_pressed: takeover::is_pressed(),
+            left: idle::let_go(false),
+            is_pressed: idle::is_pressed(),
             since_wheel: since.wheel,
             since_button: since.button,
             since_key: since.key,

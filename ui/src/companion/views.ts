@@ -287,7 +287,7 @@ function yielded(_: State, panel: Panel): Made {
 function yieldedWords(state: State, isOff: boolean): { title: string; text: string | null } {
   if (state.handOff) return { title: t("Your turn"), text: plain(state.handOff.reason) };
   if (state.lost) return { title: isOff ? t("I’m waiting for you") : t("I missed that"), text: plain(state.lost) };
-  return { title: t("You have the mouse"), text: null };
+  return { title: t("I’m paused"), text: null };
 }
 
 /** The person does it with their own hands while Tip points. Nothing takes the focus: it belongs to the app they work in. */

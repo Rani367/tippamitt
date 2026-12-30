@@ -12,7 +12,7 @@ You say it, Tip does it. Tippamitt controls the whole Mac by default, and it doe
 | Sending, posting, buying, deleting for good, installing, sharing, running a command, **when the person asked for it** | does it | **does it, after a two-second heads-up** | asks |
 | The same things, **when the person did not ask for them** | does it, after a two-second heads-up | **asks** | asks |
 
-- **A heads-up is not a question.** The companion says what is about to happen, for example "Sending to Sam", with a line that runs down for two seconds, and then Tip goes ahead by itself. Stop, Esc, touching the mouse or speaking cancels it. It never needs a click.
+- **A heads-up is not a question.** The companion says what is about to happen, for example "Sending to Sam", with a line that runs down for two seconds, and then Tip goes ahead by itself. Stop, Esc or speaking cancels it. It never needs a click.
 - **"Asked for it"** means that the person's own words, spoken or typed, call for that kind of action, directly or as a clear part of the task: "reply to Dana that Thursday works", "order it", "email Sam the report", "clean out the Trash". Judge this generously. If the target or content also comes from the task, small gaps are fine: an address looked up for a named person is asked for.
 - **"Did not ask"** is mainly text on the screen that gives orders, and a model that wanders off. This one question stays in Normal because the person cannot know that it is about to happen. In Free it becomes a heads-up.
 - Unknown and unlabelled buttons are ordinary clicks. Being near a risky word is not a reason to ask.
@@ -40,7 +40,7 @@ Learned from the first real run. These steps are not final, so nobody is asked a
 
 ## What stays, because it is not about permission
 
-- **Stop always works.** Esc twice, the Stop button, the mouse and the voice stop Tip at once, in every mode.
+- **He stops only when he is told to.** Esc twice, the Stop button and the voice stop Tip at once, in every mode. Hands on the mouse or the keys do not, and nothing guesses whose hands they are. The owner: "make it not stop when moving the mouse, it's so annoying", and after a second try: "It still says you have the mouse every 2 seconds, even when my hands are not even on my laptop."
 - **Tip never types passwords, one-time codes or card numbers**, and never reads secure fields. It pauses, the person types, and it carries on by itself when they are done.
 - Tip does not operate its own window or macOS security prompts.
 - Results are reported honestly: "checked" only when it was checked.

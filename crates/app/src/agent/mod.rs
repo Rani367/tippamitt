@@ -214,7 +214,6 @@ impl Desk {
 struct Core {
     hub: Arc<Hub>,
     runtime: runtime::Handle,
-    live: Arc<Liveness>,
     perceive: Arc<dyn Perceive>,
     mac: Arc<dyn Mac>,
     sounds: Arc<dyn Sounds>,
@@ -240,7 +239,6 @@ struct Core {
     mic: AtomicBool,
     /// Counts how often Tip was silenced.
     hushed: AtomicU64,
-    watch: Mutex<Option<Watch>>,
     /// Held while Tip works, so that the display does not go dark over a long task.
     awake: Mutex<Option<Watch>>,
     memory: Mutex<Option<MemoryWatch>>,
@@ -386,7 +384,7 @@ impl Core {
         dev::tell(self, &event);
         match &event {
             UiEvent::Phase { phase, .. } => {
-                self.watch_person(desk);
+                self.follow_work(desk);
                 if *phase == Phase::Thinking
                     && let Some(committed) = desk.asked.take()
                 {
@@ -404,7 +402,7 @@ impl Core {
                 }
             }
             UiEvent::Waits { items } => self.follow_waits(desk, items),
-            UiEvent::Lesson { .. } => self.watch_person(desk),
+            UiEvent::Lesson { .. } => self.follow_work(desk),
             // No sound: the person sees and hears that the step before was right.
             UiEvent::YourTurn { text, .. } => self.say(desk, &aloud::aloud(text)),
             UiEvent::Offer { .. } => self.put_away_later(desk, OFFER_SHOWN),
@@ -519,11 +517,10 @@ impl Core {
         }
     }
 
-    /// The person's own hand on the mouse or the keyboard holds the work, but only while there is work. Not while they
-    /// answer a card, which takes the mouse, not while they hold the talk key, which repeats like any other key, or write to
-    /// Tip, and not in a lesson, in which the work is theirs. For as long as there is work, the display stays on. Called
-    /// whenever one of these facts has changed, and they also say whether Tip is needed.
-    fn watch_person(&self, desk: &Desk) {
+    /// For as long as there is work, the display stays on. Called whenever the phase or what the person does with Tip has
+    /// changed, which also says whether he is needed. Their hands on the mouse and the keys do not stop him: only Esc twice,
+    /// "Stop" and their words do.
+    fn follow_work(&self, desk: &Desk) {
         self.rest.need(desk.need());
         let works = matches!(desk.director.phase(), Phase::Thinking | Phase::Driving);
         let mut awake = lock(&self.awake);
@@ -531,18 +528,6 @@ impl Core {
             *awake = None;
         } else if awake.is_none() {
             *awake = self.mac.stay_awake();
-        }
-        drop(awake);
-        let is_with_us = desk.talk.holds_key() || desk.writing.is_open;
-        let wanted = works && !is_with_us && !desk.is_lesson;
-        let mut watch = lock(&self.watch);
-        if !wanted {
-            *watch = None;
-        } else if watch.is_none() {
-            match self.mac.watch(self.live.clone()) {
-                Ok(new) => *watch = Some(new),
-                Err(e) => tracing::error!("cannot tell when the person takes over: {e}"),
-            }
         }
     }
 
@@ -1006,7 +991,6 @@ impl Backend for Agent {
         let core = Arc::new(Core {
             hub,
             runtime: handle.clone(),
-            live: parts.live,
             perceive: parts.perceive,
             mac: parts.mac,
             sounds: parts.sounds,
@@ -1045,7 +1029,6 @@ impl Backend for Agent {
             look_again: Notify::new(),
             mic: AtomicBool::new(false),
             hushed: AtomicU64::new(0),
-            watch: Mutex::default(),
             awake: Mutex::default(),
             memory: Mutex::default(),
             app_names: OnceLock::new(),
@@ -1327,7 +1310,6 @@ impl Backend for Agent {
         {
             core.harness.command(UiCommand::Stop);
             core.draw.draw(Vec::new());
-            *lock(&core.watch) = None;
             *lock(&core.awake) = None;
             *lock(&core.memory) = None;
             core.library.close();

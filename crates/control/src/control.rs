@@ -8,14 +8,15 @@ use crate::{
         worker::{Outcome, Workers},
     },
     capture, coords,
-    hand::{Authority, Chord, Hand, Held, KeyMap, OwnPosts, Quartz, pointer},
+    hand::{Authority, Chord, Hand, Held, KeyMap, Quartz, pointer},
+    idle,
     liveness::Liveness,
     lock, ocr, permissions,
     pixels::{Patch, Pixels},
     process::ProcessId,
     protected,
     refs::{Owner, Proof, Refs, Spot},
-    takeover, text,
+    text,
     watch::Watcher,
     windows,
     windows::{WindowId, WindowTable},
@@ -49,7 +50,6 @@ pub struct Control {
     pub(crate) own_pid: i32,
     live: Arc<Liveness>,
     held: Arc<Held>,
-    pub(crate) own_posts: Arc<OwnPosts>,
     workers: Workers,
     refs: Arc<Refs>,
     pub(crate) windows: Arc<WindowTable>,
@@ -68,12 +68,10 @@ impl Control {
     }
 
     fn with_keys(keys: KeyMap, live: Arc<Liveness>) -> Self {
-        let own_posts = Arc::new(OwnPosts::default());
         Self {
             own_pid: std::process::id() as i32,
             live,
-            held: Arc::new(Held::new(Arc::new(Quartz::new(own_posts.clone())))),
-            own_posts,
+            held: Arc::new(Held::new(Arc::new(Quartz))),
             workers: Workers::new(),
             refs: Arc::default(),
             windows: Arc::default(),
@@ -583,13 +581,13 @@ impl Perceive for Control {
     }
 
     fn entry(&self) -> Entry {
-        let (since_key, since_touch) = takeover::stillness();
+        let (since_key, since_touch) = idle::stillness();
         Entry {
             protected: protected::secure_input_active() || protected::screen_is_locked(),
             since_key,
             since_touch,
-            left: takeover::let_go(false),
-            right: takeover::let_go(true),
+            left: idle::let_go(false),
+            right: idle::let_go(true),
             pointer: pointer().unwrap_or_default(),
         }
     }

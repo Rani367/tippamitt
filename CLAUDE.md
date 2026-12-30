@@ -22,9 +22,10 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - `tip-sounds/` and `tip-music/` belong to the owner's Codex. Leave them alone.
 - Build the app with `crates/app/bundle/build.sh`. The certificate "Tippamitt Dev" keeps the macOS permissions across updates.
 - The pretend engine in the tests is kinder than the real one. After a change to requests, start the app and read `logs/engine.log` in its data folder.
+- A test on a pretend Mac proves nothing about AppKit or about what macOS counts as input. Two faults the owner met came from that: every click was shown upside down, and Tip took his own clicks for the owner's.
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 
 ## Now
-30 December 2026: everything is joined on the branch `final` (worktree `.bench/final`): tour music, text-only mode, memory given back when idle, honest endings. All tests pass. The sealed exam gave 52 of 60 with 3 false "done"s in 46, about the same as before (51 and 4 of 47), so more rules are not the way to the goal of 1 in 100. Installed on the owner's Mac that evening as a developer build (`DEV=1`). Next: the owner tries typing, the tour with music, and the memory going back after ten minutes, then merge `final` into `main`.
+30 December 2026, evening: branch `final` (worktree `.bench/final`) has the tour music, typing at any time (typing turns the microphone off, its button turns it on), memory given back when idle, clicks shown in the right place, and no more guessing whose hands are on the Mac. In work: a real climb in the tour (`.bench/climb`), Tip knowing who he is (`.bench/paw`) and a much smaller panel. The sealed exam gave 52 of 60 with 3 false "done"s in 46, about as before, so more rules are not the way to 1 in 100. The owner runs a developer build (`DEV=1`). Next: join, measure, install, then merge `final` into `main`.
 
 Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.
