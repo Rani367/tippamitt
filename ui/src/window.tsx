@@ -4,6 +4,7 @@ import { bridge } from "./shared/index.ts";
 import { followTongue } from "./shared/tongue.ts";
 import { followTextSize, setTextSize, sizeForKey, textSize } from "./shared/text-size.ts";
 import "./shared/base.css";
+import "./window.css";
 
 void followTextSize();
 const words = followTongue();
@@ -18,11 +19,11 @@ addEventListener("keydown", (e) => {
 /**
  * The main window. It shows onboarding until that is finished, then the app.
  * Each side is a folder with an index.tsx whose default export is a component:
- *   src/main/index.tsx        ({ onRestart }) => ...   onRestart shows onboarding again
- *   src/onboarding/index.tsx  ({ onDone }) => ...      onDone after bridge.finishOnboarding()
+ *   src/main/index.tsx        ({ greets, onRestart }) => ...   onRestart shows onboarding again, and greets when he is about to look out of the notch for the first time
+ *   src/onboarding/index.tsx  ({ onLeave, onHome, onDone }) => ...  onLeave after bridge.finishOnboarding(), onHome when Tip has left the window, onDone when he has waved
  */
-export interface MainProps { onRestart: () => void }
-export interface OnboardingProps { onDone: () => void }
+export interface MainProps { greets: boolean; onRestart: () => void }
+export interface OnboardingProps { onLeave: () => void; onHome: () => void; onDone: () => void }
 
 type Page<P> = () => Promise<{ default: ComponentType<P> }>;
 const pages = import.meta.glob<{ default: ComponentType<never> }>(["./main/index.tsx", "./onboarding/index.tsx"]);
@@ -33,13 +34,33 @@ const page = <P,>(path: string): ComponentType<P> | null => {
 const Main = page<MainProps>("./main/index.tsx");
 const Onboarding = page<OnboardingProps>("./onboarding/index.tsx");
 
+/** What there is to see: the tour, the tour with the app ready behind it, or on its way out, and the app. */
+type Stage = "tour" | "home" | "done" | "fades" | "app";
+/** The app has its lists by then, and so long the tour takes to fade, as `.window-tour` does. In milliseconds. */
+const LOADS = 120, FADES = 600;
+
 function Window() {
-  const [onboarded, setOnboarded] = useState<boolean | null>(null);
+  const [stage, setStage] = useState<Stage | null>(null);
+  const [greets, setGreets] = useState(false);
   // Without settings the app itself opens: it says what is wrong and offers to try again.
-  useEffect(() => void words.then(() => bridge.settings()).then((s) => setOnboarded(s.onboarded), () => setOnboarded(true)), []);
-  if (onboarded === null) return null;
-  if (!onboarded && Onboarding) return <Onboarding onDone={() => setOnboarded(true)} />;
-  return Main ? <Main onRestart={() => setOnboarded(false)} /> : null;
+  useEffect(() => void words.then(() => bridge.settings()).then((s) => setStage(s.onboarded || !Onboarding ? "app" : "tour"), () => setStage("app")), []);
+  useEffect(() => {
+    if (stage !== "done" && stage !== "fades") return;
+    const timer = stage === "done" ? setTimeout(() => setStage("fades"), LOADS) : setTimeout(() => setStage("app"), FADES);
+    return () => clearTimeout(timer);
+  }, [stage]);
+  if (stage === null) return null;
+  return (
+    <>
+      {Main && stage !== "tour" && <div key="app" inert={stage === "home" || stage === "done"}><Suspense fallback={null}><Main greets={greets} onRestart={() => { setGreets(false); setStage("tour"); }} /></Suspense></div>}
+      {Onboarding && stage !== "app" && (
+        <div key="tour" className="window-tour" data-fades={stage === "fades" || undefined}>
+          {/* The app is loaded while he flies, and built once he is in. */}
+          <Onboarding onLeave={() => void pages["./main/index.tsx"]?.()} onHome={() => { setGreets(true); setStage("home"); }} onDone={() => setStage((now) => (now === "home" ? "done" : "app"))} />
+        </div>
+      )}
+    </>
+  );
 }
 
 createRoot(document.getElementById("root")!).render(

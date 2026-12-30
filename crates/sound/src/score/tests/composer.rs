@@ -12,9 +12,7 @@ const BEFORE: usize = 7_200;
 const AFTER: usize = 6_720;
 /// The first downbeat after the start of `leap.wav`.
 const LANDS: usize = 97_680;
-/// Where in the leap he pushes off.
-const OFF: usize = LANDS - FLIGHT as usize;
-/// From the order to leap until he does, as `PUSH` in the player.
+/// From the order to leap to its first sample, as `PUSH` in the player.
 const PUSH: usize = 480;
 /// Sixteen bits, and fades that end one sample later. Far below anything that can be heard: 80 dB below full.
 const APART: f32 = 0.000_1;
@@ -104,7 +102,7 @@ impl Music {
         }
         // He leaps so that he lands where the composer's leap does. The player gives the order at the start of a block.
         let line = at - BAR as u64;
-        let now = line + (OFF - PUSH) as u64;
+        let now = line - PUSH as u64;
         stage.play_until(now - 255);
         assert!(stage.now() <= now);
         let (asked, mut orders) = (stage.now(), Vec::new());
@@ -134,6 +132,23 @@ fn largest_difference(one: &[[f32; 2]], other: &[[f32; 2]]) -> f32 {
     pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
 }
 
+/// The page tells of the leap by its own clock, so both have to mean the same moments.
+#[test]
+fn he_lands_on_the_beat_that_was_written_for_it() {
+    assert_eq!((UPBEAT + FLIGHT) as usize, LANDS);
+    let number = |text: &str, name: &str| -> f64 {
+        let from = text.find(&format!("{name} = ")).unwrap() + name.len() + 3;
+        let rest = &text[from..];
+        let end = rest.find([',', ';']).unwrap();
+        rest[..end].parse().unwrap()
+    };
+    let flight = include_str!("../../../../../ui/src/flight/flight.ts");
+    let home = include_str!("../../../../../ui/src/onboarding/home.ts");
+    let samples = |seconds: f64| (seconds * f64::from(crate::RATE)).round() as u64;
+    assert_eq!(samples(number(flight, "FLIGHT")), FLIGHT);
+    assert_eq!(samples(number(home, "UPBEAT")), UPBEAT + PUSH as u64);
+}
+
 #[test]
 fn the_app_joins_the_music_as_its_composer_did() {
     let music = Music::read();
@@ -147,7 +162,7 @@ fn the_app_joins_the_music_as_its_composer_did() {
         let (theirs, ours) = (music.route(bars), music.climb(bars));
         let line = (bars.iter().sum::<usize>() + STOPS - 1) * BAR;
         // He leaps when the person says so, and not at a bar line. The last loop stays until then.
-        let (until, from) = (line - BEFORE, line + OFF + CROSS as usize);
+        let (until, from) = (line - BEFORE, line + CROSS as usize);
         let climb = largest_difference(&ours[..until], &theirs[..until]);
         assert!(climb < APART, "after {bars:?} bars: {climb}");
         let leap = largest_difference(&ours[from..theirs.len()], &theirs[from..]);

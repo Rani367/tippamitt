@@ -570,6 +570,7 @@ mod tests {
                 went_ahead: true,
             },
             UiEvent::Question { id: s(), text: s() },
+            UiEvent::Hello,
             UiEvent::Finished {
                 summary: s(),
                 verified: true,

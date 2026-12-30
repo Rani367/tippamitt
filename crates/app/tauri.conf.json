@@ -12,7 +12,7 @@
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'",
       "freezePrototype": true,
-      "capabilities": ["main", "companion"]
+      "capabilities": ["main", "companion", "flight"]
     }
   },
   "bundle": {

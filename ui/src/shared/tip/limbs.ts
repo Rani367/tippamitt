@@ -123,10 +123,10 @@ export const elbowOf = (pose: ArrayLike<number>, limb: Limb): V3 => { const [x, 
 
 /**
  * Bends a limb so that it touches there, in Tip's own space. What is too far away it only points to: no limb is longer
- * than it is. `elbow` is where the elbow was in the pose he comes from, and `own` how much of that is left.
+ * than it is, or `stretched` times as long. `elbow` is where the elbow was in the pose he comes from, and `own` how much of that is left.
  */
-export function bend(pose: Float64Array, limb: Limb, trunk: Trunk, touch: Touch, elbow: V3 = [0, 0, 0], own = 0): void {
-  const from = begins(limb, trunk), wanted = sum(jointOf(limb, touch), from, -1), most = isHand(limb) ? REACH.arm : REACH.leg;
+export function bend(pose: Float64Array, limb: Limb, trunk: Trunk, touch: Touch, stretched = 1, elbow: V3 = [0, 0, 0], own = 0): void {
+  const from = begins(limb, trunk), wanted = sum(jointOf(limb, touch), from, -1), most = (isHand(limb) ? REACH.arm : REACH.leg) * stretched;
   const far = Math.hypot(...wanted), long = Math.min(far, most), way = unit(wanted), joint = sum(from, way, long), s = sideOf(limb);
   if (!isHand(limb)) {
     const { along, back } = touch, side = cross(back, along);
@@ -135,7 +135,7 @@ export function bend(pose: Float64Array, limb: Limb, trunk: Trunk, touch: Touch,
     return;
   }
   // The elbow is where both bones meet, out to his side and away from the bark.
-  const along = (UPPER ** 2 - FORE ** 2 + long ** 2) / (2 * Math.max(0.05, long)), high = Math.sqrt(Math.max(0, UPPER ** 2 - along ** 2));
+  const upper = UPPER * stretched, fore = FORE * stretched, along = (upper ** 2 - fore ** 2 + long ** 2) / (2 * Math.max(0.05, long)), high = Math.sqrt(Math.max(0, upper ** 2 - along ** 2));
   const middle = sum(from, way, along), out = flat([0.85 * s, 0.30, -0.45], way), head = headOf(pose);
   let bent = sum(middle, out, high);
   // And clear of his own head: turned around the way to the wrist as far as that helps, and then a little out of place.

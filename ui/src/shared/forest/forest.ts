@@ -5,7 +5,9 @@ import {
 import { type Bark, barkOf } from "./bark.ts";
 import { Body, type Shot, type Uniforms } from "../tip/body.ts";
 import type { Stage } from "../tip/stage.ts";
-import { between, blend, type Hour, type Lamp, lampAt, NUMBERS, RAD, type Scheme, toward, type V3, view, type View } from "./numbers.ts";
+import { add, dot, RAD, sub, type V3 } from "../space.ts";
+import type { Beam, Light } from "../tip/light.ts";
+import { between, blend, type Hour, type Lamp, lampAt, NUMBERS, type Scheme, toward, view, type View } from "./numbers.ts";
 import { type Kind, type Piece, readForest } from "./read.ts";
 import * as glsl from "./shaders.ts";
 import barkUrl from "../../../../assets/forest/export/bark.webp?url";
@@ -313,25 +315,40 @@ export class Forest {
   /** Puts Tip in his place, and the lamps into his space. */
   #stand({ shot, place }: Placed): void {
     this.#body.pose(shot, FUR);
-    const v = this.#view!, h = this.#hour!, u = (this.#body.meshes[0]!.material as RawShaderMaterial).uniforms;
+    const u = (this.#body.meshes[0]!.material as RawShaderMaterial).uniforms, light = this.#light;
     const to = this.#place.fromArray([...place, 0, 0, 0, 1]).transpose();
-    const back = this.#inverse.copy(to).invert(), seat = this.#point.set(place[3]!, place[7]!, place[11]!), near: V3 = [seat.x, seat.y, seat.z];
+    const back = this.#inverse.copy(to).invert(), feet: V3 = [place[3]!, place[7]!, place[11]!];
     (u.view!.value as Matrix4).multiplyMatrices(this.#set.view.value, to);
-    (u.eye!.value as Vector3).set(...v.eye).applyMatrix4(back);
-    // Lamps come along with him. Each strength is power / (pi^2 * distance^2), as in Blender.
-    const lamp = (l: Lamp, at: Vector3, colour: Vector3, main = false): void => {
-      const from = lampAt(v, l), far = l.at[0] ** 2 + l.at[1] ** 2 + (l.at[2] - 1) ** 2;
-      at.set(from[0] - v.stop.seat[0] + near[0], from[1] - v.stop.seat[1] + near[1], from[2] - v.stop.seat[2] + near[2]).applyMatrix4(back);
-      // All but the main one are far enough away to shine from the same side everywhere.
+    (u.eye!.value as Vector3).set(...this.#view!.eye).applyMatrix4(back);
+    // Lamps come along with him.
+    const lamp = ({ at: from, colour: shines }: Beam, at: Vector3, colour: Vector3, main = false): void => {
+      at.set(...add(feet, from)).applyMatrix4(back);
       if (!main) at.sub(MIDDLE).normalize();
-      colour.set(...l.colour).multiplyScalar(l.watts / (Math.PI ** 2 * far));
+      colour.set(...shines);
     };
-    lamp(h.tipKey, u.KEY_AT!.value as Vector3, u.keyLight!.value as Vector3, true);
-    lamp(h.tipRim, u.rimAt!.value as Vector3, u.rimLight!.value as Vector3);
-    lamp(h.key, u.lampNear!.value as Vector3, u.lampLight!.value as Vector3);
-    lamp(h.fill, u.fillAt!.value as Vector3, u.fillLight!.value as Vector3);
+    lamp(light.key, u.KEY_AT!.value as Vector3, u.keyLight!.value as Vector3, true);
+    lamp(light.rim, u.rimAt!.value as Vector3, u.rimLight!.value as Vector3);
+    lamp(light.lamp, u.lampNear!.value as Vector3, u.lampLight!.value as Vector3);
+    lamp(light.fill, u.fillAt!.value as Vector3, u.fillLight!.value as Vector3);
     (u.sunNear!.value as Vector3).copy(this.#set.sunAt.value).transformDirection(back);
     (u.upward!.value as Vector3).set(0, 0, 1).transformDirection(back);
+  }
+
+  /** What shines on Tip now. Each strength is power / (pi^2 * distance^2), as in Blender. */
+  get #light(): Light {
+    const v = this.#view!, h = this.#hour!, { sun, sunAt, under, over } = this.#set;
+    const beam = (l: Lamp): Beam => {
+      const far = l.at[0] ** 2 + l.at[1] ** 2 + (l.at[2] - 1) ** 2, k = l.watts / (Math.PI ** 2 * far);
+      return { at: sub(lampAt(v, l), v.stop.seat), colour: [l.colour[0] * k, l.colour[1] * k, l.colour[2] * k] };
+    };
+    return { key: beam(h.tipKey), rim: beam(h.tipRim), lamp: beam(h.key), fill: beam(h.fill), sun: { at: sunAt.value.toArray(), colour: sun.value.toArray() }, under: under.value.toArray(), over: over.value.toArray() };
+  }
+
+  /** The same as it lies in the picture: to the right, into it, and up. For a Tip who takes his light along when he leaves it. */
+  lightOn(look: Look): Light {
+    this.#aim(look);
+    const { across, ahead, above } = this.#view!, light = this.#light, seen = ({ at, colour }: Beam): Beam => ({ at: [dot(at, across), dot(at, ahead), dot(at, above)], colour });
+    return { ...light, key: seen(light.key), rim: seen(light.rim), lamp: seen(light.lamp), fill: seen(light.fill), sun: seen(light.sun) };
   }
 
   /** The round shapes that keep light from what is near Tip. */

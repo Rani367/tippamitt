@@ -22,8 +22,10 @@ const CROSS: u32 = EASE + OVERLAP;
 /// How far below its own loudness the music plays. The small sounds have to be heard over it, and nobody should have to
 /// speak up.
 const GAIN: f32 = 0.5;
-/// The leap takes this long, as `duration` in `climb.ts`.
-pub(crate) const FLIGHT: u64 = 60_000;
+/// The run-up in the music begins so long before he pushes off, which is on its first beat.
+pub(crate) const UPBEAT: u64 = 7_680;
+/// From there he flies for a bar, and touches the notch on the next first beat: 1.875 s, as `FLIGHT` in `flight.ts`.
+pub(crate) const FLIGHT: u64 = 90_000;
 
 /// The stops of the tour, from the foot of the tree up.
 pub const STOPS: usize = 6;
@@ -217,7 +219,7 @@ impl Score {
         let landing = library.measure(LEAP_PIECE).and_then(|m| m.lands);
         if let (Some(landing), Some(clip)) = (landing, shelf.get(LEAP_PIECE)) {
             let id = shelf.next_id();
-            // The flight is shorter than the way to the landing in the piece, so the music leaps in with him.
+            // Whatever of it does not fit in before he lands is left out at its beginning.
             let early = lands.saturating_sub(landing as u64).max(now);
             orders.push(Order::Play(Voice {
                 id,

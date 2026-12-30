@@ -2,6 +2,7 @@
 //! Everything here runs on the main thread, except where it says otherwise.
 
 use crate::{
+    flight,
     gate::Gate,
     geometry::{self, Area, Display},
     shell::Shell,
@@ -188,7 +189,7 @@ fn follow_displays(app: &AppHandle) {
     }
 }
 
-fn area(rect: NSRect) -> Area {
+pub fn area(rect: NSRect) -> Area {
     Area {
         x: rect.origin.x,
         y: rect.origin.y,
@@ -207,7 +208,7 @@ fn number_of(screen: &NSScreen) -> u32 {
 }
 
 /// Primary display first, as AppKit lists them.
-fn displays(main: MainThreadMarker) -> Vec<Display> {
+pub fn displays(main: MainThreadMarker) -> Vec<Display> {
     let active = NSScreen::mainScreen(main).map(|s| number_of(&s));
     let part = |rect: NSRect| Some(area(rect)).filter(|a| a.w > 0.0 && a.h > 0.0);
     NSScreen::screens(main)
@@ -228,7 +229,7 @@ fn displays(main: MainThreadMarker) -> Vec<Display> {
 }
 
 /// Stays on one display while it is open, and otherwise picks the one where the person is working.
-fn current_display(app: &AppHandle) -> Option<Display> {
+pub fn current_display(app: &AppHandle) -> Option<Display> {
     let displays = displays(MainThreadMarker::new()?);
     let state = state(app);
     let stay = state.display.filter(|_| state.shown);
@@ -342,6 +343,7 @@ fn watch_mouse(app: &AppHandle) {
 
 /// Brings the panel in, from any thread. The page's messages wait until it can draw them.
 pub fn open(app: &AppHandle) {
+    flight::make_way(app);
     if is_shown(app) {
         return;
     }

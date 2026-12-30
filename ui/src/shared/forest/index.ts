@@ -3,9 +3,10 @@ import type { Forest } from "./forest.ts";
 import type { Scheme } from "./numbers.ts";
 
 export type { Cut, Forest, Look, Placed } from "./forest.ts";
-export { add, clamp, dot, LAST, mix, NUMBERS, project, RAD, type Scheme, smooth, STOPS, sub, trunkAt, UP, unit, unproject, type V3, view, type View } from "./numbers.ts";
+export { add, axesOf, between, type Body, clamp, dot, facing, mix, placeOf, RAD, smooth, sub, UP, unit, type V3, WAIST } from "../space.ts";
+export { LAST, NUMBERS, project, type Scheme, STOPS, trunkAt, unproject, view, type View } from "./numbers.ts";
 export { type Bark, deepIn, type Hold, RIM, SMOOTH } from "./bark.ts";
-export { axesOf, between, type Body, bodyOn, type Cling, clingAt, doorOf, facing, grainAt, gripNear, heightAfter, lineAt, LOOKOUTS, placeAbove, placeAt, placeOf, SEATS, WAIST, wayTo } from "./path.ts";
+export { bodyOn, type Cling, clingAt, doorOf, grainAt, gripNear, heightAfter, lineAt, LOOKOUTS, placeAbove, placeAt, SEATS, wayTo } from "./path.ts";
 
 /** Where the tour stops, as places of the climb. Nobody stops at 1, the burrow. */
 export const PLACES = [0, 2, 3, 4, 5, 6] as const;

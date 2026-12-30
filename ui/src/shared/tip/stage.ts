@@ -10,8 +10,8 @@ export type { Shot } from "./body.ts";
 /** The box around Tip is this many model units high. His feet stand at 95.5 % of it. */
 export const BOX = 2.2;
 const MIDDLE = new Vector3(0.16, 0, 1.0);
-const TURNED = 14;
-const RAISED = 5;
+export const TURNED = 14;
+export const RAISED = 5;
 const FAR = 13;
 
 /** A scene that shows the shared canvas itself. It draws again whatever a Tip elsewhere has drawn over. */

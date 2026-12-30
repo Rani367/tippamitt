@@ -1,3 +1,4 @@
+import type { V3 } from "../space.ts";
 import { KEYS, SHADERS } from "./skeleton.ts";
 
 /** What a scene does to Tip: the lamps he stands under, and the air between him and the camera. */
@@ -8,28 +9,34 @@ export interface Lamps {
   light: string;
 }
 
+const vec = (v: V3): string => `vec3(${v.map((n) => n.toFixed(4)).join(", ")})`;
+export const ENCODE = /* glsl */ `
+vec3 encode(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}`;
 /**
- * The look of the Blender renders in two small programs. Lights are the ones of assets/tip/source/look.py:
- * each strength is power / (pi^2 * distance^2), so a colour comes out as it does there.
+ * The lamps of assets/tip/source/look.py, in Tip's own space. Each strength is power / (pi^2 * distance^2), so a colour
+ * comes out as it does there.
  */
-export const STUDIO: Lamps = { key: "const vec3 KEY_AT = vec3(-3.6, -5.2, 5.4);\n", light: /* glsl */ `
-const float VELVET = 1.0;
+export const STUDIO_AT = { key: [-3.6, -5.2, 5.4], fill: [5.2, -4.5, 1.8], rimR: [3.6, 4.6, 4.2], rimL: [-4.2, 4.2, 3.2] } as const satisfies Record<string, V3>;
+/** Their light on a surface, as a function of this name. `at`: where each lamp is, and which way is up. */
+export const studioLight = (name: string, at: Record<keyof typeof STUDIO_AT | "up", string>): string => /* glsl */ `
 const vec3 KEY = vec3(1.0, 0.965, 0.91) * 1.02, FILL = vec3(0.95, 0.97, 1.0) * 0.24, RIM_R = vec3(0.96, 0.98, 1.0) * 1.05, RIM_L = vec3(1.0, 0.93, 0.86) * 0.80;
-const vec3 FILL_AT = vec3(5.2, -4.5, 1.8), RIM_R_AT = vec3(3.6, 4.6, 4.2), RIM_L_AT = vec3(-4.2, 4.2, 3.2);
 
 float facing(vec3 n, vec3 at, vec3 p, float wrap) {
   return max(0.0, (dot(n, normalize(at - p)) + wrap) / (1.0 + wrap));
 }
 /** Light that arrives at a surface. "open" is how much sky it sees, "sun" how much of the key light. */
-vec3 daylight(vec3 n, vec3 p, float open, float sun, float wrap) {
-  vec3 sky = mix(vec3(0.383, 0.376, 0.374), vec3(0.557, 0.566, 0.576), n.z * 0.5 + 0.5) * open * mix(vec3(0.94, 0.97, 1.06), vec3(1.0), open);
+vec3 ${name}(vec3 n, vec3 p, float open, float sun, float wrap) {
+  vec3 sky = mix(vec3(0.383, 0.376, 0.374), vec3(0.557, 0.566, 0.576), dot(n, ${at.up}) * 0.5 + 0.5) * open * mix(vec3(0.94, 0.97, 1.06), vec3(1.0), open);
   float soft = 0.35 + 0.65 * open;
-  return sky + KEY * facing(n, KEY_AT, p, wrap) * sun + (FILL * facing(n, FILL_AT, p, wrap) + RIM_R * facing(n, RIM_R_AT, p, wrap) + RIM_L * facing(n, RIM_L_AT, p, wrap)) * soft;
-}
-vec3 encode(vec3 c) {
-  c = clamp(c, 0.0, 1.0);
-  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-}
+  return sky + KEY * facing(n, ${at.key}, p, wrap) * sun + (FILL * facing(n, ${at.fill}, p, wrap) + RIM_R * facing(n, ${at.rimR}, p, wrap) + RIM_L * facing(n, ${at.rimL}, p, wrap)) * soft;
+}`;
+
+/** The look of the Blender renders in two small programs. */
+export const STUDIO: Lamps = { key: `const vec3 KEY_AT = ${vec(STUDIO_AT.key)};\n`, light: /* glsl */ `
+const float VELVET = 1.0;${studioLight("daylight", { key: "KEY_AT", fill: vec(STUDIO_AT.fill), rimR: vec(STUDIO_AT.rimR), rimL: vec(STUDIO_AT.rimL), up: "vec3(0.0, 0.0, 1.0)" })}${ENCODE}
 vec3 finish(vec3 lit, vec3 p) { return encode(lit); }` };
 
 const SKIN = /* glsl */ `

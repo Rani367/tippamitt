@@ -14,6 +14,7 @@ use crate::{
     pointer::{self, Show},
     settings::{Settings, SettingsFile},
     shortcut,
+    sounds::Moment,
     talk::{Act, DOUBLE, Escape, Escaping, HOLD, Stance, Talk, turns_microphone_off},
     types::{Fault, HistoryItem},
     window,
@@ -46,6 +47,8 @@ const CLOSING: Duration = Duration::from_millis(1_200);
 const BEFORE_NEWS: Duration = Duration::from_secs(4);
 /// The window goes first, and nobody who is quitting hears that Tip stays.
 const AFTER_WINDOW: Duration = Duration::from_millis(800);
+/// Until his face is over the rim and his mitt goes up.
+const BEFORE_HELLO: Duration = Duration::from_millis(450);
 /// Time to read one sentence twice.
 const NEWS_SHOWN: Duration = Duration::from_secs(14);
 /// How long the backend gets to stop cleanly when the app quits.
@@ -239,7 +242,7 @@ impl Shell {
             tokio::time::sleep(BEFORE_NEWS).await;
             // Whoever is busy with Tip already has found out how to wake him.
             if lock(&shell.talk).is_idle() {
-                shell.mention(summary).await;
+                shell.mention(summary, false).await;
             }
         });
     }
@@ -263,7 +266,7 @@ impl Shell {
                 writer.change_settings(Map::from_iter([told]))
             });
             match saved.await {
-                Ok(Ok(_)) => shell.mention(where_he_is()).await,
+                Ok(Ok(_)) => shell.mention(where_he_is(), false).await,
                 // Otherwise he would say it every time.
                 Ok(Err(fault)) => tracing::warn!("Tip does not say where he is: {fault}"),
                 Err(e) => tracing::error!("Tip does not say where he is: {e}"),
@@ -271,12 +274,33 @@ impl Shell {
         });
     }
 
-    /// Comes out for a moment with one sentence.
-    async fn mention(&self, summary: String) {
+    /// He has come home from the tour. He looks out, waves, and says how to call him.
+    pub fn welcome(self: &Arc<Self>) {
+        // Whoever has called him already knows.
+        if !lock(&self.talk).is_idle() {
+            return;
+        }
+        let summary = say!(
+            "I’m home. Press {keys} whenever you need me",
+            keys = shortcut::spoken(&self.settings().shortcut)
+        );
+        let (speaker, shell) = (self.clone(), self.clone());
+        tauri::async_runtime::spawn(async move { shell.mention(summary, true).await });
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(BEFORE_HELLO).await;
+            speaker.backend.moment(Moment::Hello);
+        });
+    }
+
+    /// Comes out for a moment with one sentence. The first time he also waves.
+    async fn mention(&self, summary: String, waves: bool) {
         let turn = self.phases.load(Ordering::Relaxed);
         let epoch = self.epoch.load(Ordering::Relaxed);
         let phase = |phase| UiEvent::Phase { phase, epoch };
         self.hub.event(phase(Phase::Done));
+        if waves {
+            self.hub.event(UiEvent::Hello);
+        }
         self.hub.event(UiEvent::Finished {
             summary,
             verified: true,

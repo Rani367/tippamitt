@@ -19,6 +19,8 @@ export interface State {
   approval: Approval | null;
   question: { id: string; text: string } | null;
   finished: { summary: string; verified: boolean; seconds: number; steps: number } | null;
+  /** He waves at whoever sees him here for the first time. */
+  waves: boolean;
   problem: { title: string; fix: string; permission: PermissionKind | null } | null;
   /** macOS holds this app back. */
   blocked: { bundle_id: string; name: string } | null;
@@ -44,7 +46,7 @@ export interface State {
 
 export const START: State = {
   phase: "resting", epoch: 0, committed: "", tentative: "", doing: "", said: "", steps: [],
-  headsUp: null, approval: null, question: null, finished: null, problem: null, blocked: null, handOff: null, lost: "", amid: false, microphone: false, forName: false,
+  headsUp: null, approval: null, question: null, finished: null, waves: false, problem: null, blocked: null, handOff: null, lost: "", amid: false, microphone: false, forName: false,
   waits: [], armed: null, drawing: false, lesson: false, yourTurn: null, learning: null, offer: null,
 };
 
@@ -74,7 +76,7 @@ export function reduce(state: State, event: UiEvent): State {
       if (event.phase !== "stuck") next.problem = next.blocked = null;
       if (event.phase !== "yielded") next.handOff = next.learning = null;
       if (event.phase !== "yielded" && event.phase !== "thinking") next.yourTurn = null;
-      if (event.phase !== "done") next.armed = next.offer = null;
+      if (event.phase !== "done") { next.armed = next.offer = null; next.waves = false; }
       // Right after listening, the last thing Tip said is why it could not go on.
       if (fresh) next.lost = event.phase === "yielded" && state.phase === "listening" ? state.said : "";
       if (event.phase === "thinking") next.said = "";
@@ -103,6 +105,8 @@ export function reduce(state: State, event: UiEvent): State {
       return { ...state, headsUp: null, doing: event.went_ahead ? headsUpWords(state.headsUp) : state.doing };
     case "question":
       return { ...state, question: { id: event.id, text: event.text }, approval: null };
+    case "hello":
+      return { ...state, waves: true };
     case "finished":
       return { ...state, finished: event };
     case "problem":

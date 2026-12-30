@@ -17,6 +17,9 @@ export interface TipOptions {
   drawer?: Promise<Drawer | null>;
 }
 
+/** One number for each part of the pose. */
+export interface TipState { value: number[]; velocity: number[] }
+
 const FADE = 120;
 /** Shows only what is above the lower edge of the box: Tip peeks over it. */
 const ABOVE = "inset(-100% -100% 0 -100%)";
@@ -142,6 +145,19 @@ export class Tip {
   /** Where every part of Tip is right now, for tests and review. */
   get pose(): Readonly<Record<Param, number>> {
     return Object.fromEntries(PARAMS.map((name, i) => [name, this.#springs.value[i]!])) as Record<Param, number>;
+  }
+
+  /** Where everything is and how fast it moves, for the same Tip in another window. */
+  get state(): TipState {
+    const { value, velocity } = this.#springs;
+    return { value: [...value], velocity: [...velocity] };
+  }
+
+  /** Goes on where another Tip was. */
+  set state({ value, velocity }: TipState) {
+    this.#springs.value.set(value);
+    this.#springs.velocity.set(velocity);
+    this.#before.set(value);
   }
 
   setPhase(phase: TipPhase): void {

@@ -310,7 +310,7 @@ export class Skeleton {
     const open = smooth(0.50, 0.86, length(sub(wrist, ankle))) * (1 - folds * p("tfree")), root: V3 = [0.27 * s, 0.02, 0.13], flank: V3 = [0.30 * s, 0.02, 0.42];
     const skin: Skin = {
       shoulder: armpit, elbow: lerp(lerp(armpit, elbow, 0.6), elbow, open), wrist: lerp(add(lerp(armpit, elbow, 0.92), [0, 0.02, -0.05]), wrist, open), hip: root, flank,
-      ankle: lerp(lerp(root, ankle, 0.25), ankle, open), under: [0, 0.01, -0.03], concave: 0.42 - 0.34 * open, billow: [0, 0.05 * open, 0],
+      ankle: lerp(lerp(root, ankle, 0.25), ankle, open), under: [0, 0.01, -0.03], concave: 0.42 - (0.34 + 0.06 * p("sail")) * open, billow: [0, (0.05 + 0.20 * p("sail")) * open, 0],
     };
     for (const n of WEB) this.#put(`web${n}.${k}`, after(patchFrame(skin, WEB_AT[n][0], WEB_AT[n][1]), this.#webBind.get(`${n}${k}`)!));
   }

@@ -53,12 +53,12 @@ afterEach(() => {
 });
 
 const settle = (ms = 100): Promise<void> => act(async () => void await vi.advanceTimersByTimeAsync(ms));
-async function open(page: string): Promise<void> {
+async function open(page: string, greets = false): Promise<void> {
   location.hash = `#${page}`;
   host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<Main onRestart={() => {}} />));
+  act(() => root.render(<Main greets={greets} onRestart={() => {}} />));
   end = () => { act(() => root.unmount()); host.remove(); };
   await settle(400);
 }
@@ -78,6 +78,41 @@ const field = (label: string): HTMLInputElement => {
   const words = [...host.querySelectorAll("label")].find((l) => l.textContent === label)!;
   return document.getElementById(words.htmlFor) as HTMLInputElement;
 };
+
+describe("Tip beside the pages", () => {
+  const isAway = (): boolean => host.querySelector(".resident-tip")!.hasAttribute("data-out");
+  /** What the shell tells of him. */
+  let say: (event: UiEvent) => void;
+  beforeEach(() => {
+    const heard = new Set<(event: UiEvent) => void>();
+    vi.spyOn(bridge, "onEvent").mockImplementation((handler) => { heard.add(handler); return () => void heard.delete(handler); });
+    say = (event) => act(() => heard.forEach((handler) => handler(event)));
+  });
+
+  it("is not here before, while and until he has said hello at the notch, also if the page has missed his wave", async () => {
+    for (const isHeard of [true, false]) {
+      await open("activity", true);
+      expect(isAway()).toBe(true);
+      expect(host.querySelector(".resident-title")!.textContent).toBe("Home");
+      say({ type: "phase", phase: "done", epoch: 1 });
+      if (isHeard) say({ type: "hello" });
+      await settle(14_000);
+      expect(isAway()).toBe(true);
+      say({ type: "phase", phase: "resting", epoch: 1 });
+      await settle(50);
+      expect(isAway()).toBe(false);
+      end();
+    }
+  });
+  it("does not stay away if he never looks out, and is here for everybody who just opens the window", async () => {
+    await open("activity", true);
+    await settle(3_000);
+    expect(isAway()).toBe(false);
+    end();
+    await open("activity");
+    expect(isAway()).toBe(false);
+  });
+});
 
 describe("Memory", () => {
   it("shows the newest first, and puts a note back where its time says", () => {

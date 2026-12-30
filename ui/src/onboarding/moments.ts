@@ -9,8 +9,10 @@ export type Moment =
   | { type: "climb"; way: "up" | "down"; from: StopName; to: StopName }
   /** Tip's feet touch the branch, a little before the camera rests. */
   | { type: "landed"; stop: StopName }
-  /** He leaps out of the window and goes home. */
+  /** The music of his leap begins, and he pushes off on its first beat. */
   | { type: "leap" }
+  /** Somebody would rather have him home at once, so nothing more of the leap is heard. */
+  | { type: "cut" }
   | { type: "button" }
   /** An acorn drops into the store. There are ten. */
   | { type: "acorn"; count: number }

@@ -21,6 +21,8 @@
 /* Tip among the branches, over the forest. He goes and comes with his box. */
 .climb-live { position: absolute; left: 0; top: 0; z-index: 2; max-width: none; pointer-events: none; transition: opacity 60ms linear; }
 .climb-tip.is-out + .climb-live { opacity: 0; transition-duration: 100ms; }
+/* On the display he is already in front of his own place. */
+.climb-tip.is-gone, .climb-tip.is-gone + .climb-live { opacity: 0; transition: none; }
 .climb-over { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .climb-drag { position: absolute; inset: 0 0 auto; height: 2.25rem; }
 

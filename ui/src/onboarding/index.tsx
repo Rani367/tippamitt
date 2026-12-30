@@ -7,6 +7,7 @@ import { Button } from "../shared/controls/index.tsx";
 import { Mitt } from "../shared/mitt.tsx";
 import { onTongue, t, tongue } from "../shared/words.ts";
 import { Climb, clampStop } from "./climb.ts";
+import { pause, WAVES } from "./home.ts";
 import { type StopName, tell, TOUR } from "./moments.ts";
 import { allowed } from "./permission.ts";
 import { Practice } from "./practice.tsx";
@@ -22,17 +23,17 @@ const names = (): Record<StopName, string> => ({ start: t("Start"), settling: t(
 const LAST = TOUR.length - 1;
 const at = (name: StopName): number => TOUR.indexOf(name);
 
-export default function Onboarding({ onDone }: OnboardingProps) {
+export default function Onboarding({ onLeave, onHome, onDone }: OnboardingProps) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [notch, setNotch] = useState<Notch | null>(null);
   useEffect(() => {
     void Promise.all([bridge.settings(), bridge.notch().catch(() => null)]).then(([s, n]) => { setNotch(n); setSettings(s); }, onDone);
     // The window only opens the tour after it has read the settings once.
   }, []);
-  return settings ? <Tree settings={settings} notch={notch} onDone={onDone} /> : null;
+  return settings ? <Tree settings={settings} notch={notch} onLeave={onLeave} onHome={onHome} onDone={onDone} /> : null;
 }
 
-function Tree({ settings: first, notch, onDone }: { settings: Settings; notch: Notch | null; onDone: () => void }) {
+function Tree({ settings: first, notch, onLeave, onHome, onDone }: OnboardingProps & { settings: Settings; notch: Notch | null }) {
   // The microphone may be turned on or off on the way.
   const [settings, setSettings] = useState(first);
   useEffect(() => bridge.onSettings(setSettings), []);
@@ -142,22 +143,54 @@ function Tree({ settings: first, notch, onDone }: { settings: Settings; notch: N
     return () => void bridge.send({ type: "practice", on: false }).catch(() => {});
   }, [practising]);
 
+  // The layer on which he leaves the window is made while nothing moves, and is gone when somebody goes back down, and with
+  // the tour, however he has left it.
+  const isNear = from === null && stop >= at("try");
+  useEffect(() => {
+    if (!climb || climb.still || !isNear) return;
+    void bridge.prepareFlight().catch(() => {});
+  }, [climb, isNear]);
+  const mayFly = stop >= at("try");
+  useEffect(() => (mayFly ? () => void bridge.endFlight().catch(() => {}) : undefined), [mayFly]);
+
+  const skip = useRef<AbortController | null>(null);
+  /** He is in the notch, and nothing goes on here any more. */
+  const isHome = useRef(false);
   const finish = async (): Promise<void> => {
-    setLeaving(true);
+    if (skip.current) return;
+    const { signal } = (skip.current = new AbortController());
     setUnsaved(false);
     try {
-      await climb?.leave();
+      // First, so that whoever closes the window on the way is not shown the tour again.
       await bridge.finishOnboarding();
-      onDone();
     } catch {
-      setLeaving(false);
-      setUnsaved(true);
-      // He is back in the tree, and so is the music.
-      tell({ type: "stop", stop: TOUR[stop]! });
-      climb?.act({ phase: "resting" });
-      void climb?.tip.play("leap", { to: null, duration: 500 });
+      skip.current = null;
+      return setUnsaved(true);
     }
+    setLeaving(true);
+    onLeave();
+    const left = (await climb?.leave(signal)) ?? 0;
+    isHome.current = true;
+    onHome();
+    setTimeout(() => void bridge.welcome().catch(() => {}), left);
+    // His tree stays until he has waved, so that nothing else moves meanwhile.
+    await pause(left + WAVES, signal);
+    onDone();
   };
+  // Nobody has to watch him fly. And once he is home, whoever wants something of the window has it at once.
+  useEffect(() => {
+    if (!leaving) return;
+    const key = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape" && !isHome.current) return;
+      // Or a window in full screen would leave it. Everything else goes on to where it belongs, such as ⌘W to the menu.
+      if (e.key === "Escape") e.preventDefault();
+      skip.current?.abort();
+    };
+    const press = (): void => { if (isHome.current) skip.current?.abort(); };
+    addEventListener("keydown", key);
+    addEventListener("pointerdown", press);
+    return () => { removeEventListener("keydown", key); removeEventListener("pointerdown", press); };
+  }, [leaving]);
 
   // As in every Mac window, Return presses the main button, unless the focus is on something else.
   useEffect(() => {

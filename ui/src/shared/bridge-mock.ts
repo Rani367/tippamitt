@@ -1,5 +1,6 @@
 import catalogue from "../../../crates/engine/data/catalogue.json";
-import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus, Hardware, HistoryItem, Memory, Model, Notch, Page, Permissions, PermissionState, Phase, Routine, Settings, Signal, SpeechLanguage, UiEvent } from "./bridge.ts";
+import type { Way } from "../flight/flight.ts";
+import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus, FlightNews, Hardware, HistoryItem, Leap, Memory, Model, Notch, Page, Permissions, PermissionState, Phase, Routine, Settings, Signal, SpeechLanguage, UiEvent } from "./bridge.ts";
 
 /**
  * A stand-in for Rust in a plain browser. Everything is scripted, nothing leaves the page.
@@ -24,6 +25,7 @@ import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus,
  *   ?ask=<rule>     never, surprises (default) or always, as in the settings
  *   ?speed=2        twice as fast
  *   ?onboarded=0|1  overrides the setting
+ *   ?desktop=1      one window of the pretended desktop in finale.html, which plays the shell for Tip's flight
  *
  * Scenes combine with a comma: ?scene=reply,denied
  */
@@ -471,6 +473,17 @@ export class MockAgent {
     if (reply) setTimeout(() => { if (this.#reply === reply && this.#hears()) reply(true); }, 4000 / this.#speed);
   }
 
+  /** He looks out of the notch for the first time. */
+  welcome(summary: string): void {
+    void this.#play(async (run) => {
+      this.#phase("done");
+      this.#emit({ type: "hello" });
+      this.#emit({ type: "finished", summary, verified: true, seconds: 0, steps: 0 });
+      await this.#wait(run, 14_000);
+      this.#phase("resting");
+    });
+  }
+
   stop(): void {
     this.#paused = false;
     if (this.#practice) this.#endPractice();
@@ -780,6 +793,20 @@ if (typeof addEventListener === "function") addEventListener("pointermove", ({ c
 const settingsChanges = new Topic<Settings>(() => [settings]);
 const pageRequests = new Topic<Page>();
 
+/** What the windows of the pretended desktop and its shell tell each other. */
+export type DesktopNews = { to: "shell"; call: "prepare" | "end" | "cut" | "welcome" } | { to: "shell"; call: "fly"; leap: Leap } | { to: "shell"; call: "is"; state: "ready" | "seen" | "over" }
+  | { to: "windows"; news: FlightNews } | { to: "windows"; way: Way | null } | { to: "windows"; welcome: string };
+const flightNews = new Topic<FlightNews>();
+const desktop = params.has("desktop") ? new BroadcastChannel("tippamitt") : null;
+const ask = (news: DesktopNews): Promise<void> => { desktop?.postMessage(news); return Promise.resolve(); };
+let answer: (way: Way | null) => void = () => {};
+desktop?.addEventListener("message", ({ data }: MessageEvent<DesktopNews>) => {
+  if (data.to !== "windows") return;
+  if ("news" in data) flightNews.emit(data.news);
+  else if ("way" in data) answer(data.way);
+  else mockAgent.welcome(data.welcome);
+});
+
 const patchModel = (id: string, patch: Partial<Model>): void => {
   models = models.map((m) => (m.id === id ? { ...m, ...patch } : m));
   const model = models.find((m) => m.id === id);
@@ -840,6 +867,7 @@ export const mockBridge: Bridge = {
   onHover: (handler) => hovers.on(handler),
   onSettings: (handler) => settingsChanges.on(handler),
   onPage: (handler) => pageRequests.on(handler),
+  onFlight: (handler) => flightNews.on(handler),
 
   send: (command) => {
     mockAgent.handle(command);
@@ -943,6 +971,16 @@ export const mockBridge: Bridge = {
   openStorage: nothing,
   restart: async () => location.reload(),
   finishOnboarding: () => { settings = { ...settings, onboarded: true }; settingsChanges.emit(settings); return nothing(); },
+  prepareFlight: () => ask({ to: "shell", call: "prepare" }),
+  // A browser alone has nothing outside of the window.
+  fly: (leap) => new Promise((resolve) => {
+    if (!desktop) return resolve(null);
+    answer = resolve;
+    void ask({ to: "shell", call: "fly", leap });
+  }),
+  flightIs: (state) => ask({ to: "shell", call: "is", state }),
+  endFlight: (fades = false) => ask({ to: "shell", call: fades ? "cut" : "end" }),
+  welcome: () => ask({ to: "shell", call: "welcome" }),
   uninstall: nothing,
 };
 

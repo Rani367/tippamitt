@@ -1,0 +1,8 @@
+/* A clear layer over the whole display, with Tip on his way home on it. */
+html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; }
+.flight { position: fixed; inset: 0; overflow: hidden; pointer-events: none; contain: strict; }
+.flight > * { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.flight-hollow { width: 1px; height: 1px; overflow: visible; filter: drop-shadow(0 4px 7px rgb(12 16 28 / calc(0.3 * var(--depth, 0)))); }
+/* Somebody has pressed Escape. */
+.flight { transition: opacity 100ms linear; }
+.flight.is-cut { opacity: 0; }

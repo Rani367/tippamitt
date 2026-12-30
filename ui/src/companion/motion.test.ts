@@ -303,4 +303,24 @@ describe("the panel", () => {
     for (let i = 0; i < 100; i++) frame();
     expect(poses.mock.calls.filter(([name]) => name === "done")).toHaveLength(1);
   });
+
+  it("waves when he looks out for the first time, claps for nothing, and has the field below his words", async () => {
+    const poses = vi.spyOn(Tip.prototype, "setPhase"), plays = vi.spyOn(Tip.prototype, "play");
+    phase("done");
+    say({ type: "hello" });
+    say({ type: "finished", summary: "I’m home", verified: true, seconds: 0, steps: 0 });
+    await settle();
+    for (let i = 0; i < 100; i++) frame();
+    expect(plays.mock.calls).toEqual([["wave", { side: "left" }]]);
+    expect(poses.mock.calls.some(([name]) => name === "done")).toBe(false);
+    expect(companion.element.querySelector(".view-done")!.textContent).toContain("I’m home");
+    expect(companion.element.querySelector(".bar textarea")).not.toBeNull();
+    // The next result is one like any other.
+    phase("resting");
+    phase("done");
+    say({ type: "finished", summary: "Done", verified: true, seconds: 3, steps: 2 });
+    await settle();
+    for (let i = 0; i < 100; i++) frame();
+    expect(plays.mock.calls.filter(([name]) => name === "wave")).toHaveLength(1);
+  });
 });

@@ -1,9 +1,12 @@
-import { add, axesOf, type Body, clamp, type Cut, type Forest, forestStill, type Look, mix, openForest, placeOf, PLACES, project, type Scheme, smooth, UP, unproject, view, type View, WAIST } from "../shared/forest/index.ts";
+import { type Flight, FLIGHT, OFF, type Start } from "../flight/flight.ts";
+import { add, axesOf, type Body, clamp, type Cut, dot, type Forest, forestStill, type Look, mix, openForest, placeOf, PLACES, project, type Scheme, smooth, sub, UP, unproject, type V3, view, type View, WAIST } from "../shared/forest/index.ts";
+import { turnOf } from "../shared/space.ts";
 import { onTextSize } from "../shared/text-size.ts";
 import { type Drawer, MARGIN } from "../shared/tip/figure.ts";
 import { TOSSED } from "../shared/tip/gestures.ts";
 import { type Partly, type PlayOptions, type Prop, Tip, type TipPhase } from "../shared/tip/index.ts";
 import { Springs } from "../shared/tip/spring.ts";
+import { goHome, pause } from "./home.ts";
 import { tell, TOUR } from "./moments.ts";
 import { STANCES } from "./stances.ts";
 import { Travel } from "./travel.ts";
@@ -41,6 +44,8 @@ const EASY = 30;
 /** Room around Tip's box while an acorn flies out of it, as a share of its size. */
 const WIDE = 0.75;
 const FADE = 260;
+/** With Reduce Motion he fades out of his tree, in milliseconds. */
+const GOES = 160;
 
 export const clampStop = (stop: number): number => clamp(Math.round(stop) || 0, 0, TOUR.length - 1);
 
@@ -88,6 +93,9 @@ export class Climb {
   #climbs = false;
   /** From then on he may wonder who comes near him, once. By then he has said hello. */
   #wonders: number | null = performance.now() + 60_000;
+  /** He has been called home, and since when he is on his way. */
+  #leaves = false;
+  #flight: { flight: Flight; began: number } | null = null;
   /** Waits for him to be out of the window. */
   #gone: (() => void) | null = null;
   #cameraMoves = false;
@@ -145,7 +153,7 @@ export class Climb {
     signal.addEventListener("abort", onTextSize(fit));
     addEventListener("pointermove", (e) => {
       this.#notice(e.clientX, e.clientY);
-      this.tip.lookAt({ x: e.clientX, y: e.clientY });
+      if (!this.#leaves) this.tip.lookAt({ x: e.clientX, y: e.clientY });
       this.#sway((e.clientX / this.#size.w) * 2 - 1, 1 - (e.clientY / this.#size.h) * 2);
     }, { signal, passive: true });
     document.documentElement.addEventListener("pointerleave", () => { this.tip.lookAt(null); this.#sway(0, 0); }, { signal });
@@ -212,7 +220,8 @@ export class Climb {
     this.#tossed = Math.min(this.#tossed, performance.now());
     this.#spot = this.#from = null;
     this.#visible = true;
-    this.#seat.classList.remove("is-out");
+    this.#leaves = false;
+    this.#seat.classList.remove("is-out", "is-gone");
     // Still pictures cannot climb either.
     if (this.still || document.hidden || !this.#shown) {
       if (!document.hidden) this.#dissolve();
@@ -257,15 +266,64 @@ export class Climb {
     return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
   }
 
-  /** Up and out of the window. Resolves as soon as Tip is gone, so that nobody looks at an empty tree. */
-  async leave(): Promise<void> {
-    tell({ type: "leap" });
-    const box = this.#root.getBoundingClientRect(), seat = this.#seat.getBoundingClientRect(), scale = seat.width / SIZE, { x, y } = this.at;
-    // The notch is above the middle of the window for a window in the middle of the screen.
-    const goal = { x: Math.max(box.left + 120, box.left + box.width * 0.5), y: box.top - 190 };
-    const gone = new Promise<void>((resolve) => { this.#gone = resolve; });
-    await Promise.race([gone, this.tip.play("leap", { to: { x: seat.left + SIZE / 2 + (goal.x - x) / scale, y: seat.top + SIZE / 2 + (goal.y - y) / scale }, scale: 0.7, duration: 1250 })]);
-    this.#gone = null;
+  /** He goes home, see `goHome`. Where there is no flight he fades out of his tree. */
+  async leave(skip: AbortSignal): Promise<number> {
+    if (this.still || document.hidden || !this.#shown) {
+      this.show(false);
+      await pause(GOES, skip);
+      return 0;
+    }
+    let start: Start;
+    return goHome({
+      start: () => {
+        // From here on the pointer moves neither him nor the picture, or the two windows would not agree about where he is.
+        const { target, value, velocity } = this.#springs;
+        for (const i of [SWAY_X, SWAY_Y]) { target[i] = value[i]!; velocity[i] = 0; }
+        this.#leaves = true;
+        this.tip.lookAt(null);
+        // He holds still, and is drawn as he is now.
+        this.tip.lead(0, {}, () => {});
+        this.tip.show(1, () => {});
+        return (start = this.#start);
+      },
+      leads: (flight, began) => {
+        this.#flight = flight && { flight, began };
+        if (flight) this.tip.state = start.state;
+        else this.tip.release();
+        this.#invalidate();
+      },
+      hides: () => {
+        // The same Tip is in front of this one, on the display. Only his shadow stays with the tree until he is off.
+        this.#visible = false;
+        this.#seat.classList.add("is-gone");
+        this.#invalidate();
+      },
+      fades: () => { this.#flight = null; this.show(false); },
+      stirs: () => this.#breathe(),
+      leaps: async (skip) => {
+        const box = this.#root.getBoundingClientRect(), seat = this.#seat.getBoundingClientRect(), scale = seat.width / SIZE, { x, y } = this.at;
+        // The notch is above the middle of the window for a window in the middle of the screen.
+        const goal = { x: Math.max(box.left + 120, box.left + box.width * 0.5), y: box.top - 190 };
+        const gone = new Promise<void>((resolve) => { this.#gone = resolve; });
+        await Promise.race([gone, pause(FLIGHT * 1000, skip), this.tip.play("leap", { to: { x: seat.left + SIZE / 2 + (goal.x - x) / scale, y: seat.top + SIZE / 2 + (goal.y - y) / scale }, scale: 0.7, duration: 1250 })]);
+        this.#gone = null;
+      },
+    }, skip);
+  }
+
+  /** How he stands there and is seen, for the layer that goes on with him. */
+  get #start(): Start {
+    const seen = this.#view, { h } = this.#size, box = this.#root.getBoundingClientRect(), { at, turn } = this.#travel.body, d = sub(at, seen.eye), far = dot(d, seen.ahead), spot = project(seen, at);
+    const own = (v: V3): V3 => [dot(v, seen.across), dot(v, seen.ahead), dot(v, seen.above)], [x, y, z] = axesOf(turn).map(own) as [V3, V3, V3];
+    return {
+      x: box.left + spot.x * h, y: box.top + spot.y * h, unit: spot.unit * h, far, beside: [dot(d, seen.across) / far, dot(d, seen.above) / far], turn: turnOf(x, y, z), light: this.#forest!.lightOn(this.#look), state: this.tip.state,
+    };
+  }
+
+  /** Where he is in the forest while he leaves it. */
+  #off(seen: View, { at: [x, y, z], turn }: Body): number[] {
+    const world = ([a, b, c]: V3): V3 => add(add(add([0, 0, 0], seen.across, a), seen.ahead, b), seen.above, c), [p, q, r] = axesOf(turn).map(world) as [V3, V3, V3];
+    return placeOf({ at: add(seen.eye, world([x, y, z])), turn: turnOf(p, q, r) });
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -377,6 +435,7 @@ export class Climb {
   }
 
   #sway(x: number, y: number): void {
+    if (this.#leaves) return;
     if (this.still) x = y = 0;
     const { target } = this.#springs;
     target[SWAY_X] = clamp(x, -1, 1) * REACH[0];
@@ -484,7 +543,13 @@ export class Climb {
       this.#away = false;
       this.#perform();
     } else if (rests) this.#dress();
-    if (!climbs) this.tip.release();
+    if (this.#flight) {
+      const { flight, began } = this.#flight;
+      flight.to((Date.now() - began) / 1000, this.tip);
+      this.#dirty = true;
+      // Far from the tree he throws no shadow on it.
+      if (flight.elapsed > OFF + FLIGHT / 2) this.#flight = null;
+    } else if (!climbs) this.tip.release();
     for (const step of this.#travel.steps()) tell(step === "landed" ? { type: step, stop: TOUR[this.#stop]! } : { type: step });
     if (this.#stir && clock - this.#stir > STIR) { this.#stir = 0; this.#dirty = true; }
     const stirs = this.#stir > 0 && this.#shown;
@@ -557,15 +622,20 @@ export class Climb {
     return placeOf({ at: add(stands, up, WAIST * grown), turn }, grown);
   }
 
+  /** What the forest shows now. */
+  get #look(): Look {
+    const { value } = this.#springs, { w, h } = this.#size;
+    return {
+      t: this.#travel.camera, sway: [value[SWAY_X]!, value[SWAY_Y]!], aside: this.#travel.aside, scheme: this.#scheme, width: w, height: h, density: this.#density, time: this.#breeze, stir: this.#wind(performance.now()), acorns: this.#acorns,
+    };
+  }
+
   #render(): Box {
     this.#dirty = this.#soft = false;
     const { place, box } = this.#write(), forest = this.#forest, drawn = this.#shot;
     if (!forest?.stage.ready || !drawn) return box;
-    const now = performance.now(), { value } = this.#springs, { w, h } = this.#size, front = this.#front, { shot } = drawn, tip = { shot, place };
-    const look: Look = {
-      t: this.#travel.camera, sway: [value[SWAY_X]!, value[SWAY_Y]!], aside: this.#travel.aside, scheme: this.#scheme, width: w, height: h, density: this.#density, time: this.#breeze, stir: this.#wind(now), acorns: this.#acorns,
-    };
-    this.#drawn = now;
+    const front = this.#front, { shot } = drawn, look = this.#look, off = this.#flight, tip = { shot, place: off ? this.#off(this.#view, off.flight.body) : place };
+    this.#drawn = performance.now();
     // Still pictures fade into each other in Tip's own box. Everything that moves is drawn on whole pixels of the screen.
     const canvas = this.still ? drawn.canvas : this.#live, other = this.still ? this.#live : drawn.canvas;
     if (other.width > 1) other.width = other.height = 1;
@@ -581,7 +651,7 @@ export class Climb {
       if (into) forest.drawTip(look, tip, into, cut, front);
     }
     // Away from his seat he throws no shadow on it.
-    forest.draw(look, this.#visible && !front ? tip : null);
+    forest.draw(look, (this.#visible && !front) || off ? tip : null);
     return box;
   }
 

@@ -7,7 +7,7 @@ import "./page.css";
 
 await Promise.all([followTextSize(), followTongue()]);
 let notch = await bridge.notch().catch(() => null);
-if (!inApp) {
+if (!inApp && !new URLSearchParams(location.search).has("desktop")) {
   // A plain stand-in for the top of a desktop, so the panel can be judged where it will live.
   const { pretendDesktop } = await import("./desktop.ts");
   pretendDesktop(notch);

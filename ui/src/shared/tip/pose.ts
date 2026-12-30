@@ -25,6 +25,8 @@ const SOLO = {
   tnx: -0.2, tny: -1, tnz: 0.15, tw: 1, tfree: 0, troll: 0,
   // What Tip holds: place, turns, size
   px: 0, py: -0.6, pz: 0.56, pa: 0, pt: 0, pw: 0, ps: 0,
+  // Air under his skin: 1 fills it like a sail, and pulls its edge straight
+  sail: 0,
 };
 
 /** Every one of these exists twice, with L for Tip's own left (on our right) and R for his right. */

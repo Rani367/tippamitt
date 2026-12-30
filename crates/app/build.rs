@@ -56,7 +56,7 @@ fn choose_pages() {
         .unwrap_or_else(|| serde_json::json!({}));
     let chosen = config["build"]["frontendDist"].is_string();
     if chosen
-        || ["index.html", "companion.html"]
+        || ["index.html", "companion.html", "flight.html"]
             .iter()
             .all(|page| built.join(page).is_file())
     {

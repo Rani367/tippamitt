@@ -1,0 +1,3 @@
+/* The tour lies over the app, which is ready behind it, and fades. With Reduce Motion as well: nothing moves. */
+.window-tour { position: fixed; inset: 0; z-index: 9; transition: opacity 600ms ease-in-out; }
+.window-tour[data-fades] { opacity: 0; pointer-events: none; }

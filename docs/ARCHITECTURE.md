@@ -131,6 +131,22 @@ Google Docs, Sheets and Slides, Figma and others are one picture to accessibilit
 - Such a text counts as checked only if its end can be read again and the picture agrees.
 - What accessibility really says there is known from source code and help pages. Only a run on a real Mac proves it.
 
+## Tip's way home
+
+At the end of the tour Tip flies out of its window, across the desktop and into the notch. DESIGN.md says how that looks.
+
+- **A window of its own.** The panel at the notch is always there, but it is 720 points wide, and he needs the whole display. So there is a clear one over the display, `flight` (`app/src/flight.rs`, `ui/src/flight`), which takes no clicks and no keyboard. It is made at the last but one stop, out of sight, already as large as the display, and loads everything that it needs. It is destroyed with its process as soon as he is in.
+- **Two windows, one Tip.** `ui/src/flight/flight.ts` calculates everything from one moment on, in steps of 1/120 s. The tour sends how he stands there and is seen, with the light that he has, and from then on both pages calculate the same thing by the clock of the Mac. That moment is 0.05 s after the click, and until then he holds still in both pages, so that neither is ahead while the messages are on their way. For a few pictures he is drawn in both, at the same place. The layer says that he is on the display, but only when its page is as large as the display and the graphics card is there, and the tour stops drawing him while he still sits in his tree. No picture depends on how long a message takes.
+- **The catch is steered, not blended.** In the last 0.2 s before the beat each mitt follows one curve of its own, from the place and the speed that it has on him to the place where the lip will be beside him then. It is calculated on himself, so that nothing leads through his head while he is still on his way to the side. From the beat on both hold a point on the display.
+- **The picture is only as large as he is.** The window is as large as the display, but he is drawn into a canvas of at most 1,536 pixels, which is moved. How much of it he needs is not guessed: `ui/src/shared/tip/outline.ts` knows a box around everything that follows each joint, and skin is always between its joints.
+- **Which display.** That of the panel, where the keyboard is. If he sits on another one, because the window lies across two, he leaves the window by himself.
+- **The music** begins with an order from the page 0.17 s before he pushes off. The landing is the sample that the composer wrote, and a test compares the numbers of Rust and of the page.
+- **From the tour to the app.** As soon as he is in, the app is built behind the tour (`ui/src/window.tsx`), out of reach. When he has waved, the tour fades over it. `Main` is told that he is about to say hello, and keeps his place in the sidebar empty until he has.
+- **Nothing stays.** The layer goes when he is in, with Escape (the page has 0.1 s to fade, and after 0.25 s the shell takes it away in any case), when the tour is closed, loads again or goes back down, when the process of its page ends, when drawing fails, when the panel at the notch comes in because somebody has called him, when he was not seen on it 0.12 s before he pushes off, before the app quits, and in any case 6 s after it came. The tour goes on as soon as it hears that the layer is gone. If the Mac sleeps in the middle of it, the flight is over when it wakes. The page that has the flight can call two commands: how it goes, and hearing when it begins.
+- **The end of the tour is saved first,** so whatever happens then, it does not begin again.
+
+To see it without the app: `npx vite` in `ui/`, then `/finale.html`. It is a pretended desktop with the real pages in it.
+
 ## Longer texts
 
 A story, a letter or a paragraph is the step `write`. The text comes from a request of its own, without a schema and at temperature 0.8, and is typed in pieces while it is being written. For the person that is one step. A model that types one sentence as a "story" gets a real one written instead. If the person interrupts, the text so far stays, and the next `write` goes on from there. "Continue this" moves the caret behind the last word first.

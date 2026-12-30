@@ -144,7 +144,8 @@ function table(data: MeshData): DataTexture {
 
 const NAMES: Record<string, string> = { POSITION: "position", NORMAL: "normal", TEXCOORD_0: "uv", COLOR_0: "color", JOINTS_0: "joint", WEIGHTS_0: "weight", _MASK: "mask", _COMB: "comb", _FUR: "fur", info: "info" };
 
-function geometry(data: MeshData): InstancedBufferGeometry {
+/** The numbers of the model as three.js takes them. */
+export function geometry(data: MeshData): InstancedBufferGeometry {
   const made = new InstancedBufferGeometry();
   made.instanceCount = 1;
   for (const [name, { data: numbers, size, normalized }] of Object.entries(data.attributes)) made.setAttribute(NAMES[name] ?? name, new BufferAttribute(numbers, size, normalized));

@@ -31,7 +31,7 @@ const fromHash = (): Page => ([...NAMES, "about", "support"] as const).find((n) 
 /** The box about Tippamitt lies over Settings. */
 const tabOf = (page: Page): Tab => (page === "about" || page === "support" ? "settings" : page);
 
-export default function Main({ onRestart }: MainProps) {
+export default function Main({ greets, onRestart }: MainProps) {
   const [place, setPlace] = useState(fromHash);
   const page = tabOf(place);
   const settings = useSettings();
@@ -65,7 +65,7 @@ export default function Main({ onRestart }: MainProps) {
             ))}
           </ul>
         </nav>
-        <Resident agent={agent} shortcut={shortcut} turnedOff={settings.settings?.microphone_off ?? false} />
+        <Resident agent={agent} greets={greets} shortcut={shortcut} turnedOff={settings.settings?.microphone_off ?? false} />
       </aside>
       <main ref={content} className="page" key={page} tabIndex={-1}>
         <div className="page-column">
@@ -110,13 +110,24 @@ function status(agent: State, shortcut: string, isOff: boolean): [string, string
   }
 }
 
+/** If he has not looked out of the notch by then, he is not going to, in milliseconds. */
+const GREETS = 3000;
 /**
  * Tip at the foot of the sidebar. Asleep only when the microphone is truly off.
  */
-function Resident({ agent, shortcut, turnedOff }: { agent: State; shortcut: string; turnedOff: boolean }) {
+function Resident({ agent, greets, shortcut, turnedOff }: { agent: State; greets: boolean; shortcut: string; turnedOff: boolean }) {
   const settle = useSettle(), engine = useEngine(), permissions = usePermissions();
   const { phase } = agent;
   const resting = phase === "resting";
+  // He has just come home to the notch and is about to look out of it. Until he has said hello there he is not here, not for a moment.
+  const [isUp, setUp] = useState(greets), looksOut = useRef(false);
+  useEffect(() => {
+    if (!isUp) return;
+    if (phase === "done") { looksOut.current = true; return; }
+    if (looksOut.current || !resting) return setUp(false);
+    const timer = setTimeout(() => setUp(false), GREETS);
+    return () => clearTimeout(timer);
+  }, [isUp, phase, resting]);
   const isOff = turnedOff || (permissions !== null && !allowed(permissions.microphone));
   const asleep = resting && !agent.microphone && agent.waits.length === 0;
   const slept = useRef(asleep);
@@ -136,11 +147,11 @@ function Resident({ agent, shortcut, turnedOff }: { agent: State; shortcut: stri
     else if (does === "control" || does === "screen" || does === "microphone") void turnOn(does, permissions?.[does] === "unknown").catch(() => {});
     else settle[does]();
   };
-  const [title, words] = needs ? [needs.title, needs.words] : status(agent, shortcut, isOff);
+  const [title, words] = isUp ? [t("Home"), t("Look at the top of the screen.")] : needs ? [needs.title, needs.words] : status(agent, shortcut, isOff);
   return (
     <div className="resident">
-      {/* While Tip is out on the desktop its place stays empty. */}
-      <div className="resident-tip" data-out={phase === "driving" || agent.yourTurn !== null || undefined}><TipView size={120} phase={pose} /></div>
+      {/* While Tip is out on the desktop its place stays empty, and when he has just come home to the notch there is only one of him. */}
+      <div className="resident-tip" data-out={phase === "driving" || agent.yourTurn !== null || isUp || undefined}><TipView size={120} phase={pose} /></div>
       <div role="status"><p className="resident-title">{title}</p><p className="resident-words"><bdi>{words}</bdi></p></div>
       {needs?.share != null && <div className="bar" role="progressbar" aria-label={needs.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(needs.share * 100)}><i style={{ transform: `scaleX(${needs.share})` }} /></div>}
       {needs && settle.failed && <p className="problem" role="alert">{t("That did not work. Try again in a moment.")}</p>}

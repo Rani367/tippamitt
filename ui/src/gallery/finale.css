@@ -1,0 +1,9 @@
+html, body { margin: 0; overflow: hidden; background: #1c2233; }
+.screen { position: absolute; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; }
+.screen .desktop, .screen .desktop-notch { position: absolute; }
+.screen .desktop-notch { z-index: 9; }
+.screen .desktop-note { display: none; }
+.screen iframe { position: absolute; border: 0; background: transparent; }
+.screen .tour { z-index: 1; border-radius: 12px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 22px 60px rgb(0 0 0 / 0.42); }
+.screen .companion, .screen .layer { z-index: 3; pointer-events: none; }
+.screen .layer { inset: 0; width: 100%; height: 100%; color-scheme: normal; }

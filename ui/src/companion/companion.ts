@@ -106,6 +106,8 @@ export class Companion {
   #reported: Size = { w: 0, h: 0 };
   /** What Tip is going to do once he leans out. */
   #next: TipPhase | null = null;
+  /** He has come for the first time, and waves once he can be seen. */
+  #waves = false;
   #fading: Animation | null = null;
   #queued = false;
   #askId = "";
@@ -582,8 +584,9 @@ export class Companion {
     this.#tip.lookAt(null);
     // While Tip works on the desktop the hollow is empty, and one of his mitts keeps his place.
     this.#perch.mode = view === "hidden" ? "in" : isOut(view) ? "away" : "out";
-    // Tip only claps for a result it has checked.
-    this.#next = view === "done" && !this.#state.finished?.verified ? "resting" : POSE[view];
+    // Tip only claps for a result it has checked, and whoever waves does not clap.
+    this.#waves = view === "done" && this.#state.waves;
+    this.#next = this.#waves || (view === "done" && !this.#state.finished?.verified) ? "resting" : POSE[view];
     if (this.#perch.hidden && view !== "hidden") this.#tip.setPhase("resting");
   }
 
@@ -598,6 +601,8 @@ export class Companion {
     if (this.#next && rise > LEANS) {
       this.#tip.setPhase(this.#next);
       this.#next = null;
+      if (this.#waves) void this.#tip.play("wave", { side: "left" });
+      this.#waves = false;
     }
     this.#seat.style.transform = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px)`;
     // The rim hides what is still inside, along its own curve. Feet and tail swing over it last.

@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 
 const page = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
-// The gallery is a review page. It is served in development and left out of the app.
+// The gallery and finale.html are review pages. They are served in development and left out of the app.
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
   clearScreen: false,
@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => ({
       input: {
         index: page("index.html"),
         companion: page("companion.html"),
+        flight: page("flight.html"),
         ...(mode === "gallery" ? { gallery: page("gallery.html") } : {}),
       },
     },

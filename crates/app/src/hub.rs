@@ -2,6 +2,7 @@
 //! with nothing lost or repeated in between. Knows nothing about windows, so it can be tested on its own.
 
 use crate::{
+    flight::News,
     progress::Progress,
     settings::Settings,
     types::{
@@ -152,6 +153,7 @@ pub struct Hub {
     hover: Topic<Latest<bool>>,
     settings: Topic<Latest<Settings>>,
     pages: Topic<Nothing<Page>>,
+    flight: Topic<Nothing<News>>,
     newest: watch::Sender<Signal>,
     tap: OnceLock<Tap>,
     keeper: OnceLock<Keeper>,
@@ -169,6 +171,7 @@ impl Default for Hub {
             hover: Topic::default(),
             settings: Topic::default(),
             pages: Topic::default(),
+            flight: Topic::default(),
             newest: watch::Sender::new(Signal::default()),
             tap: OnceLock::new(),
             keeper: OnceLock::new(),
@@ -274,6 +277,15 @@ impl Hub {
         self.pages.publish(&page);
     }
 
+    /// What becomes of Tip's flight out of the tour.
+    pub(crate) fn flight(&self, news: &News) {
+        self.flight.publish(news);
+    }
+
+    pub(crate) fn on_flight(&self, owner: &str, id: SubscriberId, deliver: Deliver<News>) {
+        self.flight.subscribe(id, owner, deliver);
+    }
+
     pub(crate) fn on_notch(&self, owner: &str, id: SubscriberId, deliver: Deliver<Option<Notch>>) {
         self.notch.subscribe(id, owner, deliver);
     }
@@ -310,6 +322,7 @@ impl Hub {
         self.hover.drop_where(|s| gone(&s.owner, s.id));
         self.settings.drop_where(|s| gone(&s.owner, s.id));
         self.pages.drop_where(|s| gone(&s.owner, s.id));
+        self.flight.drop_where(|s| gone(&s.owner, s.id));
     }
 
     /// Passes the newest signal on, then waits out the gap. Sleeps for as long as the voice does not change.

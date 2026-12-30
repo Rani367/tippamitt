@@ -156,6 +156,8 @@ pub enum UiEvent {
         id: String,
         text: String,
     },
+    /// Tip is at the notch for the first time, and waves. The phase is `Done`, and what he says comes as `Finished`.
+    Hello,
     Finished {
         summary: String,
         verified: bool,

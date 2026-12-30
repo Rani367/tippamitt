@@ -4,7 +4,7 @@ use crate::{
     Clip, Cue, Facts, Library, Output, SoundError, Surroundings,
     mixer::{Bus, Desk, Mixer, Order, Voice, When},
     rules::{Ear, HEADS_UP, Playing, Rules, Verdict},
-    score::{self, FLIGHT, Score},
+    score::{self, FLIGHT, Score, UPBEAT},
     shelf::{Answer, Dice, Errand, Helper, Shelf},
 };
 use rtrb::Consumer;
@@ -36,9 +36,7 @@ const AWAY: Duration = Duration::from_millis(250);
 const HUSH: Duration = Duration::from_millis(60);
 /// One sound takes the place of another.
 const CUT: Duration = Duration::from_millis(40);
-/// The rush of the leap ends with the flight.
-const RUSH: Duration = Duration::from_millis(150);
-/// From the order to leap to the leap, in samples, so that everything about it is in time: 10 ms.
+/// From the order to leap to the first sample of its music, so that everything about it is in time: 10 ms.
 const PUSH: u64 = 480;
 /// Repeated sounds differ by up to so many decibels.
 const SOFTER_BY: f32 = 1.5;
@@ -63,8 +61,10 @@ fn files(cues: &'static [Cue]) -> impl Iterator<Item = &'static str> {
 pub enum Tour {
     /// On the way to this stop, or there. The first one is 0.
     At(usize),
-    /// Tip pushes off, and lands 1.25 s later.
+    /// The run-up begins. Tip pushes off 0.17 s later, and lands a bar of the music after that.
     Leap,
+    /// He is home already, because nobody wanted to wait for him.
+    Cut,
     Over,
 }
 
@@ -587,6 +587,12 @@ impl Worker {
                 self.has_leapt = true;
                 self.leap();
             }
+            Tour::Cut => {
+                self.fade_out(HUSH);
+                let (now, mut orders) = (self.now(), Vec::new());
+                self.score.stop(now, samples(BACK / 2), &mut orders);
+                self.order(orders);
+            }
             Tour::Over => {
                 self.tour = None;
                 let (now, mut orders) = (self.now(), Vec::new());
@@ -607,14 +613,14 @@ impl Worker {
         self.follow_forest();
     }
 
-    /// He pushes off, and both feet are in the notch 1.25 s later. All of it hangs on one sample.
+    /// He pushes off, and has hold of the notch a bar later. All of it hangs on one sample.
     fn leap(&mut self) {
         // It is there already, unless he leaves in a great hurry. Unpacking these few seconds takes no time.
         if self.music_is_on && self.library.entry(score::LEAP_PIECE).is_some() {
             self.clip(score::LEAP_PIECE);
         }
         let (now, mut orders) = (self.now(), Vec::new());
-        let off = now + PUSH;
+        let off = now + PUSH + UPBEAT;
         let lands = off + FLIGHT;
         if self.music_is_on {
             self.score
@@ -627,18 +633,13 @@ impl Worker {
         let Some(leap) = self.rules.playing().copied() else {
             return;
         };
-        self.order([Order::Fade {
-            id: leap.id,
-            at: lands,
-            length: samples(RUSH),
-        }]);
         let landing = Cue::Landing.takes()[0];
         if let Some(clip) = self.clip(landing) {
             let id = self.start(Bus::Cue, clip, When::At(lands), 1.0);
             self.rules.begins(Playing {
                 cue: Cue::Landing,
                 id,
-                began: leap.began + time(FLIGHT as usize),
+                began: leap.began + time((UPBEAT + FLIGHT) as usize),
                 heard: self.heard(landing),
             });
         }

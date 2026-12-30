@@ -317,7 +317,7 @@ fn he_lands_when_the_flight_is_over() {
     wait(1_200);
     let from = room.heard().len();
     room.player.tour(Tour::Leap);
-    wait(1_600);
+    wait(2_400);
     let out = &room.heard()[from..];
     // Both stand on the forest, whose level is known by then.
     let steps: Vec<usize> = (100..out.len())
@@ -330,6 +330,23 @@ fn he_lands_when_the_flight_is_over() {
         "{}",
         second - first
     );
+}
+
+#[test]
+fn nothing_lands_when_the_flight_is_cut_short() {
+    let room = Room::with(with_music());
+    room.player.tour(Tour::At(5));
+    wait(1_200);
+    room.player.tour(Tour::Leap);
+    wait(500);
+    assert!(room.last_level() > 0.1);
+    room.player.tour(Tour::Cut);
+    wait(700);
+    let from = room.heard().len();
+    wait(1_600);
+    assert!(room.heard()[from..].iter().all(|s| *s == 0.0));
+    room.player.tour(Tour::Over);
+    assert_smooth(&room.heard());
 }
 
 #[test]
@@ -444,7 +461,7 @@ fn the_music_climbs_along_and_makes_room() {
     wait(700);
     is(0.40);
     // It rings out, and then the loudspeaker is closed.
-    wait(2_800);
+    wait(3_200);
     assert!(!room.is_open());
     assert_smooth(&room.heard());
 }

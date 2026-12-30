@@ -1,10 +1,10 @@
 import file from "../../../../assets/forest/export/scene.json";
+import { add, clamp, cross, dot, mix, RAD, sub, UP, unit, type V3 } from "../space.ts";
 
 /*
  * The numbers of the forest: the seven stops, the trunk, and what sky, air and lamps do at each hour.
  * World space is Blender's: z is up and the camera looks towards +y. assets/forest/README.md explains every value.
  */
-export type V3 = readonly [number, number, number];
 type V2 = readonly [number, number];
 
 /** A soft lamp. `at` is right, back and up from Tip's seat. */
@@ -35,17 +35,6 @@ export const NUMBERS = file as unknown as Numbers;
 NUMBERS.stops[1]!.tree = 0.52;
 export const STOPS = NUMBERS.stops.length;
 export const LAST = STOPS - 1;
-
-export const RAD = Math.PI / 180;
-export const UP: V3 = [0, 0, 1];
-export const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
-export const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
-export const smooth = (a: number, b: number, n: number): number => { const t = clamp((n - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-export const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-export const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-export const unit = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Any two sets of numbers of the same shape. */
 export function blend<T>(a: T, b: T, t: number): T {

@@ -73,6 +73,7 @@ pub enum Moment {
     Climb { way: Way, to: Stop },
     Landed,
     Leap,
+    Cut,
     Button,
     Acorn,
     Settled,
@@ -99,6 +100,7 @@ pub fn follow(sounds: &dyn Sounds, moment: Moment) {
             }
         }
         Moment::Leap => return sounds.tour(Tour::Leap),
+        Moment::Cut => return sounds.tour(Tour::Cut),
         Moment::Over => return sounds.tour(Tour::Over),
         Moment::Ready => return sounds.warm(),
         // Seen, and said aloud by VoiceOver. The music goes on.
@@ -391,6 +393,7 @@ mod tests {
             (json!({ "type": "landed", "stop": "home" }), vec!["Paw"]),
             (json!({ "type": "acorn", "count": 3 }), vec!["Memory"]),
             (json!({ "type": "leap" }), vec!["Leap"]),
+            (json!({ "type": "cut" }), vec!["Cut"]),
             (json!({ "type": "settled" }), vec![]),
             (json!({ "type": "over" }), vec!["Over"]),
             (json!({ "type": "switch", "on": false }), vec!["SwitchOff"]),

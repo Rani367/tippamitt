@@ -11,6 +11,7 @@ mod commands;
 mod companion;
 mod demo;
 mod dialogs;
+mod flight;
 mod gate;
 mod geometry;
 mod history;
@@ -72,6 +73,11 @@ pub fn run() -> ExitCode {
                 forget(webview.app_handle(), webview.label());
             }
         })
+        .on_web_content_process_terminate(|webview| {
+            if webview.label() == flight::LABEL {
+                flight::follow(webview.app_handle(), flight::State::Over);
+            }
+        })
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
                 let app = window.app_handle();
@@ -84,6 +90,7 @@ pub fn run() -> ExitCode {
         })
         .setup(move |app| {
             companion::prepare(app.handle());
+            flight::manage(app.handle());
             let shell = Shell::start(
                 app.handle(),
                 backend.clone(),
@@ -123,6 +130,7 @@ pub fn run() -> ExitCode {
         RunEvent::Reopen { .. } => window::open(app, None),
         RunEvent::Exit => {
             if let Some(shell) = app.try_state::<Arc<Shell>>() {
+                flight::quit(app);
                 shell.shut_down();
             }
         }
@@ -131,12 +139,13 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// A page is gone or starts over, and with it whatever it had asked for.
+/// A page is gone or starts over, and with it whatever it had asked for. On the main thread.
 fn forget(app: &tauri::AppHandle, label: &str) {
     let shell = app.state::<Arc<Shell>>();
     shell.hub.forget(label);
     // Only the tour asks for practice. Without this, a closed window would leave the shortcut without effect.
     if label == window::LABEL {
+        flight::end(app);
         shell.command(UiCommand::Practice { on: false });
         shell.backend.moment(sounds::Moment::Over);
     }

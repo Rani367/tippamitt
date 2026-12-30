@@ -30,6 +30,16 @@ description = "Only the companion has a hollow"
 commands.allow = ["on_hover", "resize_companion", "companion_visible"]
 
 [[permission]]
+identifier = "bridge-flight"
+description = "Only the layer of the flight knows how it goes"
+commands.allow = ["flight_is"]
+
+[[permission]]
+identifier = "bridge-flight-news"
+description = "The tour and the layer of the flight"
+commands.allow = ["on_flight"]
+
+[[permission]]
 identifier = "bridge-main"
 description = "Setup, models, app rules, history, memory, routines, languages, settings and removal"
 commands.allow = [
@@ -57,6 +67,10 @@ commands.allow = [
   "version",
   "save_settings",
   "finish_onboarding",
+  "prepare_flight",
+  "fly",
+  "end_flight",
+  "welcome",
   "open_storage",
   "restart",
   "uninstall",

@@ -169,7 +169,7 @@ Nobody has listened to it yet. What numbers cannot tell: whether the old piano i
 | `tempo`, `beats` | Beats a minute and beats in a bar, the same everywhere |
 | `loops` | The first sample of a loop and the one after its last. Left out, it is the whole file. A loop needs whole bars, to within 1 ms |
 | `lifts` | Bars after which the next loop begins. Left out, as many as fit. The rest of the file rings on over it |
-| `lands` | The sample of `leap.wav` at which Tip lands. He flies for 1.25 s, so the piece is entered 60,000 samples before that |
+| `lands` | The sample of `leap.wav` at which Tip lands. He pushes off on the first beat, 7,680 samples in, and flies for one bar of 90,000, so the whole run-up is heard |
 
 **The music:** "Two Warm Paws", in 6/8 with 64 beats a minute, so a bar has 90,000 samples. F major, F major, D minor, B flat major, F major, F major from the foot of the tree up. Every loop has twelve bars, and every lift one. It was made with a later `band.py` than the one here, and its scores are not in this folder, so the files cannot be made again from it.
 
@@ -180,8 +180,8 @@ Nobody has listened to it yet. What numbers cannot tell: whether the old piano i
 - Whoever moves on too late for the whole fade leaves at the next line.
 - A loop is always entered from the lift that was written to lead into it, also on the way down and after a long way: `lift-3` leads to stop 4 from everywhere, and `lift-1` to stops 1 and 2.
 - Whoever turns back before the fade hears nothing of it. After that the lift is played to its end, and the way goes on from there.
-- The leap does not wait for a bar line, because Tip does not. The loop is gone 0.29 s after he leaps.
+- The leap does not wait for a bar line, because Tip does not. The loop is gone 0.29 s after its run-up has begun.
 
-The test `the_app_joins_the_music_as_its_composer_did` compares the way up with the composer's own, sample by sample, apart from the 0.29 s after the leap. The composer wrote no way down and no change of mind. Those have tests of their own beside it, with pretended music.
+The test `the_app_joins_the_music_as_its_composer_did` compares the way up with the composer's own, sample by sample, apart from the 0.29 s in which the loop gives way to the leap. The composer wrote no way down and no change of mind. Those have tests of their own beside it, with pretended music.
 
 `signature.wav` is left out, because nothing in the app plays it yet. The music plays 6 dB below its own loudness, so that the small sounds are heard over it (`GAIN` in `crates/sound/src/score.rs`).

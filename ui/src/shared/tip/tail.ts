@@ -1,10 +1,10 @@
-import { add, type Bark, clamp, deepIn, dot, mix, RAD, sub, unit, type V3 } from "../shared/forest/index.ts";
-import type { Trunk } from "../shared/tip/limbs.ts";
-import { INDEX } from "../shared/tip/pose.ts";
-import { type Affine, apply, TAIL_ROOT } from "../shared/tip/skeleton.ts";
+import { add, clamp, dot, mix, RAD, sub, unit, type V3 } from "../space.ts";
+import type { Trunk } from "./limbs.ts";
+import { INDEX } from "./pose.ts";
+import { type Affine, apply, TAIL_ROOT } from "./skeleton.ts";
 
 /*
- * Tip's tail while he climbs: four points on a string that hangs on him. Each one wants to lie to the one before it as in
+ * Tip's tail while he climbs or flies: four points on a string that hangs on him. Each one wants to lie to the one before it as in
  * the shape he gives his tail, and has its own weight, so that every move of his runs down to the tip a little later.
  */
 
@@ -31,10 +31,14 @@ function near(way: V3, to: V3, least: number): V3 {
 }
 
 const POINTS = (["t1", "t2", "t3", "t4"] as const).map((part) => [INDEX[`${part}x`], INDEX[`${part}y`], INDEX[`${part}z`]] as const);
+/** How deep a point is in what he keeps out of, less than nothing outside of it, and the way straight out. */
+export type Wood = (at: V3) => { deep: number; out: V3 };
+const AIR_ONLY: Wood = () => ({ deep: -Infinity, out: [0, 0, 0] });
+
 /** The four points of the tail of a pose. */
 const pointsOf = (pose: ArrayLike<number>): V3[] => POINTS.map(([x, y, z]) => [pose[x]!, pose[y]!, pose[z]!]);
 /** How far each point of a tail that lies there is from the wood, and no further than its fur needs. */
-export const liesOff = (bark: Bark, pose: ArrayLike<number>, out: Affine): number[] => pointsOf(pose).map((p) => Math.min(THICK, -deepIn(bark, apply(out, p)).deep));
+export const liesOff = (wood: Wood, pose: ArrayLike<number>, out: Affine): number[] => pointsOf(pose).map((p) => Math.min(THICK, -wood(apply(out, p)).deep));
 
 export class Tail {
   /** In the world, its root first. */
@@ -59,15 +63,15 @@ export class Tail {
   /** Where its parts are in the world. */
   get at(): readonly V3[] { return this.#at; }
 
-  /** One step of so many seconds from where it was to how it lies in the pose `like`. `pose` then has it where it is. `bark`: what it keeps out of. `lies`: on his way to a seat and on it he carries it, and there each part may come as near to the wood as it lies in the end, or null. */
-  step(dt: number, pose: Float64Array, { out, home }: Trunk, like: ArrayLike<number>, bark: Bark, lies: readonly number[] | null): void {
+  /** One step of so many seconds from where it was to how it lies in the pose `like`. `pose` then has it where it is. `wood`: what it keeps out of, if there is anything. `lies`: on his way to a seat and on it he carries it, and there each part may come as near to the wood as it lies in the end, or null. */
+  step(dt: number, pose: Float64Array, { out: from, home }: Trunk, like: ArrayLike<number>, wood: Wood = AIR_ONLY, lies: readonly number[] | null = null): void {
     const { stiff, calm, turns } = lies ? FIRM : LOOSE;
-    const at = this.#at, speed = this.#speed, own = [TAIL_ROOT, ...pointsOf(like)], root = apply(out, TAIL_ROOT);
+    const at = this.#at, speed = this.#speed, own = [TAIL_ROOT, ...pointsOf(like)], root = apply(from, TAIL_ROOT);
     speed[0] = sub(root, at[0]!).map((n) => n / dt) as unknown as V3;
     at[0] = root;
-    let before = unit(sub(apply(out, own[1]!), root)), bent = before;
+    let before = unit(sub(apply(from, own[1]!), root)), bent = before;
     for (let i = 1; i < own.length; i++) {
-      const wish = sub(apply(out, own[i]!), apply(out, own[i - 1]!)), was = add(at[i]!, sub(apply(out, this.#own[i]!), at[i]!), turns), k = STIFF[i - 1]! * stiff, v = speed[i]!, along = speed[i - 1]!;
+      const wish = sub(apply(from, own[i]!), apply(from, own[i - 1]!)), was = add(at[i]!, sub(apply(from, this.#own[i]!), at[i]!), turns), k = STIFF[i - 1]! * stiff, v = speed[i]!, along = speed[i - 1]!;
       const last = (this.#longs[i - 1] = mix(this.#longs[i - 1]!, long(sub(own[i]!, own[i - 1]!)), GROWS * dt));
       const pull = sub(add(at[i - 1]!, wish), was);
       let faster = v.map((n, c) => n + (k * k * pull[c]! - 2 * calm * k * (n - along[c]!) - AIR * n) * dt) as unknown as V3;
@@ -76,11 +80,11 @@ export class Tail {
       // As long as it is, not folded, and out of the wood, but no faster than it moves.
       const way = near(unit(sub(add(was, faster, dt), at[i - 1]!)), before, Math.min(BENDS, dot(bent, unit(wish))));
       bent = unit(wish);
-      const next = add(at[i - 1]!, way, last), wood = deepIn(bark, next);
+      const next = add(at[i - 1]!, way, last), { deep, out } = wood(next);
       // Whatever has come out of the wood does not sink back into it, also where it lies in it a little in the end.
-      const push = clamp(wood.deep + (lies ? Math.max(lies[i - 1]!, Math.min(-SINKS, -this.#deep[i - 1]!)) : THICK), 0, FASTEST * dt);
-      at[i] = add(next, wood.out, push);
-      this.#deep[i - 1] = wood.deep - push;
+      const push = clamp(deep + (lies ? Math.max(lies[i - 1]!, Math.min(-SINKS, -this.#deep[i - 1]!)) : THICK), 0, FASTEST * dt);
+      at[i] = add(next, out, push);
+      this.#deep[i - 1] = deep - push;
       before = unit(sub(at[i]!, at[i - 1]!));
       speed[i] = sub(at[i]!, was).map((n) => n / dt) as unknown as V3;
     }

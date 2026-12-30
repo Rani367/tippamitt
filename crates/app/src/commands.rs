@@ -3,6 +3,8 @@
 
 use crate::{
     companion, dialogs,
+    flight::{self, News, State as FlightState},
+    geometry::Way,
     hub::{Deliver, SubscriberId},
     shell::Shell,
     sounds::Moment,
@@ -40,7 +42,7 @@ macro_rules! commands {
 }
 
 commands! {
-    on_event, on_signal, on_download, on_permissions, on_engine, on_notch, on_hover, on_settings, on_page, off,
+    on_event, on_signal, on_download, on_permissions, on_engine, on_notch, on_hover, on_settings, on_page, on_flight, off,
     send,
     permissions, request_permission, open_permission_settings, allow_app,
     hardware, models, download_model, pause_download, cancel_download, activate_model, remove_model, add_local_model, engine,
@@ -49,7 +51,8 @@ commands! {
     memory, save_memory, routines, save_routine, remove_routine, restore_routine,
     speech_languages, moment,
     settings, save_settings, version,
-    notch, resize_companion, show_main_window, finish_onboarding, open_storage, restart, uninstall,
+    notch, resize_companion, show_main_window, finish_onboarding,
+    prepare_flight, fly, flight_is, end_flight, welcome, open_storage, restart, uninstall,
     companion_visible,
 }
 
@@ -168,6 +171,13 @@ fn on_page(window: WebviewWindow, shell: State<'_, Arc<Shell>>, channel: Channel
     shell
         .hub
         .on_page(window.label(), channel.id(), json_to(channel));
+}
+
+#[tauri::command]
+fn on_flight(window: WebviewWindow, shell: State<'_, Arc<Shell>>, channel: Channel<Value>) {
+    shell
+        .hub
+        .on_flight(window.label(), channel.id(), json_to::<News>(channel));
 }
 
 #[tauri::command]
@@ -373,6 +383,33 @@ async fn finish_onboarding(shell: State<'_, Arc<Shell>>) -> Answer {
         .map(drop)
 }
 
+/// While nothing moves, because making a page holds everything up for a moment.
+#[tauri::command]
+async fn prepare_flight(app: AppHandle) -> Answer {
+    on_main(&app, flight::prepare).await
+}
+
+/// `leap` is for the page of the layer alone.
+#[tauri::command]
+async fn fly(window: WebviewWindow, app: AppHandle, leap: Value) -> Answer<Option<Way>> {
+    on_main(&app, move |app| flight::fly(app, &window, leap)).await
+}
+
+#[tauri::command]
+async fn flight_is(app: AppHandle, state: FlightState) -> Answer {
+    on_main(&app, move |app| flight::follow(app, state)).await
+}
+
+#[tauri::command]
+async fn end_flight(app: AppHandle, fades: bool) -> Answer {
+    on_main(&app, if fades { flight::cut } else { flight::end }).await
+}
+
+#[tauri::command]
+fn welcome(shell: State<'_, Arc<Shell>>) {
+    shell.welcome();
+}
+
 /// The demo touches nothing outside itself.
 #[tauri::command]
 async fn open_storage(shell: State<'_, Arc<Shell>>) -> Answer {
@@ -538,6 +575,27 @@ mod tests {
         ] {
             assert!(!reach.contains(guarded), "{guarded}");
         }
+    }
+
+    /// It lies over the whole display, so it can draw and nothing else.
+    #[test]
+    fn the_layer_of_the_flight_can_only_tell_how_it_goes() {
+        let capability: Value =
+            serde_json::from_str(include_str!("../capabilities/flight.json")).unwrap();
+        assert_eq!(capability["windows"], json!([flight::LABEL]));
+        assert_eq!(
+            capability["permissions"],
+            json!(["bridge-flight", "bridge-flight-news"])
+        );
+        let reach: BTreeSet<String> = permission_sets()
+            .into_iter()
+            .filter(|(id, _)| id.starts_with("bridge-flight"))
+            .flat_map(|(_, names)| names)
+            .collect();
+        assert_eq!(
+            reach,
+            BTreeSet::from(["flight_is".to_owned(), "on_flight".to_owned()])
+        );
     }
 
     #[test]

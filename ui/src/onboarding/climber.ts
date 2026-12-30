@@ -5,7 +5,7 @@ import { bend, besideHead, blendTouch, elbowOf, isHand, jointOf, type Limb, LIMB
 import { arm, both, type Hand, INDEX, type Param, type Partly, tail } from "../shared/tip/pose.ts";
 import { type Affine, apply, inverse, turn } from "../shared/tip/skeleton.ts";
 import { Springs } from "../shared/tip/spring.ts";
-import { liesOff, Tail } from "./tail.ts";
+import { liesOff, Tail, type Wood } from "../shared/tip/tail.ts";
 
 /*
  * Tip on his way up or down the tree, as a flying squirrel does it: he gathers himself and throws both mitts forward, they
@@ -276,7 +276,7 @@ export class Climber {
       if (grip.is === "free" && isHand(limb) && !this.#sitting) {
         const own = touchOf(pose, limb), clear = this.#clear(limb, besideHead(pose, limb, this.#clear(limb, within(limb, trunk, own, FOLDED), trunk, 0.14)), trunk);
         // His elbow gives way half as far, and only leans towards where it would be if he held on.
-        bend(pose, limb, trunk, clear, add(elbowOf(pose, limb), sub(clear.at, own.at), 0.5), 0.6);
+        bend(pose, limb, trunk, clear, 1, add(elbowOf(pose, limb), sub(clear.at, own.at), 0.5), 0.6);
       }
       this.#touches[limb] = touchOf(pose, limb);
       if (isHand(limb)) this.#elbows[limb] = elbowOf(pose, limb);
@@ -287,7 +287,8 @@ export class Climber {
     const hops = this.#move?.hops, seat = hops ?? this.#seat, sits = this.#sits(seat), like = Float64Array.from(sits);
     for (const name in this.#aim) like[INDEX[name as Param]] = this.#aim[name as Param]!;
     const carries = this.#sitting || hops !== undefined || (seat === LAST && !this.#move?.cling);
-    this.#tail.step(STEP, pose, trunk, like, this.bark, carries ? liesOff(this.bark, sits, placeOf(SEATS[seat]!)) : null);
+    const wood: Wood = (at) => deepIn(this.bark, at);
+    this.#tail.step(STEP, pose, trunk, like, wood, carries ? liesOff(wood, sits, placeOf(SEATS[seat]!)) : null);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -302,7 +303,7 @@ export class Climber {
     const hand = isHand(limb), over = Math.sin(Math.PI * e), now = blendTouch(blendTouch(grip.from, grip.rest, smooth(0, 1, e)), within(limb, trunk, goal), smooth(hand ? 0.1 : 0.5, 1, e));
     const through = { ...now, at: add(now.at, hand ? [sideOf(limb) * 0.22, 0.12, 0] : [sideOf(limb) * 0.08, 0.12, 0], over) };
     const clear = this.#clear(limb, hand ? within(limb, trunk, through, FOLDED * smooth(0, 0.2, e)) : through, trunk);
-    bend(pose, limb, trunk, hand ? this.#clear(limb, besideHead(pose, limb, clear), trunk) : clear, grip.elbow, hand ? 1 - smooth(0, 0.5, e) : 0);
+    bend(pose, limb, trunk, hand ? this.#clear(limb, besideHead(pose, limb, clear), trunk) : clear, 1, grip.elbow, hand ? 1 - smooth(0, 0.5, e) : 0);
     return grip;
   }
 

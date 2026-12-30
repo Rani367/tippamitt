@@ -1,5 +1,6 @@
 // The complete interface between the web UI and Rust. The Rust side mirrors these names exactly.
 
+import type { Start, Way } from "../flight/flight.ts";
 import type { Moment } from "../onboarding/moments.ts";
 
 export type Phase = "resting" | "listening" | "thinking" | "driving" | "asking" | "yielded" | "done" | "stuck";
@@ -42,6 +43,8 @@ export type UiEvent =
   | { type: "heads_up"; id: string; verb: string; target: string; app: string; seconds: number }
   | { type: "heads_up_over"; id: string; went_ahead: boolean }
   | { type: "question"; id: string; text: string }
+  /** He is at the notch for the first time, and waves. The phase is `done`, and what he says comes as `finished`. */
+  | { type: "hello" }
   | { type: "finished"; summary: string; verified: boolean; seconds: number; steps: number }
   /** With a permission, allowing it in System Settings solves the problem. */
   | { type: "problem"; title: string; fix: string; permission: PermissionKind | null }
@@ -250,6 +253,11 @@ export interface Settings {
 /** Live voice, up to 60 times a second. Read it in requestAnimationFrame, never through React state. */
 export interface Signal { level: number; speaking: boolean; bands: Float32Array }
 
+/** Tip sets off for the notch. `began`: when he was called, in Unix milliseconds, so that every window has him at the same place. */
+export interface Leap { began: number; start: Start }
+/** What becomes of the flight. The layer hears of `off`, and of `cut` when somebody would rather have him home at once. The tour hears of the others: he can be seen on the display now, and he is home. */
+export type FlightNews = { type: "off"; leap: Leap; way: Way } | { type: "cut" } | { type: "seen" } | { type: "over" };
+
 /** Size of the physical notch in points, or null when the display has none. */
 export interface Notch { width: number; height: number }
 
@@ -268,6 +276,7 @@ export interface Bridge {
   onSettings(handler: (settings: Settings) => void): () => void;
   /** Go to this page. The first page of a new window is in its address, as in `index.html#memory`, so nothing is sent at first. */
   onPage(handler: (page: Page) => void): () => void;
+  onFlight(handler: (news: FlightNews) => void): () => void;
 
   send(command: UiCommand): Promise<void>;
 
@@ -320,6 +329,16 @@ export interface Bridge {
   resizeCompanion(width: number, height: number): Promise<void>;
   showMainWindow(page?: Page): Promise<void>;
   finishOnboarding(): Promise<void>;
+  /** Makes the layer for Tip's flight out of the tour. It is clear, and takes no clicks. */
+  prepareFlight(): Promise<void>;
+  /** Off he goes, over the layer. Null if it is not ready, and then nothing is shown there. */
+  fly(leap: Leap): Promise<Way | null>;
+  /** From the layer itself: it can draw him, he is seen on it, or it is empty again and may go. */
+  flightIs(state: "ready" | "seen" | "over"): Promise<void>;
+  /** Takes the layer away, whatever it shows. `fades`: he may fade out, for a tenth of a second. */
+  endFlight(fades?: boolean): Promise<void>;
+  /** He is home for the first time. He looks out of the notch, waves, and says how to call him. */
+  welcome(): Promise<void>;
   /** The page of System Settings that says what fills the disk. */
   openStorage(): Promise<void>;
   /** Quits, and macOS opens Tippamitt again. A permission for the screen only counts from then on. */

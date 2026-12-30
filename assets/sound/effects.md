@@ -62,8 +62,8 @@ The names in the last column are those of `ui/src/onboarding/moments.ts`.
 | `page-up`, `page-down` | The camera sets off. In place of `button`, not after it | 0.50–0.54 s | -26 | `climb` |
 | `bark-1` to `bark-6` | Each mitten that takes hold of the bark, at that very moment, in a changing order. Skip every other one if they come faster than 0.25 s | 0.22–0.27 s | -28.5 | inside `climb` |
 | `paw-1` to `paw-4` | A foot on wood or moss, also his arrival on a branch | 0.2 s | -29 | `landed` |
-| `leap` | He pushes off, spreads his skin and is gone. The rush fades when the flight of 1.25 s ends | 1.25 s | -23.5 | `leap` |
-| `landing` | Both feet are in the notch: 1.25 s after `leap` begins | 1.0 s | -22 | with the first picture in the notch |
+| `leap` | He pushes off and spreads his skin. The rush is over before he is home | 1.25 s | -23.5 | `leap`, 0.17 s after it is told |
+| `landing` | Both mitts take hold of the notch: 1.875 s after `leap` begins, on the beat of the music. Not if Escape has cut the flight short (`cut`) | 1.0 s | -22 | inside `leap` |
 | `leaf-1` to `leaf-3` | His mitten brushes the leaves beside the branch as he leaps off. At most every 8 s | 0.48–0.61 s | -29 | inside `climb` |
 | `night-forest` | The bed. Under music it is 9 dB softer. Fade in over 2 s and out over 1 s. It goes round after exactly 2,304,000 samples | 48 s | -29.5 loudest, -33.8 integrated | from `stop` to `over` |
 
@@ -88,7 +88,6 @@ A clarinet or flute bends like speech, with a mitten in front of the bell. Play 
 - **Open the loudspeaker before a sound is needed.** Every sound begins within 2 ms of the start of the file. `night-forest` begins in the middle of the wind.
 - **Repeats:** `step`, `bark`, `paw` and `leaf` need a random choice that never takes the last one again, and a volume that differs by up to 1.5 dB.
 - **Everything above is in the code:** the rules in `crates/sound/src/rules.rs`, what belongs to which event of a task in `crates/app/src/agent/cues.rs`, and the moments of the tour in `crates/app/src/sounds.rs`.
-- **Not used yet:** `tip-hello` for the first time in the notch.
 
 ## Listening guide
 

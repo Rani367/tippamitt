@@ -1,12 +1,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AppEntry, Bridge, DownloadProgress, EngineStatus, Hardware, HistoryItem, Memory, Model, Notch, Page, Permissions, Routine, Settings, Signal, SpeechLanguage, UiEvent } from "./bridge.ts";
+import type { Way } from "../flight/flight.ts";
+import type { AppEntry, Bridge, DownloadProgress, EngineStatus, FlightNews, Hardware, HistoryItem, Memory, Model, Notch, Page, Permissions, Routine, Settings, Signal, SpeechLanguage, UiEvent } from "./bridge.ts";
 
 /**
  * The real bridge. Every method is a Tauri command with its own name in snake_case, and its arguments
  * keep their camelCase names, which is what Tauri maps to snake_case parameters by default.
  *
  * Streams: `on_event`, `on_signal`, `on_download`, `on_permissions`, `on_engine`, `on_notch`, `on_hover`,
- * `on_settings` and `on_page` each take a `channel` and keep sending to it until `off` is called with that channel's id.
+ * `on_settings`, `on_page` and `on_flight` each take a `channel` and keep sending to it until `off` is called with that channel's id.
  * Everything but the signal is JSON. The signal is raw little-endian f32: level, speaking (0 or 1), then the bands.
  */
 function stream<T>(command: string, handler: (message: T) => void): () => void {
@@ -47,6 +48,7 @@ export const tauriBridge: Bridge = {
   onHover: (handler) => stream<boolean>("on_hover", handler),
   onSettings: (handler) => stream<Settings>("on_settings", handler),
   onPage: (handler) => stream<Page>("on_page", handler),
+  onFlight: (handler) => stream<FlightNews>("on_flight", handler),
 
   send: (command) => invoke("send", { command }),
 
@@ -89,6 +91,11 @@ export const tauriBridge: Bridge = {
   resizeCompanion: (width, height) => invoke("resize_companion", { width, height }),
   showMainWindow: (page) => invoke("show_main_window", { page }),
   finishOnboarding: () => invoke("finish_onboarding"),
+  prepareFlight: () => invoke("prepare_flight"),
+  fly: (leap) => invoke<Way | null>("fly", { leap }),
+  flightIs: (state) => invoke("flight_is", { state }),
+  endFlight: (fades = false) => invoke("end_flight", { fades }),
+  welcome: () => invoke("welcome"),
   openStorage: () => invoke("open_storage"),
   restart: () => invoke("restart"),
   uninstall: () => invoke("uninstall"),

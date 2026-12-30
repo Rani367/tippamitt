@@ -1,4 +1,5 @@
-import { add, clamp, cross, mix, RAD, trunkAt, unit, type V3 } from "./numbers.ts";
+import { add, clamp, cross, mix, RAD, unit, type V3 } from "../space.ts";
+import { trunkAt } from "./numbers.ts";
 import type { Piece } from "./read.ts";
 
 /*

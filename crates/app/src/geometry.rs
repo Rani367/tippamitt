@@ -3,6 +3,7 @@
 
 use crate::types::Notch;
 use contract::Point;
+use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
@@ -75,6 +76,25 @@ impl Display {
             })
     }
 
+    /// The way home on this display from a window whose page lies there.
+    pub fn way(&self, page: Area) -> Way {
+        let Notch { width, height } = self.notch().unwrap_or(NO_NOTCH);
+        Way {
+            width: self.frame.w,
+            height: self.frame.h,
+            window: Corner {
+                x: page.x - self.frame.x,
+                y: self.frame.top() - page.top(),
+                width: page.w,
+            },
+            notch: Home {
+                x: self.middle() - self.frame.x,
+                width,
+                height,
+            },
+        }
+    }
+
     fn whole_pixels(&self, value: f64) -> f64 {
         let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
         (value * scale).round() / scale
@@ -99,6 +119,35 @@ impl Display {
     }
 }
 
+/// What Tip needs to know about the display on his flight, `Way` in `ui/src/flight/flight.ts`. From its upper left corner,
+/// y downwards.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Way {
+    pub width: f64,
+    pub height: f64,
+    /// The upper left corner of the window that he comes from, and how wide it is.
+    pub window: Corner,
+    pub notch: Home,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Corner {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+}
+/// The middle of the notch, or of the place where the hollow hangs without one, and its size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Home {
+    pub x: f64,
+    pub width: f64,
+    pub height: f64,
+}
+/// The hollow while it is closed on a display without a notch, as in `ui/src/companion/companion.ts`.
+const NO_NOTCH: Notch = Notch {
+    width: 150.0,
+    height: 0.0,
+};
+
 /// The display where the person is working, or else the one with the notch, or else the first.
 pub fn choose(displays: &[Display]) -> Option<&Display> {
     displays
@@ -106,6 +155,12 @@ pub fn choose(displays: &[Display]) -> Option<&Display> {
         .find(|d| d.has_keyboard)
         .or_else(|| displays.iter().find(|d| d.notch().is_some()))
         .or(displays.first())
+}
+
+/// Whether a point, seen from the upper left corner of this display, is on another one.
+pub fn is_elsewhere(displays: &[Display], here: &Display, x: f64, y: f64) -> bool {
+    let (x, y) = (here.frame.x + x, here.frame.top() - y);
+    !here.frame.contains(x, y) && displays.iter().any(|d| d.frame.contains(x, y))
 }
 
 /// The part of the panel that the hollow fills. It hangs from the middle of the upper edge.
@@ -341,6 +396,54 @@ mod tests {
                 assert!(panel.contains(x, y) && !hole.contains(x, y));
             }
         }
+    }
+
+    #[test]
+    fn the_way_home_is_measured_from_the_corner_of_the_display() {
+        let window = Area {
+            x: 216.0,
+            y: 131.0,
+            w: 1080.0,
+            h: 720.0,
+        };
+        let way = built_in().way(window);
+        assert_eq!((way.width, way.height), (1512.0, 982.0));
+        assert_eq!(
+            way.window,
+            Corner {
+                x: 216.0,
+                y: 131.0,
+                width: 1080.0
+            }
+        );
+        assert_eq!(
+            way.notch,
+            Home {
+                x: 756.0,
+                width: 185.0,
+                height: 32.0
+            }
+        );
+        // Another display, further left and higher up, and a window that hangs over its left edge.
+        let way = external().way(Area {
+            x: -2600.0,
+            y: 900.0,
+            ..window
+        });
+        assert_eq!(
+            way.window,
+            Corner {
+                x: -40.0,
+                y: 120.0,
+                width: 1080.0
+            }
+        );
+        assert_eq!((way.notch.x, way.notch.height), (1280.0, 0.0));
+        // Whoever is out of sight below the edge is still on his display, and whoever is on the other one is not.
+        let both = [built_in(), external()];
+        assert!(!is_elsewhere(&both, &built_in(), 900.0, 500.0));
+        assert!(!is_elsewhere(&both, &built_in(), 900.0, 1100.0));
+        assert!(is_elsewhere(&both, &built_in(), -300.0, 500.0));
     }
 
     #[test]

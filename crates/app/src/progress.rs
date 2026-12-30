@@ -84,8 +84,8 @@ impl Progress {
                     done: true,
                 });
             }
-            // The words of a practice are gone when the page is.
-            UiEvent::Practice { .. } => {}
+            // The words of a practice are gone when the page is, and nobody is greeted twice.
+            UiEvent::Practice { .. } | UiEvent::Hello => {}
         }
     }
 

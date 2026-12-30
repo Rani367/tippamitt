@@ -1,0 +1,6 @@
+{
+  "identifier": "flight",
+  "description": "The clear layer for Tip's flight out of the tour. It hears when he sets off, says how it goes, and can do nothing else.",
+  "windows": ["flight"],
+  "permissions": ["bridge-flight", "bridge-flight-news"]
+}

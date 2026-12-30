@@ -1,4 +1,4 @@
-import type { Lamps } from "../tip/shader.ts";
+import { ENCODE, type Lamps } from "../tip/shader.ts";
 
 /*
  * The materials of assets/forest/paint.py as small programs. World space is Blender's: z is up, the camera looks
@@ -8,11 +8,6 @@ const HEAD = /* glsl */ `precision highp float;
 precision highp int;
 `;
 
-const ENCODE = /* glsl */ `
-vec3 encode(vec3 c) {
-  c = clamp(c, 0.0, 1.0);
-  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-}`;
 const AIR = /* glsl */ `${ENCODE}
 uniform vec3 eye;
 uniform sampler2D skies;                     // 64 colours from 30 degrees below the horizon to 90 above, one row for each hour
@@ -389,20 +384,23 @@ void main() {
 }`;
 
 // ------------------------------------------------------------------ Tip
-/** The lamps of the forest for Tip. They come in his own space, so that his shaders need not know that he moves. */
-export const TIP: Lamps = {
-  key: "uniform vec3 KEY_AT;\n",
-  light: `${ENCODE}
+/** The lamps of the forest on Tip, as a function of this name. They come in his own space, so that his shaders need not know that he moves. */
+export const forestLight = (name: string): string => /* glsl */ `
 uniform vec3 keyLight, rimAt, rimLight, lampNear, lampLight, fillAt, fillLight, sunNear, sun, upward, under, over;
-const float VELVET = 0.35;
 
 float facing(vec3 n, vec3 to, float wrap) { return max(0.0, (dot(n, to) + wrap) / (1.0 + wrap)); }
-vec3 daylight(vec3 n, vec3 p, float open, float shone, float wrap) {
+vec3 ${name}(vec3 n, vec3 p, float open, float shone, float wrap) {
   float soft = 0.35 + 0.65 * open;
   return mix(under, over, 0.5 + dot(n, upward) / 3.0) * open + keyLight * facing(n, normalize(KEY_AT - p), wrap) * shone
     + (lampLight * facing(n, lampNear, wrap) + fillLight * facing(n, fillAt, wrap) + rimLight * facing(n, rimAt, wrap)) * soft
     + sun * max(0.0, dot(n, sunNear)) * soft * smoothstep(0.5, 0.95, open);
-}
+}`;
+/** How bright the forest is on the edge of plush. */
+export const FOREST_VELVET = 0.35;
+export const TIP: Lamps = {
+  key: "uniform vec3 KEY_AT;\n",
+  light: `${ENCODE}${forestLight("daylight")}
+const float VELVET = ${FOREST_VELVET};
 // Air and mist never come between him and us, as in the stills.
 vec3 finish(vec3 lit, vec3 p) { return encode(lit); }`,
 };
