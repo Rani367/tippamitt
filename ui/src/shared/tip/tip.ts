@@ -72,8 +72,9 @@ export class Tip {
   #breathes = false;
   #calm = false;
   #act: { gesture: Gesture; options: PlayOptions; score: Score; start: number; next: number; done: () => void; frame: Partly; prop: Prop | null; leap: Flight | null } | null = null;
-  /** The pose that somebody else gives him, picture for picture. */
+  /** The pose that somebody else gives him, step by step, and where everything was before the last step. */
   #led: Partly | null = null;
+  readonly #before: Float64Array;
   #offset = { x: 0, y: 0, scale: 1 };
   #raf = 0;
   #last = 0;
@@ -97,6 +98,7 @@ export class Tip {
     }, options.drawer);
     this.#base = this.#compile();
     this.#springs = new Springs(this.#base);
+    this.#before = this.#base.slice();
     for (let i = 0; i < PARAMS.length; i++) this.#springs.tune(i, 280, 30);
     for (const [names, stiffness, damping] of TUNING) for (const name of names) this.#springs.tune(INDEX[name], stiffness, damping);
 
@@ -211,9 +213,9 @@ export class Tip {
   }
 
   /**
-   * Moves him on by one picture for somebody who knows the place where he moves, instead of his own time. The springs
+   * Moves him on by one step for somebody who knows the place where he moves, instead of his own time. The springs
    * strive for `pose`, and then `hold` puts his limbs where they really are. Everything goes on from there without a
-   * jump when he is let go.
+   * jump when he is let go. It is seen with `show`.
    */
   lead(dt: number, pose: Partly, hold: (pose: Float64Array) => void): void {
     if (this.#dead) return;
@@ -222,12 +224,20 @@ export class Tip {
     this.#led = pose;
     this.#calm = false;
     this.#aim(performance.now(), false);
-    const { value, velocity } = this.#springs, before = value.slice();
+    const { value, velocity } = this.#springs, before = this.#before;
+    before.set(value);
     this.#springs.step(dt);
     const free = value.slice();
     hold(value);
     for (let i = 0; i < value.length; i++) if (value[i] !== free[i]) velocity[i] = Math.max(-FASTEST, Math.min(FASTEST, (value[i]! - before[i]!) / dt));
-    this.#figure.write(value, this.#shown);
+  }
+
+  /** Draws whoever is led, `share` of the way from the step before the last one to the last one. `hold` puts his limbs where they are at that moment. */
+  show(share: number, hold: (pose: Float64Array) => void): void {
+    if (this.#dead) return;
+    const pose = this.#springs.value.map((n, i) => this.#before[i]! + (n - this.#before[i]!) * share);
+    hold(pose);
+    this.#figure.write(pose, this.#shown);
   }
 
   /** He moves by himself again. */
@@ -502,7 +512,8 @@ export class Tip {
       busy = true;
     }
 
-    const period = this.#phase === "asleep" ? 5000 : this.#phase === "resting" ? 3500 : 0;
+    // Whoever is led is out of breath in his own way, and the same way every time.
+    const period = this.#led ? 0 : this.#phase === "asleep" ? 5000 : this.#phase === "resting" ? 3500 : 0;
     if (period && !act && age < period * BREATHS) {
       const ease = Math.min(1, (period * BREATHS - age) / period);
       const breath = (0.5 - 0.5 * Math.cos((age / period) * Math.PI * 2)) * ease;

@@ -104,6 +104,12 @@ export function placeAt(z: number): number {
   return z >= SEATS[LAST]!.at[2] ? LAST : clamp(i + (z - SEATS[i]!.at[2]) / (SEATS[i + 1]!.at[2] - SEATS[i]!.at[2]), 0, LAST);
 }
 
+/** The place of the camera so many units further up. */
+export function placeAbove(place: number, units: number): number {
+  const i = Math.min(LAST - 1, Math.floor(place));
+  return placeAt(mix(SEATS[i]!.at[2], SEATS[i + 1]!.at[2], place - i) + units);
+}
+
 /** Somewhere on the bark: angle and height of his middle, how far that is from the middle of the trunk, and where his head points, in degrees from straight up. */
 export interface Cling { angle: number; z: number; far: number; heading: number }
 
@@ -127,8 +133,8 @@ export function bodyOn({ angle, z, far, heading }: Cling, off = 0): Body {
   return { at: add([x, y, z], [Math.cos(angle * RAD), Math.sin(angle * RAD), 0], far + off), turn: turnOf(cross(out, head), out, head) };
 }
 
-/** The best place to hold on to near a wanted one: the smoothest that is not far from it, among those that he can `reach`. */
-export function gripNear(bark: Bark, angle: number, z: number, reach: (at: Hold) => boolean): Hold {
+/** The best place to hold on to near a wanted one: the smoothest that is not far from it, among those that he can `reach`. Null if there is none. */
+export function gripNear(bark: Bark, angle: number, z: number, reach: (at: Hold) => boolean): Hold | null {
   let best: Hold | null = null, least = Infinity;
   for (const h of [0, 0.15, -0.15, 0.3, -0.3]) for (const a of [0, 6, -6, 12, -12, 18, -18]) {
     const cost = rough(bark, angle + a, z + h) * 4 + Math.abs(a) * 0.012 + Math.abs(h) * 0.5;
@@ -136,5 +142,5 @@ export function gripNear(bark: Bark, angle: number, z: number, reach: (at: Hold)
     const at = holdOn(bark, angle + a, z + h);
     if (reach(at)) [best, least] = [at, cost];
   }
-  return best ?? holdOn(bark, angle, z);
+  return best;
 }

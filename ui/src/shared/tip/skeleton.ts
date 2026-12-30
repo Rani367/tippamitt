@@ -105,7 +105,7 @@ export type Key = (typeof KEYS)[number];
 export const SHADERS = 4;
 
 const HEAD: V3 = [0, -0.05, 1.285];
-const TAIL_ROOT: V3 = [0, 0.24, 0.15];
+export const TAIL_ROOT: V3 = [0, 0.24, 0.15];
 const TAIL_FLAT: V3 = [-0.15, -0.75, 0.75];
 const TAIL_SAMPLES = 40;
 const SIDES = [["L", 1], ["R", -1]] as const;
@@ -255,13 +255,25 @@ export class Skeleton {
       while (i < TAIL_SAMPLES && run[i]! < goal) i++;
       return lerp(curve[i - 1]!, curve[i]!, clamp((goal - run[i - 1]!) / Math.max(1e-6, run[i]! - run[i - 1]!), 0, 1));
     };
+    const free = p("tfree"), roll = p("troll") * RAD;
+    let own = side, turned = 0;
     for (let i = 0; i <= last; i++) {
       const s = i / last;
       const z = unit(sub(pointAt(s + 0.06), pointAt(s - 0.06)));
       const facing = unit(lerp(TAIL_FLAT, flat, smooth(0, 0.45, s)));
-      const x = unit(cross(z, facing), side);
+      // A free tail goes on from his back without a turn of its own, however it bends, and then rolls.
+      own = unit(add(own, z, -dot(own, z)), side);
+      let x = unit(cross(z, facing), side);
+      if (free) {
+        const by = Math.atan2(dot(cross(own, x), z), dot(own, x));
+        turned = by + 2 * Math.PI * Math.round((turned - by) / 2 / Math.PI);
+        const now = turned * (1 - free) + roll * smooth(0, 0.6, s) * free;
+        x = add(lerp([0, 0, 0], own, Math.cos(now)), cross(z, own), Math.sin(now));
+      }
       const wide = 1 + (p("tw") - 1) * smooth(0.1, 0.5, s);
-      const now = frame([x[0] * wide, x[1] * wide, x[2] * wide], cross(z, x), [z[0] * stretch, z[1] * stretch, z[2] * stretch], pointAt(s));
+      // Air gets into the fur of a free tail, and from its side it is as full as from its flat.
+      const y = lerp([0, 0, 0], cross(z, x), 1 + 0.45 * free * smooth(0.1, 0.5, s));
+      const now = frame([x[0] * wide, x[1] * wide, x[2] * wide], y, [z[0] * stretch, z[1] * stretch, z[2] * stretch], pointAt(s));
       this.#put(`tail.${i}`, after(now, inverse(frame(side, cross(straight, side), straight, this.#at(`tail.${i}`)))));
     }
   }
@@ -293,8 +305,9 @@ export class Skeleton {
     this.#put(`foot.${k}`, after(turn(p(`rx${k}`), p(`ry${k}`), p(`rz${k}`), [0, 0, 0], add(ankle, [0, 0, 0.008])), this.#unbind.get(`foot.${k}`)!));
 
     // With wrist and ankle close together the skin folds away along the flank.
-    const open = smooth(0.50, 0.86, length(sub(wrist, ankle)));
-    const armpit = apply(spine, [0.235 * s, 0.03, 0.70]), root: V3 = [0.27 * s, 0.02, 0.13], flank: V3 = [0.30 * s, 0.02, 0.42];
+    const armpit = apply(spine, [0.235 * s, 0.03, 0.70]), folds = 1 - smooth(0.50, 0.74, length(sub(wrist, armpit)));
+    // In the bounds of a climb, when his tail swings free, it also does so over a folded arm, whose elbow would pull it into a point.
+    const open = smooth(0.50, 0.86, length(sub(wrist, ankle))) * (1 - folds * p("tfree")), root: V3 = [0.27 * s, 0.02, 0.13], flank: V3 = [0.30 * s, 0.02, 0.42];
     const skin: Skin = {
       shoulder: armpit, elbow: lerp(lerp(armpit, elbow, 0.6), elbow, open), wrist: lerp(add(lerp(armpit, elbow, 0.92), [0, 0.02, -0.05]), wrist, open), hip: root, flank,
       ankle: lerp(lerp(root, ankle, 0.25), ankle, open), under: [0, 0.01, -0.03], concave: 0.42 - 0.34 * open, billow: [0, 0.05 * open, 0],

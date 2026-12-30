@@ -478,15 +478,13 @@ export class Climb {
     const dt = this.#last ? clamp((now - this.#last) / 1000, 0, 0.05) : 1 / 120;
     if (this.#cameraMoves && this.#last) { this.#climbed.pictures++; this.#climbed.took += now - this.#last; }
     this.#last = now;
-    const { tip: climbs, camera } = this.#travel.step(dt), rests = this.#climbs && !climbs, moving = this.#springs.step(dt, 0.0004) || climbs || camera, clock = performance.now();
+    const { tip: climbs, camera } = this.#travel.step(dt, this.tip), rests = this.#climbs && !climbs, moving = this.#springs.step(dt, 0.0004) || climbs || camera, clock = performance.now();
     this.#climbs = climbs;
     if (this.#away && this.#travel.there) {
       this.#away = false;
       this.#perform();
     } else if (rests) this.#dress();
-    // His limbs and the place where he is belong to the same moment, or his mitts would slip on the bark.
-    if (climbs) this.tip.lead(dt, this.#travel.aim(), this.#travel.hold);
-    else this.tip.release();
+    if (!climbs) this.tip.release();
     for (const step of this.#travel.steps()) tell(step === "landed" ? { type: step, stop: TOUR[this.#stop]! } : { type: step });
     if (this.#stir && clock - this.#stir > STIR) { this.#stir = 0; this.#dirty = true; }
     const stirs = this.#stir > 0 && this.#shown;
@@ -511,8 +509,8 @@ export class Climb {
   }
 
   get #view(): View {
-    const { value } = this.#springs, { w, h } = this.#size;
-    return view(this.#travel.camera, w / h, [value[SWAY_X]!, value[SWAY_Y]!]);
+    const { value } = this.#springs;
+    return this.#travel.view([value[SWAY_X]!, value[SWAY_Y]!]);
   }
 
   /** Whether Tip is in front of the page instead of in the tree. */
@@ -565,7 +563,7 @@ export class Climb {
     if (!forest?.stage.ready || !drawn) return box;
     const now = performance.now(), { value } = this.#springs, { w, h } = this.#size, front = this.#front, { shot } = drawn, tip = { shot, place };
     const look: Look = {
-      t: this.#travel.camera, sway: [value[SWAY_X]!, value[SWAY_Y]!], scheme: this.#scheme, width: w, height: h, density: this.#density, time: this.#breeze, stir: this.#wind(now), acorns: this.#acorns,
+      t: this.#travel.camera, sway: [value[SWAY_X]!, value[SWAY_Y]!], aside: this.#travel.aside, scheme: this.#scheme, width: w, height: h, density: this.#density, time: this.#breeze, stir: this.#wind(now), acorns: this.#acorns,
     };
     this.#drawn = now;
     // Still pictures fade into each other in Tip's own box. Everything that moves is drawn on whole pixels of the screen.

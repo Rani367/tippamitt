@@ -22,6 +22,8 @@ export interface Look {
   t: number;
   /** The eye, moved to the right and up, in units. */
   sway: readonly [number, number];
+  /** How far the trunk moves to the right, as a share of the width. */
+  aside: number;
   scheme: Scheme;
   /** Size of the picture in CSS pixels, and pixels of the forest for each of them. It is soft, and needs fewer than the screen has. */
   width: number; height: number; density: number;
@@ -258,7 +260,7 @@ export class Forest {
 
   /** Camera, air and light for a place and an hour. */
   #aim(look: Look): void {
-    const aspect = look.width / look.height, v = view(look.t, aspect, look.sway), { camera, light } = NUMBERS, u = this.#set, cam = this.#camera;
+    const aspect = look.width / look.height, v = view(look.t, aspect, look.sway, look.aside), { camera, light } = NUMBERS, u = this.#set, cam = this.#camera;
     this.#view = v;
     const [i, f] = between(look.t), hours = AIRS[look.scheme], h = blend(hours[i]!, hours[i + 1]!, f);
     cam.aspect = aspect;

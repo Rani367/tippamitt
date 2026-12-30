@@ -1,10 +1,11 @@
 import {
-  add, axesOf, type Bark, between, type Body, bodyOn, clamp, type Cling, clingAt, doorOf, dot, facing, grainAt, gripNear, heightAfter, type Hold, LAST, lineAt, LOOKOUTS, mix, placeOf, RAD, SEATS, SMOOTH, smooth, sub, trunkAt, UP, unit, type V3, WAIST, wayTo,
+  add, axesOf, type Bark, between, type Body, bodyOn, clamp, type Cling, clingAt, deepIn, doorOf, dot, facing, grainAt, gripNear, heightAfter, type Hold, LAST, lineAt, LOOKOUTS, mix, placeOf, RAD, RIM, SEATS, SMOOTH, smooth, sub, trunkAt, UP, unit, type V3, WAIST, wayTo,
 } from "../shared/forest/index.ts";
-import { bend, besideHead, blendTouch, elbowOf, isHand, jointOf, type Limb, LIMBS, seenFrom, sideOf, strain, type Touch, touchOf, type Trunk, trunkOf } from "../shared/tip/limbs.ts";
-import { arm, both, type Hand, type Partly, tail } from "../shared/tip/pose.ts";
-import { type Affine, apply, inverse } from "../shared/tip/skeleton.ts";
+import { bend, besideHead, blendTouch, elbowOf, isHand, jointOf, type Limb, LIMBS, seenFrom, sideOf, strain, type Touch, touchOf, type Trunk, trunkOf, within } from "../shared/tip/limbs.ts";
+import { arm, both, type Hand, INDEX, type Param, type Partly, tail } from "../shared/tip/pose.ts";
+import { type Affine, apply, inverse, turn } from "../shared/tip/skeleton.ts";
 import { Springs } from "../shared/tip/spring.ts";
+import { liesOff, Tail } from "./tail.ts";
 
 /*
  * Tip on his way up or down the tree, as a flying squirrel does it: he gathers himself and throws both mitts forward, they
@@ -12,6 +13,9 @@ import { Springs } from "../shared/tip/spring.ts";
  * lets go, and his arms and legs are bent to reach it from wherever his body is. The steps come from the way that is
  * left: a long way has longer bounds, and never limbs that swim.
  */
+
+/** He climbs in steps of so many seconds, however fast the pictures come and however unevenly. */
+export const STEP = 1 / 120;
 
 /** What can be heard of it. */
 export type Step = "reach" | "leaf" | "landed";
@@ -43,12 +47,14 @@ const STRIDE = { near: 1.15, more: 2.1, stop: 6.67 }, PACE = { least: 0.215, mor
 const UNEVEN = [1, 0.86, 1.13, 0.94, 1.08, 0.88, 1.17, 0.96] as const, WEAVE = [3, -5, 4, -2, 6, -4, 1] as const;
 /** On the way up he looks at the person once, and on the way down if it is longer than this. On one that is much longer he waves. */
 const LOOKS_BACK = 9, WAVES = 18;
+/** How much longer a bound takes in which he turns round from head down to head up, or the other way. */
+const TURN = 0.15;
 /** How long he looks, in seconds. */
 const LOOK = { short: 0.22, long: 0.28, waves: 0.62 };
 /** Where he takes hold, seen from the middle of his body: to the side, and up. */
 const MITT = [0.84, 0.56] as const, PAW = [0.32, -0.20] as const;
-/** What stands out from the trunk further than this is a bough. */
-const RIM = 0.45;
+/** An arm is never more folded than this: from shoulder to wrist, as a share of its length. */
+const FOLDED = 0.52;
 /** Seats with leaves so near that his mitt brushes them when he throws it forward to set off. */
 const LEAFY: readonly number[] = [2, 3];
 /** Shorter ways down he goes backwards. */
@@ -64,17 +70,28 @@ const TUCKED: Partly = { ...CLIMBING, ...both(arm("L", [0.50, -0.14, 0.50], [0.2
 const LIFTED: Partly = both(arm("L", [0.60, -0.10, 0.52], [0.62, -0.38, 0.56], [0.20, -0.40, 0.88], [-0.75, 0.10, -0.6], 10, 10));
 /** Arms back, before a leap. */
 const WOUND: Partly = both(arm("L", [0.60, 0.02, 0.62], [0.78, 0.02, 0.44], [0.55, -0.30, -0.60], [-0.35, -0.5, -0.7], 14, 10));
-/** The tail of a Tip who holds on: it hangs in a hook. In a bound it streams behind him. On his way to or from his feet it sweeps out to the side, and there it is up. */
-const HOOK: readonly V3[] = [[0.02, 0.37, -0.17], [0.05, 0.48, -0.48], [0.08, 0.62, -0.78], [0.12, 0.80, -1.04]], STREAM: readonly V3[] = [[0, 0.36, -0.18], [0, 0.42, -0.54], [0, 0.45, -0.90], [0, 0.46, -1.24]];
-const SWEPT = tail([0.28, 0.42, -0.05], [0.64, 0.48, -0.12], [1.00, 0.47, -0.02], [1.33, 0.46, 0.20], [-0.2, -1, 0]);
-const RAISED = tail([0.32, 0.56, 0.06], [0.64, 0.62, 0.44], [0.76, 0.54, 0.94], [1.00, 0.74, 1.34], [-0.2, -1, 0.15]);
-/** How far his tail swings to the side, bound by bound. It never swings right across from one to the next. */
+/** The tail of a Tip who holds on: it hangs down in a bow, with its tip curled up and to one side. In a bound it lifts off the bark and streams behind him. On his way to or from his feet it sweeps out to the side, and there it is up. */
+const HANGS: readonly V3[] = [[-0.06, 0.42, -0.18], [-0.12, 0.60, -0.58], [0.08, 0.80, -0.97], [0.44, 1.02, -1.10]], LIFTS: readonly V3[] = [[0, 0.52, -0.12], [0, 0.82, -0.44], [0, 0.98, -0.88], [0, 0.94, -1.34]];
+const FLAT: V3 = [-0.2, -1, 0.15];
+/** From the first moment on it swings free, rolled as it lies when he sits. */
+const FREE: Partly = { tfree: 1, troll: 45 };
+const SWEPT: Partly = { ...FREE, ...tail([0.28, 0.42, -0.05], [0.64, 0.48, -0.12], [1.00, 0.47, -0.02], [1.33, 0.46, 0.20], FLAT) };
+const RAISED: Partly = { ...FREE, ...tail([0.32, 0.56, 0.06], [0.64, 0.62, 0.44], [0.76, 0.54, 0.94], [1.00, 0.74, 1.34], FLAT) };
+/** From here on he is on the right flank, in degrees from the side that faces us. */
+const FLANK = 25;
+/** How far his tail swings to the side and shows its edge, bound by bound. It never swings right across from one to the next. */
 const SWINGS = [0.5, 0.9, 0.2, -0.5, -0.9, -0.3, 0.3, 0.7, 0, -0.7, -0.2] as const;
 
-/** A chest that is not bent. */
-const UPRIGHT: Affine = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+/** How his chest is bent while he holds on: upright, and down at the end of a bound. While he looks at the person, it is turned to the left or to the right. */
+const [UPRIGHT, BENT, LEFT, RIGHT] = [[0, 0], [9, 0], [-5, 21], [-5, -21]].map(([bow, twist]) => turn(bow!, 0, twist!, [0, 0, 0.3])) as [Affine, Affine, Affine, Affine];
 const IDLE = Object.freeze({ is: "free" }) as Grip;
 const nearest = (angle: number, to: number): number => angle + 360 * Math.round((to - angle) / 360);
+
+/** Bends the limbs of a pose to what they hold on to. */
+export function plant(pose: Float64Array, place: Affine, holds: readonly (Touch | null)[]): void {
+  const trunk = trunkOf(pose, place);
+  for (const limb of LIMBS) if (holds[limb]) bend(pose, limb, trunk, seenFrom(trunk.home, holds[limb]));
+}
 
 export class Climber {
   /** What he can hold on to, and who looks at him. */
@@ -110,6 +127,10 @@ export class Climber {
   #looks = false;
   #looked = false;
   #steps: Step[] = [];
+  #tail: Tail | null = null;
+  #sole = WAIST;
+  /** The pose that he strove for last. */
+  #aim: Partly = {};
 
   constructor(place: number, sits: (place: number) => ArrayLike<number>) {
     this.#goal = this.#seat = place;
@@ -126,6 +147,10 @@ export class Climber {
   get pace(): number { return this.#pace; }
   /** He sits where he wanted to go, or has just touched it. */
   get there(): boolean { return this.#sitting && this.#seat === this.#goal; }
+  /** How far the lower one of his soles is below his middle. */
+  get sole(): number { return this.#sole; }
+  /** Where the parts of his tail are while it swings. */
+  get tail(): readonly V3[] { return this.#tail?.at ?? []; }
   /** 1 on his way up and -1 on his way down. */
   get way(): number { return Math.sign(SEATS[this.#goal]!.at[2] - this.#body.at[2]) || 1; }
   /** Which mitts and feet hold on, and where. */
@@ -170,17 +195,19 @@ export class Climber {
     this.#limbs = LIMBS.map(() => IDLE);
     this.#sway.settle();
     this.#steps = [];
+    this.#tail = null;
+    this.#sole = WAIST;
   }
 
-  /** Returns false once he sits still. */
-  step(dt: number): boolean {
-    const swings = this.#sway.step(dt);
+  /** Goes on by one step. Returns false once he sits still. */
+  step(): boolean {
+    const swings = this.#sway.step(STEP);
     if (!this.#move && !swings) {
-      if (this.#limbs.some((grip) => grip.is !== "free")) this.settle();
+      if (this.#tail) this.settle();
       return false;
     }
-    this.#clock += dt;
-    this.#age += dt;
+    this.#clock += STEP;
+    this.#age += STEP;
     while (this.#move && this.#age >= this.#move.long) {
       const { long, then, body } = this.#move, left = this.#age - long;
       this.#run(long);
@@ -191,7 +218,7 @@ export class Climber {
     this.#run(this.#age);
     const { at, turn } = this.#move?.body(this.#age) ?? SEATS[this.#seat]!, before = this.#body.at, [x, y, z] = this.#sway.value;
     this.#body = { at: add(at, [x!, y!, z!]), turn };
-    if (dt > 0) this.#speed = sub(this.#body.at, before).map((n) => n / dt) as unknown as V3;
+    this.#speed = sub(this.#body.at, before).map((n) => n / STEP) as unknown as V3;
     return true;
   }
 
@@ -203,14 +230,22 @@ export class Climber {
   }
 
   /** The pose he strives for: everything that does not hold on. */
-  aim(): Partly {
+  aim(): Partly { return (this.#aim = this.#strives()); }
+
+  #strives(): Partly {
     if (this.#sitting && this.#cling === null && this.#move === null) return {};
     const [x, y, z] = axesOf(this.#body.turn), seen = (v: V3): V3 => [dot(v, x), dot(v, y), dot(v, z)], v = seen(this.#speed), fast = Math.hypot(...v), mood = this.#mood;
     if (this.#sitting) return mood;
-    // The tail is pulled along behind him and swings a little. Everything on his head bends back.
-    const pull = clamp(fast / 7, 0, 0.85), ears = 4 + Math.min(26, fast * 4), aside = SWINGS[this.#count % SWINGS.length]! * 0.04 - clamp(v[0], -4, 4) * 0.015;
-    const trail = HOOK.map((at, i): V3 => { const to = STREAM[i]!; return [mix(at[0], to[0], pull) + aside * (i + 1) ** 1.4, mix(at[1], to[1], pull), mix(at[2], to[2], pull)]; }) as [V3, V3, V3, V3];
-    const pose: Partly = { ...tail(...trail, [0, -1, -0.5]), ...mood, earL: ears, earR: ears, lean: clamp(v[0] * 2, -10, 10) };
+    // Everything on his head bends back.
+    const lift = smooth(1, 6, fast), ears = 4 + Math.min(26, fast * 4), swing = SWINGS[this.#count % SWINGS.length]!, { at } = this.#body;
+    // On the right flank of the trunk its tip points to the trunk, because there the picture ends. Near the ground he holds it up.
+    const flank = lineAt(at[2]).angle + 90 > FLANK, tip = flank ? Math.sign(z[2]) : Math.sign(swing) || 1, up = 1 - smooth(1.6, 3.8, at[2]);
+    const trail = HANGS.map((hangs, i): V3 => {
+      const lifts = LIFTS[i]!, down = mix(hangs[2], lifts[2], lift);
+      return [mix(hangs[0], lifts[0], lift) * tip + Math.abs(swing) * tip * 0.03 * (i + 1) ** 1.4, mix(hangs[1], lifts[1], lift) + up * 0.1 * i, down * (1 - 0.6 * up)];
+    }) as [V3, V3, V3, V3];
+    // It is seen from its flat side and from its edge in turn, wherever on the trunk he is.
+    const eye = seen(sub(this.eye, this.#body.at)), pose: Partly = { ...tail(...trail, FLAT), tfree: 1, troll: swing * 50 + 0.7 * clamp(Math.atan2(eye[0], eye[1]) / RAD, -70, 70), ...mood, earL: ears, earR: ears, lean: clamp(v[0] * 2, -10, 10) };
     if (this.#looks) {
       const to = seen(unit(sub(this.eye, this.#body.at))), round = clamp(Math.atan2(to[0], -to[1]) / RAD, -105, 105);
       return { ...pose, ...LOOKING_BACK, look: round, twist: round * 0.2, tilt: Math.sign(round) * 7, gazeX: Math.sign(round) * 0.7 };
@@ -227,20 +262,32 @@ export class Climber {
       let grip = this.#limbs[limb]!;
       if (grip.is === "placed") grip = this.#limbs[limb] = { is: "held", on: seenFrom(trunk.out, touchOf(pose, limb)) };
       if (grip.is === "held" && strain(limb, trunk, seenFrom(trunk.home, grip.on)) > 1) {
-        // Pulled too far. It lets go now, for where it would have gone next.
-        const cue = this.#move?.cues.find((c) => c.limb === limb);
-        if (cue) { this.#move!.cues.splice(this.#move!.cues.indexOf(cue), 1); cue.run(); } else this.#limbs[limb] = IDLE;
+        // Pulled too far. It lets go now, for where it would have gone next, and on the bark at least for a better place.
+        const move = this.#move, cue = move?.cues.find((c) => c.limb === limb);
+        if (cue) { move!.cues.splice(move!.cues.indexOf(cue), 1); cue.run(); }
+        else if (move?.cling) {
+          const there = this.#cling!, body = bodyOn(there), home = inverse(placeOf(body) as Affine);
+          this.#reach(limb, this.#place(limb, there, body, home, 0), home, 0.09, null);
+        } else this.#limbs[limb] = IDLE;
         grip = this.#limbs[limb]!;
       }
       if (grip.is === "thrown") grip = this.#throw(limb, grip, pose, trunk);
       if (grip.is === "held") bend(pose, limb, trunk, seenFrom(trunk.home, grip.on));
       if (grip.is === "free" && isHand(limb) && !this.#sitting) {
-        const own = touchOf(pose, limb), clear = this.#clear(limb, besideHead(pose, limb, this.#clear(limb, own, trunk, 0.14)), trunk);
-        if (clear.at.some((n, i) => Math.abs(n - own.at[i]!) > 1e-9)) bend(pose, limb, trunk, clear);
+        const own = touchOf(pose, limb), clear = this.#clear(limb, besideHead(pose, limb, this.#clear(limb, within(limb, trunk, own, FOLDED), trunk, 0.14)), trunk);
+        // His elbow gives way half as far, and only leans towards where it would be if he held on.
+        bend(pose, limb, trunk, clear, add(elbowOf(pose, limb), sub(clear.at, own.at), 0.5), 0.6);
       }
       this.#touches[limb] = touchOf(pose, limb);
       if (isHand(limb)) this.#elbows[limb] = elbowOf(pose, limb);
     }
+    this.#sole = this.#body.at[2] - Math.min(...LIMBS.map((limb) => (isHand(limb) ? Infinity : apply(trunk.out, this.#touches[limb]!.at)[2])));
+    this.#tail ??= new Tail(pose, trunk.out);
+    // On a seat it lies as it always does there.
+    const hops = this.#move?.hops, seat = hops ?? this.#seat, sits = this.#sits(seat), like = Float64Array.from(sits);
+    for (const name in this.#aim) like[INDEX[name as Param]] = this.#aim[name as Param]!;
+    const carries = this.#sitting || hops !== undefined || (seat === LAST && !this.#move?.cling);
+    this.#tail.step(STEP, pose, trunk, like, this.bark, carries ? liesOff(this.bark, sits, placeOf(SEATS[seat]!)) : null);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -252,9 +299,9 @@ export class Climber {
       if (grip.told && !this.#steps.includes(grip.told)) this.#steps.push(grip.told);
       return this.#limbs[limb] = { is: "held", on: grip.to };
     }
-    const hand = isHand(limb), over = Math.sin(Math.PI * e), now = blendTouch(blendTouch(grip.from, grip.rest, smooth(0, 1, e)), goal, smooth(hand ? 0.1 : 0.5, 1, e));
-    const through = { ...now, at: add(now.at, [sideOf(limb) * 0.08, hand ? 0.16 : 0.12, 0], over) };
-    const clear = this.#clear(limb, through, trunk);
+    const hand = isHand(limb), over = Math.sin(Math.PI * e), now = blendTouch(blendTouch(grip.from, grip.rest, smooth(0, 1, e)), within(limb, trunk, goal), smooth(hand ? 0.1 : 0.5, 1, e));
+    const through = { ...now, at: add(now.at, hand ? [sideOf(limb) * 0.22, 0.12, 0] : [sideOf(limb) * 0.08, 0.12, 0], over) };
+    const clear = this.#clear(limb, hand ? within(limb, trunk, through, FOLDED * smooth(0, 0.2, e)) : through, trunk);
     bend(pose, limb, trunk, hand ? this.#clear(limb, besideHead(pose, limb, clear), trunk) : clear, grip.elbow, hand ? 1 - smooth(0, 0.5, e) : 0);
     return grip;
   }
@@ -263,10 +310,8 @@ export class Climber {
   #clear(limb: Limb, touch: Touch, { out, home }: Trunk, room = 0): Touch {
     let push: V3 = [0, 0, 0], most = 0;
     for (const point of [touch.at, jointOf(limb, touch)]) {
-      const world = apply(out, point), { x, y, radius } = trunkAt(world[2]), way: V3 = [world[0] - x, world[1] - y, 0], far = Math.hypot(...way), stands = Math.max(0, this.bark(Math.atan2(way[1], way[0]) / RAD, world[2]) - radius);
-      // A bough is no reason to go all the way around it, and a hole is none to reach into it.
-      const deep = radius + Math.min(stands, Math.max(0, 2 * RIM - stands)) + room - far;
-      if (deep > most) { most = deep; push = sub(apply(home, add(world, way, deep / far)), point); }
+      const world = apply(out, point), wood = deepIn(this.bark, world), deep = wood.deep + room;
+      if (deep > most) { most = deep; push = sub(apply(home, add(world, wood.out, deep)), point); }
     }
     return { ...touch, at: add(touch.at, push) };
   }
@@ -296,23 +341,39 @@ export class Climber {
     this.#limbs[limb] = { is: "thrown", from: this.#touches[limb]!, elbow: this.#elbows[limb] ?? [0, 0, 0], to, rest, since: this.#clock, long, told };
   }
 
-  /** Where a limb takes hold when his body lies there. */
-  #place(limb: Limb, there: Cling, body: Body, home: Affine, more: number): Touch {
-    const s = sideOf(limb), hand = isHand(limb), [x, , z] = axesOf(body.turn), [wide, high] = hand ? MITT : PAW, off = add(add([0, 0, 0], x, s * wide), z, high + more);
+  /** Where a limb takes hold when his body lies there, or null if there is nothing within reach. `low`: the mitt on the side where he shows his face, which takes hold lower, or it would cover his eye. */
+  #place(limb: Limb, there: Cling, body: Body, home: Affine, more: number, low: Limb | null = null): Touch | null {
+    const s = sideOf(limb), hand = isHand(limb), [x, , z] = axesOf(body.turn), [wide, high] = hand ? MITT : PAW, off = add(add([0, 0, 0], x, s * wide), z, high + (limb === low ? -0.3 : more)), spines = low === null ? [UPRIGHT, BENT] : [UPRIGHT, BENT, low === 0 ? LEFT : RIGHT];
     // Fingers point where he goes. Toes always point up, as those of a squirrel do that comes down head first.
     const along = add([0, 0, 0], hand || z[2] > 0 ? z : [-z[0], -z[1], -z[2]]), ahead = add(along, x, s * (hand ? 0.22 : 0.6));
     const touch = ({ at, out }: Hold): Touch => ({ at, along: unit(add(ahead, out, -dot(ahead, out))), back: out }), { side } = grainAt(there.angle, there.z);
-    return touch(gripNear(this.bark, there.angle + dot(off, side) / this.bark(there.angle, there.z) / RAD, there.z + off[2], (hold) => strain(limb, { out: home, home, spine: UPRIGHT }, seenFrom(home, touch(hold))) < 0.9));
+    const reach = (hold: Hold): boolean => {
+      const { x, y, radius } = trunkAt(hold.at[2]);
+      if (Math.hypot(hold.at[0] - x, hold.at[1] - y) - radius > RIM) return false;
+      const own = seenFrom(home, touch(hold));
+      return spines.every((spine) => { const n = strain(limb, { out: home, home, spine }, own); return n < 0.9 && (!isHand(limb) || n > FOLDED); });
+    };
+    // Where the bark falls away he holds on nearer to himself.
+    for (const near of [1, 0.7, 0.4]) {
+      const hold = gripNear(this.bark, there.angle + dot(off, side) * near / this.bark(there.angle, there.z) / RAD, there.z + off[2] * near, reach);
+      if (hold) return touch(hold);
+    }
+    return null;
+  }
+
+  /** Throws a limb at the place where it takes hold when his body is `home`, or lets it hang. */
+  #reach(limb: Limb, to: Touch | null, home: Affine, long: number, told: Step | null): void {
+    if (to) this.#send(limb, to, seenFrom(home, to), long, told);
+    else this.#limbs[limb] = IDLE;
   }
 
   /** All four limbs take new hold where he will be: when each lets go and when it holds on again, as shares of the move, the leading one first. */
   #regrip(there: Cling, long: number, hands: readonly [number, number, number, number], feet: readonly [number, number, number, number], looks = false): Cue[] {
     const body = bodyOn(there), home = inverse(placeOf(body) as Affine), first = this.#count % 2 as 0 | 1;
-    // The mitt on the side where he shows his face takes hold lower, or it would cover his eye.
     const low = looks ? this.#faces(body) : null;
     return [[first, hands[0], hands[1], 0.12], [1 - first, hands[2], hands[3], -0.06], [3 - first, feet[0], feet[1], 0.05], [2 + first, feet[2], feet[3], -0.05]].map(([n, off, on, more]) => {
-      const limb = n as Limb, to = this.#place(limb, there, body, home, limb === low ? -0.3 : more!);
-      return { at: off! * long, limb, run: () => this.#send(limb, to, seenFrom(home, to), (on! - off!) * long, isHand(limb) ? "reach" : null) };
+      const limb = n as Limb, to = this.#place(limb, there, body, home, more!, low);
+      return { at: off! * long, limb, run: () => this.#reach(limb, to, home, on! * long - this.#age, isHand(limb) ? "reach" : null) };
     }).sort((a, b) => a.at - b.at);
   }
 
@@ -333,7 +394,7 @@ export class Climber {
     this.#sitting = true;
     this.#next = seat.at[2] + this.way * 0.5;
     this.#pace = 0;
-    const sees: Partly = { ...CLIMBING, hy: -0.03, nod: down ? 16 : -24, gazeY: down ? -1 : 1, look: 14, perk: 0.4 }, low: Partly = { ...sees, ...WOUND, bow: down ? 14 : 8, hz: 1.24 };
+    const sees: Partly = { ...CLIMBING, ...FREE, hy: -0.03, nod: down ? 16 : -24, gazeY: down ? -1 : 1, look: 14, perk: 0.4 }, low: Partly = { ...sees, ...WOUND, bow: down ? 14 : 8, hz: 1.24 };
     const tall: Partly = { ...sees, squash: -0.07, hz: down ? 1.26 : 1.31, browL: 1.1, browR: 1.1, eye: 0.4 };
     this.#mood = tall;
     for (const foot of [2, 3]) if (this.#limbs[foot]!.is === "free") this.#limbs[foot] = { is: "placed" };
@@ -354,7 +415,7 @@ export class Climber {
     const cues = this.#regrip(there, long, [0, 0.70, 0.02, 0.82], [0.12, 0.96, 0.18, 1.04]);
     const flies: Partly = { ...CLIMBING, squash: -0.12, bow: down ? 8 : -10, nod: down ? 0 : -30 };
     this.#mood = { ...flies, ...(down ? RAISED : SWEPT) };
-    return { long, body: this.#flight(from, to, long, rim ? 0.55 : 0.16, rim ? 0.8 : down ? 0.4 : 0.1, down), cues: [...cues, this.#feel(long * 0.3, { ...flies, ...SWEPT }), this.#feel(long * (down ? 0.6 : 0.4), flies), ...(brushes ? [{ at: 0, run: () => void this.#steps.push("leaf") }] : []), this.#feel(long * 0.8, { ...CLIMBING, squash: 0.07, bow: 6 })].sort((a, b) => a.at - b.at), then: () => this.#pause(0.06) };
+    return { long, body: this.#flight(from, to, long, rim ? 0.55 : 0.16, rim ? 0.8 : down ? 0.4 : 0.1, down), cues: [...cues, this.#feel(long * 0.3, { ...flies, ...SWEPT }), this.#feel(long * (down ? 0.6 : 0.4), flies), ...(brushes ? [{ at: 0, run: () => void this.#steps.push("leaf") }] : []), this.#feel(long * 0.8, { ...CLIMBING, squash: 0.07, bow: 6 })].sort((a, b) => a.at - b.at), then: () => this.#pause(down ? 0.04 : 0.06) };
   }
 
   /**
@@ -392,23 +453,25 @@ export class Climber {
 
   /** One bound along the bark. `more`: how many come with it and after it, 0 for the last one. `looks`: at its end he looks at the person. */
   #bound(from: Cling, there: Cling, far: number, more: number, looks: boolean): Move {
-    const turn = nearest(there.heading, from.heading) - from.heading, turns = Math.abs(turn) > 90, long = PACE.least + PACE.more * far + (turns ? 0.08 : 0), rests = looks || more % 3 === 0;
+    const turn = nearest(there.heading, from.heading) - from.heading, turns = Math.abs(turn) > 90, long = PACE.least + PACE.more * far + (turns ? TURN : 0), rests = looks || more % 3 === 0;
     const tucked = Math.cos(there.heading * RAD) * (there.z - from.z) < 0, before = this.#flow, flow = rests ? 0 : (there.z - from.z) * 0.3 / long;
     // Whatever is in front reaches first: his mitts, or his feet when he backs down a little.
-    const early = [0.08, 0.50, 0.16, 0.62] as const, late = [0.56, 0.90, 0.64, 0.98] as const, cues = tucked ? this.#regrip(there, long, late, early, looks) : this.#regrip(there, long, early, late, looks);
+    const early = turns ? [0.20, 0.68, 0.26, 0.80] as const : [0.08, 0.50, 0.16, 0.62] as const, late = [0.56, 0.90, 0.64, 0.98] as const, cues = tucked ? this.#regrip(there, long, late, early, looks) : this.#regrip(there, long, early, late, looks);
     this.#count++;
     this.#cling = there;
     this.#flow = flow;
     this.#next = there.z;
     this.#pace = Math.abs(there.z - from.z) / long;
-    this.#mood = { ...CLIMBING, squash: 0.05, bow: 4 };
-    cues.push(this.#feel(long * 0.12, { ...CLIMBING, squash: -0.12, bow: -10, nod: -32 }), this.#feel(long * 0.66, { ...CLIMBING, squash: 0.06, bow: 9, nod: -20 }));
+    // Before he turns round he draws himself together, and turns with his whole weight.
+    const gathers = turns ? 0.14 : 0;
+    this.#mood = turns ? { ...CLIMBING, squash: 0.15, bow: 12, nod: -8 } : { ...CLIMBING, squash: 0.05, bow: 4 };
+    cues.push(this.#feel(long * (gathers + 0.12), { ...CLIMBING, squash: -0.12, bow: -10, nod: -32 }), this.#feel(long * 0.66, { ...CLIMBING, squash: 0.06, bow: 9, nod: -20 }));
     if (looks) cues.push({ at: long * 0.62, run: () => { this.#looks = this.#looked = true; } });
     // On the way he keeps to the line, which leads around the boughs, and only shifts from one side of it to the other.
-    const [p, q] = [from, there].map(({ angle, z }) => angle - lineAt(z).angle) as [number, number], swing = 0.04 + 0.04 * far;
+    const [p, q] = [from, there].map(({ angle, z }) => angle - lineAt(z).angle) as [number, number], swing = 0.04 + 0.04 * far + (turns ? 0.08 : 0);
     const cling = (t: number): Cling => {
       const u = clamp(t / long, 0, 1), w = smooth(0, 1, u), z = mix(from.z, there.z, w) + (before * (1 - u) ** 2 + flow * u * (u - 1)) * u * long;
-      return { angle: lineAt(z).angle + mix(p, q, w), z, far: mix(from.far, there.far, w), heading: from.heading + turn * smooth(0.1, 0.95, u) };
+      return { angle: lineAt(z).angle + mix(p, q, w), z, far: mix(from.far, there.far, w), heading: from.heading + turn * (turns ? mix(smooth(gathers, 1, u), clamp((u - gathers) / (1 - gathers), 0, 1), 0.5) : smooth(0.1, 0.95, u)) };
     };
     return {
       long, cling, body: (t) => bodyOn(cling(t), swing * Math.sin(Math.PI * clamp(t / long, 0, 1))), cues: cues.sort((a, b) => a.at - b.at), then: () => (looks ? this.#look() : rests && more ? this.#pause(0.05) : this.#onwards()),
@@ -445,10 +508,10 @@ export class Climber {
     const free = (limb: Limb, at: number): Cue => ({ at: at * long, limb, run: () => { this.#limbs[limb] = IDLE; } });
     const step = (limb: Limb, off: number, on: number, told: Step | null): Cue => ({ at: off * long, limb, run: () => {
       const own = touchOf(sits, limb);
-      this.#send(limb, seenFrom(ground, own), own, (on - off) * long, told);
+      this.#send(limb, seenFrom(ground, own), own, on * long - this.#age, told);
     } });
     return {
-      long, body, hops: place, cues: [free(0, 0.05), free(1, 0.1), this.#feel(long * 0.05, { ...TUCKED, ...SWEPT }), this.#feel(long * 0.5, { ...SPREAD, ...RAISED, squash: -0.08 }), step(2, 0.2, 0.95, "landed"), step(3, 0.24, 0.99, null)].sort((a, b) => a.at - b.at),
+      long, body, hops: place, cues: [free(0, 0.05), free(1, 0.1), this.#feel(long * 0.05, { ...TUCKED, ...RAISED }), this.#feel(long * 0.5, { ...SPREAD, ...RAISED, squash: -0.08 }), step(2, 0.2, 0.95, "landed"), step(3, 0.24, 0.99, null)].sort((a, b) => a.at - b.at),
       then: () => { this.#seat = place; this.#cling = null; this.#sway.velocity.fill(0); return this.#goal === place ? this.#sit(0.30, true) : this.#ready(0.14); },
     };
   }

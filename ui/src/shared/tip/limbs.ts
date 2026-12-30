@@ -74,6 +74,12 @@ export function strain(limb: Limb, trunk: Trunk, touch: Touch): number {
   return Math.hypot(...sum(jointOf(limb, touch), begins(limb, trunk), -1)) / (isHand(limb) ? REACH.arm : REACH.leg);
 }
 
+/** The same touch, or as far on the way to it as the limb is long. `least`: as a share of that, how far it has to be, or the limb would fold up. */
+export function within(limb: Limb, trunk: Trunk, touch: Touch, least = 0): Touch {
+  const now = strain(limb, trunk, touch), wanted = Math.max(least, Math.min(1, now));
+  return now === wanted ? touch : { ...touch, at: sum(touch.at, sum(jointOf(limb, touch), begins(limb, trunk), -1), wanted / Math.max(1e-6, now) - 1) };
+}
+
 /** His head as a ball, fur and cheeks and all, and what a mitt and an arm need beside it. */
 const HEAD = { back: 0.02, up: 0.05, round: 0.61, mitt: 0.13, arm: 0.07 };
 const headOf = (pose: ArrayLike<number>): V3 => [pose[INDEX.hx]!, pose[INDEX.hy]! + HEAD.back, pose[INDEX.hz]! + HEAD.up];

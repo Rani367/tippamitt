@@ -17,6 +17,14 @@ const AROUND = 180, ROWS = 8, TOP = 46;
 /** Gaps in the bark up to this many columns are filled from beside them. */
 const GAP = 4;
 
+/** What stands out from the trunk further than this is a bough. */
+export const RIM = 0.45;
+/** How deep a point is in the wood, less than nothing outside of it, and the way straight out. A bough is no reason to go all the way around it, and a hole is none to reach into it. */
+export function deepIn(bark: Bark, [px, py, z]: V3): { deep: number; out: V3 } {
+  const { x, y, radius } = trunkAt(z), far = Math.hypot(px - x, py - y), stands = Math.max(0, bark(Math.atan2(py - y, px - x) / RAD, z) - radius);
+  return { deep: radius + Math.min(stands, Math.max(0, 2 * RIM - stands)) - far, out: [(px - x) / far, (py - y) / far, 0] };
+}
+
 /** Reads the surface off the shapes of the forest: where a line straight out from the middle of the trunk leaves it. */
 export function barkOf(pieces: readonly Piece[]): Bark {
   const high = TOP * ROWS + 1, far = new Float32Array(AROUND * high), column = 2 * Math.PI / AROUND;
