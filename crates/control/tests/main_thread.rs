@@ -77,11 +77,12 @@ fn main() {
     stop_key_installs_without_taking_esc(main);
     the_active_keyboard_layout_is_readable(main);
     pointer_draws_at_the_target();
+    a_view_shows_the_target_where_it_is(main);
     marks_are_drawn_around_things(main);
     the_mitt_arrives_with_what_it_carries(main);
     a_permit_from_an_older_epoch_does_nothing(main);
     downloads_of_other_apps_are_heard();
-    println!("main_thread: 8 checks passed");
+    println!("main_thread: 9 checks passed");
 }
 
 fn spin(seconds: f64) {
@@ -340,6 +341,22 @@ fn pointer_draws_at_the_target() {
 }
 
 /// With the arrow or with the mitt.
+/// AppKit takes back a flip that is set on the layer of a view. For a while everything was drawn upside down on real
+/// displays: a click 200 points below the top was shown 200 points above the bottom, and every picture here was right.
+fn a_view_shows_the_target_where_it_is(main: MainThreadMarker) {
+    const H: f64 = 982.0;
+    let scene = pointer::Scene::new(1512.0, H, 2.0, None);
+    let view = scene.view(main);
+    let shown = view.layer().expect("the view has our layer");
+    assert!(!shown.isGeometryFlipped() && !view.isFlipped());
+    for (x, y) in [(300.0, 200.0), (0.0, 0.0), (1512.0, H)] {
+        let at = scene
+            .top
+            .convertPoint_toLayer(CGPoint::new(x, y), Some(&shown));
+        assert_eq!((at.x, at.y), (x, H - y), "views count from the bottom");
+    }
+}
+
 fn draws(mitt: Option<&pointer::Mitt>, picture: &str) {
     const W: usize = 360;
     const H: usize = 200;
@@ -574,9 +591,6 @@ fn render(scene: &pointer::Scene, width: usize, height: usize) -> Vec<u8> {
         Some(&context),
         CGRect::new(CGPoint::ZERO, CGSize::new(width as f64, height as f64)),
     );
-    // `renderInContext` ignores the flip of the layer it starts from, so apply it here.
-    CGContext::translate_ctm(Some(&context), 0.0, height as f64);
-    CGContext::scale_ctm(Some(&context), 1.0, -1.0);
     scene.root.renderInContext(&context);
     drop(context);
     rgba

@@ -161,7 +161,10 @@ fn arrow_layer() -> Retained<CALayer> {
 
 /// The layers on one display. Their origin is its top-left corner.
 pub(crate) struct Scene {
+    /// For the view. AppKit turns it as it likes, and takes back a flip that was set on it.
     pub root: Retained<CALayer>,
+    /// Counts from the top, and holds everything that is drawn.
+    pub top: Retained<CALayer>,
     size: Rect,
     arrow: Retained<CALayer>,
     /// Takes the place of the arrow's picture for the moment of the click.
@@ -183,11 +186,13 @@ impl Scene {
             w: width,
             h: height,
         };
-        let root = CALayer::new();
-        root.setGeometryFlipped(true);
+        let (root, top) = (CALayer::new(), CALayer::new());
         root.setFrame(coords::to_cg(size));
+        top.setGeometryFlipped(true);
+        top.setFrame(coords::to_cg(size));
+        root.addSublayer(&top);
         let below = CALayer::new();
-        root.addSublayer(&below);
+        top.addSublayer(&below);
 
         let outline = CAShapeLayer::new();
         outline.setStrokeColor(Some(&color(TANGERINE, 1.0)));
@@ -222,10 +227,11 @@ impl Scene {
         for layer in [&*outline, &*ring, &*label, &*pointer] {
             layer.setContentsScale(scale);
             layer.setOpacity(0.0);
-            root.addSublayer(layer);
+            top.addSublayer(layer);
         }
         Self {
             root,
+            top,
             size,
             arrow: pointer,
             pat: mitt.map(|m| Mitt::sharp(&m.pat, scale).clone()),
@@ -236,6 +242,15 @@ impl Scene {
             marks: Sheet::new(below),
             scale,
         }
+    }
+
+    /// A view that shows these layers and nothing else.
+    pub fn view(&self, main: MainThreadMarker) -> Retained<NSView> {
+        let view = NSView::initWithFrame(NSView::alloc(main), coords::to_cg(self.size));
+        // Set before `wantsLayer`, so that the view hosts our layer and never draws itself.
+        view.setLayer(Some(&self.root));
+        view.setWantsLayer(true);
+        view
     }
 
     fn set_label(&self, words: &str, at: Point) {
@@ -648,11 +663,7 @@ impl Stage {
             screen.backingScaleFactor(),
             mitt,
         );
-        let view =
-            NSView::initWithFrame(NSView::alloc(main), CGRect::new(CGPoint::ZERO, frame.size));
-        // Set before `wantsLayer`, so that the view hosts our layer and never draws itself.
-        view.setLayer(Some(&scene.root));
-        view.setWantsLayer(true);
+        let view = scene.view(main);
         // The pointer is decoration. VoiceOver should not find an empty window.
         objc2_app_kit::NSAccessibility::setAccessibilityElement(&*panel, false);
         panel.setContentView(Some(&view));
