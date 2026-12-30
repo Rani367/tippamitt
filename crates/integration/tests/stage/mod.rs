@@ -1,5 +1,7 @@
 //! The app's backend on a pretended Mac, with a person who speaks and presses, and pages that listen.
 
+mod loudspeaker;
+
 use crate::rig::{
     Person, Script, Shared,
     mac::{FakeMac, Mac},
@@ -8,6 +10,7 @@ use crate::rig::{
 };
 use contract::{
     BoxFuture, ControlError, Draw, Mark, ModelError, Planner, Reply, Request, Sight, ui::*,
+    voice::VoiceEvent,
 };
 use control::Liveness;
 use engine::{
@@ -21,6 +24,8 @@ use engine::{
 use harness::Pace;
 use hyper::Uri;
 use hyper_util::rt::TokioIo;
+use loudspeaker::Loudspeaker;
+use sound::Cue;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -35,9 +40,11 @@ use tippamitt_shell::{
     agent::{self, Agent, Drawn, Engines, Order, Parts, Running, Watch},
     backend::{Backend, Origin},
     hub::Hub,
+    network::Network,
     settings::Settings,
-    sounds::{Chime, Tap},
-    types::{DownloadProgress, Fault, ModelState, PermissionKind, PermissionState, Permissions},
+    types::{
+        DownloadProgress, Fault, ModelState, PermissionKind, PermissionState, Permissions, Trouble,
+    },
 };
 use tokio::{
     net::UnixStream,
@@ -281,38 +288,6 @@ impl Running for Car {
     }
 }
 
-/// Writes down each tap, and whether the microphone was open.
-pub struct Ear {
-    taps: Mutex<Vec<Tap>>,
-    disturbed: Arc<AtomicBool>,
-    person: Shared,
-}
-
-impl Ear {
-    pub fn disturbed(&self) -> bool {
-        self.disturbed.load(SeqCst)
-    }
-}
-
-impl Chime for Ear {
-    fn play(&self, tap: Tap) -> Duration {
-        const LENGTH: Duration = Duration::from_millis(100);
-        self.taps.lock().unwrap().push(tap);
-        let (person, disturbed) = (self.person.clone(), self.disturbed.clone());
-        // For as long as the tap sounds.
-        std::thread::spawn(move || {
-            let end = Instant::now() + LENGTH;
-            while Instant::now() < end {
-                if person.lock().unwrap().recording {
-                    disturbed.store(true, SeqCst);
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        });
-        LENGTH
-    }
-}
-
 /// Every address leads to the same small server.
 struct ToFake(PathBuf);
 
@@ -336,7 +311,10 @@ fn tiny() -> Vec<u8> {
     b"GGUF".iter().copied().chain(noise).collect()
 }
 
-fn catalogue(data: &[u8]) -> Catalogue {
+/// What makes Tip hear better, where he hears only English.
+pub const EARS: &str = "parakeet-unified-en-0.6b";
+
+fn catalogue(data: &[u8], with_ears: bool) -> Catalogue {
     let sha: String = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data)
         .as_ref()
         .iter()
@@ -351,7 +329,12 @@ fn catalogue(data: &[u8]) -> Catalogue {
         "engines": ["llama"], "resident_bytes": 1_000_000_000, "note": "", "files": [{
             "role": "weights", "repo": "a/b", "revision": "0123456789012345678901234567890123456789",
             "path": "tiny.gguf", "bytes": data.len(), "sha256": sha}]});
-    let list = serde_json::json!({"checked": "today", "profiles": [profile], "models": [model]});
+    let voice = serde_json::json!({
+        "id": EARS, "name": "Ears", "licence": "MIT", "bundled": false, "resident_bytes": 1_000_000, "note": "",
+        "file": {"role": "voice", "repo": "a/c", "revision": "0123456789012345678901234567890123456789",
+            "path": "ears.gguf", "bytes": data.len(), "sha256": sha}});
+    let voices = if with_ears { vec![voice] } else { vec![] };
+    let list = serde_json::json!({"checked": "today", "profiles": [profile], "models": [model], "voice": voices});
     Catalogue::parse(&list.to_string()).unwrap()
 }
 
@@ -385,7 +368,7 @@ pub struct Stage {
     pub person: Shared,
     pub system: Arc<System>,
     pub engines: Arc<Garage>,
-    pub chime: Arc<Ear>,
+    pub loudspeaker: Loudspeaker,
     pub sheet: Arc<Sheet>,
     script: Script,
     agent: Arc<Agent>,
@@ -395,6 +378,10 @@ pub struct Stage {
     phase: Arc<Mutex<Phase>>,
     slow: Arc<AtomicBool>,
     voice: Heard,
+    /// What macOS says about the internet.
+    pub network: watch::Sender<Network>,
+    /// How long the voice session takes to say that it has ended.
+    pub late_end: Arc<Mutex<Duration>>,
     hub_server: Fake,
     _model_server: Fake,
     dir: Arc<TempDir>,
@@ -442,12 +429,18 @@ impl Stage {
         fs::write(data(dir.path()).join("agent.json"), notes.to_string()).unwrap();
         let routines = serde_json::json!({ "routines": routines }).to_string();
         fs::write(data(dir.path()).join("routines.json"), routines).unwrap();
-        Self::open(dir, setup, settings, shown)
+        Self::open(dir, setup, settings, shown, false)
     }
 
     pub fn without_model(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
-        Self::open(dir, setup, settings, Duration::ZERO)
+        Self::open(dir, setup, settings, Duration::ZERO, false)
+    }
+
+    /// The same with something to fetch that makes Tip hear better.
+    pub fn with_better_ears(setup: impl FnOnce(&mut Mac)) -> Self {
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        Self::open(dir, setup, Settings::default(), Duration::ZERO, true)
     }
 
     fn open(
@@ -455,6 +448,7 @@ impl Stage {
         setup: impl FnOnce(&mut Mac),
         settings: Settings,
         shown: Duration,
+        with_ears: bool,
     ) -> Self {
         let live = Arc::new(Liveness::new());
         let mac = Arc::new(FakeMac::new(setup, live.clone()));
@@ -470,7 +464,7 @@ impl Stage {
             folder
         };
         let model_server = crate::rig::start_engine(&folder("m"), &script);
-        let catalogue = catalogue(&file);
+        let catalogue = catalogue(&file, with_ears);
         let is_slow = slow.clone();
         let hub_server = Fake::start(&folder("h"), move |_, seen| {
             serve(&file, seen, is_slow.load(SeqCst))
@@ -478,11 +472,7 @@ impl Stage {
         let engines = Arc::new(Garage::default());
         *engines.server.lock().unwrap() = Some(model_server.socket.clone());
         let system = Arc::new(System::new());
-        let chime = Arc::new(Ear {
-            taps: Mutex::default(),
-            disturbed: Arc::default(),
-            person: person.clone(),
-        });
+        let loudspeaker = Loudspeaker::new(person.clone());
         let mut harness = harness::Config {
             pace: Pace {
                 settle: Duration::from_millis(30),
@@ -498,6 +488,9 @@ impl Stage {
         let ears = heard.clone();
         let sheet = Arc::new(std::sync::OnceLock::<Arc<Sheet>>::new());
         let (desk, screen) = (sheet.clone(), mac.clone());
+        let late_end = Arc::<Mutex<Duration>>::default();
+        let late = late_end.clone();
+        let (network, connection) = watch::channel(Network::default());
         let agent = Arc::new(Agent::with(Parts {
             live: live.clone(),
             perceive: mac.clone(),
@@ -511,10 +504,17 @@ impl Stage {
             mac: system.clone(),
             voice: Box::new(move |events| {
                 *ears.lock().unwrap() = Some(events);
-                let ears = ears.clone();
-                let pass_on = move |e| ears.lock().unwrap().as_ref().unwrap()(e);
+                let (ears, late) = (ears.clone(), late.clone());
+                let pass_on = move |e| {
+                    if matches!(e, VoiceEvent::Ended { .. }) {
+                        std::thread::sleep(*late.lock().unwrap());
+                    }
+                    ears.lock().unwrap().as_ref().unwrap()(e)
+                };
                 voice_of(&speaker, Box::new(pass_on))
             }),
+            hears_only_english: || true,
+            network: connection,
             engines: engines.clone(),
             catalogue,
             downloader: Box::new(move |root| {
@@ -525,7 +525,7 @@ impl Stage {
                     Options::default(),
                 ))
             }),
-            chime: chime.clone(),
+            sounds: Arc::new(loudspeaker.speaker()),
             harness,
         }));
         let hub = Arc::new(Hub::default());
@@ -553,7 +553,7 @@ impl Stage {
             person,
             system,
             engines,
-            chime,
+            loudspeaker,
             sheet: sheet.get().unwrap().clone(),
             script,
             agent,
@@ -563,6 +563,8 @@ impl Stage {
             phase,
             slow,
             voice: heard,
+            network,
+            late_end,
             hub_server,
             _model_server: model_server,
             dir,
@@ -579,6 +581,7 @@ impl Stage {
             },
             Settings::default(),
             Duration::ZERO,
+            false,
         )
     }
 
@@ -592,6 +595,10 @@ impl Stage {
         self.agent
             .send(UiCommand::StartListening, Origin::Shortcut)
             .unwrap();
+    }
+    /// It has been down for a while.
+    pub fn hold(&self) {
+        self.agent.hold();
     }
     pub fn let_go(&self) {
         self.agent
@@ -635,8 +642,10 @@ impl Stage {
     pub fn phase(&self) -> Phase {
         *self.phase.lock().unwrap()
     }
-    pub fn taps(&self) -> Vec<Tap> {
-        self.chime.taps.lock().unwrap().clone()
+    /// What came out of the loudspeaker so far.
+    pub fn heard(&self) -> Vec<Cue> {
+        let heard = self.loudspeaker.heard.lock().unwrap();
+        heard.iter().map(|h| h.cue).collect()
     }
 
     /// Everything up to and including the first event that matches.
@@ -665,6 +674,18 @@ impl Stage {
                 Ok(Some(d)) if d.id == id && d.state == state => return,
                 Ok(Some(d)) => assert_ne!(d.state, ModelState::Failed, "{d:?}"),
                 _ => panic!("the download was never {state:?}"),
+            }
+        }
+    }
+    /// It rests, and says that the connection is why.
+    pub async fn waits_for_better(&mut self, id: &str) {
+        loop {
+            match tokio::time::timeout(PATIENCE, self.downloads.recv()).await {
+                Ok(Some(d)) if d.id == id && d.trouble == Some(Trouble::Costly) => {
+                    return assert_eq!(d.state, ModelState::Paused);
+                }
+                Ok(Some(_)) => {}
+                _ => panic!("it was fetched all the same"),
             }
         }
     }

@@ -1,4 +1,4 @@
-import type { DownloadProgress, HistoryItem, Model, Routine, Schedule } from "../shared/bridge.ts";
+import type { HistoryItem, Routine, Schedule } from "../shared/bridge.ts";
 import { duration } from "../companion/state.ts";
 import { locale, t, tongue } from "../shared/words.ts";
 
@@ -30,40 +30,6 @@ export function timeLeft(done: number, total: number, perSecond: number): string
   const m = tens % 60;
   if (h === 1) return m ? t("about 1 hour {m} minutes left", { m }) : t("about 1 hour left");
   return m ? t("about {n} hours {m} minutes left", { n: h, m }) : t("about {n} hours left", { n: h });
-}
-
-export const share = (p: Pick<DownloadProgress, "done_bytes" | "total_bytes">): number =>
-  p.total_bytes > 0 ? Math.min(1, Math.max(0, p.done_bytes / p.total_bytes)) : 0;
-
-export function downloadWords(model: Model, progress: DownloadProgress | undefined): string {
-  const done = progress?.done_bytes ?? 0;
-  const total = progress?.total_bytes || model.download_bytes;
-  const amount = t("{done} of {total}", { done: size(done), total: size(total) });
-  switch (model.state) {
-    case "queued": return t("Waiting to start");
-    case "downloading": {
-      const rate = progress?.bytes_per_second ?? 0;
-      const left = timeLeft(done, total, rate);
-      return rate > 0 && left ? t("{amount} at {rate} a second, {left}", { amount, rate: size(rate), left }) : t("{amount}, waiting for the connection", { amount });
-    }
-    case "paused": return t("Paused at {amount}", { amount });
-    case "checking": return t("Downloaded. Checking the file");
-    case "failed": return progress?.error ?? t("The download stopped halfway.");
-    case "ready": return t("On this Mac");
-    case "available": return t("{size} to download", { size: size(model.download_bytes) });
-  }
-}
-
-/** The same in a few words, for the corner of the window. */
-export function shortWords(model: Model, progress: DownloadProgress | undefined): string {
-  const done = progress?.done_bytes ?? 0;
-  const total = progress?.total_bytes || model.download_bytes;
-  switch (model.state) {
-    case "downloading": return `${t("{done} of {total}", { done: size(done), total: size(total) })}, ${timeLeft(done, total, progress?.bytes_per_second ?? 0) ?? t("waiting for the connection")}`;
-    case "checking": return t("Checking the file");
-    case "failed": return t("Stopped at {size}. It can carry on from there", { size: size(done) });
-    default: return downloadWords(model, progress);
-  }
 }
 
 const midnight = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();

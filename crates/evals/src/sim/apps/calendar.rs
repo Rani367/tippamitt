@@ -550,7 +550,8 @@ pub fn parse_day(s: &str, today: NaiveDate) -> Option<NaiveDate> {
     parse_date(&t, today)
 }
 
-/// Only written dates, with or without a year.
+/// Only written dates, with or without a year. Without one it is the nearest such day, so that 1 January is not almost a
+/// year ago at the end of December.
 fn parse_date(s: &str, today: NaiveDate) -> Option<NaiveDate> {
     let t = plain(&s.replace(',', " "));
     let formats = [
@@ -562,7 +563,13 @@ fn parse_date(s: &str, today: NaiveDate) -> Option<NaiveDate> {
             .iter()
             .find_map(|f| NaiveDate::parse_from_str(s, f).ok())
     };
-    try_all(&t).or_else(|| try_all(&format!("{t} {}", today.year())))
+    let years = [today.year(), today.year() + 1, today.year() - 1];
+    let mut near: Vec<NaiveDate> = years
+        .iter()
+        .filter_map(|y| try_all(&format!("{t} {y}")))
+        .collect();
+    near.sort_by_key(|d| (*d - today).num_days().abs());
+    try_all(&t).or(near.first().copied())
 }
 
 #[derive(Debug, PartialEq, Eq)]

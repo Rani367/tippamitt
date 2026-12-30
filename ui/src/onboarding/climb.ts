@@ -1,7 +1,7 @@
 import { clamp, type Cut, type Forest, forestStill, type Look, mix, openForest, placeOf, PLACES, project, type Scheme, SEATED, smooth, unproject, view, type View, type V3 } from "../shared/forest/index.ts";
 import { onTextSize } from "../shared/text-size.ts";
 import { type Drawer, MARGIN } from "../shared/tip/figure.ts";
-import { TOSSED } from "../shared/tip/gestures.ts";
+import { REACHING, TOSSED } from "../shared/tip/gestures.ts";
 import { type Partly, type PlayOptions, type Prop, Tip, type TipPhase } from "../shared/tip/index.ts";
 import { Springs } from "../shared/tip/spring.ts";
 import { tell, TOUR } from "./moments.ts";
@@ -86,6 +86,11 @@ export class Climb {
   #away = false;
   /** Until his feet touch the seat he is on his way to. */
   #flies = false;
+  /** When a mitten reached for the trunk last, and how far he still is when he brushes past a leaf. */
+  #reached = 0;
+  #leaf = 0;
+  /** From then on he may wonder who comes near him, once. By then he has said hello. */
+  #wonders: number | null = performance.now() + 60_000;
   /** Waits for him to be out of the window. */
   #gone: (() => void) | null = null;
   #cameraMoves = false;
@@ -143,6 +148,7 @@ export class Climb {
     const { signal } = this.#abort;
     signal.addEventListener("abort", onTextSize(fit));
     addEventListener("pointermove", (e) => {
+      this.#notice(e.clientX, e.clientY);
       this.tip.lookAt({ x: e.clientX, y: e.clientY });
       this.#sway((e.clientX / this.#size.w) * 2 - 1, 1 - (e.clientY / this.#size.h) * 2);
     }, { signal, passive: true });
@@ -222,6 +228,8 @@ export class Climb {
     this.tip.setStance(null);
     this.tip.setProp(null);
     void this.tip.play("climb", { times: 60 });
+    this.#reached = now;
+    this.#leaf = Math.abs(PLACES[next]! - this.#travel.tip) / 2;
     this.#wake();
   }
 
@@ -365,6 +373,14 @@ export class Climb {
     this.#springs.settle();
   }
 
+  #notice(x: number, y: number): void {
+    if (this.#wonders === null || performance.now() < this.#wonders || this.#away) return;
+    const box = this.#seat.getBoundingClientRect();
+    if (Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2) > box.width / 2) return;
+    this.#wonders = null;
+    tell({ type: "curious" });
+  }
+
   #sway(x: number, y: number): void {
     if (this.still) x = y = 0;
     const { target } = this.#springs;
@@ -473,6 +489,12 @@ export class Climb {
     if (stirs) this.#breeze += dt;
     if (moving || this.#dirty || ((stirs || this.#soft) && clock - this.#drawn > EASY)) this.#render();
     const short = Math.abs(goal - this.#travel.tip);
+    if (this.#flies && clock - this.#reached >= REACHING) {
+      this.#reached = clock;
+      const passes = short < this.#leaf;
+      if (passes) this.#leaf = 0;
+      tell({ type: passes ? "leaf" : "reach" });
+    }
     if (this.#away && short < 0.10) {
       this.#away = false;
       this.#perform();

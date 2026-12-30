@@ -8,6 +8,8 @@ use crate::{
 use contract::voice::{EndedReason, VoiceFailure};
 use std::sync::Mutex;
 
+mod own;
+
 /// Everything the fakes share with a test.
 #[derive(Default)]
 struct World {
@@ -559,7 +561,7 @@ fn hands_free_finds_turns_and_keeps_their_beginning() {
         "silence must not reach the recogniser"
     );
     rig.speak(600);
-    // "Safari" sounds finished, so 0.8 s of silence is enough.
+    // "Safari" sounds finished, so 0.9 s of silence is enough.
     rig.quiet(1_000);
     assert_eq!(
         rig.take_events(),
@@ -603,7 +605,7 @@ fn an_open_sentence_gets_more_time_and_then_is_forced_to_end() {
     rig.start(Mode::HandsFree);
     rig.quiet(300);
     rig.speak(700);
-    rig.quiet(1_200);
+    rig.quiet(2_300);
     assert!(
         !rig.take_events()
             .iter()
@@ -743,6 +745,45 @@ fn a_missing_permission_is_told_apart_from_silence() {
         VoiceFailure::MicrophoneAccess,
         "{events:?}"
     );
+}
+
+/// The shortcut opens the hands-free microphone at once, and is found to be held only a moment later.
+#[test]
+fn a_held_key_makes_one_turn_of_everything_whatever_the_pauses() {
+    for spoken_before in [200, 0] {
+        let mut rig = Rig::new(&["delete the first", "but not the second"]);
+        rig.start(Mode::HandsFree);
+        rig.speak(spoken_before);
+        rig.quiet(100);
+        rig.engine.hold(rig.now);
+        rig.speak(400);
+        rig.quiet(6_000);
+        rig.speak(400);
+        let events = rig.take_events();
+        let is_final = |e: &VoiceEvent| matches!(e, VoiceEvent::Final { .. });
+        assert!(!events.iter().any(is_final), "{events:?}");
+        assert_eq!(rig.get(|w| w.utterances), 1);
+        rig.engine.finish(rig.now);
+        rig.quiet(500);
+        let events = rig.take_events();
+        let ends = events.iter().filter(|e| is_final(e)).count();
+        assert_eq!(ends, 1, "{events:?}");
+        assert!(!rig.get(|w| w.open), "the microphone closes with the key");
+    }
+}
+
+#[test]
+fn holding_changes_nothing_without_an_open_microphone_or_after_the_key_is_up() {
+    let mut rig = Rig::new(&["yes"]);
+    rig.engine.hold(rig.now);
+    assert!(!rig.get(|w| w.open));
+    rig.start(Mode::HandsFree);
+    rig.speak(400);
+    rig.engine.finish(rig.now);
+    rig.engine.hold(rig.now);
+    rig.quiet(500);
+    assert_eq!(rig.get(|w| w.utterances), 1);
+    assert!(!rig.get(|w| w.open));
 }
 
 #[test]
@@ -1266,7 +1307,7 @@ fn new_stages_take_over_between_two_turns() {
     rig.speak(300);
     rig.quiet(1_000);
     assert_eq!(finals(&rig), [], "the new model does not find it finished");
-    rig.quiet(1_000);
+    rig.quiet(1_700);
     assert_eq!(finals(&rig), [last("two")]);
     assert_eq!(*told.lock().unwrap(), [true]);
     assert_eq!(rig.get(|w| (w.utterances, w.opens)), (1, 1));
@@ -1570,4 +1611,70 @@ fn other_languages_get_another_recogniser_after_the_turn() {
     assert!(rig.take_events().contains(&last("one")));
     let same = vec!["en-US".into(), "he-IL".into()];
     upgrade.set_languages(same, &mut rig.engine);
+}
+
+#[test]
+fn the_last_of_the_apps_own_voice_does_not_start_a_turn() {
+    let mut rig = Rig::new(&["ghost"]);
+    rig.start(Mode::HandsFree);
+    rig.quiet(300);
+    rig.engine.say("Done.", None);
+    rig.quiet(500);
+    rig.set(|w| w.talking = false);
+    // The room and a Bluetooth loudspeaker are a little behind.
+    rig.speak(150);
+    rig.quiet(1_500);
+    assert_eq!(rig.get(|w| w.utterances), 0);
+    rig.speak(300);
+    assert_eq!(rig.get(|w| w.utterances), 1, "the person is heard as ever");
+}
+
+#[test]
+fn the_apps_own_words_are_not_a_request() {
+    let sentence = ["I", "moved", "the", "design", "review"];
+    let mut rig = Rig::new(&sentence);
+    rig.start(Mode::HandsFree);
+    rig.quiet(300);
+    rig.engine
+        .say("Done. I moved the design review to Friday.", None);
+    // The echo was not taken out, for example because the loudspeaker is very loud.
+    rig.speak(1_100);
+    rig.quiet(1_500);
+    let events = rig.take_events();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, VoiceEvent::Final { .. } | VoiceEvent::Paused { .. })),
+        "{events:?}"
+    );
+    // The same words from the person, once it is quiet, are theirs.
+    rig.quiet(1_000);
+    rig.speak(1_100);
+    rig.quiet(1_500);
+    assert_eq!(
+        rig.take_events().last(),
+        Some(&last("I moved the design review"))
+    );
+
+    // A short answer over the question counts, although the question has the word, too.
+    let mut rig = Rig::new(&["Thursday"]);
+    rig.start(Mode::HandsFree);
+    rig.quiet(300);
+    rig.engine.say("Tuesday or Thursday?", None);
+    rig.speak(500);
+    rig.quiet(1_500);
+    assert_eq!(rig.take_events().last(), Some(&last("Thursday")));
+}
+
+#[test]
+fn the_microphone_can_open_while_the_app_is_asking() {
+    let mut rig = Rig::new(&["Thursday"]);
+    rig.engine.say("Which day?", None);
+    rig.engine.join(Mode::HandsFree, rig.now);
+    rig.quiet(300);
+    assert!(rig.is_open());
+    assert!(
+        rig.get(|w| w.talking && w.fades.is_empty()),
+        "it was cut off"
+    );
 }

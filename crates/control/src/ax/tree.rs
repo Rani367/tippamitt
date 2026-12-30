@@ -22,7 +22,7 @@ impl Value {
         }
     }
 
-    fn shown(&self) -> String {
+    pub fn shown(&self) -> String {
         match self {
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => format!("{}", (n * 1000.0).round() / 1000.0),
@@ -43,7 +43,7 @@ pub(crate) struct Facts {
     pub identifier: String,
     /// Text of the separate label that AppKit forms use.
     pub label: String,
-    /// Where a link leads. Empty for everything else.
+    /// Where a link leads, or the address of a page. Empty for everything else.
     pub url: String,
     pub enabled: Option<bool>,
     pub focused: bool,
@@ -98,6 +98,20 @@ pub(crate) struct Fingerprint {
     /// Words of the row the element sits in. It tells one Delete button from the next.
     row: Option<String>,
     url: String,
+}
+
+impl Fingerprint {
+    /// Stands for a page that draws itself, of which there is one behind an element.
+    pub fn of_editor() -> Self {
+        Self {
+            role: "editor".into(),
+            subrole: String::new(),
+            identifier: String::new(),
+            name: String::new(),
+            row: None,
+            url: String::new(),
+        }
+    }
 }
 
 /// An element as the planner sees it, before it gets a reference.

@@ -1,0 +1,27 @@
+# The 25 sentences for a test with your own voice. The columns are those of requests.tsv.
+# kind	voice	what is spoken	what was said	names that must be right
+doc		Write a short story in this document.	write a short story in this document	
+doc		Open a new Google Doc and call it trip ideas.	open a new google doc and call it trip ideas	Google Doc
+not		Don't send it yet.	don't send it yet	
+not		Stop.	stop	
+not		No, not that one.	no not that one	
+not		Turn off Bluetooth but not Wi-Fi.	turn off bluetooth but not wi fi	Bluetooth
+number		Move the two files to the folder called Taxes.	move the two files to the folder called taxes	
+number		Set a timer for four minutes.	set a timer for four minutes	
+app		Open Safari and go to the weather page.	open safari and go to the weather page	Safari
+app		Message Sam on WhatsApp that I'm on my way.	message sam on whatsapp that i'm on my way	Sam;WhatsApp
+app		Switch to Visual Studio Code.	switch to visual studio code	Visual Studio Code
+app		Show me my GitHub notifications.	show me my github notifications	GitHub
+person		Reply to Priya and say yes.	reply to priya and say yes	Priya
+person		Call Matteo Ricci on FaceTime.	call matteo ricci on facetime	Matteo Ricci;FaceTime
+person		Find the email from Joaquin about the contract.	find the email from joaquin about the contract	Joaquin
+short		Undo.	undo	
+short		Scroll down.	scroll down	
+short		Next tab.	next tab	
+pause		Send a message to ... Marcus, that I'm running late.	send a message to marcus that i'm running late	Marcus
+pause		Um, open the ... the calendar for next week.	open the the calendar for next week	
+pause		Delete the first paragraph ... but not the second.	delete the first paragraph but not the second	
+long		Write back that Thursday works for me, and ask if we could start half an hour later.	write back that thursday works for me and ask if we could start half an hour later	
+long		Look for a cheap flight to Lisbon in March, but don't book anything yet.	look for a cheap flight to lisbon in march but don't book anything yet	Lisbon
+long		Summarise this article in three sentences and paste it into a new note.	summarise this article in three sentences and paste it into a new note	
+long		Tell the landlord that the heating has been broken since Monday.	tell the landlord that the heating has been broken since monday	

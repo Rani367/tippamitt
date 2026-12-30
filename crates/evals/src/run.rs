@@ -443,7 +443,7 @@ pub async fn attempt(
         questions: diary.questions,
         by_hand: diary.by_hand,
         turns,
-        looks: timed(Purpose::Look).count() as u32,
+        looks: (timed(Purpose::Look).count() + timed(Purpose::See).count()) as u32,
         checks: timed(Purpose::Check).count() as u32,
         cut_short: calls.iter().filter(|c| c.timing.is_none()).count() as u32,
         prompt_tokens: sum(|t| t.prompt_tokens),

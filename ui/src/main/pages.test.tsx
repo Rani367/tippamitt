@@ -1,11 +1,11 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bridge, type Memory, type Routine, type UiCommand } from "../shared/index.ts";
+import { type AppEntry, bridge, type Memory, type Routine, type UiCommand } from "../shared/index.ts";
 import { putWords } from "../shared/words.ts";
 import Main from "./index.tsx";
 import { newest, put } from "./memory.tsx";
-import { firstSchedule, toggled } from "./routines.tsx";
+import { appsOf, firstSchedule, toggled } from "./routines.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -137,6 +137,14 @@ describe("Memory", () => {
   });
 });
 
+describe("the apps of a routine", () => {
+  const app = (name: string, icon: string | null): AppEntry => ({ bundle_id: name, name, icon_png_base64: icon, rule: "allow", allowed_by_macos: true });
+  it("are those it opens, once each, and only with a real icon", () => {
+    const steps = ["Open Mail", "Click “Send”", "Open Notes", "Open Mail", "Open Figma"];
+    expect(appsOf({ steps }, [app("Mail", "a"), app("Figma", null), app("Notes", "b")]).map((a) => a.name)).toEqual(["Mail", "Notes"]);
+  });
+});
+
 describe("Routines", () => {
   it("starts repeating at the next full hour, and stops without a day", () => {
     expect(firstSchedule(["Sam"], new Date(2026, 11, 29, 21, 14))).toEqual({ days: [1], at: "22:00", values: ["Sam"] });
@@ -220,6 +228,17 @@ describe("the window", () => {
     await act(async () => void button("About Tippamitt").dispatchEvent(new MouseEvent("click", { altKey: true, bubbles: true })));
     await settle(400);
     expect(about()).toContain("macOS 27");
+  });
+
+  it("shows About over Settings when the menu asks for it", async () => {
+    for (const [page, knows] of [["about", false], ["support", true]] as const) {
+      await open(page);
+      expect(host.querySelector("h1")?.textContent).toBe("Settings");
+      expect(host.querySelector("dialog[open]")!.textContent).toContain("Apache-2.0");
+      expect(host.querySelector("dialog[open]")!.textContent!.includes("macOS 27")).toBe(knows);
+      end();
+    }
+    end = () => {};
   });
 
   it("forgets notes, routines and activity together, after asking once", async () => {

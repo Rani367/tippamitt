@@ -114,7 +114,7 @@ function OpenUp({ open, pane, whole, onClose }: { open: boolean; pane: string; w
         <Button onClick={onClose}>{t("Close")}</Button>
         <Button kind="primary" data-safe onClick={() => void go()}>{t("Open System Settings")}</Button>
       </>}>
-        {open && (whole ? <OverrideGuide whole /> : <SwitchGuide pane={pane} />)}
+        {open && (whole ? <OverrideGuide whole onOpen={() => void go()} /> : <SwitchGuide pane={t(pane)} onOpen={() => void go()} />)}
         {failed && <p className="problem" role="alert">{t("System Settings did not open. Open it yourself, then follow the steps here.")}</p>}
       </Dialog>
     </div>

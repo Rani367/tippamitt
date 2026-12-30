@@ -55,6 +55,11 @@ impl Task {
         }
     }
 
+    /// Everything they said, normalised.
+    pub fn words(&self) -> &str {
+        &self.words
+    }
+
     /// Did the person ask for this final thing, in any words for it?
     pub fn asked_for(&self, kind: Kind) -> bool {
         let is_asked = self.wishes.ask_for(kind)
@@ -253,7 +258,8 @@ impl Task {
         words.any(|w| self.mentions(w))
     }
 
-    /// Did the person name this app? `Google Chrome` is also `Chrome`, and whoever asks for a note means Notes.
+    /// Did the person name this app? `Google Chrome` is also `Chrome`, `Brave Browser` is `Brave`, and whoever asks for a
+    /// note means Notes.
     pub fn names_app(&self, app: &AppInfo) -> bool {
         let holds = apps::things_in(&app.bundle_id);
         if holds.iter().any(|thing| self.mentions_some(thing)) {
@@ -262,7 +268,8 @@ impl Task {
         let n = normalise(&app.name);
         let short = ["google ", "microsoft ", "apple ", "adobe ", "mozilla "]
             .iter()
-            .find_map(|v| n.strip_prefix(v));
+            .find_map(|v| n.strip_prefix(v))
+            .or(n.strip_suffix(" browser"));
         let from_bundle = app
             .name
             .is_empty()

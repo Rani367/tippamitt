@@ -164,6 +164,7 @@ impl Demo {
                 source: source.into(),
                 license: "Apache-2.0".into(),
                 download_bytes,
+                missing_bytes: 0,
                 memory_gb,
                 recommended: false,
                 fits: true,
@@ -304,7 +305,7 @@ impl Demo {
                 done_bytes: 0,
                 total_bytes,
                 bytes_per_second: 0,
-                error: None,
+                trouble: None,
             });
         }
         Ok(())
@@ -451,9 +452,6 @@ impl Backend for Demo {
             free_disk_gb: 274,
             macos: "27.3".into(),
             supported: true,
-            engine_modes: true,
-            expectation: "Most steps take about a second. Looking closely at a picture takes two."
-                .into(),
         }
     }
 
@@ -461,7 +459,7 @@ impl Backend for Demo {
         lock(&self.shared).models.clone()
     }
 
-    fn download_model(&self, id: &str) -> Result<(), Fault> {
+    fn download_model(&self, id: &str, _: bool) -> Result<(), Fault> {
         let (total, state) = self.change_model(id, |m| (m.download_bytes, m.state))?;
         if matches!(
             state,
@@ -493,7 +491,7 @@ impl Backend for Demo {
                         done_bytes: done,
                         total_bytes: total,
                         bytes_per_second: rate as u64,
-                        error: None,
+                        trouble: None,
                     });
                     done = (done + rate as u64 / 4).min(total);
                 }
@@ -523,7 +521,7 @@ impl Backend for Demo {
                         done_bytes: total,
                         total_bytes: total,
                         bytes_per_second: 0,
-                        error: None,
+                        trouble: None,
                     });
                 }
                 thread::sleep(tick * ticks);
@@ -605,6 +603,7 @@ impl Backend for Demo {
             source: "Added from this Mac".into(),
             license: "Unknown".into(),
             download_bytes: bytes,
+            missing_bytes: 0,
             memory_gb: bytes as f32 / 1e9,
             recommended: false,
             fits: true,
@@ -1831,7 +1830,7 @@ mod tests {
         demo.start(hub, Settings::default(), dir.path()).unwrap();
         let id = "mage-vl-cowork-4b-q4-k-m";
         assert!(demo.activate_model(id).is_err());
-        demo.download_model(id).unwrap();
+        demo.download_model(id, false).unwrap();
         let states: Vec<_> =
             std::iter::from_fn(|| progress.recv_timeout(Duration::from_secs(5)).ok())
                 .map(|p| (p.state, p.done_bytes == p.total_bytes))

@@ -75,7 +75,11 @@ pub fn tell(
             true,
             true,
             true,
-            "sent, but its effect cannot be seen as text here. Use look to check",
+            if crate::snapshot::editor(before).is_some() {
+                "sent. This page draws its text, so SIGHT and PICTURE show what came of it, and SCREEN does not"
+            } else {
+                "sent, but its effect cannot be seen as text here. Use look to check"
+            },
         ),
         (None, Effect::Confirmed { detail }) => {
             let text = format!("confirmed {}{}", quote(detail, 160), added(step, before));
@@ -381,7 +385,11 @@ pub fn is_only_selected(clicked: Ref, next: &Step, s: &Snapshot) -> Option<Strin
 pub fn also_selects(last: Ref, r: Ref, s: &Snapshot) -> Option<&'static str> {
     let clicked = find(s, last).filter(|e| is_entry(&e.role) && e.states.selected)?;
     let wanted = find(s, r).filter(|e| is_entry(&e.role) && !e.states.selected)?;
-    if clicked.group != wanted.group {
+    // A row that was clicked and opened leads somewhere, as in a sidebar. The next click there goes to the next place.
+    let (name, title) = (normalise(&clicked.name), normalise(&s.window.title));
+    let rest = title.strip_prefix(&name).filter(|_| !name.is_empty());
+    let has_opened = rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+    if clicked.group != wanted.group || has_opened {
         return None;
     }
     let mut list = s.elements.iter();
@@ -493,7 +501,7 @@ fn other_way(step: &Step, before: &Snapshot) -> String {
 }
 
 /// What is selected in the window. The last one, because lists of places come before their contents.
-fn picked(s: &Snapshot) -> Option<&Element> {
+pub fn picked(s: &Snapshot) -> Option<&Element> {
     let is_picked = |e: &&Element| e.states.selected && e.role != "tab";
     s.elements.iter().rfind(is_picked)
 }
@@ -524,15 +532,20 @@ fn printed_words(s: &Snapshot, e: &Element) -> String {
 /// a number mostly still knows the name. Something without a name can be called anything.
 pub fn is_meant(on: &str, s: &Snapshot, e: &Element) -> bool {
     let own = clean(&e.name);
+    if e.role == "editor" {
+        // There is one, and people call it the document, the page, the sheet, the body or the text.
+        return true;
+    }
     // "Move to" is no name for "Move to Bin".
     if policy::takes_away(&own) && !on.trim().is_empty() && !policy::takes_away(on) {
         return false;
     }
     let printed = letters(&named_in_full(s, e));
     let on_letters = letters(on);
-    // What a field holds is not what it is called.
+    // What a field holds is not what it is called, unless it is the name of a file in its row.
     let has_value = e.value.as_deref().is_some_and(|v| !v.is_empty());
-    let has_name = !letters(&own).is_empty() || (has_value && !takes_text(e));
+    let is_entry_name = || !e.states.focused && row_around(s, e.r).is_some();
+    let has_name = !letters(&own).is_empty() || (has_value && (!takes_text(e) || is_entry_name()));
     // Whoever calls a button without a name by one has taken the wrong number.
     if !has_name && e.role == "button" {
         let there = telling(&printed_words(s, e));
@@ -728,11 +741,23 @@ pub fn named_exactly(on: &str, takes_words: bool, s: &Snapshot) -> Option<Ref> {
     }
 }
 
+/// "Start time field" is how a model calls the field "Start time".
+fn without_kind(on: &str) -> &str {
+    const KINDS: &[&str] = &[
+        "field", "button", "slider", "checkbox", "switch", "popup", "menu", "link", "tab", "row",
+        "icon", "option",
+    ];
+    let on = on.trim();
+    match on.rsplit_once(' ') {
+        Some((name, kind)) if KINDS.contains(&kind.to_lowercase().as_str()) => name,
+        _ => on,
+    }
+}
+
 /// Everything of this name that a step can be aimed at.
 pub fn all_named(on: &str, takes_words: bool, s: &Snapshot) -> Vec<Ref> {
     let wanted = letters(on);
-    // "Start time field" is how a model calls the field "Start time".
-    let bare = letters(on.trim_end_matches(" field").trim_end_matches(" button"));
+    let bare = letters(without_kind(on));
     if wanted.is_empty() {
         return Vec::new();
     }
@@ -1107,6 +1132,16 @@ mod tests {
         );
         assert_eq!(key(2, 4), None, "another list");
         assert_eq!(key(1, 2), None, "the first one is not selected");
+        let mut places = s.clone();
+        places.elements[1].name = "Desktop".into();
+        for title in ["Desktop", "Desktop, 4 items"] {
+            places.window.title = title.into();
+            assert_eq!(
+                also_selects(Ref(2), Ref(3), &places),
+                None,
+                "that opened it"
+            );
+        }
     }
 
     #[test]
@@ -1317,6 +1352,13 @@ mod tests {
         let s = snapshot("App", "Files", rows);
         let row = |r| row_around(&s, Ref(r)).map(|e| e.r);
         assert_eq!([row(2), row(3), row(4)], [Some(Ref(1)), Some(Ref(1)), None]);
+        // Whoever means another file has taken the wrong number.
+        let mut files = s;
+        files.elements[1].value = Some("boat.jpg".into());
+        assert!(is_meant("boat.jpg", &files, &files.elements[1]));
+        assert!(!is_meant("letter.pdf", &files, &files.elements[1]));
+        files.elements[1].states.focused = true;
+        assert!(is_meant("the new name", &files, &files.elements[1]));
     }
 
     #[test]

@@ -1,6 +1,6 @@
-use contract::voice::VoiceFailure;
+use contract::{say, voice::VoiceFailure};
 
-/// The text is shown to the person, so each message says what to do next where it can.
+/// The text is for the log. [`VoiceError::in_plain_words`] is for the person.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum VoiceError {
     #[error("Microphone access has not been granted yet.")]
@@ -39,6 +39,37 @@ pub enum VoiceError {
 }
 
 impl VoiceError {
+    /// What happened and what helps, without a word about how it works inside.
+    pub fn in_plain_words(&self) -> String {
+        match self {
+            Self::MicrophoneUndecided | Self::MicrophoneDenied => say!(
+                "I may not use the microphone yet. In System Settings, under Privacy & Security and Microphone, turn on Tippamitt."
+            ),
+            Self::SpeechAccess => say!(
+                "I may not turn speech into words yet. In System Settings, under Privacy & Security and Speech Recognition, turn on Tippamitt."
+            ),
+            Self::NoMicrophone => {
+                say!("I can’t find a microphone. Plug one in, or type to me.")
+            }
+            Self::DeviceLost => say!("The microphone is gone. Say that again, or type to me."),
+            Self::OpenFailed(_) | Self::Format(_) => say!(
+                "I can’t get a sound from this microphone. Choose another one in System Settings, under Sound, or type to me."
+            ),
+            Self::StillOpen => {
+                say!("I could not switch the microphone off. Quit me to be sure that it is off.")
+            }
+            Self::MissingLanguage(_) => say!(
+                "I’m still learning to understand your language. Try again in a few minutes, or type to me."
+            ),
+            Self::UnsupportedLanguage(_) => {
+                say!("I don’t understand this language when it is spoken. Type to me instead.")
+            }
+            Self::Recognition(_) | Self::Playback(_) | Self::Stopped => say!(
+                "Listening does not work at the moment. Type to me, or quit me and open me again."
+            ),
+        }
+    }
+
     /// What the interface can offer to do about it.
     pub fn kind(&self) -> VoiceFailure {
         match self {

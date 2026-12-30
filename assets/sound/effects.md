@@ -1,19 +1,20 @@
 # The small sounds
 
-[Play a task](task.mp3) to hear Tip understand, work, pause before a final action and confirm it. [Play the set](all.mp3) to hear all 44 cues in the order below with a second between files. The app uses the stereo WAVs in `effects/` at 48 kHz and 24 bits.
+[Play a task](task.mp3) to hear Tip understand, work, pause before a final action and confirm it. [Play the set](all.mp3) to hear all 44 cues in the order below with a second between files. The app is built from the stereo WAVs in `effects/` at 48 kHz and 24 bits. The crate `sound` packs and plays them.
 
 **One family.** A small wooden room puts Tip close by. The soft edge of a muted frame drum is his mitten. A brush before the contact means he is reaching for bark. A soft compression after it means a foot has landed. The pitched sounds draw on D, E, F♯, A and B. In the task, a hanging E asks what happens next. The D in the answer says the action is complete.
 
 ## When none may sound
 
 1. **Never while a person is speaking**, to Tip or to somebody in a call.
-2. **Never while the microphone is open.** That includes waiting for the name. So `listening` plays only when nobody is in a hurry to speak:
-   - The person holds the shortcut, or says the name: no sound at all. The hollow is the answer. The microphone must never wait for a sound.
-   - The person clicks Tip, or Tip has asked something: `listening` first, and the microphone opens 0.35 s after it began.
-3. **Never over Tip's spoken words or VoiceOver.** The sound comes first, then the words. After `sent` wait 0.6 s, after `needs-you` 0.9 s.
-4. **Never when sounds are switched off, a Focus is on, or the screen is being shared or recorded.** `needs-you` may pass a Focus only if the person allows it.
-5. **Never two at once.** The stronger one wins, and the other is dropped and not saved for later: `stopped`, `needs-you`, `stuck`, `sent`, `heads-up`, `listening`, `heard`, all others. `step` waits until 0.5 s after any other sound.
-6. **Never late.** A sound that cannot start within 150 ms of what it is about is dropped. `stopped` is the exception: if the microphone is still closing, it may come up to 0.4 s late.
+2. **While the microphone is open, only sounds that are heard for up to 1.6 s, and only as long as nobody speaks.** With hands-free it is open most of the time. The microphone is told what the loudspeaker plays, so Tip does not take himself for a person. That leaves out `thinking`, `sleeping` and `heads-up`: whoever says "stop" during those two seconds has to be heard at once. No music and no forest either.
+   - The person presses the shortcut, or says the name: neither `listening` nor `waking`. The hollow is the answer. The microphone must never wait for a sound.
+   - The person clicks Tip: `listening` first, and the microphone opens 0.35 s after it began.
+   - Tip has asked something: only `needs-you`, and the microphone opens at once.
+3. **Never over Tip's spoken words, and not beside VoiceOver**, which says everything that a sound could say. The sound comes first, then the words. After `sent` wait 0.6 s, after `needs-you` 0.9 s. If Tip says a heads-up aloud, it has no sound.
+4. **Never when sounds are switched off, another app uses a microphone, a Focus is on, or the screen is being shared or recorded.**
+5. **Never two at once.** The stronger one wins, and the other is dropped and not saved for later: `stopped`, `needs-you`, `stuck`, `sent`, `heads-up`, `listening`, `heard`, whatever the person touches, all others, and last the pats of `step`, `bark` and `paw`. `step` waits until 0.5 s after any other sound.
+6. **Never late.** A sound that cannot start within 150 ms of what it is about is dropped. `stopped` and `sleeping` are the exceptions: if somebody's last word is still ending or the microphone is still closing, they may come up to 0.4 s late.
 
 If a person begins to speak while something sounds, fade it out in 60 ms.
 
@@ -26,7 +27,7 @@ Loudness is that of the loudest 0.4 s, in LUFS. "Heard for" is the time until it
 | File | When | What it is | Heard for | Loudness |
 |---|---|---|---|---|
 | `listening` | The microphone is about to open, see rule 2 | A short D rising to A on marimba and kalimba. The file ends at 0.35 s | 0.30 s | -21.5 |
-| `heard` | The microphone has closed and the request was understood | One nod on D with a pat | 0.6 s | -25 |
+| `heard` | The request was understood, and Tip has to think about it for more than a moment | One nod on D with a pat | 0.6 s | -25 |
 | `thinking` | Only after 3 s of thinking, **once for each request**. Fade out in 200 ms when he begins to act | B, F♯, a pause and A. The viola holds the space while a little wooden acorn turns | 2.8 s | -29.5 |
 | `step-1` to `step-6` | Each real click or key press of a task. At most one every 0.4 s. Never the same one twice in a row. None while he types text | Muted drum followed by the higher sound of the slit drum | 0.16 s | -29.5 |
 | `heads-up` | The two seconds before something final | Harp and marimba climb A, B, E under a breath. The E stays unresolved | 2.0 s | -23 |
@@ -37,17 +38,17 @@ Loudness is that of the loudest 0.4 s, in LUFS. "Heard for" is the time until it
 
 - **Stop during the heads-up:** fade `heads-up` out in 40 ms and play `stopped`. `sent` does not come.
 - **Done, but not confirmed:** play `heard`, not `sent`. A sound must not claim more than the words do.
-- **A short task:** if everything is over within 1.5 s, play only `sent`, without `heard` and `step`.
+- **A short task:** if everything is over within 1.5 s, play only `sent`, without `heard` and `step`. Nobody can know that beforehand, so `heard` waits for 0.12 s, by which time a quick command is at work, and no `step` is heard in the first 1.5 s.
 
 ## Coming, going, and things that are touched
 
 | File | When | Heard for | Loudness |
 |---|---|---|---|
 | `waking` | He wakes for the first time after a start, or after an hour of sleep. Not at every shortcut | 1.5 s | -24 |
-| `sleeping` | The person sends him to sleep. Not when he falls asleep by himself, because nobody is looking | 2.7 s | -26.5 |
+| `sleeping` | The person sends him home while he only listens, with Esc. Not when he falls asleep by himself, because nobody is looking | 2.7 s | -26.5 |
 | `memory` | "Remember that …" was kept. In the tour also for an acorn that drops into the store | 0.7 s | -25 |
 | `tick` | A tick is set in a list | 0.25 s | -27.5 |
-| `button` | A button in the tour, when it is pressed. Nowhere else in the app | 0.2 s | -26.5 |
+| `button` | A button in the tour, when it is pressed. Nowhere else in the app. In the practice window Tip's own work sounds like the real thing | 0.2 s | -26.5 |
 | `switch-on`, `switch-off` | A switch in the tour or the settings. The first goes up, the second down | 0.25–0.29 s | -27 |
 
 ## The tour
@@ -62,9 +63,9 @@ The names in the last column are those of `ui/src/onboarding/moments.ts`.
 | `leap` | He pushes off, spreads his skin and is gone. The rush fades when the flight of 1.25 s ends | 1.25 s | -23.5 | `leap` |
 | `landing` | Both feet are in the notch: 1.25 s after `leap` begins | 1.0 s | -22 | with the first picture in the notch |
 | `leaf-1` to `leaf-3` | He brushes past a leaf, or one falls. At most every 8 s | 0.48–0.61 s | -29 | |
-| `night-forest` | The bed, only where no music plays. Fade in over 2 s and out over 1 s. It goes round after exactly 2,304,000 samples. Loop the **WAV** directly | 48 s | -29.5 loudest, -33.8 integrated | from `stop` to `over` |
+| `night-forest` | The bed. Under music it is 9 dB softer. Fade in over 2 s and out over 1 s. It goes round after exactly 2,304,000 samples | 48 s | -29.5 loudest, -33.8 integrated | from `stop` to `over` |
 
-Where a stop has the microphone open ("Say hello"), the bed and the music fade out before it opens and return a second after it closes.
+Where a stop has the microphone open ("Say hello"), the bed and the music fade out before it opens and return a second after it closes. While Tip says a word they are 14 dB softer.
 
 ## Tip's own voice
 
@@ -81,10 +82,11 @@ A clarinet or flute bends like speech, with a mitten in front of the bell. Play 
 ## For the person who builds it in
 
 - **Play the files at full volume.** They are balanced against each other, and the system volume does the rest. The present taps are played at 0.5.
-- **Use the wav files.** They start faster and the bed loops only there. The previews fade the forest at its outside edges. Only the original WAV joins end to start.
-- **Load them before they are needed.** Every sound begins within 2 ms of the start of the file. `night-forest` begins in the middle of the wind.
+- **Pack the wav files, not the previews**, which fade the forest at its outside edges. `sound-pack` puts the end of a loop before its beginning and its beginning after its end, so that packing leaves no trace at the seam.
+- **Open the loudspeaker before a sound is needed.** Every sound begins within 2 ms of the start of the file. `night-forest` begins in the middle of the wind.
 - **Repeats:** `step`, `bark`, `paw` and `leaf` need a random choice that never takes the last one again, and a volume that differs by up to 1.5 dB.
-- **These replace** the four taps of `crates/app/src/taps.rs`, whose test allows 180 ms. The new ones are longer, and `docs/DESIGN.md` still describes the old ones.
+- **Everything above is in the code:** the rules in `crates/sound/src/rules.rs`, what belongs to which event of a task in `crates/app/src/agent/cues.rs`, and the moments of the tour in `crates/app/src/sounds.rs`.
+- **Not used yet:** `tip-hello` for the first time in the notch.
 
 ## Listening guide
 

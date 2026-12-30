@@ -459,7 +459,7 @@ impl Source for Live {
                 .zip(size)
                 .map(|(o, s)| crate::coords::from_cg(CGRect::new(o, s))),
         };
-        if facts.role == "AXLink" {
+        if matches!(facts.role.as_str(), "AXLink" | "AXWebArea") {
             facts.url = text(14);
         }
         if [&facts.title, &facts.description]

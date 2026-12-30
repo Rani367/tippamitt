@@ -80,13 +80,32 @@ pub(crate) fn route<'a>(words: &str, known: &Known<'a>) -> Route<'a> {
     }
     let bare = plain(words);
     let bare = bare.strip_prefix("please ").unwrap_or(&bare);
-    if DOWNLOAD.contains(&bare.strip_suffix(" please").unwrap_or(bare)) {
+    if DOWNLOAD.contains(&bare.strip_suffix(" please").unwrap_or(bare)) || is_about_a_download(bare)
+    {
         return Route::Download;
     }
     match fastpath::parse_in(words, known.apps, known.search_url, known.languages) {
         Some(quick) => Route::Quick(quick),
         None => Route::Model,
     }
+}
+
+/// The same said more freely, as in "give me a shout once that download is through", if nothing else is to be done.
+fn is_about_a_download(bare: &str) -> bool {
+    const LONGEST: usize = 20;
+    const WHEN: &str = "when once soon";
+    const DOWNLOAD: &str = "download downloads downloaded downloading";
+    const DONE: &str = "done finished finishes through complete completed ready over";
+    /// Something else than being told.
+    const DOES: &str = "and then but not no or open install move put delete play send show copy rename start run unzip click \
+close stop pause cancel attach upload share what which who where why how did";
+    let words: Vec<&str> = bare.split(' ').collect();
+    let has = |list: &str| {
+        words
+            .iter()
+            .any(|w| list.split_whitespace().any(|l| l == *w))
+    };
+    words.len() <= LONGEST && has(WHEN) && has(DOWNLOAD) && has(DONE) && !has(DOES)
 }
 
 /// The name of a language in English, for the model. `None` for English, and for those that nothing is known of.
@@ -193,6 +212,13 @@ mod tests {
             ("let me show you", "watch them"),
             ("watch me do this", "watch them"),
             ("tell me when the download is done", "download"),
+            ("let me know when the downloads are through", "download"),
+            (
+                "ping me as soon as my download is ready, please",
+                "download",
+            ),
+            ("what did I download when I was done with school", "model"),
+            ("tell me when the download is done and open it", "model"),
             ("tell me when Dana answers", "model"),
             ("click Join when it appears", "model"),
             ("remember that Sam means Sam Okafor", "keep"),

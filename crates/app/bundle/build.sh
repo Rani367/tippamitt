@@ -5,6 +5,8 @@
 #   bundle/build.sh --to DIR   into another folder
 #   bundle/build.sh --build    builds and signs only
 #
+# With DEV=1 in front, the app understands --dev-screen and --dev-say, see src/agent/dev.rs. Never give such a build away.
+#
 # macOS remembers permissions by the signature. The certificate "Tippamitt Dev" is used if codesign may use its key
 # without asking. Otherwise the signature is ad hoc and says "whatever is called app.tippamitt.mac", so permissions
 # survive a rebuild, but another program with that name would get them, too. Neither is fit for giving to others.
@@ -37,12 +39,14 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 npm --prefix "$root/ui" run build
 cd "$app_dir"
 cargo build --release -p engine --bin engine-guard
-CI=true "$root/ui/node_modules/.bin/tauri" build --bundles app --no-sign
+# Always made anew, because it takes two seconds and new music may have come.
+cargo run --release -p sound --bin sound-pack -- "$root/assets/sound" "$here/vendor/sound"
+CI=true "$root/ui/node_modules/.bin/tauri" build --bundles app --no-sign ${DEV:+--features dev}
 
 app="$target/release/bundle/macos/Tippamitt.app"
 contents="$app/Contents"
 cp "$target/release/engine-guard" "$contents/MacOS/engine-guard"
-for part in engines voice licences; do
+for part in engines voice licences sound; do
   rm -rf "${contents:?}/Resources/${part:?}"
   ditto "$here/vendor/$part" "$contents/Resources/$part"
 done

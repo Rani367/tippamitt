@@ -1,0 +1,29 @@
+[package]
+name = "sound"
+description = "Plays Tip's sounds and the music of the tour: when, how loud, and never two at once"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sound-pack"
+path = "src/bin/pack/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+coreaudio-rs = { version = "0.14.2", default-features = false, features = ["audio_toolbox", "core_audio"] }
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "AudioFile", "AudioUnitProperties", "ExtendedAudioFile", "objc2-core-audio", "objc2-core-audio-types"] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware"] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFURL"] }
+rtrb = "0.4.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -53,8 +53,11 @@ commands.allow = [
   "remove_routine",
   "restore_routine",
   "speech_languages",
+  "moment",
   "version",
   "save_settings",
   "finish_onboarding",
+  "open_storage",
+  "restart",
   "uninstall",
 ]

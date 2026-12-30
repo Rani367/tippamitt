@@ -1,9 +1,11 @@
 //! What Rust itself saw happen during a task: how the Mac looked at the start, which inputs landed, and what was
 //! different afterwards. A claim that a task is done is checked against this and against the screen as it is now.
 
+use crate::days::dates;
 use crate::grammar::takes_text;
+use crate::routine::awaited;
 use crate::snapshot::{is_clock, is_entry, line, prune, quote, unbroken};
-use crate::times::Entry;
+use crate::times::{Entry, times};
 use crate::words::{joins_words, same, telling};
 use contract::{Effect, Element, Ref, Snapshot, WindowRef};
 use policy::{clean, normalise, place_of, takes_away};
@@ -253,6 +255,8 @@ pub struct Witness {
     whereabouts: HashMap<String, Seen>,
     /// Steps that the person said no to.
     declined: Vec<String>,
+    /// Something was waited for, and it has come.
+    has_waited: bool,
     /// How many inputs had landed when the person put something else in the place of what they had asked for.
     corrected_at: Option<usize>,
 }
@@ -374,6 +378,24 @@ fn inside(all: &[Element], row: &Element) -> String {
     values.collect::<Vec<_>>().join(" ")
 }
 
+/// Where something was dragged to, by its name.
+fn dropped_on(label: &str) -> Option<String> {
+    let (_, goal) = label.strip_prefix("Drag ")?.rsplit_once(" to \"")?;
+    goal.strip_suffix('"').map(str::to_string)
+}
+
+/// Part of the list of places beside the contents of a window.
+pub fn in_sidebar(e: &Element) -> bool {
+    e.group
+        .as_deref()
+        .is_some_and(|g| g.to_lowercase().contains("sidebar"))
+}
+
+fn makes_a_folder(l: &Landed) -> bool {
+    let key = normalise(l.key());
+    key == "cmd shift n" || key.contains("new folder")
+}
+
 impl Witness {
     /// Take in a look at the screen. The first one of a task shows how things were.
     pub fn see(&mut self, s: &Snapshot) {
@@ -393,7 +415,16 @@ impl Witness {
                     name: clean(x.label.unwrap_or(&x.element.name)),
                     place: clean(&s.window.title),
                 };
-                self.whereabouts.insert(name, seen);
+                if in_sidebar(x.element) {
+                    // It leads there from every window, and is in none of them.
+                    let nowhere = Seen {
+                        place: String::new(),
+                        ..seen
+                    };
+                    self.whereabouts.entry(name).or_insert(nowhere);
+                } else {
+                    self.whereabouts.insert(name, seen);
+                }
             }
         }
         let is_first = self.last.is_none();
@@ -474,6 +505,20 @@ impl Witness {
         self.declined.push(label.to_string());
     }
 
+    /// What the request had to wait for has come, which no window may show any more.
+    pub fn waited(&mut self) {
+        self.has_waited = true;
+    }
+
+    /// Whether this only says that something has come for which Tip has waited, as "the export is finished".
+    pub fn is_what_came(&self, need: &str, request: &str) -> bool {
+        let Some((clause, _)) = awaited(request).filter(|_| self.has_waited) else {
+            return false;
+        };
+        let (about, clause) = (telling(need), telling(&clause));
+        !about.is_empty() && about.iter().all(|w| clause.iter().any(|c| same(c, w)))
+    }
+
     /// The person has just asked for something else instead.
     pub fn corrected(&mut self) {
         self.corrected_at = Some(self.landed.len());
@@ -504,6 +549,133 @@ impl Witness {
         (!after.iter().any(is_undone)).then_some(deed.label.as_str())
     }
 
+    /// Something of the request that was filled in and then typed over in the same field, and that stands nowhere now. A
+    /// day or a time may be written in another way by then, which is judged elsewhere.
+    pub fn typed_over(
+        &self,
+        request: &str,
+        screen: &[(Ref, Fact, Option<String>)],
+    ) -> Option<&str> {
+        let asked = telling(request);
+        let since = self.corrected_at.unwrap_or(0).min(self.landed.len());
+        let landed = &self.landed[since..];
+        landed.iter().enumerate().find_map(|(i, first)| {
+            // Trying another word in a search takes nothing back.
+            let line = first
+                .line
+                .as_deref()
+                .filter(|_| first.reach == Reach::Acts)?;
+            let words = telling(line);
+            let is_asked = !words.is_empty() && words.iter().all(|w| asked.contains(w));
+            if !is_asked || !times(line).is_empty() || !dates(line).is_empty() {
+                return None;
+            }
+            let has_all = |text: &str| {
+                let there = telling(text);
+                words.iter().all(|w| there.contains(w))
+            };
+            let later = &landed[i + 1..];
+            // Fields without a name cannot be told apart, such as those for the names of files.
+            let is_same_field = |l: &&Landed| {
+                let is_named = !l.key().is_empty() && l.key() == first.key();
+                l.line.is_some() && l.window == first.window && is_named
+            };
+            let last = later.iter().rfind(is_same_field)?;
+            let stands = last.line.as_deref().is_some_and(has_all)
+                || later.iter().flat_map(|l| &l.said).any(|s| has_all(s))
+                || screen.iter().any(|(_, f, _)| has_all(&f.says));
+            (!stands).then_some(line)
+        })
+    }
+
+    /// Something of the request that was filled in and was gone from its field after that, with nothing to show for it, as
+    /// when the button that opened a quick entry is pressed once more.
+    pub fn vanished(&self, request: &str, screen: &[(Ref, Fact, Option<String>)]) -> Option<&str> {
+        let asked = telling(request);
+        let since = self.corrected_at.unwrap_or(0);
+        let landed = self.landed.iter().enumerate().skip(since);
+        landed.into_iter().find_map(|(i, l)| {
+            let line = l.line.as_deref().filter(|_| l.reach == Reach::Acts)?;
+            let mut words = telling(line);
+            words.retain(|w| !w.chars().all(|c| c.is_ascii_digit()));
+            if words.is_empty() || !words.iter().all(|w| asked.contains(w)) {
+                return None;
+            }
+            let has_all = |f: &Fact| {
+                let there = telling(&f.says);
+                words.iter().all(|w| there.contains(w))
+            };
+            let empties = |c: &Change| {
+                c.fact.is_field && c.was.as_ref().is_some_and(has_all) && !has_all(&c.fact)
+            };
+            let mut here = self.landed[i + 1..].iter().filter(|o| o.window == l.window);
+            let emptied = here.find(|o| o.changes.iter().any(empties))?;
+            // It may stand in another field by then, such as the title of what came of it.
+            let mut after = std::iter::once(emptied)
+                .chain(here)
+                .flat_map(|o| &o.changes);
+            let has_come = after.any(|c| c.how != "gone" && has_all(&c.fact));
+            (!has_come && !self.came_of(line, i, screen)).then_some(line)
+        })
+    }
+
+    /// A button that was pressed again and again, and how often. Each time may have added one more.
+    pub fn pressed_again(&self) -> Option<(&str, usize)> {
+        let presses = |l: &&Landed| l.reach == Reach::Acts && l.label.starts_with("Click ");
+        let last = self.landed.iter().rev().find(presses)?;
+        let times = self.landed.iter().filter(|l| l.label == last.label).count();
+        (times > 1).then_some((last.label.as_str(), times))
+    }
+
+    /// A folder that was made in this task and into which nothing has come since, by its name.
+    pub fn left_empty(&self) -> Option<&str> {
+        let at = self.landed.iter().rposition(makes_a_folder)?;
+        let name = self.landed[at..].iter().find_map(|l| l.line.as_deref())?;
+        let is_there = |l: &Landed| letters(&l.place) == letters(name);
+        let arrives = |c: &Change| c.how == "new" && c.fact.shown.starts_with("row ");
+        let has_any = self
+            .landed
+            .iter()
+            .any(|l| is_there(l) && l.changes.iter().any(arrives));
+        (!has_any).then_some(name)
+    }
+
+    /// The window in which a folder was made in this task.
+    pub fn made_a_folder_in(&self) -> Option<String> {
+        let made = self.landed.iter().rfind(|l| makes_a_folder(l))?;
+        Some(made.place.clone())
+    }
+
+    /// How many things a counter such as "Basket, 5 items" shows in the end, if it is about one of these words.
+    pub fn counted(&self, about: &HashSet<String>) -> Option<u32> {
+        let changes = self.landed.iter().flat_map(|l| &l.changes);
+        let mut counts = changes.filter(|c| c.how != "gone").filter_map(|c| {
+            let says = normalise(&c.fact.says);
+            let numbers = says.split(' ').filter_map(|w| w.parse::<u32>().ok());
+            let [number] = numbers.collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            telling(&says)
+                .iter()
+                .any(|w| about.contains(w))
+                .then_some(number)
+        });
+        counts.next_back()
+    }
+
+    /// An entry that was made twice in this task and stands twice in the list, down to the last word.
+    pub fn made_twice(&self, screen: &[(Ref, Fact, Option<String>)]) -> Option<String> {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let made = screen.iter().filter(|(r, f, _)| {
+            f.shown.starts_with("row ")
+                && !f.says.trim().is_empty()
+                && self.appeared.contains(r)
+                && self.is_news(*r, f)
+        });
+        let mut twice = made.filter(|(_, f, _)| !seen.insert(f.says.as_str()));
+        twice.next().map(|(_, f, _)| clean(&f.says))
+    }
+
     /// Everything that landed, as the person saw it.
     pub fn labels(&self) -> impl Iterator<Item = &str> + Clone {
         self.landed.iter().map(|l| l.label.as_str())
@@ -519,6 +691,20 @@ impl Witness {
         self.landed.iter().any(|l| !l.scrolls())
     }
 
+    /// How many inputs did more than look around.
+    pub fn count_deeds(&self) -> usize {
+        self.landed
+            .iter()
+            .filter(|l| l.reach > Reach::Finds)
+            .count()
+    }
+
+    /// All that was typed, one after the other.
+    pub fn typed(&self) -> String {
+        let said = self.landed.iter().flat_map(|l| &l.said);
+        said.map(|s| format!("{s}\n")).collect()
+    }
+
     pub fn has_typed(&self) -> bool {
         self.landed.iter().any(|l| !l.said.is_empty())
     }
@@ -531,16 +717,21 @@ impl Witness {
     /// Whether these places are the one that the words name as the goal, as in "moved to Taxes". Only names that a list or
     /// a window has shown count as places, so `true` as well if there is none.
     pub fn is_goal(&self, need: &str, places: &[String]) -> bool {
-        const TO: &[&str] = &[
-            "to", "into", "in", "inside", "nach", "ins", "im", "en", "a", "dans", "vers",
-        ];
+        const TO: &[&str] = &["to", "into", "inside", "nach", "ins", "vers"];
+        /// Mostly these only say where the goal is, as in "to Taxes in Documents".
+        const IN: &[&str] = &["in", "im", "en", "a", "dans"];
         const LONGEST: usize = 5;
         let normal = normalise(need);
         let words: Vec<&str> = normal.split(' ').collect();
-        let Some(at) = words.iter().rposition(|w| TO.contains(w)) else {
+        // The first one, because "and rename it to Lease" may follow.
+        let to = words.iter().position(|w| TO.contains(w));
+        let Some(at) = to.or_else(|| words.iter().rposition(|w| IN.contains(w))) else {
             return true;
         };
+        // What it is to be called is no place.
+        const CALLED: &[&str] = &["rename", "renamed", "name", "named", "call", "called"];
         let rest = &words[at + 1..];
+        let rest = rest.split(|w| CALLED.contains(w)).next().unwrap_or(rest);
         let mut named = Vec::new();
         let mut from = 0;
         while from < rest.len() {
@@ -558,7 +749,17 @@ impl Witness {
                 None => from + 1,
             };
         }
-        let is_there = |p: &String| named.iter().any(|n| letters(p).contains(n.as_str()));
+        // "Into Documents, Taxes" and "to Taxes in Documents" both mean Taxes, which was seen in Documents.
+        let holds_another = |outer: &String| {
+            let mut others = named.iter().filter(|n| *n != outer);
+            others.any(|n| {
+                self.whereabouts
+                    .get(n)
+                    .is_some_and(|s| letters(&s.place) == *outer)
+            })
+        };
+        let goals: Vec<&String> = named.iter().filter(|n| !holds_another(n)).collect();
+        let is_there = |p: &String| goals.iter().any(|n| letters(p).contains(n.as_str()));
         named.is_empty() || places.iter().any(is_there)
     }
 
@@ -584,6 +785,13 @@ impl Witness {
             let is_left = |s: &&&Seen| called.iter().all(|w| fits(&s.name, w));
             left.find(is_left).map(|s| s.name.as_str())
         })
+    }
+
+    /// Whether any window of this task has shown something that says this.
+    pub fn has_shown(&self, name: &str) -> bool {
+        const SHORTEST: usize = 4;
+        let name = letters(name);
+        name.chars().count() >= SHORTEST && self.first.values().any(|key| key.contains(&name))
     }
 
     /// The title of the window in which something of this name was seen last, if that is not the one in front.
@@ -632,7 +840,11 @@ impl Witness {
     pub fn only_selected(&self) -> bool {
         let last = self.landed.iter().rfind(|l| !l.scrolls());
         last.is_some_and(|l| {
-            let is_picked = l.changes.iter().any(|c| c.is_look && c.fact.is_picked);
+            // A tab that is selected is open.
+            let is_picked = l
+                .changes
+                .iter()
+                .any(|c| c.is_look && c.fact.is_picked && !c.fact.shown.starts_with("tab "));
             self.only_looked() && l.reach == Reach::Looks && is_picked && !l.has_effect
         })
     }
@@ -740,8 +952,9 @@ impl Witness {
                 (Outcome::Unseen, Some(change)) => ("done".into(), Some(change)),
                 (Outcome::Unseen, None) => ("sent, effect not seen".into(), None),
             };
+            let dropped = dropped_on(&label);
             out.push(Told {
-                arrived_in: None,
+                arrived_in: dropped.clone(),
                 proof: proof.unwrap_or_else(|| format!("{label}: {outcome}")),
                 shown: format!("{label} in {}: {outcome}", quote(&l.place, 60)),
             });
@@ -753,7 +966,12 @@ impl Witness {
                     format!("{proof} in {}", quote(&l.place, 60))
                 };
                 let is_arrival = c.how == "new" && c.fact.shown.starts_with("row ");
-                let arrived_in = is_arrival.then(|| l.place.clone());
+                let is_leaving = c.how == "gone" && c.fact.shown.starts_with("row ");
+                let arrived_in = if is_leaving {
+                    dropped.clone()
+                } else {
+                    is_arrival.then(|| l.place.clone())
+                };
                 Told {
                     shown,
                     proof,
@@ -859,7 +1077,9 @@ impl Witness {
         let field = self.landed[at].key();
         let replaced = later[1..].iter().any(|l| {
             let there = l.line.as_deref().map(telling);
-            l.key() == field && there.is_some_and(|t| !typed.iter().all(|w| t.contains(w)))
+            // Fields without a name cannot be told apart.
+            let is_same = !field.is_empty() && l.key() == field;
+            is_same && there.is_some_and(|t| !typed.iter().all(|w| t.contains(w)))
         });
         if replaced {
             return false;
@@ -868,7 +1088,7 @@ impl Witness {
         let here = later.iter().filter(|l| l.window == window);
         let mut changes = here.flat_map(|l| &l.changes);
         let is_here = self.last.as_ref().map(|l| l.window) == window;
-        later.iter().any(|l| l.sent)
+        later.iter().any(|l| l.sent && l.window == window)
             || changes.any(|c| c.how != "gone" && !c.fact.is_field && holds(&c.fact))
             || (is_here
                 && screen
@@ -958,6 +1178,8 @@ impl Witness {
             f.is_field && named
         };
         let mut days = HashMap::new();
+        // The date that was read last belongs to what is open.
+        let mut latest: Option<&str> = None;
         let mut open: Vec<&str> = Vec::new();
         for l in &self.landed {
             let news = || {
@@ -975,13 +1197,9 @@ impl Witness {
             }
             // The first date is that of the beginning.
             if let Some(date) = news().find(|f| is_date(f)) {
+                latest = Some(date.says.as_str());
                 days.extend(open.iter().map(|says| (*says, date.says.as_str())));
-            } else if let Some(known) = days
-                .values()
-                .last()
-                .copied()
-                .filter(|_| l.reach == Reach::Acts)
-            {
+            } else if let Some(known) = latest.filter(|_| l.reach == Reach::Acts) {
                 // A new time gives the entry another text, and leaves its day.
                 for says in &open {
                     days.entry(says).or_insert(known);

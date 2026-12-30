@@ -457,3 +457,45 @@ fn typing_replaces_the_name_of_a_new_folder() {
     assert!(names.contains(&"Plans"), "{names:?}");
     assert!(!names.iter().any(|n| n.contains("untitled")), "{names:?}");
 }
+
+/// A page that draws itself, in the terms of the real reader: toolbars as text, one place that takes typing, and
+/// nothing that says what arrived there.
+#[test]
+fn a_drawn_page_takes_typing_and_shows_it_only_in_the_picture() {
+    use evals::sim::apps::canvas::{DOCUMENT, LOCKED};
+    let open = |url: &'static str| {
+        Rig::new(|m| {
+            m.safari.open_now(url);
+            m.open_app(AppId::Safari);
+        })
+    };
+    let mut rig = open(DOCUMENT);
+    let before = rig.look();
+    let editor = |s: &Snapshot| {
+        let mut all = s.elements.iter();
+        all.find(|e| e.role == "editor").cloned().unwrap()
+    };
+    let place = editor(&before);
+    assert!(place.multiline && place.value.is_none() && !place.states.focused);
+    assert_eq!(rig.type_into(&place, "Hello\nthere"), Ok(Effect::Unknown));
+    let after = rig.look();
+    assert_eq!(after.focus, Some(place.r), "a click put the caret into it");
+    let says = |e: &Element| format!("{} {:?}", e.name, e.value).contains("Hello");
+    assert!(!after.elements.iter().any(says));
+    let (window, area) = (after.window.window, place.frame.unwrap());
+    let lines = rig.sim.read_by_sight(window, area).unwrap();
+    assert_eq!(lines, ["Hello", "there"]);
+    assert_eq!(
+        rig.sim.with(|m| m.safari.sites.papers.document.text()),
+        "Hello\nthere"
+    );
+
+    let mut rig = open(LOCKED);
+    let place = editor(&rig.look());
+    let refusal = rig.type_into(&place, "Hello").unwrap_err();
+    assert!(
+        refusal.to_string().contains("did not take the caret"),
+        "{refusal}"
+    );
+    assert!(rig.sim.with(|m| m.safari.sites.papers.tried));
+}

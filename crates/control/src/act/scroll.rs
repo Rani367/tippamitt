@@ -22,6 +22,9 @@ pub(crate) fn scroll(
     if !super::same_target(target, &live.target(target.r)) {
         return Err(ControlError::StaleRef { r: target.r });
     }
+    if live.drawn_in.is_some() {
+        return super::editor::scroll(s, hand, &live, dir);
+    }
     let area = scroll_area(&live.element);
     let bar = area.as_ref().and_then(|a| {
         a.element(if is_vertical(dir) {

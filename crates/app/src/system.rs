@@ -1,0 +1,78 @@
+//! Two small errands with macOS: opening Tippamitt again, and showing the person where the room on their disk went.
+
+use crate::{types::Fault, uninstall};
+use contract::say;
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSString, NSURL};
+use std::{
+    path::Path,
+    process::{Command, Stdio},
+};
+
+/// Waits for the first process to end, and then opens the app. It must not be our child, because those end with us.
+const AFTERWARDS: &str =
+    r#"(while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done; exec "$2" "$3") &"#;
+
+/// Has macOS open Tippamitt again as soon as it has quit. A new process of its own would not do: macOS gives permissions
+/// to what it has opened itself.
+pub fn open_again_later() -> Result<(), Fault> {
+    let again = || Fault::new(say!("That did not work. Quit me, and open me again."));
+    let bundle = uninstall::bundle().ok_or_else(again)?;
+    after(std::process::id(), Path::new("/usr/bin/open"), &bundle).map_err(|e| {
+        tracing::warn!("cannot arrange to be opened again: {e}");
+        again()
+    })
+}
+
+fn after(pid: u32, program: &Path, argument: &Path) -> std::io::Result<()> {
+    let status = Command::new("/bin/sh")
+        .args(["-c", AFTERWARDS, "sh"])
+        .arg(pid.to_string())
+        .args([program, argument])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(status.to_string()))
+    }
+}
+
+/// The page of System Settings that says what fills the disk, with a button for each thing.
+pub fn open_storage() -> Result<(), Fault> {
+    let place = "x-apple.systempreferences:com.apple.settings.Storage";
+    let is_open = NSURL::URLWithString(&NSString::from_str(place))
+        .is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url));
+    is_open.then_some(()).ok_or_else(|| {
+        Fault::new(say!(
+            "System Settings did not open. Open it yourself, then choose General and Storage."
+        ))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, thread, time::Duration};
+
+    #[test]
+    fn it_runs_once_the_other_has_ended_and_is_no_child_of_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("a name with spaces");
+        let mut first = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        after(first.id(), Path::new("/usr/bin/touch"), &trace).unwrap();
+        thread::sleep(Duration::from_millis(400));
+        assert!(!trace.exists(), "it did not wait");
+        first.kill().unwrap();
+        first.wait().unwrap();
+        for _ in 0..100 {
+            if fs::exists(&trace).unwrap() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("it never ran");
+    }
+}

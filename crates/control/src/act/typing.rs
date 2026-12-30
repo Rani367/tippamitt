@@ -5,7 +5,7 @@ use crate::{
         element::Element,
         session::{Resolved, Session},
     },
-    hand::{Chord, Hand},
+    hand::{Chord, Hand, LineBreak},
     text,
 };
 use contract::{Button, ControlError, Effect, Target, TypeMode};
@@ -20,8 +20,9 @@ enum Method {
     Keys,
 }
 
-/// Longer text takes too long as single key presses.
-const MAX_KEYS: usize = 400;
+/// Longer text takes too long as single key presses. This much takes about four seconds, and arrives in editors that
+/// overlook text set through accessibility.
+const MAX_KEYS: usize = 1_200;
 
 /// Web pages react to key presses. Text set through accessibility can show up in the field while
 /// the page's own state stays empty.
@@ -49,6 +50,9 @@ pub(crate) fn type_text(
     if live.item.secure {
         return Err(ControlError::SecureInput);
     }
+    if live.drawn_in.is_some() {
+        return super::editor::type_text(s, hand, env, &live, text, mode);
+    }
     if !matches!(live.item.role, "field" | "combobox") {
         return Err(failed(format!(
             "\"{}\" is not a text field",
@@ -61,9 +65,14 @@ pub(crate) fn type_text(
             "this field holds one line, and a line break would submit it",
         ));
     }
+    let was_there = s.focused().as_ref() == Some(&field);
     enter(s, hand, &live)?;
 
     let before = field.text("AXValue").unwrap_or_default();
+    if let Some(end) = end_of(&before, was_there, mode) {
+        // Whoever does not know this stays where it was, which is mostly the end as well.
+        let _ = hand.set_range(&field, "AXSelectedTextRange", end, 0)?;
+    }
     let method = method(is_web(s, &field), text);
     if method != Method::Keys {
         match write(hand, &field, text, mode)? {
@@ -88,6 +97,13 @@ pub(crate) fn type_text(
         Reading::Unchanged => Effect::NoVisibleChange,
         Reading::Different => Effect::Unknown,
     })
+}
+
+/// Where text goes that is added. A caret that the person has put into the field is where they want it. If Tip had to go
+/// there first, it stands at the beginning in many apps, in front of everything that was written before.
+fn end_of(before: &str, was_there: bool, mode: TypeMode) -> Option<usize> {
+    let adds = mode == TypeMode::Insert && !was_there && !before.is_empty();
+    adds.then(|| before.encode_utf16().count())
 }
 
 fn confirmed(field: &Element) -> Effect {
@@ -193,7 +209,7 @@ fn type_with_keys(
             return hand.key(code, mods, route);
         }
     }
-    hand.type_text(text, route, &still_focused)
+    hand.type_text(text, route, LineBreak::ShiftReturn, &still_focused)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,6 +265,14 @@ fn compare(before: &str, after: &str, text: &str, mode: TypeMode) -> Reading {
 mod tests {
     use super::*;
     use TypeMode::{Insert, Replace};
+
+    #[test]
+    fn text_is_added_at_the_end_unless_the_person_was_there() {
+        assert_eq!(end_of("milk 🥛", false, Insert), Some(7), "UTF-16");
+        assert_eq!(end_of("milk", true, Insert), None);
+        assert_eq!(end_of("milk", false, Replace), None);
+        assert_eq!(end_of("", false, Insert), None);
+    }
 
     #[test]
     fn web_fields_get_keys_and_native_fields_a_write() {

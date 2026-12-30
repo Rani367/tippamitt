@@ -1,22 +1,24 @@
-import { type CSSProperties, type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import mittUrl from "../../../assets/tip/export/pointer/mitt@2x.png?url";
+import { type CSSProperties, type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { OnboardingProps } from "../window.tsx";
 import { usePermissions } from "../main/data.ts";
 import { PLACES } from "../shared/forest/index.ts";
 import { bridge, type Notch, type Settings } from "../shared/index.ts";
 import { Button } from "../shared/controls/index.tsx";
+import { Mitt } from "../shared/mitt.tsx";
+import { onTongue, t, tongue } from "../shared/words.ts";
 import { Climb, clampStop } from "./climb.ts";
 import { type StopName, tell, TOUR } from "./moments.ts";
 import { allowed } from "./permission.ts";
 import { Practice } from "./practice.tsx";
 import { acornsOf, useSettle } from "./settle.ts";
+import { playTour } from "./sounds.ts";
 import { Foot, Hello, Home, missing, PermissionStop, SettlingIn, SettlingSign } from "./stops.tsx";
 import "./onboarding.css";
 
 // Helpers for looking at the page in a browser. Never part of the app.
 const asked = import.meta.env.DEV ? (await import("../main/dev.ts")).query.get("stop") : null;
 
-const NAMES: Record<StopName, string> = { start: "Start", settling: "Settling in", permissions: "Your yes", hello: "Say hello", try: "Try it", home: "Home" };
+const names = (): Record<StopName, string> => ({ start: t("Start"), settling: t("Settling in"), permissions: t("Your yes"), hello: t("Say hello"), try: t("Try it"), home: t("Home") });
 const LAST = TOUR.length - 1;
 const at = (name: StopName): number => TOUR.indexOf(name);
 
@@ -41,6 +43,12 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
   const over = useRef<HTMLDivElement>(null);
   const sections = useRef(new Map<number, HTMLElement>());
   const start = useRef(stop);
+
+  // Every word is looked up while it is drawn, so a new language needs nothing but a new drawing.
+  useSyncExternalStore(onTongue, tongue);
+  const called = names();
+  // Before the climb, which tells where the tour begins.
+  useLayoutEffect(playTour, []);
 
   const settling = useSettle();
   const permissions = usePermissions();
@@ -97,7 +105,11 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
   // Tip introduces itself once, when the window opens at the foot of the tree.
   useEffect(() => {
     if (!climb || climb.stop !== 0) return;
-    const timer = setTimeout(() => { if (climb.stop === 0) void climb.tip.play("wave", { times: 2, side: "left" }); }, 500);
+    const timer = setTimeout(() => {
+      if (climb.stop !== 0) return;
+      void climb.tip.play("wave", { times: 2, side: "left" });
+      tell({ type: "hello" });
+    }, 500);
     return () => clearTimeout(timer);
   }, [climb]);
 
@@ -133,6 +145,8 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
     } catch {
       setLeaving(false);
       setUnsaved(true);
+      // He is back in the tree, and so is the music.
+      tell({ type: "stop", stop: TOUR[stop]! });
       climb?.act({ phase: "resting" });
       void climb?.tip.play("leap", { to: null, duration: 500 });
     }
@@ -171,8 +185,8 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
       case "settling": return <SettlingIn settling={settling} onNext={() => onwards(index)} />;
       case "permissions": return <PermissionStop climb={climb} permissions={permissions} current={current} onNext={() => onwards(index)} />;
       case "hello": return climb && <Hello climb={climb} microphone={permissions ? allowed(permissions.microphone) : false} current={current} onNext={() => onwards(index)} />;
-      case "try": return climb && <><h1 tabIndex={-1}>Try it with me</h1><Practice climb={climb} over={over} onNext={() => onwards(index)} /></>;
-      case "home": return <Home shortcut={settings.shortcut} handsFree={settings.hands_free} notch={notch !== null} settling={settling} keys={missing(permissions)} current={current} onGo={run} onFinish={() => void finish()} />;
+      case "try": return climb && <><h1 tabIndex={-1}>{t("Try it with me")}</h1><Practice climb={climb} over={over} onNext={() => onwards(index)} /></>;
+      case "home": return <Home shortcut={settings.shortcut} before={settings.shortcut_before} handsFree={settings.hands_free} notch={notch !== null} settling={settling} keys={missing(permissions)} current={current} onGo={run} onFinish={() => void finish()} />;
     }
   };
 
@@ -182,7 +196,7 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
       <div className="climb-scene" aria-hidden="true" />
       <main className="climb-words">
         {shown.map((index) => (
-          <section key={index} ref={(el) => { if (el) sections.current.set(index, el); else sections.current.delete(index); }} className={`stop stop-${index}`} data-gone={index !== stop || undefined} data-coming={from !== null && from > index ? "below" : undefined} inert={index !== stop || leaving} aria-label={NAMES[TOUR[index]!]} style={{ top: `calc(${-PLACES[index]!} * var(--gap, 0px))`, "--room": `var(--room-${index}, 55vw)` } as CSSProperties}>
+          <section key={index} ref={(el) => { if (el) sections.current.set(index, el); else sections.current.delete(index); }} className={`stop stop-${index}`} data-gone={index !== stop || undefined} data-coming={from !== null && from > index ? "below" : undefined} inert={index !== stop || leaving} aria-label={called[TOUR[index]!]} style={{ top: `calc(${-PLACES[index]!} * var(--gap, 0px))`, "--room": `var(--room-${index}, 55vw)` } as CSSProperties}>
             <div className="stop-column">{panel(index)}</div>
           </section>
         ))}
@@ -193,27 +207,27 @@ function Tree({ settings, notch, onDone }: { settings: Settings; notch: Notch | 
 
       <footer className="climb-foot" inert={leaving}>
         <div className="climb-steps">
-          {stop > 0 && <Button onClick={() => go(stop - 1)}>Back</Button>}
-          {stop < LAST && <Button className="climb-skip" onClick={() => onwards(stop)}>Skip this</Button>}
+          {stop > 0 && <Button onClick={() => go(stop - 1)}>{t("Back")}</Button>}
+          {stop < LAST && <Button className="climb-skip" onClick={() => onwards(stop)}>{t("Skip this")}</Button>}
           {/* Nobody is dropped out of the tour: the last stop says how to wake Tip and what is still missing. */}
-          {stop < LAST && <Button kind="plain" onClick={() => go(LAST)}>Skip to the end</Button>}
+          {stop < LAST && <Button kind="plain" onClick={() => go(LAST)}>{t("Skip to the end")}</Button>}
         </div>
-        {unsaved && <p role="alert">That did not work. Try again.</p>}
+        {unsaved && <p role="alert">{t("That did not work. Try again.")}</p>}
         {!unsaved && stop > at("settling") && stop < LAST && <SettlingSign now={now} onGo={() => run("settling")} />}
       </footer>
 
-      <nav className="trail" aria-label="The climb" inert={leaving}>
+      <nav className="trail" aria-label={t("The climb")} inert={leaving}>
         <ol>
           {TOUR.map((name, i) => (
             <li key={name}>
               <button tabIndex={0} type="button" aria-current={i === stop ? "step" : undefined} data-behind={i < stop || undefined} onClick={() => go(i)}>
-                <span>{NAMES[name]}</span>{i === stop ? <img src={mittUrl} alt="" draggable={false} /> : <i />}
+                <span>{called[name]}</span>{i === stop ? <Mitt /> : <i />}
               </button>
             </li>
           ))}
         </ol>
       </nav>
-      <p className="sr-only" role="status">{settled ? "Tip has settled in." : ""}</p>
+      <p className="sr-only" role="status">{settled ? t("Tip has settled in.") : ""}</p>
     </div>
   );
 }

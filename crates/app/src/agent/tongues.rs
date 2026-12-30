@@ -2,13 +2,17 @@
 //! not have yet it fetches quietly.
 
 use super::{lock, mac};
-use crate::types::{Fault, SpeechLanguage, SpeechState};
+use crate::{
+    network::Network,
+    types::{Fault, SpeechLanguage, SpeechState},
+};
 use objc2_foundation::{NSLocale, NSString};
 use std::{
     sync::{Mutex, OnceLock},
     thread,
     time::Duration,
 };
+use tokio::sync::watch;
 use voice::{
     AppleRecognizer, EventSink, Heard, Languages, Recognizer, SessionConfig, VoiceError,
     VoiceSession,
@@ -22,6 +26,8 @@ const RETRIES: [Duration; 3] = [
     Duration::from_secs(60 * 60),
     Duration::from_secs(6 * 60 * 60),
 ];
+/// How often to look whether the connection is a better one.
+const GLANCE: Duration = Duration::from_secs(30);
 /// All that Tip understands.
 const KNOWN: [&str; 10] = [
     "en-US", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ja-JP", "zh-CN", "ar-SA", "he-IL",
@@ -47,13 +53,16 @@ fn primary(code: &str) -> &str {
 
 /// The voice of this Mac. It hears the person's first language at once, and the second as soon as macOS has told which ones
 /// it knows.
-pub fn voice(events: EventSink) -> Result<VoiceSession, VoiceError> {
+pub fn voice(
+    events: EventSink,
+    network: watch::Receiver<Network>,
+) -> Result<VoiceSession, VoiceError> {
     let session = VoiceSession::system(&mac::locale(), SessionConfig::default(), events)?;
     let languages = session.languages();
     let looking = thread::Builder::new()
         .name("languages".into())
         .spawn(move || {
-            if let Err(e) = follow(&languages) {
+            if let Err(e) = follow(&languages, &network) {
                 tracing::debug!("the languages stay as they are: {e}");
             }
         });
@@ -64,7 +73,7 @@ pub fn voice(events: EventSink) -> Result<VoiceSession, VoiceError> {
 }
 
 /// Ends when every language is there, or when the voice session is gone.
-fn follow(session: &Languages) -> Result<(), VoiceError> {
+fn follow(session: &Languages, network: &watch::Receiver<Network>) -> Result<(), VoiceError> {
     let wanted = heard(voice::find_languages(own())?.into_iter().flatten());
     let (ready, missing): (Vec<Heard>, Vec<Heard>) =
         wanted.iter().cloned().partition(|l| l.is_ready);
@@ -73,7 +82,7 @@ fn follow(session: &Languages) -> Result<(), VoiceError> {
     for language in missing {
         let mut waits = RETRIES.iter();
         let mut wait = RETRIES[RETRIES.len() - 1];
-        while let Err(e) = fetch(&language.code) {
+        while let Err(e) = fetch(&language.code, network) {
             wait = waits.next().copied().unwrap_or(wait);
             tracing::info!("{} is not here yet: {e}", language.code);
             thread::sleep(wait);
@@ -96,7 +105,11 @@ fn listen(session: &Languages, languages: Vec<String>) -> Result<(), VoiceError>
     session.listen_for(languages)
 }
 
-fn fetch(code: &str) -> Result<(), VoiceError> {
+/// Never at the person's expense.
+fn fetch(code: &str, network: &watch::Receiver<Network>) -> Result<(), VoiceError> {
+    while network.borrow().costly {
+        thread::sleep(GLANCE);
+    }
     lock(&COMING).push(code.to_owned());
     let done = voice::fetch_language(code);
     lock(&COMING).retain(|c| c != code);
@@ -133,6 +146,19 @@ pub fn of(text: &str) -> Option<String> {
 /// one of whatever they said before.
 pub fn typed(text: &str) -> String {
     of(text).unwrap_or_else(|| own().first().cloned().unwrap_or_else(|| "en".into()))
+}
+
+/// Whether Tip listens for English and nothing else. Looks at macOS the first time, which takes a moment.
+pub fn hears_only_english() -> bool {
+    static ONLY: OnceLock<bool> = OnceLock::new();
+    if let Some(known) = ONLY.get() {
+        return *known;
+    }
+    let Ok(found) = voice::find_languages(own()) else {
+        return false;
+    };
+    let all = heard(found.into_iter().flatten());
+    *ONLY.get_or_init(|| !all.is_empty() && all.iter().all(|l| primary(&l.code) == "en"))
 }
 
 /// Every language that can be heard or is on its way.

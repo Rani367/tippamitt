@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { reduce, START, type State } from "../companion/state.ts";
-import { t } from "../shared/words.ts";
 import { bridge, type DownloadProgress, type EngineStatus, type Model, type Permissions, type Settings } from "../shared/index.ts";
-import { type Settling, settling } from "./settling.ts";
 
 /** Rust answers a failure with a plain sentence. Anything else is not for the person. */
 export const sentence = (cause: unknown): string => (typeof cause === "string" ? cause : "");
@@ -108,24 +106,6 @@ export function useEngine(): EngineStatus | null {
   const [value, setValue] = useState<EngineStatus | null>(null);
   useEffect(() => bridge.onEngine(setValue), []);
   return value;
-}
-
-/** How Tip gets what he needs, in words for the person. */
-export function useSettling(): { state: Settling | null; error: string | null; act: (action: NonNullable<Settling["action"]>) => void } {
-  const { models, progress, error, run } = useModels();
-  const engine = useEngine();
-  const { value: mac, reload } = useLoaded(() => bridge.hardware());
-  const state = settling({ models, progress, engine, mac });
-  // Room on the disk changes while the person makes some.
-  useEffect(() => {
-    addEventListener("focus", reload);
-    return () => removeEventListener("focus", reload);
-  }, [reload]);
-  const act = ({ does, id }: NonNullable<Settling["action"]>): void => {
-    reload();
-    void run(() => (does === "fetch" ? bridge.downloadModel(id) : bridge.activateModel(id)), t("That did not work. Try again in a moment."));
-  };
-  return { state, error, act };
 }
 
 /** What the agent is doing, folded from its events exactly as the companion does it. */

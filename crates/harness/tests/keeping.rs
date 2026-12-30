@@ -872,6 +872,52 @@ async fn text_that_depends_on_the_day_is_written_anew() {
     assert!(!question.contains("Hi Sam"), "nothing from the screen");
 }
 
+/// A story comes in many pieces and is one step of a routine. Nobody wants the same one twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_story_is_made_up_again_and_not_repeated() {
+    let mut home = home(|m| {
+        let mut page = field("Page", "");
+        page.multiline = true;
+        m.open("Notes", "All Notes", vec![page]);
+    });
+    *home.side.distil.lock().unwrap() =
+        Some(r#"{"name":"Fox story","say":"","gaps":[],"fresh":[],"drop":[]}"#.into());
+    let story = |line: &str| format!("The Fox\n\n{}The end.", format!("{line} ").repeat(30));
+    let write = |v: &View| {
+        let step = serde_json::json!({"op": "write", "r": v.r("Page"), "what": "a story"});
+        steps(&[step.to_string(), done("The story is in the note")])
+    };
+    let words = "write a short story about a fox";
+    home.model
+        .stories
+        .lock()
+        .unwrap()
+        .push_back(story("She ran."));
+    home.turn(write);
+    home.verify(&[("the story", true, "The end")]);
+    let (s, _) = home.answer(words).await;
+    let pieces = home.mac.inputs();
+    assert!(pieces > 1, "{s}");
+    home.answer("remember how you did that").await;
+    let acts = home.routine().acts;
+    let is_text = |a: &&keep::Act| matches!(a, keep::Act::Type { .. });
+    assert_eq!(acts.iter().filter(is_text).count(), 1, "{acts:?}");
+
+    home.model
+        .stories
+        .lock()
+        .unwrap()
+        .push_back(story("She hid."));
+    home.turn(move |v| {
+        assert!(v.all.contains("a new text"), "{}", v.last);
+        write(v)
+    });
+    home.verify(&[("the story", true, "The end")]);
+    home.answer(words).await;
+    let page = home.mac.mac().named("Page").value.clone();
+    assert!(page.is_some_and(|p| p.contains("She hid.")));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrected_task_is_kept_only_if_somebody_can_tell_which_steps_count() {
     const TO_ELI: &str =
@@ -943,7 +989,13 @@ async fn what_had_to_wait_never_goes_out_before_its_time() {
     let mut home = home(draft);
     *home.side.distil.lock().unwrap() =
         Some(r#"{"name":"Report","say":"","gaps":["Sam"],"fresh":[],"drop":[]}"#.into());
-    home.turn(|v| steps(&[replace(&v.r("To"), "Sam"), click(&v.r("Send"))]));
+    let send = |v: &View| steps(&[replace(&v.r("To"), "Sam"), click(&v.r("Send"))]);
+    // Asked once whether it is time already, and it says so by doing it again.
+    home.turn(send);
+    home.turn(move |v| {
+        assert!(v.last.contains("the export is done"), "{}", v.last);
+        send(v)
+    });
     home.ends_with_a_mail();
     let request = "when the export is done send the report to Sam";
     assert!(home.answer(request).await.1);

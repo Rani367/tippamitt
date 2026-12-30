@@ -1,7 +1,7 @@
 //! Recordings made by the `say` command, and noise to put under them. Nothing is played.
 
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use voice::{AudioInput, InputFormat, RATE, VoiceError};
 
 /// Silence before the first word and after the last one.
@@ -10,17 +10,31 @@ const TAIL: usize = RATE as usize * 28 / 10;
 
 pub fn spoken(voice: &str, text: &str) -> Vec<f32> {
     let path = std::env::temp_dir().join(format!("voice-compare-{}.wav", std::process::id()));
-    let status = Command::new("say")
-        .args(["-v", voice, "--file-format=WAVE"])
+    let mut say = Command::new("say");
+    say.args(["-v", voice, "--file-format=WAVE"])
         .arg(format!("--data-format=LEI16@{RATE}"))
         .arg("-o")
-        .args([path.as_os_str(), text.as_ref()])
-        .status()
-        .expect("the say command is missing");
-    assert!(status.success(), "no voice called {voice}");
+        .args([path.as_os_str(), text.as_ref()]);
+    let done = (0..5).any(|_| patiently(&mut say));
+    assert!(done, "no voice called {voice}");
     let samples = read_wav(&path);
     let _ = std::fs::remove_file(&path);
     samples
+}
+
+/// Runs `command`, which now and then hangs for ever, and gives up on it after a while.
+fn patiently(command: &mut Command) -> bool {
+    let mut child = command.spawn().expect("the say command is missing");
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(30) {
+        if let Some(status) = child.try_wait().expect("the say command") {
+            return status.success();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
 }
 
 /// 16-bit mono at 16 kHz.
@@ -57,7 +71,30 @@ pub fn read_wav(path: &std::path::Path) -> Vec<f32> {
     panic!("no audio in {}", path.display())
 }
 
+/// The counterpart of [`read_wav`].
+pub fn write_wav(path: &std::path::Path, samples: &[f32]) {
+    let size = 2 * samples.len() as u32;
+    let mut bytes = Vec::with_capacity(44 + size as usize);
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + size).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16_u32.to_le_bytes());
+    // Uncompressed, one channel.
+    bytes.extend([1, 0, 1, 0]);
+    bytes.extend(RATE.to_le_bytes());
+    bytes.extend((2 * RATE).to_le_bytes());
+    bytes.extend([2, 0, 16, 0]);
+    bytes.extend(b"data");
+    bytes.extend(size.to_le_bytes());
+    for sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+        bytes.extend(value.to_le_bytes());
+    }
+    std::fs::write(path, bytes).expect("the recording cannot be written");
+}
+
 /// A recording with silence around it.
+#[derive(Clone)]
 pub struct Clip {
     pub samples: Vec<f32>,
     /// Where the last word ends.

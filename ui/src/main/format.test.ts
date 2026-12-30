@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { DownloadProgress, HistoryItem, Model } from "../shared/bridge.ts";
-import { advice, byDay, dayName, dayOf, downloadWords, facts, lastRun, list, rhythm, size, timeLeft, week } from "./format.ts";
+import type { HistoryItem } from "../shared/bridge.ts";
+import { advice, byDay, dayName, dayOf, facts, lastRun, list, rhythm, size, timeLeft, week } from "./format.ts";
 
-const model: Model = { kind: "agent", id: "m", name: "M", source: "s/x", license: "MIT", download_bytes: 19.6e9, memory_gb: 21, recommended: true, fits: true, note: "", state: "downloading", active: false };
-const progress = (patch: Partial<DownloadProgress>): DownloadProgress => ({ id: "m", state: "downloading", done_bytes: 7.4e9, total_bytes: 19.6e9, bytes_per_second: 86e6, error: null, ...patch });
 const item = (patch: Partial<HistoryItem>): HistoryItem => ({ id: "1", at: 0, request: "", summary: "", outcome: "done", steps: [{ label: "a", ok: true, approved: false }], seconds: 9, ...patch });
 
 describe("downloads", () => {
@@ -19,12 +17,6 @@ describe("downloads", () => {
     expect(timeLeft(0, 3600, 1)).toBe("about 1 hour left");
     expect(timeLeft(0, 3 * 3600 + 24 * 60, 1)).toBe("about 3 hours 20 minutes left");
     expect(timeLeft(0, 2 * 3600 - 60, 1)).toBe("about 2 hours left");
-  });
-  it("says when nothing is coming in, and gives the reason of a failure", () => {
-    expect(downloadWords(model, progress({}))).toBe("7.4 GB of 19.6 GB at 86 MB a second, about 2 minutes left");
-    expect(downloadWords(model, progress({ bytes_per_second: 0 }))).toContain("waiting for the connection");
-    expect(downloadWords({ ...model, state: "failed" }, progress({ error: "The disk is full." }))).toBe("The disk is full.");
-    expect(downloadWords({ ...model, state: "failed" }, undefined)).toContain("stopped");
   });
 });
 

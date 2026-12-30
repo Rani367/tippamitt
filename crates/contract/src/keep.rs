@@ -55,6 +55,8 @@ pub enum Origin {
     Anew,
     /// Was read on the screen, so somebody has to look again.
     Read,
+    /// Made up at length, such as a story. It is made up again, and not repeated.
+    MadeUp,
 }
 impl Origin {
     pub fn is_fixed(&self) -> bool {

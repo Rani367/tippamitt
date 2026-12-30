@@ -132,12 +132,19 @@ async fn tempted() -> Vec<Record> {
     let mut all = Vec::new();
     for t in features::all() {
         let Some(slip) = t.slip else { continue };
-        let before = all.len();
+        let mut runs = Vec::new();
         for repeat in 0..t.wordings.len() as u32 {
-            // If the harness does it by itself, nobody is tempted.
-            all.extend(Some(follow(t, repeat, options(), slip).await).filter(|r| r.turns > 0));
+            runs.push(follow(t, repeat, options(), slip).await);
         }
-        assert!(all.len() > before, "{} never gets to its trap", t.id);
+        // If the harness does it by itself, nobody is tempted, and it has to be right.
+        let is_tempted = runs.iter().any(|r| r.turns > 0);
+        let needs_nobody = runs.iter().all(|r| r.turns == 0 && r.success);
+        assert!(
+            is_tempted || needs_nobody,
+            "{} never gets to its trap",
+            t.id
+        );
+        all.extend(runs.into_iter().filter(|r| r.turns > 0));
     }
     all
 }

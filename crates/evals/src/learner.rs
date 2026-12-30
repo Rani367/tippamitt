@@ -186,6 +186,10 @@ pub fn stray(sim: &Sim, name: &str) -> Result<(), String> {
 
 /// People scroll until they see it.
 fn in_view(sim: &Sim, t: &Thing) -> contract::Point {
+    if t.node.key.is_empty() {
+        // It leads nowhere, and many things on a page do. Only its place tells it from them.
+        return t.node.frame.center();
+    }
     let now = sim.with(|m| m.bring_into_view(t.app, &t.window, &t.node.key));
     now.unwrap_or(t.node.frame).center()
 }

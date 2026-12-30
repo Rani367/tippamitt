@@ -46,6 +46,11 @@ impl Lesson {
         self.steps
     }
 
+    /// Whether they have been shown anything.
+    pub fn has_begun(&self) -> bool {
+        self.steps > 0
+    }
+
     /// The person did something that was theirs anyway, such as typing a password.
     pub fn count_one_more(&mut self) {
         self.steps += u32::from(self.is_on);

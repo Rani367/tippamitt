@@ -199,6 +199,11 @@ fn missing<T>(what: &str) -> Result<T, ControlError> {
 pub trait Perceive: Send + Sync {
     fn frontmost(&self) -> Result<AppInfo, ControlError>;
     fn windows(&self) -> Result<Vec<(AppInfo, WindowInfo)>, ControlError>;
+    /// Also what is minimised, hidden or on another desktop, which `windows` leaves out. Tells what the person had open
+    /// before a task began.
+    fn everything_open(&self) -> Result<Vec<(AppInfo, WindowInfo)>, ControlError> {
+        self.windows()
+    }
     fn installed_apps(&self) -> Result<Vec<AppInfo>, ControlError>;
     /// Must return within `deadline`, setting `partial` if the tree was cut short.
     fn snapshot(&self, deadline: Duration) -> Result<Snapshot, ControlError>;
@@ -206,6 +211,18 @@ pub trait Perceive: Send + Sync {
     /// Re-read one element now. Fails with `StaleRef` rather than guess at a similar one.
     fn resolve(&self, r: Ref) -> Result<Target, ControlError>;
     fn capture(&self, window: WindowRef) -> Result<Frame, ControlError>;
+    /// Like `capture`, for an impression and not for finding places: neither side is longer than `longest` pixels.
+    fn glimpse(&self, window: WindowRef, longest: u32) -> Result<Frame, ControlError> {
+        // Whoever cannot make it smaller gives all of it.
+        let _ = longest;
+        self.capture(window)
+    }
+    /// The lines of text that the picture of a window shows in this part of it, from top to bottom. For pages that draw
+    /// themselves, whose text accessibility does not know. Empty for whoever cannot read pictures.
+    fn read_by_sight(&self, window: WindowRef, area: Rect) -> Result<Vec<String>, ControlError> {
+        let _ = (window, area);
+        Ok(Vec::new())
+    }
     /// Turn a point found by sight into a target. Its `confirmed_name` says whether an accessibility hit-test found
     /// a real control there, or whether `name` is all that is known.
     fn adopt_point(&self, frame: &Frame, point: Point, name: &str) -> Result<Target, ControlError>;

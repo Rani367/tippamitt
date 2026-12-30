@@ -9,11 +9,11 @@ describe("shortcuts", () => {
   });
   it("reads the key and not the character it would type", () => {
     expect(read(press("KeyK", { altKey: true, metaKey: true }))).toEqual({ ok: true, shortcut: "Option+Command+K" });
-    expect(read(press("Space", { altKey: true, ctrlKey: true }))).toEqual({ ok: true, shortcut: "Control+Option+Space" });
+    expect(read(press("Space", { shiftKey: true, ctrlKey: true }))).toEqual({ ok: true, shortcut: "Control+Shift+Space" });
     expect(read(press("F5"))).toEqual({ ok: true, shortcut: "F5" });
   });
   it("refuses what would get in the way of typing or of macOS, and says why", () => {
-    for (const [p, why] of [[press("KeyA"), "typing"], [press("KeyA", { shiftKey: true }), "typing"], [press("Space", { metaKey: true }), "Spotlight"], [press("KeyC", { metaKey: true }), "Copy"], [press("VolumeUp"), "Try"]] as const) {
+    for (const [p, why] of [[press("KeyA"), "typing"], [press("KeyA", { shiftKey: true }), "typing"], [press("Space", { metaKey: true }), "Spotlight"], [press("KeyC", { metaKey: true }), "Copy"], [press("Space", { ctrlKey: true, altKey: true }), "VoiceOver"], [press("VolumeUp"), "Try"]] as const) {
       const reading = read(p);
       expect(reading?.ok).toBe(false);
       expect(reading && !reading.ok && reading.why).toContain(why);

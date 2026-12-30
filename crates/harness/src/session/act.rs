@@ -9,17 +9,22 @@ use crate::effects::{Already, Silence, row_around};
 use crate::grammar::takes_text;
 use crate::journal::Event;
 use crate::lesson;
-use crate::snapshot::{fingerprint, is_unreadable, prune, quote};
+use crate::memory;
+use crate::routine::{is_wait, waits};
+use crate::snapshot::{editor, fingerprint, is_unreadable, prune, quote};
 use crate::witness::{self, Reach};
 use crate::world::{blocking, joined};
 use contract::{
     AppInfo, Button, ControlError, Effect, Input, MediaAction, Perceive, Rect, Ref, Snapshot, Step,
-    Target, WindowInfo, WindowRef,
+    Target, WindowInfo, WindowRef, say,
     ui::{Phase, UiEvent},
 };
-use policy::{Context as Facts, HeadsUp, Note, Permit, Until, Verdict, shorten};
+use policy::{Context as Facts, HeadsUp, Note, Permit, Unfit, Until, Verdict, normalise, shorten};
 use std::{sync::Arc, time::Instant};
 use tokio::time::sleep;
+
+/// Marks that the model has been told once that the request is meant for later.
+pub(super) const HAS_TO_WAIT: &str = "has to wait";
 
 /// How often the person is told or asked again because the window kept changing under it.
 const MAX_CARDS: u32 = 3;
@@ -59,6 +64,8 @@ pub(super) enum Ran {
     Refused(String),
     /// Exactly this went out before in this task.
     IsOut,
+    /// It has no place in this request. Nothing happened, and another way may be fine.
+    Unfit(Unfit),
     /// Another window came to the front since the model last looked.
     Moved,
     Failed(ControlError),
@@ -338,6 +345,34 @@ impl Session {
         }
     }
 
+    /// Whether something final is about to happen although the person named a moment for it and nobody has waited. Said
+    /// once, because "Tom is free when I arrive" can also be a part of a letter.
+    fn may_be_too_early(&mut self) -> bool {
+        waits(&self.task.words.join(". "))
+            && !self.task.record.acts.iter().any(is_wait)
+            && self.task.mistakes.insert(HAS_TO_WAIT.into())
+    }
+
+    /// What the person wants in all their mails and is not in this one. Said once. Only what can be looked for counts,
+    /// such as the words to sign with.
+    fn is_unheeded(&mut self, input: &Input) -> Option<String> {
+        if matches!(input, Input::OpenApp { .. } | Input::Drag { .. }) {
+            return None;
+        }
+        let memory = self.world.shelf.memory();
+        let typed = self.task.witness.typed();
+        let (wish, words) = memory::to_sign_with(&memory.instructions)?;
+        let has_it = normalise(&typed).contains(&normalise(&words));
+        if typed.is_empty() || has_it || !self.task.mistakes.insert("unheeded".into()) {
+            return None;
+        }
+        Some(format!(
+            "the person wants {} in every mail, and this one has no {}. Put it below your text, and then send it",
+            quote(&wish, 160),
+            quote(&words, 80)
+        ))
+    }
+
     /// Do one thing, with every check on the way. `expected` is the window the model was shown.
     pub(super) async fn carry_out(
         &mut self,
@@ -390,13 +425,43 @@ impl Session {
                     return Ok(Ran::Refused(reason));
                 }
                 Verdict::IsOut => return Ok(Ran::IsOut),
+                Verdict::Unfit(unfit) => {
+                    let what = label(&input, &self.apps);
+                    self.note(Event::Refused, &format!("{what}: {}", unfit.reason()));
+                    return Ok(Ran::Unfit(unfit));
+                }
                 Verdict::HandOff { reason, until } => {
                     self.mark_what_is_theirs(&screen);
                     self.hand_over(&reason, until).await?;
                     return Ok(Ran::HandedOver);
                 }
+                Verdict::HeadsUp(h) if self.may_be_too_early() => {
+                    self.gate.decline(&h.id);
+                    return Ok(Ran::Unfit(Unfit::Early(
+                        "they said when it is to be done. If that is still to come, use watch first, with go_on. If it has happened already, or is only part of what they want to say, do this once more"
+                            .into(),
+                    )));
+                }
+                Verdict::HeadsUp(h) if let Some(why) = self.is_unheeded(&input) => {
+                    self.gate.decline(&h.id);
+                    return Ok(Ran::Unfit(Unfit::Early(why)));
+                }
                 Verdict::HeadsUp(h) => {
+                    let line = format!("{} {}", h.verb, h.target);
+                    // Two photos can be liked, and one answer is one answer.
+                    let is_letter = policy::asks_to_reach_others(&self.task.words.join(". "));
+                    let is_again = is_letter && self.task.announced.contains(&line);
+                    if is_again && self.task.mistakes.insert("once more".into()) {
+                        self.gate.decline(&h.id);
+                        return Ok(Ran::Unfit(Unfit::Early(format!(
+                            "this would be the second time: {}. Do it again only if they asked for two of them",
+                            quote(&line, 120)
+                        ))));
+                    }
                     if let Some(ran) = self.warn_and_act(h, plan, &app).await? {
+                        if matches!(ran, Ran::Effect { .. }) {
+                            self.task.announced.insert(line);
+                        }
                         return Ok(ran);
                     }
                     continue;
@@ -573,22 +638,32 @@ impl Session {
         screen: Arc<Snapshot>,
         was_announced: bool,
     ) -> Result<Ran, Interrupt> {
-        let label = self.label_in(input, &screen);
+        let mut label = self.label_in(input, &screen);
         let note = permit.note().clone();
         self.check_guard()?;
         // A drawing belongs to what was asked before. A click behind other windows leaves it alone.
         if !self.task.lesson.is_on && self.sight.is_none() {
             self.clear_drawing();
         }
-        self.phase(Phase::Driving);
-        self.task.steps += 1;
-        let index = self.task.steps;
+        // A text that arrives in pieces is one step for whoever watches.
+        let known = self.writing.as_ref().and_then(|w| w.index);
+        if known.is_none() || self.phase != Phase::Driving {
+            self.phase(Phase::Driving);
+        }
+        let index = known.unwrap_or(self.task.steps + 1);
+        if let Some(writing) = &mut self.writing {
+            writing.index = Some(index);
+            label.clone_from(&writing.label);
+        }
+        let is_more = known.is_some();
+        self.task.steps = self.task.steps.max(index);
+        // Said again for each piece, because only what follows an aim is held back until the pointer has arrived.
         self.send(UiEvent::Step {
             index,
             label: label.clone(),
             ok: None,
         });
-        if let Some((at, frame)) = aim_point(input) {
+        if let Some((at, frame)) = aim_point(input).filter(|_| !is_more) {
             self.send(UiEvent::Aim {
                 label: label.clone(),
                 at,
@@ -614,14 +689,23 @@ impl Session {
             }
         };
         let (result, silence) = weigh(result, input, &screen);
+        if let (Ok(_), Input::Type { target, text, .. }) = (&result, input)
+            && target.role == "editor"
+        {
+            self.task.drawn_text.push_str(text);
+        }
         let ok =
             matches!(result, Ok(Effect::Confirmed { .. } | Effect::Unknown)) || silence.is_some();
-        self.send(UiEvent::Landed { ok });
-        self.send(UiEvent::Step {
-            index,
-            label: label.clone(),
-            ok: Some(ok),
-        });
+        if !is_more {
+            self.send(UiEvent::Landed { ok });
+        }
+        if self.writing.is_none() || !ok {
+            self.send(UiEvent::Step {
+                index,
+                label: label.clone(),
+                ok: Some(ok),
+            });
+        }
         self.note(
             Event::Step,
             &format!(
@@ -648,7 +732,10 @@ impl Session {
         note: Note,
         was_announced: bool,
     ) -> Ran {
-        let label = self.label_in(input, &screen);
+        let label = match &self.writing {
+            Some(writing) => writing.label.clone(),
+            None => self.label_in(input, &screen),
+        };
         if effect != Effect::NoVisibleChange || silence.is_some() {
             self.record(input, &screen);
         }
@@ -660,6 +747,8 @@ impl Session {
             Some(Silence::Already(_)) => self.task.loops.was_so_already(&action, print),
             // Pressing it again may well make sense, as with the arrows.
             Some(Silence::Quiet) => {}
+            // In a page that draws itself no text ever changes, so nothing would make it fit again.
+            Some(Silence::OutOfSight) if editor(&screen).is_some() => {}
             Some(Silence::OutOfSight) | None => self.task.loops.acted(&action, &effect, print),
         }
         let sent = note.goes_out;
@@ -746,8 +835,26 @@ pub(super) fn weigh(
 
 /// Accessibility cannot see what this input is aimed at, so its silence says nothing about success.
 fn is_out_of_sight(input: &Input, screen: &Snapshot) -> bool {
-    let is_drawn = |t: &Target| t.point.is_some() && (!t.confirmed_name || t.role == "text");
+    let is_drawn = |t: &Target| {
+        t.role == "editor" || (t.point.is_some() && (!t.confirmed_name || t.role == "text"))
+    };
+    // A key goes to the caret, and a command of a toolbar or a menu changes the text around it.
+    let is_in_drawing = match input {
+        Input::Key { .. } => {
+            let caret = editor(screen).filter(|e| screen.focus == Some(e.r) || e.states.focused);
+            caret.is_some()
+        }
+        Input::Menu { .. } => editor(screen).is_some(),
+        Input::Click { target, .. } => editor(screen).is_some() && target.role != "field",
+        // Neither what is carried about in a picture nor what is marked in it can be read.
+        Input::Drag { from, to, .. } => {
+            to.role == "editor" || (editor(screen).is_some() && from.point.is_some())
+        }
+        Input::Select { target, .. } => target.role == "editor",
+        _ => false,
+    };
     match input {
+        _ if is_in_drawing => true,
         Input::Click { target, .. } | Input::Type { target, .. } if is_drawn(target) => true,
         Input::Click { .. } | Input::Type { .. } | Input::Key { .. } | Input::Menu { .. } => {
             is_unreadable(screen)
@@ -763,6 +870,15 @@ fn silence_of(effect: &Effect, input: &Input, screen: &Snapshot) -> Option<Silen
         && (*effect == Effect::NoVisibleChange || already == Already::Focused)
     {
         return Some(Silence::Already(already));
+    }
+    // Of what is typed into a page that draws itself, "unknown" is all that anybody can say.
+    let is_typed = match input {
+        Input::Type { target, .. } => target.role == "editor",
+        Input::Key { .. } => editor(screen).is_some() && is_out_of_sight(input, screen),
+        _ => false,
+    };
+    if *effect == Effect::Unknown && is_typed {
+        return Some(Silence::OutOfSight);
     }
     if *effect != Effect::NoVisibleChange {
         return None;
@@ -930,6 +1046,7 @@ pub(super) fn step_key(step: &Step) -> String {
         Step::DoubleClick { r } => format!("double_click {r}"),
         Step::RightClick { r } => format!("right_click {r}"),
         Step::Type { r, text, .. } => format!("type {r} {text}"),
+        Step::Write { r, what } => format!("write {r} {what}"),
         Step::Scroll { r, dir } => format!("scroll {r} {dir:?}"),
         Step::Drag { r, to, .. } => format!("drag {r} {to}"),
         Step::Select { r, text } => format!("select {r} {text}"),
@@ -969,6 +1086,18 @@ fn action_key(input: &Input) -> String {
         Input::OpenUrl { url } => format!("url {url}"),
         Input::OpenApp { bundle_id } => format!("open {bundle_id}"),
         Input::FocusWindow { window } => format!("focus {window}"),
+    }
+}
+
+/// What the person sees while a text is being written.
+pub(super) fn label_of_writing(r: Ref, screen: &Snapshot) -> String {
+    let field = screen.elements.iter().find(|e| e.r == r);
+    let name = field.filter(|e| e.role != "editor").map(|e| e.name.trim());
+    let name = name.filter(|n| !n.is_empty());
+    let title = Some(screen.window.title.trim()).filter(|t| !t.is_empty());
+    match name.or(title) {
+        Some(name) => say!("Write into {name}", name = quote(name, 60)),
+        None => say!("Write the text"),
     }
 }
 

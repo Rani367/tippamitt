@@ -1,10 +1,11 @@
 //! How long Tip shows a step before doing it.
 
+use super::cues::is_pat;
 use contract::{ControlError, Effect, Epoch, Guard, Point};
 use policy::{Execute, Permit};
 use std::{
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering::SeqCst},
     },
     thread,
@@ -41,6 +42,8 @@ pub struct Paced {
     /// The next step was waited for, maybe for hours, and has to come at once.
     hurry: AtomicBool,
     carry: Carry,
+    /// Told at the moment of a click or a key press.
+    pat: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Paced {
@@ -58,7 +61,13 @@ impl Paced {
             aim: Mutex::default(),
             hurry: AtomicBool::new(false),
             carry,
+            pat: OnceLock::new(),
         }
+    }
+
+    /// To be told of every click and key press, just before it. Only once.
+    pub fn on_pat(&self, tell: impl Fn() + Send + Sync + 'static) {
+        let _ = self.pat.set(Box::new(tell));
     }
 
     /// Where the step that is about to run was shown on screen.
@@ -97,6 +106,11 @@ impl Execute for Paced {
         }
         if let Aim::Carry(to) = aim {
             (self.carry)(to);
+        }
+        if let Some(pat) = self.pat.get()
+            && is_pat(permit.input())
+        {
+            pat();
         }
         self.inner.execute(permit)
     }
@@ -229,6 +243,31 @@ mod tests {
         live.stop();
         drop(carried);
         assert!(paced.execute(old).is_err());
+    }
+
+    /// A text that arrives in pieces is one step. Only the first piece has an aim.
+    #[test]
+    fn only_the_first_piece_of_a_text_is_shown_at_leisure() {
+        let live = Arc::new(Liveness::new());
+        let paced = Paced::new(
+            Arc::new(Hand::default()),
+            live.clone(),
+            SHOWN,
+            Box::new(|_| {}),
+        );
+        let took = |is_first: bool| {
+            paced.aim(Aim::Nothing);
+            if is_first {
+                paced.aim(Aim::At);
+            }
+            let permit = permit(live.begin());
+            let started = Instant::now();
+            paced.execute(permit).unwrap();
+            started.elapsed()
+        };
+        assert!(took(true) >= SHOWN);
+        assert!(took(false) < SHOWN, "more of the same text");
+        assert!(took(true) >= SHOWN, "the next step");
     }
 
     #[test]

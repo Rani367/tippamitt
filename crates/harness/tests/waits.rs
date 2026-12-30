@@ -673,3 +673,32 @@ async fn several_things_of_that_name_are_left_to_the_model() {
     rig.finished().await;
     assert!(clicks(&rig).is_empty());
 }
+
+/// "When the upload is done" comes first, whatever the model would like to begin with.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_has_to_come_first_is_asked_about_once() {
+    let window = |m: &mut Mac| {
+        let all = vec![el("text", "Uploading 3 pictures"), el("button", "Archive")];
+        m.open("App", "Pictures", all);
+    };
+    for words in [
+        "when the upload is done, press Archive",
+        "press Archive once the upload is done",
+    ] {
+        let mut rig = rig(window);
+        rig.turn(|v| steps(&[click(&v.r("Archive"))]));
+        rig.turn(|v| {
+            assert!(
+                v.last.contains("SCREEN shows \"Uploading 3 pictures\""),
+                "{}",
+                v.last
+            );
+            // It says that it has happened, and is believed.
+            steps(&[click(&v.r("Archive"))])
+        });
+        rig.turn(|_| steps(&[op("ask", "question", "And now?")]));
+        rig.say(words);
+        rig.phase(Phase::Asking).await;
+        assert_eq!(rig.mac.inputs(), 1, "{words}");
+    }
+}

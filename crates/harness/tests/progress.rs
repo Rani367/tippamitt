@@ -632,3 +632,453 @@ async fn what_is_to_be_moved_is_not_thrown_away() {
     rig.phase(Phase::Asking).await;
     assert_eq!(rig.mac.inputs(), 0);
 }
+
+fn named(op: &str, on: &str, r: &str, text: &str) -> String {
+    serde_json::json!({"op": op, "on": on, "r": r, "text": text, "mode": "insert"}).to_string()
+}
+
+fn key(keys: &str) -> String {
+    op("key", "keys", keys)
+}
+
+/// A story that begins with its title goes into one field, with a line break in between that is pressed.
+#[tokio::test(flavor = "multi_thread")]
+async fn text_goes_on_in_the_field_where_these_steps_began_it() {
+    let mut rig = rig(|m| {
+        m.open("Finder", "Files", vec![el("button", "Back")]);
+        let mut body = field("", "");
+        body.multiline = true;
+        m.open("Notes", "Notes", vec![field("Search", ""), body]);
+        let body = m.windows[1].elements[1].r;
+        m.windows[1].focus = Some(body);
+        m.front = 0;
+    });
+    rig.mac.on(|input, m| match input {
+        Input::Key { .. } => {
+            m.add(1, el("row", "Plants"));
+            Some(Ok(Effect::Unknown))
+        }
+        _ => None,
+    });
+    rig.turn(|_| {
+        steps(&[
+            op("open", "app", "Notes"),
+            named("type", "focused", "r0", "Plants"),
+            key("return"),
+            named("type", "focused", "r0", "Water the fern"),
+        ])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 4/4 ok"), "{}", v.last);
+        ask("More?")
+    });
+    rig.say("jot it down");
+    rig.phase(Phase::Asking).await;
+}
+
+/// A list to choose from does not take words, and the field that has the keyboard is not meant.
+#[tokio::test(flavor = "multi_thread")]
+async fn words_for_a_list_do_not_go_into_the_field_beside_it() {
+    let mut rig = rig(|m| {
+        let all = vec![field("Zip code", "10115"), el("popup", "Region")];
+        m.open("Safari", "Order", all);
+        let zip = m.windows[0].elements[0].r;
+        m.windows[0].focus = Some(zip);
+    });
+    rig.turn(|_| steps(&[named("type", "Region", "r0", "North")]));
+    rig.turn(|v| {
+        assert!(v.last.contains("nothing can be typed there"), "{}", v.last);
+        ask("Which one?")
+    });
+    rig.say("fill it in");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 0);
+}
+
+/// What a second look reads decides whether an answer counts as checked.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_is_compared_with_a_second_look() {
+    let day = |m: &mut Mac| {
+        let all = vec![
+            el("heading", "Monday"),
+            el("button", "Choir, 09:00 to 10:00"),
+            el("button", "Dentist, 14:00 to 15:00"),
+        ];
+        m.open("Calendar", "Week", all);
+    };
+    let finds = r#"{"where":"Monday","seen":["r2"]}"#;
+    let mut right = rig(day);
+    right.model.again.lock().unwrap().push_back(finds.into());
+    right.turn(|_| steps(&[done("Your first event is Choir at 9 am")]));
+    right.say("what is my first event on Monday?");
+    assert!(right.finished().await.1);
+
+    let mut wrong = rig(day);
+    wrong
+        .model
+        .again
+        .lock()
+        .unwrap()
+        .extend([finds.into(), finds.into()]);
+    wrong.turn(|_| steps(&[done("Your first event is Dentist at 14:00")]));
+    wrong.turn(|v| {
+        assert!(v.last.contains("Choir, 09:00 to 10:00"), "{}", v.last);
+        steps(&[done("Your first event is Choir at 09:00")])
+    });
+    wrong.say("what is my first event on Monday?");
+    let end = wrong.finished().await;
+    assert_eq!(end, ("Your first event is Choir at 09:00".into(), true));
+
+    // Whoever insists is heard, and not believed.
+    let mut stubborn = rig(day);
+    stubborn
+        .model
+        .again
+        .lock()
+        .unwrap()
+        .extend([finds.into(), finds.into()]);
+    stubborn.always(|_| steps(&[done("Your first event is Dentist at 14:00")]));
+    stubborn.say("what is my first event on Monday?");
+    assert!(!stubborn.finished().await.1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_gives_the_task_up_is_not_led_on() {
+    let mut rig = rig(note);
+    rig.turn(|_| ask("Which note do you mean?"));
+    rig.say("open the note");
+    let id = rig
+        .until("the question", |e| match e {
+            UiEvent::Question { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .await;
+    rig.handle.command(UiCommand::Answer {
+        id,
+        text: "Leave it then.".into(),
+    });
+    let (summary, verified) = rig.finished().await;
+    assert_eq!(summary, "You said no, so I left it.");
+    assert!(!verified);
+    assert_eq!(rig.model.turn_count(), 1);
+}
+
+/// A second letter would only make it worse.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_went_out_without_a_proof_is_not_sent_once_more() {
+    let mut rig = rig(draft);
+    rig.turn(|v| steps(&[click(&v.r("Send")), done("Sent it to Sam")]));
+    rig.verify(&[("send the mail to Sam with the plan", false, "")]);
+    rig.say("send this mail to Sam");
+    let (_, verified) = rig.finished().await;
+    assert!(!verified);
+    assert_eq!((rig.mac.mac().sent.len(), rig.model.turn_count()), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mail_is_signed_as_they_want_it_before_it_goes_out() {
+    let mut rig = rig(draft);
+    rig.shelf
+        .set_memory(contract::keep::Memory {
+            instructions: "Sign my mails with Cheers, Mo".into(),
+            notes: Vec::new(),
+        })
+        .unwrap();
+    rig.turn(|v| {
+        assert!(v.last.contains("MEMORY \"Sign my mails"), "{}", v.last);
+        let body = typing(&v.r("Message body"), ". Noon is fine.");
+        steps(&[body, click(&v.r("Send"))])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("has no \"Cheers, Mo\""), "{}", v.last);
+        let body = typing(&v.r("Message body"), "\nCheers, Mo");
+        steps(&[body, click(&v.r("Send")), done("Sent it to Sam")])
+    });
+    rig.verify(&[("a mail to Sam", true, "message sent")]);
+    rig.say("tell Sam that noon is fine and send it");
+    rig.finished().await;
+    let sent = rig.mac.mac().sent.clone();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].ends_with("Cheers, Mo"), "{sent:?}");
+}
+
+/// A model that wants to begin by opening the app has not seen that it is open, and what follows is right all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_on_the_name_of_the_app_in_front_is_skipped() {
+    let mut rig = rig(|m| {
+        m.open(
+            "Radio",
+            "Stations",
+            vec![el("button", "Jazz"), el("button", "News")],
+        );
+    });
+    rig.mac.on(|_, _| {
+        Some(Ok(Effect::Confirmed {
+            detail: "it plays".into(),
+        }))
+    });
+    rig.turn(|v| {
+        let app = serde_json::json!({"op": "click", "on": "Radio", "r": v.r("News")});
+        steps(&[app.to_string(), click(&v.r("Jazz"))])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 2/2 ok"), "{}", v.last);
+        ask("Louder?")
+    });
+    rig.say("play some jazz");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
+}
+
+/// Whoever reads something in a note on the way does not write over it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_of_theirs_is_not_replaced_in_passing() {
+    let list = "Paint\nHall: chalk\nDoor: sea green\nAsk for Ruth in the shop";
+    let setup = |m: &mut Mac| {
+        note(m);
+        let body = m.named("Note");
+        (body.multiline, body.value) = (true, Some(list.into()));
+    };
+    let replace = |v: &View, text: &str| {
+        let r = v.r("Note");
+        serde_json::json!({"op": "type", "r": r, "text": text, "mode": "replace"}).to_string()
+    };
+    let mut rig = rig(setup);
+    for _ in 0..2 {
+        rig.turn(move |v| steps(&[replace(v, "sea green")]));
+    }
+    rig.turn(|v| {
+        assert!(
+            v.last.contains("throw away all that is written"),
+            "{}",
+            v.last
+        );
+        ask("Which door?")
+    });
+    rig.say("which colour has the door, search for it");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 0);
+
+    // A new version of the same text is another matter.
+    let mut rig = self::rig(setup);
+    rig.turn(move |v| steps(&[replace(v, &list.replace("chalk", "ivory"))]));
+    rig.turn(|_| ask("Anything else?"));
+    rig.say("change the hall to ivory");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slider_is_set_and_not_clicked() {
+    let mut rig = rig(|m| {
+        let all = vec![el("popup", "Click"), el("slider", "Brightness")];
+        m.open("System Settings", "Display", all);
+    });
+    rig.turn(|v| {
+        // The number belongs to its neighbour, and the name says what is meant.
+        let wrong = v.r("Click");
+        let click = serde_json::json!({"op": "click", "on": "Brightness slider", "r": wrong});
+        let slide = serde_json::json!({"op": "slide", "on": "Brightness", "r": v.r("Brightness"), "to": 30});
+        steps(&[click.to_string(), slide.to_string()])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 2/2 ok"), "{}", v.last);
+        ask("Is that dark enough?")
+    });
+    rig.say("make it darker");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
+}
+
+/// A model that knows only half of a name hears what there is, instead of guessing on.
+#[tokio::test(flavor = "multi_thread")]
+async fn something_of_a_similar_name_is_pointed_out() {
+    let mut rig = rig(|m| {
+        let all = vec![el("row", "Lamps"), el("row", "Curtain")];
+        m.open("Home", "Rooms", all);
+    });
+    rig.turn(|_| steps(&[r#"{"op":"click","on":"Curtain and shutters","r":"r0"}"#.into()]));
+    rig.turn(|v| {
+        let there = format!("Something like it is here: {}", v.r("Curtain"));
+        assert!(v.last.contains(&there), "{}", v.last);
+        ask("Up or down?")
+    });
+    rig.say("move the shutters");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 0);
+}
+
+/// Somebody who is spoken of in one script is mostly found under another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_in_other_letters_is_questioned_once() {
+    let mut rig = rig(|m| {
+        m.open("Mail", "New Message", vec![el("field", "To:")]);
+    });
+    let to = |v: &View, name: &str| {
+        let step =
+            serde_json::json!({"op": "type", "r": v.r("To:"), "text": name, "mode": "insert"});
+        steps(&[step.to_string()])
+    };
+    rig.turn(move |v| to(v, "Мария"));
+    rig.turn(move |v| {
+        assert!(
+            v.last.contains("in the letters of the other names"),
+            "{}",
+            v.last
+        );
+        to(v, "Мария")
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 1/1 ok"), "{}", v.last);
+        ask("What shall I write?")
+    });
+    rig.say("write a mail to Мария");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
+}
+
+/// Searching for the same word again finds nothing again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_that_found_nothing_is_called_that() {
+    let mut rig = rig(|m| {
+        let mut search = el("field", "Search Lamp");
+        search.value = Some("Lamp".into());
+        m.open("Home", "Rooms", vec![search, el("row", "Curtain")]);
+    });
+    rig.turn(|_| steps(&[r#"{"op":"click","on":"Lamp","r":"r0"}"#.into()]));
+    rig.turn(|v| {
+        assert!(v.last.contains("nothing was found"), "{}", v.last);
+        ask("Which light?")
+    });
+    rig.say("dim the lamp");
+    rig.phase(Phase::Asking).await;
+}
+
+/// Nobody wants to search for their words behind an old address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_search_takes_the_place_of_what_the_bar_shows() {
+    let mut rig = rig(|m| {
+        let mut bar = el("field", "Smart Search Field");
+        bar.value = Some("example.org".into());
+        m.open("Safari", "Example", vec![bar]);
+    });
+    rig.turn(|v| {
+        let r = v.r("Smart Search Field");
+        let step =
+            serde_json::json!({"op": "type", "r": r, "text": "tide tables", "mode": "insert"});
+        steps(&[step.to_string()])
+    });
+    rig.turn(|_| ask("Which harbour?"));
+    rig.say("search for tide tables");
+    rig.phase(Phase::Asking).await;
+    let bar = rig.mac.mac().named("Smart Search Field").value.clone();
+    assert_eq!(bar.as_deref(), Some("tide tables"));
+}
+
+/// Whoever opens a note to use what it says has to read it before going on with a guess.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_entry_says_is_read_before_the_app_is_left() {
+    let mut rig = rig(|m| {
+        m.open(
+            "Notes",
+            "Notes",
+            vec![el("row", "Paint"), el("field", "Text")],
+        );
+        m.open("Safari", "Search", vec![el("field", "Smart Search Field")]);
+    });
+    rig.mac.on(|plan, m| {
+        let Input::Click { .. } = plan else {
+            return None;
+        };
+        let body = m.named("Text");
+        (body.multiline, body.value) = (true, Some("Paint\nHall: chalk".into()));
+        Some(Ok(Effect::Unknown))
+    });
+    rig.turn(|v| {
+        let open = r#"{"op":"open","app":"Safari"}"#.into();
+        steps(&[click(&v.r("Paint")), open])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("you have not read what"), "{}", v.last);
+        ask("Which shop?")
+    });
+    rig.say("search for the colour that my note about paint names");
+    rig.phase(Phase::Asking).await;
+}
+
+/// One place that does not have it says little about the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_gives_up_after_one_try() {
+    let mut rig = rig(|m| {
+        m.open(
+            "Home",
+            "Rooms",
+            vec![el("row", "Curtain"), el("field", "Search")],
+        );
+    });
+    rig.turn(|_| {
+        steps(&[r#"{"op":"done","status":"blocked","evidence":"there is no lamp here"}"#.into()])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("you have hardly tried"), "{}", v.last);
+        steps(&[r#"{"op":"done","status":"blocked","evidence":"there is no lamp here"}"#.into()])
+    });
+    rig.say("dim the lamp");
+    rig.phase(Phase::Resting).await;
+}
+
+/// "In Papers, in the Taxes folder" means the inner one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_folder_goes_where_it_was_meant_to_go() {
+    let mut rig = rig(|m| {
+        m.open(
+            "Finder",
+            "Papers",
+            vec![el("row", "Taxes"), el("row", "Letters")],
+        );
+    });
+    let make = r#"{"op":"key","keys":"cmd+shift+n"}"#;
+    rig.turn(move |_| steps(&[make.into()]));
+    rig.turn(move |v| {
+        assert!(v.last.contains("open \"Taxes\" first"), "{}", v.last);
+        steps(&[make.into()])
+    });
+    rig.turn(|v| {
+        assert!(v.last.contains("RESULT 1/1 ok"), "{}", v.last);
+        ask("What shall it be called?")
+    });
+    rig.say("make a new folder in papers, in the taxes folder");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
+}
+
+/// Dropping something on the folder around the right one is not close enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drag_ends_in_the_folder_that_was_named() {
+    let mut rig = rig(|m| {
+        m.open(
+            "Finder",
+            "Desk",
+            vec![el("row", "plan.pdf"), el("row", "Papers")],
+        );
+    });
+    let drag = |v: &View, onto: &str| {
+        let (r, to) = (v.r("plan.pdf"), v.r("Papers"));
+        let step =
+            serde_json::json!({"op": "drag", "on": "plan.pdf", "r": r, "onto": onto, "to": to});
+        steps(&[step.to_string()])
+    };
+    rig.turn(move |v| drag(v, "Taxes folder in Papers"));
+    rig.turn(move |v| {
+        assert!(
+            v.last.contains("and you meant \"Taxes folder in Papers\""),
+            "{}",
+            v.last
+        );
+        drag(v, "Papers folder")
+    });
+    rig.turn(|_| ask("Anything else?"));
+    rig.say("move the plan to the taxes folder in papers");
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
+}

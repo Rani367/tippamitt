@@ -130,7 +130,7 @@ fn is_content(role: &str) -> bool {
 }
 
 /// Whether this field says to whom something goes.
-pub(crate) fn is_address_line(e: &Element) -> bool {
+pub fn is_address_line(e: &Element) -> bool {
     lexicon::RECIPIENT.names(e) || lexicon::INVITEE.names(e)
 }
 

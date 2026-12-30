@@ -1,6 +1,8 @@
 //! What changed between two looks at the screen. Sent instead of the whole window when shorter.
 
-use crate::snapshot::{Budget, Shown, cut, estimate_tokens, header, line, prune, quote, render};
+use crate::snapshot::{
+    Budget, Shown, about_drawing, cut, editor, estimate_tokens, header, line, prune, quote, render,
+};
 use contract::{Ref, Snapshot};
 use std::{
     collections::{HashMap, HashSet},
@@ -33,6 +35,10 @@ pub fn between(old: &Snapshot, new: &Snapshot, budget: Budget) -> Change {
         .collect();
     let after: HashSet<Ref> = is.iter().map(|s| s.element.r).collect();
     let mut out = String::new();
+    let place = |s: &Snapshot| editor(s).map(|e| e.r);
+    if place(old) != place(new) {
+        out.push_str(&about_drawing(new));
+    }
     if old.window.title != new.window.title {
         _ = writeln!(out, "~ window title {}", quote(&new.window.title, 80));
     }

@@ -13,8 +13,9 @@ if (!inApp) {
   pretendDesktop(notch);
 }
 
-// The panel is measured once for a display, a text size and a language. They rarely change, and every stream starts
-// with a full snapshot, so a new panel picks up exactly where the old one was.
+// The panel is measured once for a text size and a language. They rarely change, and every stream starts with a full
+// snapshot, so a new panel picks up exactly where the old one was. Another display only changes the notch, right when
+// the panel comes in, so that must not start anything over.
 let companion = new Companion(document.body, bridge, { notch });
 const renew = (): void => {
   companion.destroy();
@@ -25,5 +26,5 @@ onTongue(renew);
 bridge.onNotch((next) => {
   if (next?.width === notch?.width && next?.height === notch?.height) return;
   notch = next;
-  renew();
+  companion.setNotch(notch);
 });

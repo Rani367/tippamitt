@@ -1,6 +1,6 @@
 # Tip's forest
 
-The tree of the tour, built by script. `export/` is what the app draws. The app draws it from `ui/src/shared/forest`, and those shaders are the reference. `studio/` is the first version of the same scene without Tip. It still explains every formula below, but the app has moved on: Tip's shadow, lamps that carry over between stops, softer moss, moss grain on the bark, and a warmer sun on the forest floor.
+The tree of the tour, built by script. `export/` is what the app draws. The app draws it from `ui/src/shared/forest`, and those shaders are the reference. `studio/` is the first version of the same scene without Tip. It still explains every formula below, but the app has moved on: Tip's shadow, lamps that carry over between stops, softer moss, moss grain on the bark, and a warmer sun on the forest floor. The scene has seven places and the tour six stops: nobody stops at the burrow, place 1, and the camera swings out there because Tip goes round the trunk.
 
 | File | What it does |
 |---|---|
@@ -116,7 +116,7 @@ One spring for `t` moves everything: `view()` and `at()` in `forest.ts`. There i
 
 Quiet words need the full text colour (`words.html` does this). Worst contrast of any word, trail and button at each stop, from `check.py`, which leaves out the lowest twentieth of the pixels behind each line:
 
-| | Start | Stays here | Model | Permissions | with the guide | Say hello | Try it | Home |
+| | Start | The burrow | Settling in | Your yes | with the guide | Say hello | Try it | Home |
 |---|---|---|---|---|---|---|---|---|
 | Stills, dusk, 1080 x 720 | 5.2 | 5.7 | 4.7 | 5.6 | 5.6 | 6.0 | 4.6 | 4.8 |
 | Stills, morning, 1080 x 720 | 5.1 | 4.8 | 5.8 | 6.0 | 5.7 | 5.7 | 5.6 | 5.4 |

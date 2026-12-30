@@ -2,7 +2,7 @@
 export const TOUR = ["start", "settling", "permissions", "hello", "try", "home"] as const;
 export type StopName = (typeof TOUR)[number];
 
-/** What the tour is doing, for music and sounds. Nothing plays yet: whatever does will only listen here. */
+/** Everything in the main window that can be heard. Most of it is the tour. `sounds.ts` passes it on, and Rust plays it. */
 export type Moment =
   /** The camera rests at a stop. Also told to a new listener, so that music can begin in the right place. */
   | { type: "stop"; stop: StopName }
@@ -17,7 +17,21 @@ export type Moment =
   /** Everything that Tip needs is on this Mac. */
   | { type: "settled" }
   /** The tour is off the screen. */
-  | { type: "over" };
+  | { type: "over" }
+  /** He waves at whoever has just come. */
+  | { type: "hello" }
+  /** The pointer comes near him for the first time. */
+  | { type: "curious" }
+  /** On the way: a mitten reaches for the trunk, and he brushes past a leaf. */
+  | { type: "reach" }
+  | { type: "leaf" }
+  /** What he does in the practice window. */
+  | { type: "practice"; what: "step" | "tick" | "heads_up" | "sent" | "stopped" | "pleased" }
+  /** Somebody is about to press something that has a sound, which then comes at once. */
+  | { type: "ready" }
+  | { type: "switch"; on: boolean }
+  /** He has curled up at the foot of the sidebar. */
+  | { type: "asleep" };
 
 const listeners = new Set<(moment: Moment) => void>();
 let place: Moment | null = null;

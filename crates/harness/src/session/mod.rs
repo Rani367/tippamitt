@@ -2,6 +2,7 @@
 //! events. Because there is one owner, a stop is seen at every point where work waits.
 
 mod act;
+mod drawn;
 mod hear;
 mod input;
 mod keep;
@@ -11,16 +12,18 @@ mod replay;
 mod teach;
 mod turn;
 mod waits;
+mod write;
 
 use crate::context::{Asked, Context};
 use crate::fastpath::{self, Command, Control, Match, same_words};
+use crate::grammar::takes_text;
 use crate::journal::{Entry, Event, Journal};
 use crate::lesson::{Wish, about, is_next, wish};
 use crate::loops::{Limits, Loops};
 use crate::route::{Known, Route, english_name, route};
 use crate::snapshot::Budget;
 use crate::witness::Witness;
-use crate::words::replaces;
+use crate::words::{asks_to_mark, replaces};
 use crate::world::World;
 use contract::{
     AppInfo, Epoch, Ref, Request, Snapshot, Step, WindowInfo, WindowRef,
@@ -32,7 +35,7 @@ use input::{Inbound, Interrupt, Next};
 use keep::{Keeping, Record};
 use lookout::Watch;
 use model::{Ahead, Generation};
-use policy::{AppRule, Gate};
+use policy::{AppRule, Gate, Unfit};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, PoisonError},
@@ -44,6 +47,7 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 use waits::Waits;
+use write::Writing;
 
 /// Waiting times. The defaults suit a real Mac; tests shorten them.
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +74,8 @@ pub struct Pace {
     pub heads_up: Duration,
     /// Somebody who has stopped typing for this long is done with it.
     pub typing_pause: Duration,
+    /// Longest time for reading a page that draws itself from its picture.
+    pub sight: Duration,
     /// How long a prefill may still run once the words are known.
     pub prefill: Duration,
     /// How long to wait for an engine that is being started again, and how often to try. Loading a model of 20 GB takes
@@ -109,6 +115,7 @@ impl Default for Pace {
             final_words: ms(7_000),
             heads_up: ms(2_000),
             typing_pause: ms(1_500),
+            sight: ms(1_800),
             prefill: ms(4_000),
             engine: ms(120_000),
             engine_poll: ms(500),
@@ -303,6 +310,8 @@ struct Task {
     in_a_row: (String, u32),
     /// The last reply of the model, and the operation it may not use next because it wrote exactly that again.
     last_reply: Option<String>,
+    /// How often each reply was sent, by its text.
+    replies: HashMap<String, u32>,
     barred: Option<String>,
     /// How the last longer reply began.
     began_with: Vec<String>,
@@ -319,6 +328,8 @@ struct Task {
     mistakes: HashSet<String>,
     /// Questions that the person has answered.
     asked: HashSet<String>,
+    /// Final steps that were announced and done, such as "Sending to Sam".
+    announced: HashSet<String>,
     /// Titles of windows in which signing in was left to the person.
     handed_over: HashSet<String>,
     lesson: Lesson,
@@ -326,6 +337,30 @@ struct Task {
     pointed: Vec<Pointed>,
     /// For doing it again.
     record: Record,
+    /// Pictures in the conversation that belong to this task.
+    pictures: u32,
+    /// A digest of what the picture of such a page showed last, and how many turns in a row left it as it was.
+    sight: u64,
+    still: u32,
+    /// What was typed into a page that draws its text, so that it can be looked for in the picture.
+    drawn_text: String,
+    /// The last step that had no place in the request.
+    obstacle: Option<Unfit>,
+    /// A text that was to be made up is in place.
+    has_written: bool,
+    /// The person interrupted such a text, and it has not gone on yet.
+    cut_off: Option<CutOff>,
+    /// Changes of app since something was last done.
+    hops: u32,
+}
+
+/// A text that the person has interrupted.
+struct CutOff {
+    r: Ref,
+    /// It stands in a page that draws itself, which has another reference with a caret than without.
+    is_drawn: bool,
+    /// What the model is told.
+    told: String,
 }
 
 struct Session {
@@ -358,6 +393,10 @@ struct Session {
     ahead: Option<Ahead>,
     /// The answer that the next turn reads, if it was begun early.
     next: Option<Generation>,
+    /// The window of which the model has seen a picture, because its page draws itself.
+    pictured: Option<WindowRef>,
+    /// The text that is going into a document right now.
+    writing: Option<Writing>,
     /// The person speaking up during a task.
     hearing: Hearing,
     /// The app in front when the person began their request.
@@ -436,6 +475,8 @@ impl Session {
             prefill: None,
             ahead: None,
             next: None,
+            pictured: None,
+            writing: None,
             hearing: Hearing::default(),
             origin: None,
             draining: None,
@@ -610,7 +651,9 @@ impl Session {
     async fn warm_up(&mut self) {
         match self.look_around().await {
             Ok(screen) => {
+                let sight = self.sight_between(&screen).await;
                 self.show_screen(screen);
+                self.take_sight(sight);
                 let open = self.open_windows().await;
                 self.tell_windows(open);
             }
@@ -708,6 +751,7 @@ impl Session {
     /// Run a task to its end. New words from the person steer it rather than replace it.
     async fn run_task(&mut self, words: String) {
         self.start_epoch();
+        self.writing = None;
         self.task = Task::new(self.config.limits);
         self.task.words.push(words.clone());
         self.task.language.clone_from(&self.language);
@@ -801,6 +845,8 @@ impl Session {
         if switch.is_none() && replaces(words) {
             self.task.witness.corrected();
             self.task.correction = Some(words.to_string());
+            // They want something else than the rest of it.
+            self.task.cut_off = None;
         }
         if !self.adopt_ahead(words) {
             self.context.sync(&self.world.shelf.memory(), words);
@@ -903,6 +949,7 @@ impl Session {
         }
         tracing::debug!(tokens = self.context.tokens(), "folded the conversation");
         self.shown = None;
+        self.pictured = None;
         self.told.clear();
         true
     }
@@ -1071,11 +1118,26 @@ impl Session {
 }
 
 /// How a request is meant, beside what it says. The same for an answer that is begun early.
-fn asked(is_lesson: bool, language: Option<&str>) -> Asked<'static> {
+fn asked(
+    words: &str,
+    is_lesson: bool,
+    screen: Option<&Snapshot>,
+    language: Option<&str>,
+) -> Asked<'static> {
     Asked {
         is_lesson,
+        is_mark: !is_lesson && is_mark(words, screen),
         answer_in: language.and_then(english_name),
     }
+}
+
+/// Whether something is to be pointed out. Where a text is being written, a line under a word belongs to the text.
+fn is_mark(words: &str, screen: Option<&Snapshot>) -> bool {
+    let is_writing = screen.is_some_and(|s| {
+        let mut all = s.elements.iter();
+        all.any(|e| e.multiline && takes_text(e))
+    });
+    asks_to_mark(words, is_writing)
 }
 
 fn gate_for(config: &Config) -> Gate {
@@ -1119,6 +1181,7 @@ impl Task {
             rounds: 0,
             in_a_row: Default::default(),
             last_reply: None,
+            replies: HashMap::new(),
             barred: None,
             began_with: Vec::new(),
             is_restarting: false,
@@ -1128,10 +1191,19 @@ impl Task {
             picked: None,
             mistakes: HashSet::new(),
             asked: HashSet::new(),
+            announced: HashSet::new(),
             handed_over: HashSet::new(),
             lesson: Lesson::default(),
             pointed: Vec::new(),
             record: Record::default(),
+            pictures: 0,
+            sight: 0,
+            still: 0,
+            drawn_text: String::new(),
+            obstacle: None,
+            has_written: false,
+            cut_off: None,
+            hops: 0,
         }
     }
 

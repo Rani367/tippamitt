@@ -48,7 +48,7 @@ impl Synthesizer for Polyglot {
         #[cfg(feature = "phonon")]
         if let Some(voice) = &mut self.english
             && voice.is_ready()
-            && super::is_english(language)
+            && crate::recognizer::is_english(language)
         {
             let (mac, again, code) = (self.mac.clone(), text.to_owned(), language.to_owned());
             let otherwise = Box::new(move || lock(&mac).render(&again, &code));

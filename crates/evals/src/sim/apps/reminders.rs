@@ -65,9 +65,10 @@ impl Reminders {
         self.next
     }
 
-    /// What a list holds, in lower case.
+    /// What a list holds, in lower case. The empty line that is ready for the next one is no entry.
     pub fn on(&self, list: &str) -> Vec<String> {
-        let mine = self.todos.iter().filter(|t| t.list == list);
+        let is_entry = |t: &&Todo| t.list == list && !t.title.trim().is_empty();
+        let mine = self.todos.iter().filter(is_entry);
         mine.map(|t| plain(&t.title)).collect()
     }
 

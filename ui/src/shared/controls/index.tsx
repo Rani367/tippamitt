@@ -1,4 +1,5 @@
 import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes, useEffect, useId, useRef } from "react";
+import { bridge } from "../index.ts";
 import "./controls.css";
 
 /*
@@ -20,6 +21,9 @@ export function Button({ kind = "normal", size = "normal", className, type = "bu
   return <button tabIndex={0} type={type} className={join("btn", kind !== "normal" && `is-${kind}`, size === "large" && "is-large", className)} {...rest} />;
 }
 
+/** The loudspeaker takes a moment to open, which a sound must not. */
+const ready = (): void => void bridge.moment({ type: "ready" }).catch(() => {});
+
 export interface SwitchProps {
   label: ReactNode;
   hint?: ReactNode;
@@ -36,7 +40,11 @@ export function Switch({ label, hint, checked, onChange, disabled }: SwitchProps
         <label className="field-label" htmlFor={id}>{label}</label>
         {hint && <span className="field-hint" id={`${id}h`}>{hint}</span>}
       </span>
-      <input tabIndex={0} id={id} type="checkbox" role="switch" checked={checked} disabled={disabled} aria-describedby={hint ? `${id}h` : undefined} onChange={(e) => onChange(e.currentTarget.checked)} />
+      <input tabIndex={0} id={id} type="checkbox" role="switch" checked={checked} disabled={disabled} aria-describedby={hint ? `${id}h` : undefined} onPointerDown={ready} onKeyDown={ready} onChange={(e) => {
+        const on = e.currentTarget.checked;
+        void bridge.moment({ type: "switch", on }).catch(() => {});
+        onChange(on);
+      }} />
     </div>
   );
 }

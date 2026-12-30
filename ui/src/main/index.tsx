@@ -9,7 +9,10 @@ import type { TipPhase } from "../shared/tip/index.ts";
 import { TipView } from "../shared/tip/react.tsx";
 import { Activity } from "./activity.tsx";
 import { Apps } from "./apps.tsx";
-import { useAgent, useSettings, useSettling } from "./data.ts";
+import { useSettle } from "../onboarding/settle.ts";
+import { About } from "./about.tsx";
+import { useAgent, useEngine, useSettings } from "./data.ts";
+import { settling, type Settling } from "./settling.ts";
 import { MemoryPage } from "./memory.tsx";
 import { Routines } from "./routines.tsx";
 import { SettingsPage } from "./settings.tsx";
@@ -18,14 +21,18 @@ import "./main.css";
 // Helpers for looking at the page in a browser. Never part of the app.
 if (import.meta.env.DEV) await import("./dev.ts");
 
-const pages = (): Record<Page, string> => ({ activity: t("Activity"), routines: t("Routines"), memory: t("Memory"), apps: t("Apps"), settings: t("Settings") });
-const NAMES = Object.keys(pages()) as Page[];
+type Tab = Exclude<Page, "about" | "support">;
+const pages = (): Record<Tab, string> => ({ activity: t("Activity"), routines: t("Routines"), memory: t("Memory"), apps: t("Apps"), settings: t("Settings") });
+const NAMES = Object.keys(pages()) as Tab[];
 
 /** Rust opens a new window on a page by its name in the address: index.html#settings. */
-const fromHash = (): Page => NAMES.find((n) => location.hash === `#${n}`) ?? "activity";
+const fromHash = (): Page => ([...NAMES, "about", "support"] as const).find((n) => location.hash === `#${n}`) ?? "activity";
+/** The box about Tippamitt lies over Settings. */
+const tabOf = (page: Page): Tab => (page === "about" || page === "support" ? "settings" : page);
 
 export default function Main({ onRestart }: MainProps) {
-  const [page, setPage] = useState(fromHash);
+  const [place, setPlace] = useState(fromHash);
+  const page = tabOf(place);
   const settings = useSettings();
   const agent = useAgent();
   // Every word on the page is looked up while it is drawn, so a new language needs nothing but a new drawing.
@@ -34,7 +41,7 @@ export default function Main({ onRestart }: MainProps) {
   const first = useRef(true);
 
   useEffect(() => {
-    const change = (): void => setPage(fromHash());
+    const change = (): void => setPlace(fromHash());
     addEventListener("hashchange", change);
     const off = bridge.onPage((next) => { location.hash = next; });
     return () => { removeEventListener("hashchange", change); off(); };
@@ -65,9 +72,10 @@ export default function Main({ onRestart }: MainProps) {
           {page === "routines" && <Routines busy={agent.phase !== "resting" && agent.phase !== "done" && agent.phase !== "stuck"} />}
           {page === "memory" && <MemoryPage />}
           {page === "apps" && <Apps />}
-          {page === "settings" && <SettingsPage handle={settings} onRestart={onRestart} />}
+          {page === "settings" && <SettingsPage handle={settings} onRestart={onRestart} onAbout={(details) => setPlace(details ? "support" : "about")} />}
         </div>
       </main>
+      <About open={place === "about" || place === "support"} details={place === "support"} onClose={() => { location.hash = "settings"; setPlace("settings"); }} />
     </div>
   );
 }
@@ -96,13 +104,23 @@ function status(agent: State, shortcut: string): [string, string] {
 
 /** Tip at the foot of the sidebar. Asleep only when the microphone is truly off. */
 function Resident({ agent, shortcut }: { agent: State; shortcut: string }) {
-  const { state: settling, error, act } = useSettling();
+  const settle = useSettle(), engine = useEngine();
   const { phase } = agent;
   const resting = phase === "resting";
   const asleep = resting && !agent.microphone && agent.waits.length === 0;
+  const slept = useRef(asleep);
+  useEffect(() => {
+    // Only once he curls up, and not for whoever opens the window while he sleeps.
+    if (slept.current === asleep) return;
+    slept.current = asleep;
+    if (!asleep) return;
+    const timer = setTimeout(() => { if (!document.hidden) void bridge.moment({ type: "asleep" }).catch(() => {}); }, 1000);
+    return () => clearTimeout(timer);
+  }, [asleep]);
   const pose: TipPhase = asleep ? "asleep" : phase === "done" && !agent.finished?.verified ? "resting" : phase;
   // Settling in only shows while there is nothing else to say.
-  const needs = resting && !agent.microphone ? settling : null;
+  const needs = resting && !agent.microphone ? settling(settle.now, engine) : null;
+  const help = ({ does }: NonNullable<Settling["action"]>): void => (does === "storage" ? void bridge.openStorage().catch(() => {}) : settle[does]());
   const [title, words] = needs ? [needs.title, needs.words] : status(agent, shortcut);
   return (
     <div className="resident">
@@ -110,8 +128,8 @@ function Resident({ agent, shortcut }: { agent: State; shortcut: string }) {
       <div className="resident-tip" data-out={phase === "driving" || agent.yourTurn !== null || undefined}><TipView size={120} phase={pose} /></div>
       <div role="status"><p className="resident-title">{title}</p><p className="resident-words"><bdi>{words}</bdi></p></div>
       {needs?.share != null && <div className="bar" role="progressbar" aria-label={needs.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(needs.share * 100)}><i style={{ transform: `scaleX(${needs.share})` }} /></div>}
-      {needs && error && <p className="problem" role="alert">{error}</p>}
-      {needs?.action && <Button kind="primary" onClick={() => act(needs.action!)}>{needs.action.label}</Button>}
+      {needs && settle.failed && <p className="problem" role="alert">{t("That did not work. Try again in a moment.")}</p>}
+      {needs?.action && <Button kind="primary" onClick={() => help(needs.action!)}>{needs.action.label}</Button>}
     </div>
   );
 }

@@ -24,6 +24,8 @@ default = ["parakeet"]
 # Voice activity, end of turn and speech recognition with models of our own. Building needs CMake. Without it, speech
 # runs on what macOS brings along.
 parakeet = ["voice/parakeet"]
+# Trying things out from a command line, see src/agent/dev.rs. Never part of a release.
+dev = ["harness/dev"]
 
 [dependencies]
 contract.workspace = true
@@ -31,6 +33,7 @@ control = { path = "../control" }
 engine = { path = "../engine" }
 harness = { path = "../harness" }
 policy.workspace = true
+sound = { path = "../sound" }
 voice = { path = "../voice" }
 serde.workspace = true
 serde_json.workspace = true
@@ -45,7 +48,6 @@ block2 = "0.6.2"
 dispatch2 = "0.3.1"
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-app-kit = "0.3.2"
-objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "AVAudioPlayer"] }
 objc2-foundation = "0.3.2"
 objc2-service-management = "0.3.2"
 objc2-web-kit = "0.3.2"

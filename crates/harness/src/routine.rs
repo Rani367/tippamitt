@@ -130,6 +130,87 @@ pub fn waits(request: &str) -> bool {
         || WITHIN.iter().any(|w| request.contains(w))
 }
 
+/// What has to come before a request is to be done, as "the export is done", and whether the request begins with it. "Until"
+/// says when something ends, and not when it begins.
+pub fn awaited(request: &str) -> Option<(String, bool)> {
+    const BEFORE: &[&str] = &[
+        "as soon as",
+        "when",
+        "once",
+        "sobald",
+        "wenn",
+        "en cuanto",
+        "cuando",
+        "des que",
+        "quand",
+        "appena",
+        "quando",
+        "assim que",
+    ];
+    /// "Tell me when it is there" is about the telling. What else they want comes at once.
+    const TELL: &[&str] = &[
+        "tell me",
+        "let me know",
+        "say",
+        "notify me",
+        "remind me",
+        "ask me",
+        "sag mir",
+        "sag bescheid",
+        "sag mir bescheid",
+        "dime",
+        "avisame",
+        "dis moi",
+        "previens moi",
+        "dimmi",
+        "avvisami",
+        "me avisa",
+        "me diz",
+    ];
+    /// Whoever says one of these first has not begun yet.
+    const LEADS: &str = "ok okay so um uh hey tip please and bitte";
+    /// What Tip itself has done by then is a step of the task, and nothing to wait for: "once you've read it".
+    const BY_TIP: &[&str] = &[
+        "you ve ",
+        "you have ",
+        "you re done",
+        "you are done",
+        "du fertig bist",
+        "tu as ",
+        "hayas ",
+    ];
+    let clauses: Vec<&str> = request.split([',', ';']).collect();
+    for (i, clause) in clauses.iter().enumerate() {
+        let normal = normalise(clause);
+        let padded = format!(" {normal} ");
+        let found = BEFORE
+            .iter()
+            .filter_map(|b| Some((padded.find(&format!(" {b} "))?, b.len() + 2)));
+        let Some((at, long)) = found.min() else {
+            continue;
+        };
+        if TELL
+            .iter()
+            .any(|t| padded[..at].ends_with(&format!(" {t}")))
+        {
+            continue;
+        }
+        let said = padded[at + long..].trim();
+        // "When it is done then move it"
+        let said = said.split(" then ").next().unwrap_or(said);
+        let leads = padded[..at]
+            .split_whitespace()
+            .all(|w| LEADS.split(' ').any(|l| l == w));
+        if BY_TIP.iter().any(|b| said.starts_with(b)) {
+            continue;
+        }
+        if !said.is_empty() {
+            return Some((said.to_string(), i == 0 && leads));
+        }
+    }
+    None
+}
+
 /// How a step that waits is written down, as in `until “Join” appears`.
 const UNTIL: &str = "until ";
 
@@ -790,6 +871,9 @@ pub fn tell(act: &Act, values: &[String]) -> String {
                     "type into {} what the screen says now, as {text} was last time",
                     at(m)
                 ),
+                Origin::MadeUp => {
+                    format!("write into {} a new text, as {text} was last time", at(m))
+                }
             }
         }
         Act::Drag { at: m, to } => format!("drag {} onto {}", at(m), at(to)),
@@ -843,7 +927,7 @@ pub fn label(act: &Act, values: &[String]) -> String {
             let (text, name) = (q(text), at(m));
             match origin {
                 Origin::Fixed => say!("Type {text} into {name}", text = text, name = name),
-                Origin::Anew => {
+                Origin::Anew | Origin::MadeUp => {
                     say!(
                         "Write something like {text} into {name}",
                         text = text,
@@ -1105,5 +1189,28 @@ mod tests {
             locate(&m("tab", "Inbox (3)", ""), &[], &s),
             Spotted::One(Ref(5))
         );
+    }
+
+    #[test]
+    fn what_has_to_come_first_is_cut_out_of_the_request() {
+        let clause = |w: &str| awaited(w);
+        let some = |clause: &str, leads| Some((clause.to_string(), leads));
+        assert_eq!(
+            clause("When the upload is done, close the tab"),
+            some("the upload is done", true)
+        );
+        assert_eq!(
+            clause("ok once Tom has answered then archive it"),
+            some("tom has answered", true)
+        );
+        assert_eq!(
+            clause("close the tab as soon as the upload is done"),
+            some("the upload is done", false)
+        );
+        assert_eq!(clause("archive the letter once you've printed it"), None);
+        assert!(clause("press play when you see the menu").is_some());
+        assert_eq!(clause("book a room from three until four"), None);
+        assert_eq!(clause("close the tab"), None);
+        assert_eq!(clause("close the tab and tell me when it is gone"), None);
     }
 }

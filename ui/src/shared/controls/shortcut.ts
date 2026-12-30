@@ -1,6 +1,6 @@
 import { t } from "../words.ts";
 
-/** Shortcuts are written "Control+Option+Shift+Command+K". Rust reads any case and the short names, such as "ctrl+opt+space". */
+/** Shortcuts are written "Control+Option+Shift+Command+K". Rust reads any case and the short names, such as "ctrl+shift+space". */
 export const MODIFIERS = ["Control", "Option", "Shift", "Command"] as const;
 export type Modifier = (typeof MODIFIERS)[number];
 
@@ -31,7 +31,7 @@ export type Reading = { ok: true; shortcut: string } | { ok: false; why: string 
 const taken = (): Record<string, string> => ({
   "Command+Space": t("Spotlight"), "Command+Tab": t("switching apps"), "Command+Q": t("quitting apps"), "Command+W": t("closing windows"), "Command+H": t("hiding apps"), "Command+M": t("minimising windows"),
   "Command+C": t("Copy"), "Command+V": t("Paste"), "Command+X": t("Cut"), "Command+Z": t("Undo"), "Command+A": t("Select all"), "Command+S": t("Save"), "Command+N": t("new windows"), "Command+T": t("new tabs"), "Command+F": t("Find"), "Command+P": t("Print"),
-  "Command+,": t("app settings"), "Control+Space": t("switching the keyboard language"), "Option+Command+Escape": t("Force Quit"),
+  "Command+,": t("app settings"), "Control+Space": t("switching the keyboard language"), "Control+Option+Space": t("VoiceOver"), "Option+Command+Space": t("searching in Finder"), "Control+Command+Space": t("emoji"), "Option+Command+Escape": t("Force Quit"),
   "Shift+Command+3": t("screenshots"), "Shift+Command+4": t("screenshots"), "Shift+Command+5": t("screenshots"),
 });
 

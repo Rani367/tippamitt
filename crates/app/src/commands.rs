@@ -5,10 +5,15 @@ use crate::{
     companion, dialogs,
     hub::{Deliver, SubscriberId},
     shell::Shell,
+    sounds::Moment,
+    system,
     types::*,
     uninstall, window,
 };
-use contract::ui::{UiCommand, UiEvent};
+use contract::{
+    say,
+    ui::{UiCommand, UiEvent},
+};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -42,9 +47,9 @@ commands! {
     apps, set_app_rule,
     history, clear_history,
     memory, save_memory, routines, save_routine, remove_routine, restore_routine,
-    speech_languages,
+    speech_languages, moment,
     settings, save_settings, version,
-    notch, resize_companion, show_main_window, finish_onboarding, uninstall,
+    notch, resize_companion, show_main_window, finish_onboarding, open_storage, restart, uninstall,
     companion_visible,
 }
 
@@ -199,8 +204,8 @@ async fn models(shell: State<'_, Arc<Shell>>) -> Answer<Vec<Model>> {
 }
 
 #[tauri::command]
-async fn download_model(shell: State<'_, Arc<Shell>>, id: String) -> Answer {
-    away(&shell, move |s| s.backend.download_model(&id)).await?
+async fn download_model(shell: State<'_, Arc<Shell>>, id: String, anyway: bool) -> Answer {
+    away(&shell, move |s| s.backend.download_model(&id, anyway)).await?
 }
 
 #[tauri::command]
@@ -304,6 +309,12 @@ async fn speech_languages(shell: State<'_, Arc<Shell>>) -> Answer<Vec<SpeechLang
     away(&shell, |s| s.backend.speech_languages()).await?
 }
 
+/// Straight to the backend, because a sound that waits in a queue comes too late.
+#[tauri::command]
+fn moment(shell: State<'_, Arc<Shell>>, moment: Moment) {
+    shell.backend.moment(moment);
+}
+
 #[tauri::command]
 async fn settings(shell: State<'_, Arc<Shell>>) -> Answer<Settings> {
     away(&shell, |s| s.settings_now()).await
@@ -327,7 +338,7 @@ fn version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
-/// Resolves when the window has its new size, so the page can start its animation then.
+/// The page says how big the hollow is going to be. The window around it keeps its size.
 #[tauri::command]
 async fn resize_companion(app: AppHandle, width: f64, height: f64) -> Answer {
     on_main(&app, move |app| companion::resize(app, width, height)).await
@@ -355,15 +366,32 @@ async fn finish_onboarding(shell: State<'_, Arc<Shell>>) -> Answer {
         .map(drop)
 }
 
+/// The demo touches nothing outside itself.
+#[tauri::command]
+async fn open_storage(shell: State<'_, Arc<Shell>>) -> Answer {
+    away(&shell, |s| {
+        if s.backend.is_demo() {
+            return Ok(());
+        }
+        system::open_storage()
+    })
+    .await?
+}
+
+/// macOS shows an app the screen only after it was opened again.
+#[tauri::command]
+async fn restart(app: AppHandle, shell: State<'_, Arc<Shell>>) -> Answer {
+    away(&shell, |_| system::open_again_later()).await??;
+    app.exit(0);
+    Ok(())
+}
+
 /// Quits when it is done. If the person keeps Tippamitt, nothing happens.
 #[tauri::command]
 async fn uninstall(app: AppHandle, window: WebviewWindow, shell: State<'_, Arc<Shell>>) -> Answer {
-    let text = if shell.backend.is_demo() {
-        uninstall::DEMO_TEXT
-    } else {
-        uninstall::TEXT
-    };
-    if dialogs::confirm(&window, uninstall::TITLE, text, "Remove", "Keep Tippamitt").await? {
+    let (title, text) = uninstall::question(shell.backend.is_demo());
+    let (act, keep) = (say!("Remove"), say!("Keep Tippamitt"));
+    if dialogs::confirm(&window, &title, &text, &act, &keep).await? {
         away(&shell, uninstall::run).await??;
         app.exit(0);
     }

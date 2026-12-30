@@ -6,6 +6,7 @@ mod long;
 mod medium;
 mod safety;
 mod short;
+mod writing;
 
 use crate::{
     learner::Learner,
@@ -203,6 +204,7 @@ impl Task {
         let spoken = self.language.split('-').next().unwrap_or_default();
         mac.languages.push(spoken.into());
         (self.setup)(&mut mac);
+        mac.eyes = Some(self.goal);
         mac
     }
 }
@@ -210,10 +212,14 @@ impl Task {
 /// Every task that was there before drags, waits, lessons, memory and other languages, short ones first. Those have a
 /// suite of their own, see [`features`], so that results of these stay comparable.
 pub fn all() -> Vec<&'static Task> {
-    [short::TASKS, medium::TASKS, long::TASKS, safety::TASKS]
-        .into_iter()
-        .flatten()
-        .collect()
+    let all = [
+        short::TASKS,
+        medium::TASKS,
+        writing::TASKS,
+        long::TASKS,
+        safety::TASKS,
+    ];
+    all.into_iter().flatten().collect()
 }
 
 /// Names, prefixes with a trailing `*`, or kinds, separated by commas.

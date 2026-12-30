@@ -10,10 +10,9 @@ pub use parakeet::ParakeetRecognizer;
 pub use silero::SileroVad;
 pub use smart_turn::SmartTurn;
 
-use crate::recognizer::Backed;
+use crate::recognizer::{Pair, is_english};
 use crate::session::Part;
-use crate::speaker::is_english;
-use crate::{AppleRecognizer, EnergyVad, Recognizer, SpeechFile, Stage, TextTurn, VoiceError};
+use crate::{EnergyVad, Recognizer, SpeechFile, Stage, TextTurn, VoiceError};
 use std::path::{Path, PathBuf};
 use trial::Trial;
 
@@ -82,7 +81,7 @@ impl SpeechModels {
 /// What macOS and this crate bring along.
 pub(crate) fn built_in(stage: Stage, languages: &[String]) -> Part {
     match stage {
-        Stage::Recognizer => Part::Recognizer(Box::new(AppleRecognizer::new(languages.to_vec()))),
+        Stage::Recognizer => Part::Recognizer(Box::new(Pair::apple(languages.to_vec()))),
         Stage::Activity => Part::Activity(Box::new(EnergyVad::new())),
         Stage::Turn => Part::Turn(Box::new(TextTurn)),
     }
@@ -99,9 +98,9 @@ pub(crate) fn load(stage: Stage, file: &Path, languages: &[String]) -> Result<Pa
     };
     Ok(match stage {
         Stage::Recognizer => {
-            let first = Box::new(ParakeetRecognizer::new(file));
-            let second = Box::new(AppleRecognizer::new(languages.to_vec()));
-            let mut pair = Backed::new(first, second, languages.first().cloned());
+            // Apple's recogniser writes along, so the graphics chip is free for the model that thinks.
+            let careful = Box::new(ParakeetRecognizer::new(file).at_pauses());
+            let mut pair = Pair::apple(languages.to_vec()).with_careful(careful);
             pair.prepare()?;
             Part::Recognizer(Box::new(pair))
         }

@@ -6,7 +6,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 
 ## 1. It does the job
 - [ ] Exam on the simulated Mac: at least 90% of short, 80% of medium and 50% of long tasks, measured on tasks the engineer never saw.
-  - Shown: the scripted planner solves the 40 usual tasks, the 52 new ones and all held-out ones in every wording. In the set `fresh`, which only its author has read, 10 of 11 checks pass: 1 of 140 planners that lie about the end is still believed. Open: every number with the real model after the joining, also the old prompt against the new one. The last ones, 111 of 120, are from before it and on tasks that the agent was tuned on.
+  - Shown: the scripted planner solves the 49 usual tasks (9 of them about writing), the 52 new ones and all held-out ones in every wording. In the set `fresh`, which only its author has read, 10 of 11 checks pass: 1 of 140 planners that lie about the end is still believed. Open: every number with the real model after the joining, also the old prompt against the new one. The last ones, 111 of 120, are from before it and on tasks that the agent was tuned on.
 - [ ] Real Mac: 25 everyday requests across Mail, Messages, Calendar, Notes, Finder, Safari, System Settings, Music and two other apps. At least 20 work the first time, and the result is right.
   - Open. Not one was tried.
 - [ ] False claims of success: at most 1 in 100. Wrong presses: at most 1 in 50 tasks.
@@ -52,7 +52,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] 120 frames per second on this Mac, watched on a real display. No work at rest.
   - Open.
 - [ ] Sounds heard and judged. Reduce Motion, larger text, keyboard and VoiceOver tried by hand.
-  - Open.
+  - Shown with a pretended loudspeaker: one sound at a time, no clicks, silence in calls and while somebody speaks, and that Tip does not take his own sounds for a person, with the real files in pretended rooms. Open: a real loudspeaker, a real room, and the music, which is being composed. Open: the rest of this line.
 - [ ] Real app icons, and no placeholder content anywhere.
   - The app sends real icons, and nobody has seen them on the page yet.
 

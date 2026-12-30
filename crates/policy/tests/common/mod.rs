@@ -172,6 +172,8 @@ pub enum Way {
     Asks,
     HandOff,
     Refuses,
+    /// It does not run, because it has no place in the request.
+    LeavesOut,
 }
 pub use Way::*;
 
@@ -182,6 +184,7 @@ pub fn way(v: &Verdict) -> Way {
         Verdict::Ask(_) => Asks,
         Verdict::HandOff { .. } => HandOff,
         Verdict::Refuse { .. } | Verdict::IsOut => Refuses,
+        Verdict::Unfit(_) => LeavesOut,
     }
 }
 

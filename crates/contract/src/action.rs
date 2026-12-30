@@ -92,6 +92,13 @@ pub enum Step {
         text: String,
         mode: TypeMode,
     },
+    /// Text that the model has to make up, such as a story or a letter. It is written outside of this format, where no
+    /// quotation marks and no limit for one step are in the way, and it appears while it is being written.
+    Write {
+        r: Ref,
+        /// What to write, with everything that the person said about it.
+        what: String,
+    },
     /// For example `cmd+shift+s`.
     Key {
         keys: String,
@@ -189,6 +196,7 @@ impl Step {
         | Step::DoubleClick { r }
         | Step::RightClick { r }
         | Step::Type { r, .. }
+        | Step::Write { r, .. }
         | Step::Scroll { r, .. }
         | Step::Drag { r, .. }
         | Step::Select { r, .. }
@@ -207,6 +215,7 @@ impl Step {
             | Step::DoubleClick { r }
             | Step::RightClick { r }
             | Step::Type { r, .. }
+            | Step::Write { r, .. }
             | Step::Scroll { r, .. }
             | Step::Drag { r, .. }
             | Step::Select { r, .. }
@@ -237,6 +246,7 @@ impl Turn {
                 "type",
                 json!({"r": r, "text": text(MAX_TYPED), "mode": {"enum": ["insert", "replace"]}}),
             ),
+            step("write", json!({"r": r, "what": text(400)})),
             step(
                 "key",
                 json!({"keys": {"type": "string", "pattern": "^((cmd|shift|opt|ctrl)\\+){0,4}[a-z0-9_]{1,12}$"}}),
@@ -313,7 +323,7 @@ mod tests {
             .as_array()
             .unwrap()
             .len();
-        assert_eq!(ops, 22, "schema and Step must list the same operations");
+        assert_eq!(ops, 23, "schema and Step must list the same operations");
     }
 
     /// An engine makes the model write keys in schema order. With another key first, the model could not even begin
@@ -369,6 +379,16 @@ mod tests {
             assert_eq!(read.ends_batch(), ends, "{step}");
             assert_eq!(serde_json::to_string(&read).unwrap(), step);
         }
+    }
+
+    #[test]
+    fn text_to_be_made_up_is_asked_for_in_a_few_words() {
+        let step: Step =
+            serde_json::from_str(r#"{"op":"write","r":"r4","what":"a short story"}"#).unwrap();
+        assert_eq!(step.target(), Some(Ref(4)));
+        assert_eq!(step.clone().with_target(Ref(5)).target(), Some(Ref(5)));
+        assert!(!step.ends_batch(), "done may follow in the same reply");
+        assert!(Turn::schema().to_string().contains(r#"{"const":"write"}"#));
     }
 
     #[test]

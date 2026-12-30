@@ -4,7 +4,7 @@
 //! begins in the sound right behind the name, so it can be said in one breath.
 
 use super::engine::{Engine, Mode};
-use super::front::FrontEnd;
+use super::front::{Echo, FrontEnd, Heard, Way};
 use crate::name::{NameCheck, NameTrial, Verdict};
 use crate::wake::{MIGHT, Wake};
 use crate::{BLOCK, LevelMeter, RATE, VoiceError, duration, samples};
@@ -199,7 +199,7 @@ impl Engine {
         };
         let opened = self.parts.input.open_quietly().and_then(|format| {
             Ok(Waiting {
-                front: FrontEnd::new(format)?,
+                front: FrontEnd::new(format, Way::default())?,
                 wake: Wake::new()
                     .ok_or_else(|| VoiceError::Recognition("the detector is damaged".into()))?,
                 sound: VecDeque::new(),
@@ -225,13 +225,14 @@ impl Engine {
     /// The part of `tick` for this. `played` is what the loudspeaker played since the last one.
     pub(super) fn listen_for_name(&mut self, played: &[f32], now: Instant) {
         let talking = self.parts.speaker.talking();
+        let echo = self.echo();
         let Some(name) = &mut self.name else { return };
         name.follow_own_voice(talking, now);
         let Some(waiting) = &mut name.waiting else {
             return;
         };
-        if talking {
-            waiting.front.played(played);
+        if echo != Echo::None {
+            waiting.front.played(played, echo);
         }
         let mut raw = std::mem::take(&mut self.raw);
         raw.clear();
@@ -239,10 +240,11 @@ impl Engine {
         if !raw.is_empty() {
             waiting.last_audio = now;
         }
-        let cleaned =
-            waiting
-                .front
-                .process(&raw, talking, false, &name.meter, &mut waiting.pending);
+        let mut heard = Heard::default();
+        let cleaned = waiting
+            .front
+            .process(&raw, echo, false, &name.meter, &mut heard);
+        waiting.pending.append(&mut heard.clean);
         self.raw = raw;
         let stalled = now.duration_since(waiting.last_audio) >= STALL;
         let lost = read.and(cleaned).err();
@@ -286,7 +288,10 @@ impl Engine {
         self.ending = None;
         self.parts.activity.reset();
         let mut listening = self.listening(Mode::HandsFree, front, now);
-        listening.pending = rest;
+        listening.pending = Heard {
+            sound: rest.clone(),
+            clean: rest,
+        };
         listening.is_called = true;
         self.listening = Some(listening);
         if let Err(e) = self.digest(now) {

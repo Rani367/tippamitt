@@ -31,7 +31,7 @@ use tokio::time::sleep;
 
 const COMPOSE: &str = include_str!("../prompt/compose.txt");
 /// In tokens, for the notes that go into a question about one text.
-const NOTES_FOR_A_TEXT: usize = 300;
+pub(super) const NOTES_FOR_A_TEXT: usize = 300;
 
 /// The routine that a task does again.
 pub(super) struct Run {
@@ -101,6 +101,7 @@ impl Session {
         if let Some(app) = &origin {
             self.gate.started_in(app);
         }
+        self.mark_what_is_open().await?;
         self.task.words = vec![words.to_string()];
         if normalise(words) != normalise(&said) {
             self.task.words.push(said.clone());
@@ -153,7 +154,11 @@ impl Session {
     pub(super) async fn show_whatever_is_there(&mut self) {
         self.shown = None;
         match self.look_around().await {
-            Ok(screen) => self.show_screen(screen),
+            Ok(screen) => {
+                let sight = self.sight_between(&screen).await;
+                self.show_screen(screen);
+                self.take_sight(sight);
+            }
             Err(e) => self.context.screen(format!("SCREEN not readable: {e}\n")),
         }
     }
@@ -176,6 +181,10 @@ impl Session {
                 origin: Origin::Read,
                 ..
             } => return no("its text has to be read on the screen again"),
+            Act::Type {
+                origin: Origin::MadeUp,
+                ..
+            } => return no("its text has to be made up again, with write"),
             Act::Open { app: id, name } => return self.bring_up(id, name, app).await,
             Act::OpenUrl { url } => {
                 let url = fill_url(url, values);
@@ -305,6 +314,7 @@ impl Session {
             Ran::Refused(summary) => Fit::End(Outcome::Stuck { summary }),
             Ran::Failed(e @ ControlError::PermissionDenied { .. }) => self.not_allowed_here(&e),
             Ran::Failed(e) => Fit::No(e.to_string()),
+            Ran::Unfit(unfit) => Fit::No(unfit.reason().into()),
             _ => Fit::No("another window came to the front".into()),
         })
     }
@@ -331,6 +341,7 @@ impl Session {
                 return Ok(self.not_allowed_here(&e));
             }
             Ran::Failed(e) => return Ok(Fit::No(e.to_string())),
+            Ran::Unfit(unfit) => return Ok(Fit::No(unfit.reason().into())),
             _ => return Ok(Fit::No(format!("{} did not open", quote(name, 40)))),
         }
         let started = Instant::now();
@@ -490,7 +501,7 @@ impl Session {
             routine.made,
             serde_json::Value::from(before),
             quote(said, 1_000),
-            now(),
+            now(said),
             standing(&self.world.shelf.memory(), NOTES_FOR_A_TEXT).0
         );
         let planner = self.world.planner.clone();

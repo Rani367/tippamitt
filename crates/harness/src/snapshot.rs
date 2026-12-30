@@ -2,7 +2,7 @@
 //! can start a line of its own or hide characters from the person.
 
 use contract::{Element, Snapshot, Source};
-use policy::{clean, shorten};
+use policy::{clean, normalise, shorten};
 use std::{
     collections::HashMap,
     fmt::Write,
@@ -364,6 +364,45 @@ pub fn is_unreadable(s: &Snapshot) -> bool {
         && s.elements.iter().filter(is_usable).count() < FEW
 }
 
+/// The document of a page that draws itself. All that can be read of such a page is its toolbars.
+pub fn editor(s: &Snapshot) -> Option<&Element> {
+    s.elements.iter().find(|e| e.role == "editor")
+}
+
+/// Says why there is so little to read, and where one can write all the same.
+pub fn about_drawing(s: &Snapshot) -> String {
+    let Some(e) = editor(s) else {
+        return String::new();
+    };
+    let caret = if e.states.focused || s.focus == Some(e.r) {
+        "The caret is in it"
+    } else {
+        "type and write put the caret into it first"
+    };
+    format!(
+        "DRAWN this page draws itself, so only its toolbars are text here. {} {} is the document. {caret}. Its text is in SIGHT and PICTURE. {}\n",
+        e.r,
+        quote(&e.name, 40),
+        if is_sheet(s) { IN_A_SHEET } else { IN_A_TEXT }
+    )
+}
+
+/// Said where it is needed. In the long text about everything else, small models forget which key it was.
+const IN_A_TEXT: &str = "Keys for the paragraph with the caret: cmd+opt+1 heading, cmd+opt+2 smaller heading, cmd+opt+0 normal text, \
+cmd+shift+8 bullets, cmd+shift+7 numbers. Press them first and type the paragraph after that. return begins the next one. cmd+up and \
+cmd+down take the caret to the first and the last line, and a click after that would take it away again";
+const IN_A_SHEET: &str = "It is a sheet, and type goes into the marked cell, whatever on says. Fill all cells with one type step, \
+with \\t between two cells and \\n behind each row. Arrow keys mark another cell";
+
+/// Whether the page is a table and not a text. Every sheet has a field that names the marked cell.
+pub fn is_sheet(s: &Snapshot) -> bool {
+    let mut fields = s
+        .elements
+        .iter()
+        .filter(|e| matches!(e.role.as_str(), "field" | "combobox"));
+    fields.any(|e| normalise(&e.name).starts_with("name box"))
+}
+
 pub fn header(s: &Snapshot) -> String {
     let w = &s.window;
     let mut out = format!(
@@ -401,6 +440,7 @@ pub fn render(s: &Snapshot, budget: Budget) -> String {
     );
     let mut head = header(s);
     head.push('\n');
+    head.push_str(&about_drawing(s));
     if s.window.modal || has_overlay {
         head.push_str("[MODAL]\n");
     }
@@ -663,6 +703,27 @@ mod tests {
         let mut read_by_sight = el(1, "text", "Undo");
         read_by_sight.source = Source::Ocr;
         assert!(hint(0.0, false, vec![read_by_sight]));
+    }
+
+    #[test]
+    fn a_page_that_draws_itself_says_so_and_names_the_document() {
+        let mut doc = el(9, "editor", "Document content");
+        doc.multiline = true;
+        let tools = (1..9).map(|i| el(i, "button", "Tool"));
+        let mut s = snapshot("Safari", "Untitled document", tools.chain([doc]).collect());
+        let text = render(&s, Budget::default());
+        assert!(text.contains("\nDRAWN this page draws itself"), "{text}");
+        assert!(text.contains(
+            "r9 \"Document content\" is the document. type and write put the caret into it first"
+        ));
+        assert!(
+            text.contains("\nr9 editor \"Document content\"\n"),
+            "{text}"
+        );
+        s.elements[8].states.focused = true;
+        assert!(render(&s, Budget::default()).contains("The caret is in it"));
+        s.elements.pop();
+        assert!(!render(&s, Budget::default()).contains("DRAWN"));
     }
 
     #[test]

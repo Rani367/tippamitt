@@ -1,6 +1,7 @@
 //! The session state machine. It has no thread and no clock of its own, so tests can drive it.
 
-use super::front::FrontEnd;
+use super::front::{Echo, FrontEnd, Heard, Way};
+use super::own::{Own, OwnSounds, Sounding};
 use super::waiting::Name;
 use super::{EventSink, Part, TICK};
 use crate::{
@@ -68,20 +69,47 @@ const RELEASE_STALL: Duration = Duration::from_millis(500);
 /// Longest wait for the final text of a finished turn. After the microphone closes, the turn is
 /// reported within this time, or as failed.
 pub const FINAL_LIMIT: Duration = Duration::from_secs(5);
+/// The end of our own voice is still in the room, or in a Bluetooth loudspeaker, for this long.
+const ECHO_TAIL: Duration = Duration::from_millis(350);
+/// Longest time for which a sound of our own keeps a turn from beginning. What is said over it is not lost: it comes a
+/// little later.
+const OWN_SOUND_LIMIT: Duration = Duration::from_secs(2);
+/// Time to notice that somebody has been speaking all along.
+const SETTLE: Duration = Duration::from_millis(300);
+/// How long our own words are remembered, to tell them from the person's.
+const OWN_WORDS: Duration = Duration::from_secs(30);
+
 /// A microphone lost again this soon after reopening is not worth another try.
 const REOPEN_GAP: Duration = Duration::from_secs(1);
 /// After Tip's name the person goes on within this time, or did not mean it.
 const NAME_IDLE: Duration = Duration::from_secs(5);
 
-const LOST_WORDS: &str =
-    "The microphone was interrupted while you were speaking. Please say that again.";
-const TOO_LONG: &str =
-    "That was too long for one request, so I did nothing. Please say it in shorter parts.";
-const NOTHING_HEARD: &str = "I did not hear anything.";
-const NOT_UNDERSTOOD: &str = "I could not make out what you said. Please say that again.";
-const IDLE: &str = "I stopped listening because it was quiet for a while.";
-const CRASHED: &str = "Voice input stopped because of an internal error.";
-const NO_FINAL: &str = "Speech recognition took too long. Please say that again.";
+/// What the person reads when their words do not arrive.
+mod told {
+    use contract::say;
+
+    pub fn lost_words() -> String {
+        say!("The microphone was interrupted while you were speaking. Please say that again.")
+    }
+    pub fn too_long() -> String {
+        say!("That was too long for one request, so I did nothing. Please say it in shorter parts.")
+    }
+    pub fn nothing_heard() -> String {
+        say!("I did not hear anything.")
+    }
+    pub fn not_understood() -> String {
+        say!("I could not make out what you said. Please say that again.")
+    }
+    pub fn idle() -> String {
+        say!("I stopped listening because it was quiet for a while.")
+    }
+    pub fn crashed() -> String {
+        say!("I lost what you said. Please say that again.")
+    }
+    pub fn no_final() -> String {
+        say!("I was too slow to follow. Please say that again.")
+    }
+}
 
 pub(super) struct Listening {
     mode: Mode,
@@ -90,9 +118,11 @@ pub(super) struct Listening {
     front: FrontEnd,
     gate: Hysteresis,
     endpoint: Endpoint,
-    /// Clean samples that do not fill a frame yet.
-    pub pending: Vec<f32>,
+    /// Samples that do not fill a frame yet.
+    pub pending: Heard,
     pre_roll: VecDeque<f32>,
+    /// A sound of ours makes it hard to notice the person, or did a moment ago.
+    unsure_until: Option<Instant>,
     started: Instant,
     /// Later than `started` if the device changed.
     opened: Instant,
@@ -114,6 +144,8 @@ pub(super) struct Listening {
 
 struct Turn {
     utterance: Box<dyn Utterance>,
+    /// It began while the app was talking, so it may be the app itself.
+    over_voice: bool,
     heard: Transcript,
     /// What was reported last, such as `he-IL`.
     language: Option<String>,
@@ -150,6 +182,15 @@ pub(super) struct Engine {
     /// What the person was last told about the microphone.
     mic_shown: bool,
     talking_shown: bool,
+    /// Our own voice could be heard until then.
+    voice_until: Option<Instant>,
+    /// The other sounds of ours.
+    own: Option<Own>,
+    pub(super) sounding: Option<Sounding>,
+    /// What the last microphone knew about the room.
+    pub(super) way: Way,
+    /// What we said lately.
+    told: VecDeque<(Instant, String)>,
     /// Why listening is over. Reported once nothing is recorded or owed any more.
     pub(super) ending: Option<EndedReason>,
     pub(super) raw: Vec<f32>,
@@ -175,6 +216,11 @@ impl Engine {
             turns: VecDeque::new(),
             mic_shown: false,
             talking_shown: false,
+            voice_until: None,
+            own: None,
+            sounding: None,
+            way: Way::default(),
+            told: VecDeque::new(),
             ending: None,
             raw: Vec::new(),
             next: Vec::new(),
@@ -230,7 +276,16 @@ impl Engine {
         self.vocabulary = words;
     }
 
+    /// Like [`start`](Self::start), but the app goes on talking.
+    pub fn join(&mut self, mode: Mode, now: Instant) {
+        self.begin_listening(mode, now, false);
+    }
+
     pub fn start(&mut self, mode: Mode, now: Instant) {
+        self.begin_listening(mode, now, true);
+    }
+
+    fn begin_listening(&mut self, mode: Mode, now: Instant, hush: bool) {
         if self
             .listening
             .as_ref()
@@ -244,13 +299,33 @@ impl Engine {
         }
         self.drop_open_turn();
         self.close_mic();
-        self.hush();
+        if hush {
+            self.hush();
+        }
         self.ending = None;
         let opened = self.open(mode, now).and_then(|()| match mode {
             Mode::PushToTalk => self.begin_turn(&[]),
             Mode::HandsFree => Ok(()),
         });
         if let Err(e) = opened {
+            self.fail(&e);
+            self.settle(now);
+        }
+    }
+
+    /// Hands-free listening becomes push-to-talk without losing a word.
+    pub fn hold(&mut self, now: Instant) {
+        let Some(listening) = &mut self.listening else {
+            return;
+        };
+        if listening.mode == Mode::PushToTalk || listening.release.is_some() {
+            return;
+        }
+        let in_turn = listening.endpoint.in_turn();
+        listening.mode = Mode::PushToTalk;
+        (listening.started, listening.heard_speech) = (now, in_turn);
+        let opening: Vec<f32> = listening.pre_roll.drain(..).collect();
+        if !in_turn && let Err(e) = self.begin_turn(&opening) {
             self.fail(&e);
             self.settle(now);
         }
@@ -275,6 +350,14 @@ impl Engine {
         self.settle(now);
     }
 
+    /// The app plays these, and nobody should take them for speech.
+    pub fn share(&mut self, sounds: Box<dyn OwnSounds>) {
+        match Own::new(sounds) {
+            Ok(own) => self.own = Some(own),
+            Err(e) => tracing::error!(error = %e, "our own sounds will be heard"),
+        }
+    }
+
     /// Closes everything, for good.
     fn end(&mut self) {
         self.wait_for_name(None);
@@ -294,8 +377,9 @@ impl Engine {
             name.will_say(text);
         }
         self.parts.speaker.set_language(language);
-        if let Err(e) = self.parts.speaker.say(text) {
-            tracing::warn!(error = %e, "could not speak");
+        match self.parts.speaker.say(text) {
+            Ok(()) => self.told.push_back((Instant::now(), text.to_owned())),
+            Err(e) => tracing::warn!(error = %e, "could not speak"),
         }
     }
 
@@ -310,8 +394,21 @@ impl Engine {
         if let Err(e) = self.parts.speaker.pump(now) {
             tracing::warn!(error = %e, "speech output stopped");
         }
+        if self.parts.speaker.talking() {
+            self.voice_until = Some(now + ECHO_TAIL);
+        } else if self.voice_until.is_some_and(|at| now >= at) {
+            self.voice_until = None;
+        }
         let mut played = Vec::new();
         self.parts.speaker.played(&mut played);
+        if let Some(own) = &mut self.own
+            && own.mix_into(&mut played)
+        {
+            let began = self.sounding.map_or(now, |s| s.began);
+            let until = now + ECHO_TAIL;
+            self.sounding = Some(Sounding { began, until });
+        }
+        self.sounding.take_if(|s| now >= s.until);
         if self.listening.is_some() {
             self.listen(&played, now);
         } else {
@@ -319,6 +416,7 @@ impl Engine {
         }
         self.report(now);
         self.change_over();
+        self.tell_own_sounds();
         self.show_mic();
         self.show_talking();
         self.settle(now);
@@ -360,7 +458,7 @@ impl Engine {
             self.close_mic();
             self.ending = Some(EndedReason::Idle);
             if unfinished {
-                self.tell_failure(kind, IDLE);
+                self.tell_failure(kind, &told::idle());
             }
             return;
         }
@@ -370,7 +468,7 @@ impl Engine {
             let talking_on =
                 now.duration_since(listening.last_speech) < self.config.endpoint.confident;
             return if talking_on {
-                self.give_up(VoiceFailure::TooLong, TOO_LONG)
+                self.give_up(VoiceFailure::TooLong, &told::too_long())
             } else {
                 self.release(now)
             };
@@ -381,14 +479,28 @@ impl Engine {
         }
     }
 
+    /// What of ours the microphone may be hearing.
+    pub(super) fn echo(&self) -> Echo {
+        if self.parts.speaker.talking() || self.voice_until.is_some() {
+            Echo::Voice
+        } else if self.sounding.is_some() {
+            Echo::Sound
+        } else {
+            Echo::None
+        }
+    }
+
     /// Runs new audio through the pipeline.
     fn hear(&mut self, raw: &[f32], played: &[f32], now: Instant) -> Result<(), VoiceError> {
         let talking = self.parts.speaker.talking();
+        let echo = self.echo();
         let Some(listening) = &mut self.listening else {
             return Ok(());
         };
+        if echo != Echo::None {
+            listening.front.played(played, echo);
+        }
         if talking {
-            listening.front.played(played);
             listening.last_speech = now;
         }
         if raw.is_empty() {
@@ -398,7 +510,7 @@ impl Engine {
         let speaking = listening.gate.speaking();
         listening
             .front
-            .process(raw, talking, speaking, &self.meter, &mut listening.pending)?;
+            .process(raw, echo, speaking, &self.meter, &mut listening.pending)?;
         self.digest(now)
     }
 
@@ -407,25 +519,42 @@ impl Engine {
         let Some(listening) = &mut self.listening else {
             return Ok(());
         };
-        let whole = listening.pending.len() / FRAME * FRAME;
-        let clean: Vec<f32> = listening.pending.drain(..whole).collect();
-        for frame in clean.chunks(FRAME) {
-            self.frame(frame, now)?;
+        let pending = &mut listening.pending;
+        let whole = pending.clean.len() / FRAME * FRAME;
+        let clean: Vec<f32> = pending.clean.drain(..whole).collect();
+        let sound: Vec<f32> = pending.sound.drain(..whole).collect();
+        for (clean, sound) in clean.chunks(FRAME).zip(sound.chunks(FRAME)) {
+            self.frame(clean, sound, now)?;
         }
         Ok(())
     }
 
-    fn frame(&mut self, frame: &[f32], now: Instant) -> Result<(), VoiceError> {
+    /// `clean` tells whether somebody speaks, and `frame` is what they said.
+    fn frame(&mut self, clean: &[f32], frame: &[f32], now: Instant) -> Result<(), VoiceError> {
         let talking = self.parts.speaker.talking();
+        let echo = self.echo();
         let Some(listening) = &mut self.listening else {
             return Ok(());
         };
-        let onset = match (talking, self.config.barge_in) {
+        let is_mixed = match echo {
+            Echo::None => false,
+            Echo::Sound => !listening.front.hears_nothing_of_us(),
+            Echo::Voice => true,
+        };
+        let onset = match (is_mixed, self.config.barge_in) {
             (false, _) => self.config.onset,
             (true, Some(onset)) => onset,
             (true, None) => Duration::MAX,
         };
-        let probability = self.parts.activity.probability(frame);
+        let mut probability = self.parts.activity.probability(clean);
+        if let Some(own) = self.sounding.filter(|_| !listening.gate.speaking()) {
+            let is_long = now.duration_since(own.began) >= OWN_SOUND_LIMIT;
+            if !is_long && !listening.front.knows_room() && !listening.front.is_beyond_us(frame) {
+                probability = 0.0;
+            }
+            listening.unsure_until = Some(now + SETTLE);
+        }
+        listening.unsure_until.take_if(|at| now >= *at);
         let speaking = listening.gate.update(probability, frames(onset));
         if speaking {
             listening.last_speech = now;
@@ -462,10 +591,13 @@ impl Engine {
                     self.emit(VoiceEvent::BargeIn);
                 }
                 self.begin_turn(&opening)?;
+                if let Some(turn) = self.turns.back_mut() {
+                    turn.over_voice = echo == Echo::Voice;
+                }
             }
             // The rest would become a turn of its own, and neither half says what the person meant.
             Decision::Ended(EndReason::TooLong) if speaking => {
-                self.give_up(VoiceFailure::TooLong, TOO_LONG)
+                self.give_up(VoiceFailure::TooLong, &told::too_long())
             }
             Decision::Ended(reason) => {
                 tracing::debug!(?reason, "turn ended");
@@ -483,10 +615,12 @@ impl Engine {
             Decision::Continue if listening.endpoint.in_turn() => self.feed(frame),
             Decision::Continue => {
                 listening.pre_roll.extend(frame);
-                let extra = listening
-                    .pre_roll
-                    .len()
-                    .saturating_sub(samples(self.config.pre_roll));
+                // Whatever was said while it was hard to tell the person from us still counts.
+                let kept = match listening.unsure_until {
+                    Some(_) => self.config.pre_roll.max(OWN_SOUND_LIMIT + SETTLE),
+                    None => self.config.pre_roll,
+                };
+                let extra = listening.pre_roll.len().saturating_sub(samples(kept));
                 listening.pre_roll.drain(..extra);
             }
         }
@@ -497,6 +631,7 @@ impl Engine {
         let utterance = self.parts.recognizer.begin(&self.vocabulary)?;
         self.turns.push_back(Turn {
             utterance,
+            over_voice: false,
             heard: Transcript::default(),
             language: None,
             finished: None,
@@ -570,7 +705,7 @@ impl Engine {
     fn release(&mut self, now: Instant) {
         if let Some(listening) = &mut self.listening {
             let rest = std::mem::take(&mut listening.pending);
-            self.feed(&rest);
+            self.feed(&rest.sound);
         }
         let expect = if self.parts.activity.heard_nobody() {
             Expect::Noise
@@ -582,6 +717,20 @@ impl Engine {
         self.close_mic();
         self.end_turn(now, expect);
         self.ending = Some(EndedReason::Finished);
+    }
+
+    /// Nothing of ours sounds while somebody speaks.
+    fn tell_own_sounds(&mut self) {
+        let speaks = self.listening.as_ref().is_some_and(|l| {
+            let in_turn = match l.mode {
+                Mode::PushToTalk => l.heard_speech && l.silence < self.config.endpoint.pause,
+                Mode::HandsFree => l.endpoint.in_turn(),
+            };
+            in_turn || l.gate.speaking()
+        });
+        if let Some(own) = &mut self.own {
+            own.tell(speaks);
+        }
     }
 
     fn mid_speech(&self) -> bool {
@@ -608,7 +757,7 @@ impl Engine {
         if !interrupted {
             return self.reopen(now);
         }
-        self.give_up(VoiceFailure::WordsLost, LOST_WORDS);
+        self.give_up(VoiceFailure::WordsLost, &told::lost_words());
         if carry_on {
             self.ending = None;
             if let Err(e) = self.open(Mode::HandsFree, now) {
@@ -639,10 +788,13 @@ impl Engine {
 
     fn open(&mut self, mode: Mode, now: Instant) -> Result<(), VoiceError> {
         let format = self.parts.input.open()?;
+        if let Some(own) = &mut self.own {
+            own.forget();
+        }
         self.parts.activity.reset();
         // The microphone is live from here on, whatever happens next.
         self.show_mic();
-        let front = FrontEnd::new(format)?;
+        let front = FrontEnd::new(format, std::mem::take(&mut self.way))?;
         self.listening = Some(self.listening(mode, front, now));
         Ok(())
     }
@@ -654,8 +806,9 @@ impl Engine {
             front,
             gate: Hysteresis::default(),
             endpoint: Endpoint::new(self.config.endpoint.clone()),
-            pending: Vec::new(),
+            pending: Heard::default(),
             pre_roll: VecDeque::new(),
+            unsure_until: None,
             started: now,
             opened: now,
             last_speech: now,
@@ -670,13 +823,15 @@ impl Engine {
     }
 
     pub(super) fn close_mic(&mut self) {
-        self.listening = None;
+        if let Some(listening) = self.listening.take() {
+            self.way = listening.front.way();
+        }
         let waited = self.name.as_mut().is_some_and(Name::close);
         let closed = self.parts.input.close();
         self.meter.write(&Levels::default());
         if let Err(e) = closed {
             tracing::error!(error = %e, "the microphone is still open");
-            self.tell_failure(e.kind(), &e.to_string());
+            self.tell_failure(e.kind(), &e.in_plain_words());
         }
         if waited {
             self.emit(VoiceEvent::NameWatch { on: false });
@@ -704,7 +859,8 @@ impl Engine {
 
     /// Something broke. Never leave the microphone open behind an error.
     pub(super) fn fail(&mut self, error: &VoiceError) {
-        self.give_up(error.kind(), &error.to_string());
+        tracing::warn!(%error, "listening stopped");
+        self.give_up(error.kind(), &error.in_plain_words());
     }
 
     fn give_up(&mut self, kind: VoiceFailure, message: &str) {
@@ -742,8 +898,28 @@ impl Engine {
 
     /// Passes on what the recogniser has to say about the oldest turn.
     fn report(&mut self, now: Instant) {
+        while self
+            .told
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= OWN_WORDS)
+        {
+            self.told.pop_front();
+        }
         while let Some(turn) = self.turns.front_mut() {
-            let update = turn.utterance.poll();
+            let mut update = turn.utterance.poll();
+            if turn.over_voice {
+                let own = |text: &str| self.told.iter().any(|(_, told)| repeats(text, told));
+                match &mut update {
+                    Some(Update::Heard(heard)) if own(&heard.full()) => {
+                        *heard = Transcript::default();
+                    }
+                    Some(Update::Done(text)) if own(text) => {
+                        tracing::debug!("the app heard itself");
+                        text.clear();
+                    }
+                    _ => {}
+                }
+            }
             match update {
                 Some(Update::Language(code)) => {
                     if turn.language.as_ref() != Some(&code) {
@@ -785,14 +961,14 @@ impl Engine {
                     let text = text.trim();
                     match expect {
                         Expect::Noise => {
-                            self.tell_failure(VoiceFailure::NothingHeard, NOTHING_HEARD)
+                            self.tell_failure(VoiceFailure::NothingHeard, &told::nothing_heard())
                         }
                         _ if !text.is_empty() => self.emit(VoiceEvent::Final { text: text.into() }),
                         Expect::Silence if !had_text => {
-                            self.tell_failure(VoiceFailure::NothingHeard, NOTHING_HEARD)
+                            self.tell_failure(VoiceFailure::NothingHeard, &told::nothing_heard())
                         }
                         Expect::Words | Expect::Silence => {
-                            self.tell_failure(VoiceFailure::WordsLost, NOT_UNDERSTOOD)
+                            self.tell_failure(VoiceFailure::WordsLost, &told::not_understood())
                         }
                         Expect::Anything if had_text => self.emit(VoiceEvent::Partial {
                             committed: String::new(),
@@ -822,7 +998,7 @@ impl Engine {
                 return;
             }
             self.turns.pop_front();
-            self.tell_failure(VoiceFailure::WordsLost, NO_FINAL);
+            self.tell_failure(VoiceFailure::WordsLost, &told::no_final());
         }
     }
 
@@ -836,13 +1012,47 @@ impl Drop for Engine {
     fn drop(&mut self) {
         if std::thread::panicking() {
             self.turns.clear();
-            self.give_up(VoiceFailure::Internal, CRASHED);
+            self.give_up(VoiceFailure::Internal, &told::crashed());
             self.name = None;
             self.settle(Instant::now());
         } else {
             self.end();
         }
     }
+}
+
+/// Whether `heard` is a part of what the app itself was saying. One or two words may well be the person's answer.
+fn repeats(heard: &str, told: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.split_whitespace()
+            .map(|w| {
+                w.chars()
+                    .filter(|c| c.is_alphanumeric())
+                    .collect::<String>()
+                    .to_lowercase()
+            })
+            .filter(|w| !w.is_empty())
+            .collect()
+    };
+    let (heard, told) = (words(heard), words(told));
+    if heard.len() < 3 {
+        return false;
+    }
+    // The longest row of words that both have in the same order.
+    let mut row = vec![0_usize; told.len() + 1];
+    for word in &heard {
+        let mut diagonal = 0;
+        for (j, other) in told.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if word == other {
+                diagonal + 1
+            } else {
+                above.max(row[j])
+            };
+            diagonal = above;
+        }
+    }
+    row[told.len()] * 5 >= heard.len() * 4
 }
 
 fn frames(time: Duration) -> u32 {

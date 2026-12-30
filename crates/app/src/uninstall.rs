@@ -1,6 +1,7 @@
 //! Taking Tippamitt off the Mac, after a native confirmation.
 
 use crate::{login, shell::Shell, types::Fault};
+use contract::say;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 use std::{
     path::{Path, PathBuf},
@@ -10,9 +11,17 @@ use std::{
 
 pub const BUNDLE_ID: &str = "app.tippamitt.mac";
 
-pub const TITLE: &str = "Remove Tippamitt from this Mac?";
-pub const TEXT: &str = "This deletes what Tip downloaded, your settings, everything Tip remembers and has learnt, and your history, and takes back the macOS permissions you gave. The app moves to the Trash. What is deleted cannot be brought back.";
-pub const DEMO_TEXT: &str = "This is the demo, so only the demo's own settings and history are deleted. The app and your permissions stay as they are.";
+/// What the person is asked before anything goes.
+pub fn question(demo: bool) -> (String, String) {
+    let text = if demo {
+        "This is the demo, so only the demo's own settings and history are deleted. The app and your permissions stay as they are.".to_owned()
+    } else {
+        say!(
+            "This deletes what Tip downloaded, your settings, everything Tip remembers and has learnt, and your history, and takes back the macOS permissions you gave. The app moves to the Trash. What is deleted cannot be brought back."
+        )
+    };
+    (say!("Remove Tippamitt from this Mac?"), text)
+}
 
 /// The `.app` this process runs from, if any.
 pub fn bundle() -> Option<PathBuf> {

@@ -2,6 +2,7 @@
 //! pretended. The harness is real and has nothing to do.
 
 use super::*;
+use crate::sounds::Ear;
 use crate::types::HistoryItem;
 use contract::{
     AppInfo, ControlError, Element, Entry, Frame, Mark, Ref, Sight, Snapshot, Target, WindowInfo,
@@ -140,9 +141,19 @@ impl Engines for NoEngine {
 
 struct Quiet;
 
-impl Chime for Quiet {
-    fn play(&self, _: Tap) -> Duration {
+impl Sounds for Quiet {
+    fn cue(&self, _: Cue) -> Duration {
         Duration::ZERO
+    }
+    fn fade(&self, _: Cue, _: Duration) {}
+    fn attend(&self, _: bool) {}
+    fn warm(&self) {}
+    fn ear(&self, _: Ear) {}
+    fn tip(&self, _: bool) {}
+    fn choose(&self, _: bool, _: bool) {}
+    fn tour(&self, _: crate::sounds::Tour) {}
+    fn own(&self) -> Option<Box<dyn voice::OwnSounds>> {
+        None
     }
 }
 
@@ -213,10 +224,12 @@ impl Stage {
             shown: Duration::ZERO,
             mac: mac.clone(),
             voice: Box::new(|_| Err(VoiceError::NoMicrophone)),
+            hears_only_english: || false,
+            network: tokio::sync::watch::channel(Default::default()).1,
             engines: Arc::new(NoEngine),
             catalogue: Catalogue::built_in().unwrap(),
             downloader: Box::new(|models| Downloader::new(models)),
-            chime: Arc::new(Quiet),
+            sounds: Arc::new(Quiet),
             harness: harness::Config::default(),
         });
         let hub = Arc::new(Hub::default());

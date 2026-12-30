@@ -9,7 +9,10 @@ import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus,
  *                   lesson, learn (Tip watches), wait, offer (something to remember), point (draws on the screen)
  *   ?scene=<setup>  puts the Mac in a state for onboarding and settings
  *                   fresh, downloading, paused, failed, denied, some_apps, old_macos,
- *                   unsupported, low_disk, engine_failed, empty
+ *                   unsupported (an old Mac), small (too little memory), low_disk, engine_failed, empty
+ *                   offline: the internet goes after a few seconds and comes back. broken_file: something arrives damaged
+ *                   phone: the only internet is a phone's. reinstall: this copy of the app is damaged
+ *                   deaf: the microphone hears nothing. moved: another app has the usual shortcut
  *                   broken: nothing can be read or saved. half_broken: only the settings can
  *                   slow: every answer takes three seconds
  *   ?phase=<phase>  holds one phase still, with the words of the scene. heads_up holds the moment before sending
@@ -341,6 +344,10 @@ export class MockAgent {
     const show = (said: number, listening: boolean, done: boolean): void => this.events.emit({ type: "practice", listening, committed: words.slice(0, said).join(" "), tentative: "", done });
     this.#emit({ type: "microphone", open: true });
     show(0, true, false);
+    if (has("deaf")) {
+      await this.#wait(run, 9000);
+      return this.#endPractice();
+    }
     await this.#wait(run, 900);
     for (let said = 1; said <= words.length; said++) {
       this.signal.emit({ level: 0.7, speaking: true, bands: new Float32Array(32) });
@@ -602,11 +609,14 @@ let permissions: Permissions = {
 };
 
 const hardware: Hardware = has("unsupported")
-  ? { chip: "Intel Core i7", memory_gb: 16, free_disk_gb: 210, macos: "15.7", supported: false, engine_modes: false, expectation: "This Mac has an Intel chip." }
-  : { chip: "Apple M5", memory_gb: 32, free_disk_gb: has("low_disk") ? 9 : 412, macos: newOs ? "27.3" : "26.4", supported: true, engine_modes: true, expectation: "Expect a second or two for each step, and a little longer when I have to look at a picture." };
+  ? { chip: "Intel Core i7", memory_gb: 16, free_disk_gb: 210, macos: "15.7", supported: false }
+  : has("small") ? { chip: "Apple M1", memory_gb: 8, free_disk_gb: 60, macos: "27.3", supported: false }
+  : { chip: "Apple M5", memory_gb: 32, free_disk_gb: has("low_disk") ? 9 : 412, macos: newOs ? "27.3" : "26.4", supported: true };
 
 const GB = 1_000_000_000;
-const fresh = ["fresh", "failed", "unsupported", "low_disk", "old_macos"].some(has);
+const fresh = ["fresh", "failed", "unsupported", "small", "low_disk", "old_macos", "offline", "broken_file", "phone", "reinstall", "deaf", "moved"].some(has);
+/** As in Rust, where macOS keeps 10 GiB for itself. */
+const lacking = (left: number): number => (left > 0 ? Math.max(0, left + 10 * 2 ** 30 - hardware.free_disk_gb * GB) : 0);
 const firstState: Model["state"] = has("downloading") ? "downloading" : has("paused") ? "paused" : has("failed") ? "failed" : fresh ? "available" : "ready";
 /** What the app offers on this Mac, from the same catalogue. */
 let models: Model[] = [
@@ -615,22 +625,25 @@ let models: Model[] = [
     const recommended = fits && m.recommended && m.tier === hardware.memory_gb;
     const state = recommended ? firstState : "available";
     return {
-      id: m.id, kind: "agent", name: m.name, source: `huggingface.co/${m.files[0]!.repo}`, license: m.licence, download_bytes: m.files.reduce((sum, f) => sum + f.bytes, 0),
+      id: m.id, kind: "agent", name: m.name, source: `huggingface.co/${m.files[0]!.repo}`, license: m.licence, download_bytes: m.files.reduce((sum, f) => sum + f.bytes, 0), missing_bytes: state === "ready" ? 0 : lacking(m.files.reduce((sum, f) => sum + f.bytes, 0)),
       memory_gb: Math.round(m.resident_bytes / 1e8) / 10, recommended, fits, note: m.note, state, active: state === "ready",
     };
   }),
   ...catalogue.voice.filter((v) => !v.bundled).map((v): Model => ({
-    id: v.id, kind: "voice", name: v.name, source: `huggingface.co/${v.file.repo}`, license: v.licence, download_bytes: v.file.bytes,
-    memory_gb: Math.round(v.resident_bytes / 1e8) / 10, recommended: false, fits: hardware.supported, note: v.note, state: "available", active: false,
+    id: v.id, kind: "voice", name: v.name, source: `huggingface.co/${v.file.repo}`, license: v.licence, download_bytes: v.file.bytes, missing_bytes: lacking(v.file.bytes),
+    memory_gb: Math.round(v.resident_bytes / 1e8) / 10, recommended: false, fits: hardware.supported && hardware.memory_gb >= 24, note: v.note, state: "available", active: false,
   })),
 ];
 const chosen = models.find((m) => m.recommended) ?? models[0]!;
 const bytes = new Map<string, number>(has("downloading") || has("paused") ? [[chosen.id, 7.4 * GB]] : has("failed") ? [[chosen.id, 12.2 * GB]] : []);
 
+/** Why something rests or has stopped. */
+const troubles = new Map<string, NonNullable<DownloadProgress["trouble"]>>(has("failed") ? [[chosen.id, "refused"]] : []);
+
 const progressOf = (model: Model): DownloadProgress => ({
   id: model.id, state: model.state, done_bytes: model.state === "ready" ? model.download_bytes : (bytes.get(model.id) ?? 0), total_bytes: model.download_bytes,
   bytes_per_second: model.state === "downloading" ? 86_000_000 + Math.random() * 9_000_000 : 0,
-  error: model.state === "failed" ? "The connection dropped at 12.2 GB. It can carry on from there." : null,
+  trouble: troubles.get(model.id) ?? null,
 });
 
 let engine: EngineStatus = has("engine_failed") ? { state: "failed", name: "Splash", detail: "exit status 1" } : chosen.active ? { state: "ready", name: "Splash", detail: chosen.name } : { state: "no_model", name: "", detail: "" };
@@ -658,7 +671,7 @@ let history: HistoryItem[] = has("empty") || fresh ? [] : [
 ];
 
 let settings: Settings = {
-  shortcut: "ctrl+opt+space", hands_free: false, spoken_replies: false, sounds: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", text_size: "normal", language: null, wake_word: false, open_at_login: false, keep_history: true,
+  shortcut: has("moved") ? "opt+shift+space" : "ctrl+shift+space", shortcut_before: has("moved") ? "ctrl+shift+space" : null, hands_free: true, spoken_replies: false, sounds: true, music: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", text_size: "normal", language: null, wake_word: false, open_at_login: false, keep_history: true,
   onboarding_step: 0, onboarded: params.has("onboarded") ? params.get("onboarded") === "1" : !fresh && !has("downloading") && !has("paused") && !has("denied") && !has("some_apps"),
 };
 
@@ -693,6 +706,15 @@ const patchModel = (id: string, patch: Partial<Model>): void => {
   models = models.map((m) => (m.id === id ? { ...m, ...patch } : m));
   const model = models.find((m) => m.id === id);
   if (model) downloads.emit(progressOf(model));
+};
+const fetch = (id: string): void => {
+  troubles.delete(id);
+  patchModel(id, { state: "downloading" });
+  tickDownloads();
+};
+const rest = (id: string, trouble: NonNullable<DownloadProgress["trouble"]>): void => {
+  troubles.set(id, trouble);
+  patchModel(id, { state: trouble === "costly" ? "paused" : "failed" });
 };
 const setEngine = (next: EngineStatus): void => {
   engine = next;
@@ -762,7 +784,15 @@ export const mockBridge: Bridge = {
 
   hardware: () => later(hardware, 300),
   models: () => later(models),
-  downloadModel: (id) => { bytes.set(id, bytes.get(id) ?? 0); patchModel(id, { state: "downloading" }); tickDownloads(); return nothing(); },
+  downloadModel: (id, anyway) => {
+    bytes.set(id, bytes.get(id) ?? 0);
+    const wrong = has("reinstall") ? "damaged" : has("phone") && !anyway ? "costly" : null;
+    if (wrong) rest(id, wrong);
+    else fetch(id);
+    if (has("offline")) setTimeout(() => { rest(id, "offline"); setTimeout(() => fetch(id), 9000 / speed); }, 5000 / speed);
+    if (has("broken_file")) setTimeout(() => { bytes.set(id, 0); rest(id, "broken"); setTimeout(() => fetch(id), 1500 / speed); }, 5000 / speed);
+    return nothing();
+  },
   pauseDownload: (id) => { patchModel(id, { state: "paused" }); return nothing(); },
   cancelDownload: (id) => { bytes.set(id, 0); patchModel(id, { state: "available" }); bytes.delete(id); return nothing(); },
   activateModel: (id) => { const model = models.find((m) => m.id === id); if (model) startEngine(model); return nothing(); },
@@ -774,7 +804,7 @@ export const mockBridge: Bridge = {
     return nothing();
   },
   addLocalModel: () => {
-    const model: Model = { id: "local-1", kind: "agent", name: "My model.gguf", source: "On this Mac", license: "Unknown", download_bytes: 5.2 * GB, memory_gb: 7, recommended: false, fits: true, note: "Added by you.", state: "ready", active: false };
+    const model: Model = { id: "local-1", kind: "agent", name: "My model.gguf", source: "On this Mac", license: "Unknown", download_bytes: 5.2 * GB, missing_bytes: 0, memory_gb: 7, recommended: false, fits: true, note: "Added by you.", state: "ready", active: false };
     if (!models.some((m) => m.id === model.id)) models = [...models, model];
     return later(model, 400);
   },
@@ -809,6 +839,8 @@ export const mockBridge: Bridge = {
   },
 
   speechLanguages: () => later(languages),
+  // A browser stays silent.
+  moment: () => Promise.resolve(),
 
   settings: () => later(settings, 0),
   saveSettings: (patch) => { settings = { ...settings, ...patch }; settingsChanges.emit(settings); return later(settings, 0); },
@@ -817,6 +849,8 @@ export const mockBridge: Bridge = {
   notch: () => later(notch, 0),
   resizeCompanion: nothing,
   showMainWindow: (page) => { if (page) pageRequests.emit(page); return nothing(); },
+  openStorage: nothing,
+  restart: async () => location.reload(),
   finishOnboarding: () => { settings = { ...settings, onboarded: true }; settingsChanges.emit(settings); return nothing(); },
   uninstall: nothing,
 };

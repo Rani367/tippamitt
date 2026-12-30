@@ -11,6 +11,9 @@
 mod aloud;
 mod brain;
 mod clock;
+mod cues;
+#[cfg(feature = "dev")]
+mod dev;
 mod director;
 #[cfg(feature = "parakeet")]
 mod ears;
@@ -31,13 +34,15 @@ mod words;
 pub use brain::{Engines, Order, Running};
 pub use mac::{Mac, Watch, languages};
 pub(crate) use notes::Places;
+pub(crate) use programs::resource;
 pub(crate) use shelf::{Files, request};
 
 use crate::{
     backend::{Backend, Origin},
     hub::Hub,
+    network::{Monitor, Network},
     settings::Settings,
-    sounds::{Chime, Speaker, Tap},
+    sounds::{Cue, Moment, Sounds, Speaker},
     types::{
         AppEntry, AppRule, EngineStatus, Fault, Hardware, Memory, Model, PermissionKind,
         PermissionState, Permissions, Routine, Schedule, SpeechLanguage,
@@ -53,6 +58,7 @@ use contract::{
     voice::VoiceEvent,
 };
 use control::{Board, Control, Liveness, Placed};
+use cues::{Cues, Do, Told};
 use director::Director;
 use engine::{Catalogue, Downloader, download::DownloadError};
 use harness::World;
@@ -67,7 +73,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -75,7 +81,10 @@ use std::{
 };
 use tokio::{
     runtime::{self, Runtime},
-    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    sync::{
+        mpsc::{UnboundedReceiver, unbounded_channel},
+        watch,
+    },
 };
 use voice::{EventSink, VoiceError, VoiceSession};
 
@@ -115,10 +124,14 @@ pub struct Parts {
     pub shown: Duration,
     pub mac: Arc<dyn Mac>,
     pub voice: MakeVoice,
+    /// The person speaks nothing but English to Tip.
+    pub hears_only_english: fn() -> bool,
+    /// What kind of internet there is.
+    pub network: watch::Receiver<Network>,
     pub engines: Arc<dyn Engines>,
     pub catalogue: Catalogue,
     pub downloader: MakeDownloader,
-    pub chime: Arc<dyn Chime>,
+    pub sounds: Arc<dyn Sounds>,
     /// Rules, history limit and our own bundle id are filled in at the start.
     pub harness: harness::Config,
 }
@@ -129,6 +142,8 @@ pub struct Agent {
     remember: Remember,
     core: OnceLock<Arc<Core>>,
     runtime: Mutex<Option<Runtime>>,
+    /// Watches the network for as long as the app runs.
+    _monitor: Option<Monitor>,
 }
 
 /// What the desk of the person at the reception would hold: who is speaking, and what is on.
@@ -144,10 +159,11 @@ struct Desk {
     by_voice: bool,
     /// Counts published phases and the times set for putting away, so that a timer can tell that it is out of date.
     turn: u64,
-    /// Until then a tap can be heard.
-    loud_until: Instant,
-    /// To be played as soon as the microphone is closed.
-    owed: Option<(Tap, Instant)>,
+    cues: Cues,
+    /// Words wait until then for the sound before them.
+    words_from: Instant,
+    /// So many notes are written down.
+    noted: usize,
     /// Names for the recogniser, from the last look.
     words: Vec<String>,
     /// What Tip waits for, by id.
@@ -179,7 +195,7 @@ struct Core {
     live: Arc<Liveness>,
     perceive: Arc<dyn Perceive>,
     mac: Arc<dyn Mac>,
-    chime: Arc<dyn Chime>,
+    sounds: Arc<dyn Sounds>,
     harness: harness::Handle,
     paced: Arc<Paced>,
     brain: Arc<Brain>,
@@ -193,10 +209,15 @@ struct Core {
     voice: Mutex<Option<VoiceSession>>,
     /// The microphone is really open.
     mic: AtomicBool,
+    /// Counts how often Tip was silenced.
+    hushed: AtomicU64,
     watch: Mutex<Option<Watch>>,
     memory: Mutex<Option<MemoryWatch>>,
     app_names: OnceLock<Vec<String>>,
     closed: AtomicBool,
+    /// A request from the command line is being carried out.
+    #[cfg(feature = "dev")]
+    tried: AtomicBool,
 }
 
 impl Agent {
@@ -207,6 +228,9 @@ impl Agent {
         let mac = Arc::new(mac::System::new(control.clone()));
         let catalogue = Catalogue::built_in()
             .map_err(|e| Fault::new(format!("Tippamitt is damaged: {e}. Install it again.")))?;
+        let (tell, network) = watch::channel(Network::default());
+        let monitor = Monitor::start(tell);
+        let listener = network.clone();
         let parts = Parts {
             live,
             perceive: control.clone(),
@@ -220,11 +244,13 @@ impl Agent {
             carry: Box::new(crate::pointer::carry),
             shown: pace::SHOWN,
             mac: mac.clone(),
-            voice: Box::new(tongues::voice),
+            voice: Box::new(move |events| tongues::voice(events, listener.clone())),
+            network,
+            hears_only_english: tongues::hears_only_english,
             engines: Arc::new(brain::System(programs::find())),
             catalogue,
             downloader: Box::new(|models| Downloader::new(models)),
-            chime: Arc::new(Speaker::default()),
+            sounds: Arc::new(Speaker::system()),
             harness: harness::Config {
                 locale: mac::locale(),
                 ..harness::Config::default()
@@ -232,6 +258,7 @@ impl Agent {
         };
         let agent = Self::with(parts);
         Ok(Self {
+            _monitor: monitor,
             remember: Box::new(move |notes| mac.remember_in(notes)),
             ..agent
         })
@@ -243,6 +270,7 @@ impl Agent {
             remember: Box::new(|_| {}),
             core: OnceLock::new(),
             runtime: Mutex::default(),
+            _monitor: None,
         }
     }
 
@@ -314,7 +342,10 @@ impl Core {
             UiEvent::Offer { .. } if desk.director.phase() != Phase::Done => return,
             _ => {}
         }
+        self.sound(desk, &event);
         self.hub.event(event.clone());
+        #[cfg(feature = "dev")]
+        dev::tell(self, &event);
         match &event {
             UiEvent::Phase { phase, .. } => {
                 self.watch_person(desk);
@@ -336,42 +367,32 @@ impl Core {
             }
             UiEvent::Waits { items } => self.follow_waits(desk, items),
             UiEvent::Lesson { .. } => self.watch_person(desk),
-            // No tap: the person sees and hears that the step before was right.
-            UiEvent::YourTurn { text, .. } => self.say(&aloud::aloud(text)),
+            // No sound: the person sees and hears that the step before was right.
+            UiEvent::YourTurn { text, .. } => self.say(desk, &aloud::aloud(text)),
             UiEvent::Offer { .. } => self.put_away_later(desk, OFFER_SHOWN),
-            UiEvent::ApprovalNeeded { approval } => {
-                self.tap(desk, Tap::NeedsYou);
-                self.say(&format!(
+            UiEvent::ApprovalNeeded { approval } => self.say(
+                desk,
+                &format!(
                     "I need your answer. {} {} in {}?",
                     approval.verb, approval.target, approval.app
-                ));
-            }
-            // Said and not asked, so there is no tap that calls for the person.
-            UiEvent::HeadsUp { verb, target, .. } => self.say(&format!("{verb} {target}.")),
+                ),
+            ),
+            UiEvent::HeadsUp { verb, target, .. } => self.say(desk, &format!("{verb} {target}.")),
             UiEvent::Question { text, .. } => {
-                self.tap(desk, Tap::NeedsYou);
-                self.say(text);
+                self.say(desk, text);
                 self.listen_for_answer(desk);
             }
-            UiEvent::HandOff { reason, .. } => {
-                self.tap(desk, Tap::NeedsYou);
-                self.say(reason);
-            }
-            UiEvent::Problem { title, fix, .. } => {
-                self.tap(desk, Tap::NeedsYou);
-                self.say(&format!("{title}. {fix}"));
-            }
+            UiEvent::HandOff { reason, .. } => self.say(desk, reason),
+            UiEvent::Problem { title, fix, .. } => self.say(desk, &format!("{title}. {fix}")),
             UiEvent::AppNotAllowed { name, .. } => {
-                self.tap(desk, Tap::NeedsYou);
-                self.say(&format!("macOS has not allowed {name} yet."));
+                self.say(desk, &format!("macOS has not allowed {name} yet."));
             }
-            UiEvent::Say { text } => self.say(text),
+            UiEvent::Say { text } => self.say(desk, text),
             UiEvent::Finished {
                 summary, verified, ..
             } if desk.director.phase() == Phase::Done => {
                 let came = self.forget_what_came(desk);
-                self.tap(desk, Tap::Done);
-                self.say(&aloud::ending(summary, *verified));
+                self.say(desk, &aloud::ending(summary, *verified));
                 let shown = if *verified {
                     CHECKED_SHOWN
                 } else {
@@ -393,10 +414,10 @@ impl Core {
         std::mem::take(&mut desk.came)
     }
 
-    fn follow_waits(&self, desk: &mut Desk, items: &[Wait]) {
+    fn follow_waits(self: &Arc<Self>, desk: &mut Desk, items: &[Wait]) {
         for new in items.iter().filter(|w| !desk.waits.contains(&w.id)) {
             desk.armed = true;
-            self.say(&new.words);
+            self.say(desk, &new.words);
         }
         desk.waits = items.iter().map(|w| w.id.clone()).collect();
     }
@@ -480,22 +501,72 @@ impl Core {
 
     // Sound and speech.
 
-    /// Never while the microphone records, or is about to.
-    fn tap(&self, desk: &mut Desk, tap: Tap) {
-        if lock(&self.settings).sounds && !self.mic.load(Ordering::SeqCst) && desk.talk.is_closed()
-        {
-            desk.loud_until = Instant::now() + self.chime.play(tap);
+    /// Whatever is published may have a sound.
+    fn sound(self: &Arc<Self>, desk: &mut Desk, event: &UiEvent) {
+        let noted = self.shelf.memory().notes.len();
+        let told = Told {
+            by_voice: desk.by_voice,
+            speaks: lock(&self.settings).spoken_replies,
+            is_lesson: desk.is_lesson,
+            has_kept: noted > desk.noted,
+            is_own_fault: matches!(event, UiEvent::Problem { .. })
+                && matches!(self.brain.no_answer(), Some(director::NoAnswer::Engine(_))),
+        };
+        let all = desk.cues.follow(event, told, Instant::now());
+        // What the person writes on the page between two tasks is not news.
+        if matches!(event, UiEvent::Phase { .. }) || all.contains(&Do::Play(Cue::Memory)) {
+            desk.noted = noted;
+        }
+        for one in all {
+            match one {
+                Do::Play(cue) => self.play(desk, cue),
+                Do::PlayAfter(pause, cue) => {
+                    let (core, mark) = (self.clone(), desk.cues.mark());
+                    self.runtime.spawn(async move {
+                        tokio::time::sleep(pause).await;
+                        let mut desk = lock(&core.desk);
+                        if desk.cues.is_still(mark, cue) {
+                            core.play(&mut desk, cue);
+                        }
+                    });
+                }
+                Do::Fade(cue, over) => self.sounds.fade(cue, over),
+                Do::Attend(on) => self.sounds.attend(on),
+            }
+        }
+    }
+
+    fn play(&self, desk: &mut Desk, cue: Cue) {
+        desk.words_from = Instant::now() + self.sounds.cue(cue);
+    }
+
+    /// Tip's hand comes down on something.
+    fn pats(&self) {
+        if lock(&self.desk).cues.steps(Instant::now()) {
+            self.sounds.cue(Cue::Step);
         }
     }
 
     /// The model answers in the language of the request and the app speaks its own, so each text is spoken in the language
-    /// that it is in.
-    fn say(&self, text: &str) {
-        if lock(&self.settings).spoken_replies && !text.trim().is_empty() {
-            let language =
-                tongues::of(text).unwrap_or_else(|| contract::words::now().code().to_owned());
-            self.with_voice(|v| v.say_in(text, &language));
+    /// that it is in. The sound comes first, and then the words.
+    fn say(self: &Arc<Self>, desk: &Desk, text: &str) {
+        if !lock(&self.settings).spoken_replies || text.trim().is_empty() {
+            return;
         }
+        let language =
+            tongues::of(text).unwrap_or_else(|| contract::words::now().code().to_owned());
+        if desk.words_from <= Instant::now() {
+            self.with_voice(|v| v.say_in(text, &language));
+            return;
+        }
+        let (core, text) = (self.clone(), text.to_owned());
+        let (from, hushed) = (desk.words_from, self.hushed.load(Ordering::SeqCst));
+        self.runtime.spawn(async move {
+            tokio::time::sleep_until(from.into()).await;
+            if core.hushed.load(Ordering::SeqCst) == hushed {
+                core.with_voice(|v| v.say_in(text, &language));
+            }
+        });
     }
 
     /// False if there is no voice session, or it has ended.
@@ -617,20 +688,24 @@ impl Core {
         // First, because this raises the epoch here and now.
         self.harness.command(UiCommand::Stop);
         self.draw.draw(Vec::new());
-        let was_busy = desk.director.in_task()
-            || desk.director.phase() == Phase::Listening
-            || !desk.talk.is_closed();
+        let is_working = desk.director.in_task();
+        let was_busy =
+            is_working || desk.director.phase() == Phase::Listening || !desk.talk.is_closed();
         self.close_microphone(desk);
+        // Also what was to be said in a moment.
+        self.hushed.fetch_add(1, Ordering::SeqCst);
         self.with_voice(VoiceSession::hush);
         if desk.practice {
             self.end_practice(desk);
         } else if was_busy {
-            if self.mic.load(Ordering::SeqCst) {
-                // It closes within a moment.
-                desk.owed = Some((Tap::Stopped, Instant::now()));
+            // Whoever only listened is sent home.
+            let cue = if is_working {
+                Cue::Stopped
             } else {
-                self.tap(desk, Tap::Stopped);
-            }
+                Cue::Sleeping
+            };
+            desk.cues.stops();
+            self.play(desk, cue);
         }
     }
 
@@ -781,6 +856,8 @@ impl Backend for Agent {
             config.has_prompt_cache = profile.llama.prompt_cache_mib > 0
                 || engine.engines.first() == Some(&engine::EngineKind::Splash);
         }
+        #[cfg(feature = "dev")]
+        let trial = dev::order()?.map(|order| (order, config.clone()));
         let (harness, events) = harness::spawn(
             World {
                 perceive: parts.perceive.clone(),
@@ -803,6 +880,8 @@ impl Backend for Agent {
             brain: brain.clone(),
             hub: hub.clone(),
             runtime: handle.clone(),
+            network: parts.network,
+            hears_only_english: parts.hears_only_english,
             voice_changed: {
                 let core = voice_changed.clone();
                 Box::new(move || {
@@ -818,7 +897,7 @@ impl Backend for Agent {
             live: parts.live,
             perceive: parts.perceive,
             mac: parts.mac,
-            chime: parts.chime,
+            sounds: parts.sounds,
             harness,
             paced,
             brain,
@@ -836,8 +915,9 @@ impl Backend for Agent {
                 asked: None,
                 by_voice: false,
                 turn: 0,
-                loud_until: Instant::now(),
-                owed: None,
+                cues: Cues::default(),
+                words_from: Instant::now(),
+                noted: 0,
                 words: Vec::new(),
                 waits: Vec::new(),
                 armed: false,
@@ -847,12 +927,25 @@ impl Backend for Agent {
             }),
             voice: Mutex::default(),
             mic: AtomicBool::new(false),
+            hushed: AtomicU64::new(0),
             watch: Mutex::default(),
             memory: Mutex::default(),
             app_names: OnceLock::new(),
             closed: AtomicBool::new(false),
+            #[cfg(feature = "dev")]
+            tried: AtomicBool::new(false),
         });
         let _ = voice_changed.set(Arc::downgrade(&core));
+        {
+            let settings = lock(&core.settings);
+            core.sounds.choose(settings.sounds, settings.music);
+        }
+        let hand = Arc::downgrade(&core);
+        core.paced.on_pat(move || {
+            if let Some(core) = hand.upgrade() {
+                core.pats();
+            }
+        });
 
         let listener = Arc::downgrade(&core);
         let voice = (parts.voice)(Box::new(move |event: VoiceEvent| {
@@ -864,6 +957,9 @@ impl Backend for Agent {
             Ok(voice) => *lock(&core.voice) = Some(voice),
             // Typing works without it.
             Err(e) => tracing::error!("no voice: {e}"),
+        }
+        if let Some(own) = core.sounds.own() {
+            core.with_voice(|voice| voice.share(own));
         }
         core.use_voice_files();
         handle.spawn(core.clone().follow(events));
@@ -879,6 +975,10 @@ impl Backend for Agent {
                 core.memory_is_short(urgent);
             }
         }));
+        #[cfg(feature = "dev")]
+        if let Some((order, config)) = trial {
+            dev::carry_out(&core, order, config);
+        }
         self.core
             .set(core)
             .map_err(|_| Fault::new("Tip was started twice."))
@@ -886,6 +986,12 @@ impl Backend for Agent {
 
     fn send(&self, command: UiCommand, from: Origin) -> Result<(), Fault> {
         self.core()?.obey(command, from)
+    }
+
+    fn hold(&self) {
+        if let Ok(core) = self.core() {
+            core.hold(&mut lock(&core.desk));
+        }
     }
 
     fn clear_drawing(&self) {
@@ -898,6 +1004,7 @@ impl Backend for Agent {
         let Ok(core) = self.core() else { return };
         let before = std::mem::replace(&mut *lock(&core.settings), settings.clone());
         core.harness.set_ask_me(settings.ask_me);
+        core.sounds.choose(settings.sounds, settings.music);
         if before.spoken_replies && !settings.spoken_replies {
             core.with_voice(VoiceSession::hush);
         }
@@ -905,6 +1012,12 @@ impl Backend for Agent {
             core.finish_listening(&mut lock(&core.desk));
         }
         core.follow_name();
+    }
+
+    fn moment(&self, moment: Moment) {
+        if let Ok(core) = self.core() {
+            crate::sounds::follow(&*core.sounds, moment);
+        }
     }
 
     fn permissions(&self) -> Permissions {
@@ -942,14 +1055,12 @@ impl Backend for Agent {
     fn hardware(&self) -> Hardware {
         match self.core() {
             Ok(core) => core.library.hardware(),
-            Err(fault) => Hardware {
+            Err(_) => Hardware {
                 chip: "Mac".into(),
                 memory_gb: 0,
                 free_disk_gb: 0,
                 macos: String::new(),
                 supported: false,
-                engine_modes: false,
-                expectation: fault.0,
             },
         }
     }
@@ -958,8 +1069,8 @@ impl Backend for Agent {
         self.core().map(|c| c.library.models()).unwrap_or_default()
     }
 
-    fn download_model(&self, id: &str) -> Result<(), Fault> {
-        self.core()?.library.download(id)
+    fn download_model(&self, id: &str, anyway: bool) -> Result<(), Fault> {
+        self.core()?.library.download(id, anyway)
     }
 
     fn pause_download(&self, id: &str) -> Result<(), Fault> {

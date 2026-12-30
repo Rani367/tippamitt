@@ -327,6 +327,7 @@ impl Session {
             .result(format!("RESULT waiting until {}\n", what.told()));
         // What comes after it must never be done before its time.
         self.task.record.acts.push(a_wait(&what.told()));
+        self.task.witness.waited();
         let task = std::mem::replace(&mut self.task, Task::new(self.config.limits));
         let mut watching = JoinSet::new();
         let (inbox, name) = (self.inbox.clone(), id.clone());
@@ -830,8 +831,13 @@ impl Session {
                 self.carry_out(&Plan::Step(Step::Focus { w }), None).await?;
             }
         }
+        // They may have opened more in the meantime.
+        self.mark_what_is_open().await?;
         match self.settled().await? {
-            Ok(screen) => self.show_screen(screen),
+            Ok(screen) => {
+                self.show_screen(screen);
+                self.show_drawn(false).await?;
+            }
             Err(e) => self.context.screen(format!("SCREEN not readable: {e}\n")),
         }
         self.survey().await?;

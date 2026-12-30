@@ -63,10 +63,18 @@ fn drop_alpha(rgba: &[u8]) -> Vec<u8> {
 impl Pixels {
     /// Transparent corners become white.
     pub fn from_image(image: &CGImage) -> Result<Self, ControlError> {
+        Self::within(image, usize::MAX)
+    }
+
+    /// Made smaller where one side is longer than `longest`.
+    pub fn within(image: &CGImage, longest: usize) -> Result<Self, ControlError> {
         let (width, height) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
         if width == 0 || height == 0 {
             return Err(failed("read"));
         }
+        let scale = (longest as f64 / width.max(height) as f64).min(1.0);
+        let shorter = |side: usize| ((side as f64 * scale).round() as usize).max(1);
+        let (width, height) = (shorter(width), shorter(height));
         let (rgba, _) = draw(width, height, |context, bounds| {
             CGContext::draw_image(Some(context), bounds, Some(image))
         })
@@ -208,6 +216,18 @@ mod tests {
         .unwrap();
         let pixels = Pixels::from_image(&image).unwrap();
         assert_eq!((pixels.luma(0, 0).round(), pixels.luma(0, 3)), (255.0, 0.0));
+    }
+
+    #[test]
+    fn a_glimpse_is_smaller_and_never_larger() {
+        let (_, image) = draw(40, 20, |_, _| {}).unwrap();
+        let size = |longest| {
+            let p = Pixels::within(&image, longest).unwrap();
+            assert_eq!(p.rgb.len(), p.width * p.height * 3);
+            (p.width, p.height)
+        };
+        assert_eq!(size(10), (10, 5));
+        assert_eq!(size(100), (40, 20));
     }
 
     #[test]

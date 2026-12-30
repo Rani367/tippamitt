@@ -7,6 +7,8 @@ mod ask;
 mod codec;
 mod context;
 mod days;
+#[cfg(feature = "dev")]
+pub mod dev;
 mod diff;
 mod effects;
 pub mod fastpath;
@@ -20,6 +22,7 @@ mod loops;
 mod memory;
 mod route;
 mod routine;
+mod scribe;
 mod session;
 mod share;
 mod snapshot;

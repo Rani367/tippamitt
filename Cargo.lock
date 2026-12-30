@@ -110,7 +110,6 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-app-kit",
- "objc2-avf-audio",
  "objc2-foundation",
  "objc2-service-management",
  "objc2-web-kit",
@@ -118,6 +117,7 @@ dependencies = [
  "resvg",
  "serde",
  "serde_json",
+ "sound",
  "tauri",
  "tauri-build",
  "tauri-nspanel",
@@ -2383,6 +2383,7 @@ dependencies = [
  "hyper-util",
  "policy",
  "serde_json",
+ "sound",
  "tempfile",
  "tokio",
  "voice",
@@ -4531,6 +4532,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sound"
+version = "0.1.0"
+dependencies = [
+ "coreaudio-rs",
+ "objc2-audio-toolbox",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tracing",
+]
+
+[[package]]
 name = "soup3"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5684,6 +5702,7 @@ dependencies = [
  "rtrb",
  "rubato",
  "sonora",
+ "sound",
  "thiserror 2.0.27",
  "tracing",
  "transcribe-cpp",

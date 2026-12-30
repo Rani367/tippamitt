@@ -5,12 +5,13 @@ use contract::{
     say,
     ui::{Phase, UiCommand, Wait},
 };
+use objc2_app_kit::{NSEvent, NSEventModifierFlags};
 use policy::shorten;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{
     AppHandle, Manager, Wry,
     image::Image,
-    menu::{AboutMetadataBuilder, Menu, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder},
+    menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder},
     tray::{TrayIcon, TrayIconBuilder},
 };
 use tauri_plugin_global_shortcut::Shortcut;
@@ -52,43 +53,36 @@ impl Pose {
 
 /// Followed by the id of what is waited for.
 const STOP_WAITING: &str = "stop-waiting:";
-/// The lines for what Tip waits for come below the status, "Talk" and "Stop".
-const WAITS_AT: usize = 3;
+/// "Stop" and the lines for what Tip waits for come below "Open Tippamitt" and "Ask something".
+const WORK_AT: usize = 2;
 /// A menu should not be wider than this.
 const LONGEST: usize = 70;
 
-/// What the item itself says, whatever the picture is.
+/// What VoiceOver and the pointer are told about the item, because the picture is never the only signal.
 fn status(phase: Phase, hears_name: bool) -> String {
-    if hears_name && phase == Phase::Resting {
-        say!("Tip is listening for its name")
-    } else {
-        words(phase).to_owned()
-    }
-}
-
-/// The picture is never the only signal.
-fn words(phase: Phase) -> &'static str {
     match phase {
-        Phase::Resting => "Tip is resting",
-        Phase::Listening => "Tip is listening",
-        Phase::Thinking => "Tip is thinking",
-        Phase::Driving => "Tip is using your Mac",
-        Phase::Asking => "Tip needs your answer",
-        Phase::Yielded => "Tip let go, you have the mouse",
-        Phase::Done => "Tip is done",
-        Phase::Stuck => "Tip is stuck",
+        Phase::Resting if hears_name => say!("Tip is listening for its name"),
+        Phase::Resting => say!("Tip is resting"),
+        Phase::Listening => say!("Tip is listening"),
+        Phase::Thinking => say!("Tip is thinking"),
+        Phase::Driving => say!("Tip is using your Mac"),
+        Phase::Asking => say!("Tip needs your answer"),
+        Phase::Yielded => say!("Tip let go, you have the mouse"),
+        Phase::Done => say!("Tip is done"),
+        Phase::Stuck => say!("Tip is stuck"),
     }
 }
 
 pub struct MenuBar {
     icon: TrayIcon<Wry>,
     menu: Menu<Wry>,
-    status: MenuItem<Wry>,
-    talk: MenuItem<Wry>,
-    stop: MenuItem<Wry>,
+    open: MenuItem<Wry>,
+    ask: MenuItem<Wry>,
+    settings: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
     line: Mutex<Line>,
-    /// Two for each thing that Tip waits for: what it is, and "Stop waiting".
-    waits: Mutex<Vec<MenuItem<Wry>>>,
+    /// "Stop" while there is something to stop, and two for each thing that Tip waits for: what it is, and "Stop waiting".
+    work: Mutex<Vec<MenuItem<Wry>>>,
 }
 
 #[derive(Clone, Default)]
@@ -98,6 +92,7 @@ struct Line {
     shortcut: String,
     /// The microphone is open for Tip's name and nothing else.
     hears_name: bool,
+    waits: Vec<Wait>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -106,68 +101,53 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl MenuBar {
     pub fn build(app: &AppHandle) -> tauri::Result<Self> {
-        let item = |id: &str, text: &str| MenuItemBuilder::with_id(id, text).build(app);
-        let status = MenuItemBuilder::with_id("status", words(Phase::Resting))
-            .enabled(false)
-            .build(app)?;
-        let talk = item("talk", "Talk to Tip")?;
-        let stop = MenuItemBuilder::with_id("stop", "Stop")
-            .enabled(false)
-            .build(app)?;
+        // The words come with `write_words`.
+        let item = |id: &str| MenuItemBuilder::with_id(id, "").build(app);
+        let (open, ask) = (item("open")?, item("ask")?);
+        let (settings, quit) = (item("settings")?, item("quit")?);
         let menu = MenuBuilder::new(app)
-            .items(&[&status, &talk, &stop])
+            .items(&[&open, &ask])
             .separator()
-            .items(&[
-                &item("activity", "Activity")?,
-                &item("apps", "Apps")?,
-                &item("settings", "Settings…")?,
-            ])
-            .separator()
-            .item(&item("quit", "Quit Tippamitt")?)
+            .items(&[&settings, &quit])
             .build()?;
         let icon = TrayIconBuilder::with_id("tip")
             .icon_templated(Pose::Perched.image())
-            .tooltip(words(Phase::Resting))
             .menu(&menu)
             .show_menu_on_left_click(true)
             .build(app)?;
-        Ok(Self {
+        let made = Self {
             icon,
             menu,
-            status,
-            talk,
-            stop,
+            open,
+            ask,
+            settings,
+            quit,
             line: Mutex::default(),
-            waits: Mutex::default(),
-        })
+            work: Mutex::default(),
+        };
+        made.write_words()?;
+        Ok(made)
     }
 
-    /// One line for each thing that Tip waits for, and a way to give it up. On the main thread.
+    /// Everything again, in the language of now. On the main thread, like all that follows.
+    pub fn write_words(&self) -> tauri::Result<()> {
+        self.open.set_text(say!("Open Tippamitt"))?;
+        self.settings.set_text(say!("Settings…"))?;
+        self.quit.set_text(say!("Quit Tippamitt"))?;
+        self.write_ask()?;
+        self.write_status()?;
+        self.write_work()
+    }
+
+    /// One line for each thing that Tip waits for, and a way to give it up.
     pub fn show_waits(&self, waits: &[Wait]) -> tauri::Result<()> {
-        let mut shown = lock(&self.waits);
-        for old in shown.drain(..) {
-            self.menu.remove(&old)?;
-        }
-        for (id, text, enabled) in wait_lines(waits) {
-            let item = MenuItemBuilder::with_id(id, text)
-                .enabled(enabled)
-                .build(self.icon.app_handle())?;
-            self.menu.insert(&item, WAITS_AT + shown.len())?;
-            shown.push(item);
-        }
-        Ok(())
+        lock(&self.line).waits = waits.to_vec();
+        self.write_work()
     }
 
     pub fn show_name_watch(&self, on: bool) -> tauri::Result<()> {
         lock(&self.line).hears_name = on;
         self.write_status()
-    }
-
-    fn write_status(&self) -> tauri::Result<()> {
-        let line = lock(&self.line).clone();
-        let status = status(line.phase, line.hears_name);
-        self.icon.set_tooltip(Some(&status))?;
-        self.status.set_text(&status)
     }
 
     pub fn show_phase(&self, phase: Phase) -> tauri::Result<()> {
@@ -176,27 +156,56 @@ impl MenuBar {
             self.icon
                 .set_icon_templated(Some(Pose::of(phase).image()))?;
         }
+        if works(before) != works(phase) {
+            self.write_work()?;
+        }
         self.write_status()?;
-        self.stop
-            .set_enabled(!matches!(phase, Phase::Resting | Phase::Done))?;
-        self.write_talk_line()
+        self.write_ask()
     }
 
     /// `None` when the shortcut could not be set up.
     pub fn show_shortcut(&self, shortcut: Option<&Shortcut>) -> tauri::Result<()> {
         lock(&self.line).shortcut = shortcut.map(shortcut::symbols).unwrap_or_default();
-        self.write_talk_line()
+        self.write_ask()
+    }
+
+    fn write_status(&self) -> tauri::Result<()> {
+        let line = lock(&self.line).clone();
+        self.icon
+            .set_tooltip(Some(status(line.phase, line.hears_name)))
     }
 
     /// The shortcut is plain text, because a real menu key would fire a second time while the menu is open.
-    fn write_talk_line(&self) -> tauri::Result<()> {
+    fn write_ask(&self) -> tauri::Result<()> {
         let line = lock(&self.line).clone();
-        self.talk.set_text(talk_line(line.phase, &line.shortcut))
+        self.ask.set_text(ask_line(line.phase, &line.shortcut))
+    }
+
+    fn write_work(&self) -> tauri::Result<()> {
+        let line = lock(&self.line).clone();
+        let mut shown = lock(&self.work);
+        for old in shown.drain(..) {
+            self.menu.remove(&old)?;
+        }
+        for (id, text, enabled) in work_lines(line.phase, &line.waits) {
+            let item = MenuItemBuilder::with_id(id, text)
+                .enabled(enabled)
+                .build(self.icon.app_handle())?;
+            self.menu.insert(&item, WORK_AT + shown.len())?;
+            shown.push(item);
+        }
+        Ok(())
     }
 }
 
+/// There is something to stop.
+fn works(phase: Phase) -> bool {
+    !matches!(phase, Phase::Resting | Phase::Done)
+}
+
 /// Id, text, and whether it can be chosen.
-fn wait_lines(waits: &[Wait]) -> Vec<(String, String, bool)> {
+fn work_lines(phase: Phase, waits: &[Wait]) -> Vec<(String, String, bool)> {
+    let stop = works(phase).then(|| ("stop".to_owned(), say!("Stop"), true));
     let lines = |wait: &Wait| {
         [
             (
@@ -211,72 +220,71 @@ fn wait_lines(waits: &[Wait]) -> Vec<(String, String, bool)> {
             ),
         ]
     };
-    waits.iter().flat_map(lines).collect()
+    stop.into_iter()
+        .chain(waits.iter().flat_map(lines))
+        .collect()
 }
 
-fn talk_line(phase: Phase, shortcut: &str) -> String {
+fn ask_line(phase: Phase, shortcut: &str) -> String {
     let action = if phase == Phase::Listening {
-        "Send what I said"
+        say!("That’s all I wanted to say")
     } else {
-        "Talk to Tip"
+        say!("Ask something")
     };
     if shortcut.is_empty() {
-        action.to_owned()
+        action
     } else {
         format!("{action} ({shortcut})")
     }
 }
 
 pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let about = AboutMetadataBuilder::new()
-        .name(Some("Tippamitt"))
-        .comments(Some("Everything stays on this Mac."))
-        .build();
-    let settings = MenuItemBuilder::with_id("settings", "Settings…")
+    let about = MenuItemBuilder::with_id("about", say!("About Tippamitt")).build(app)?;
+    let settings = MenuItemBuilder::with_id("settings", say!("Settings…"))
         .accelerator("Cmd+,")
         .build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "Quit Tippamitt")
+    let quit = MenuItemBuilder::with_id("quit", say!("Quit Tippamitt"))
         .accelerator("Cmd+Q")
         .build(app)?;
     let tippamitt = SubmenuBuilder::new(app, "Tippamitt")
-        .about(Some(about))
+        .item(&about)
         .separator()
         .item(&settings)
         .separator()
-        .hide()
-        .hide_others()
-        .show_all()
+        .hide_with_text(say!("Hide Tippamitt"))
+        .hide_others_with_text(say!("Hide Others"))
+        .show_all_with_text(say!("Show All"))
         .separator()
         .item(&quit)
         .build()?;
-    let edit = SubmenuBuilder::new(app, "Edit")
-        .undo()
-        .redo()
+    let edit = SubmenuBuilder::new(app, say!("Edit"))
+        .undo_with_text(say!("Undo"))
+        .redo_with_text(say!("Redo"))
         .separator()
-        .cut()
-        .copy()
-        .paste()
-        .select_all()
+        .cut_with_text(say!("Cut"))
+        .copy_with_text(say!("Copy"))
+        .paste_with_text(say!("Paste"))
+        .select_all_with_text(say!("Select all"))
         .build()?;
-    let window = SubmenuBuilder::new(app, "Window")
-        .minimize()
-        .maximize()
+    let window = SubmenuBuilder::new(app, say!("Window"))
+        .minimize_with_text(say!("Minimise"))
+        .maximize_with_text(say!("Zoom"))
         .separator()
-        .close_window()
+        .close_window_with_text(say!("Close window"))
         .build()?;
     MenuBuilder::new(app)
         .items(&[&tippamitt, &edit, &window])
         .build()
 }
 
-/// Both menus end up here.
+/// Both menus end up here, on the main thread.
 pub fn chosen(app: &AppHandle, id: &str) {
     let shell = app.state::<Arc<Shell>>();
     match id {
-        "talk" => shell.talk_from_menu(),
+        "open" => window::open(app, None),
+        "ask" => shell.talk_from_menu(),
         "stop" => shell.command(UiCommand::Stop),
-        "activity" => window::open(app, Some(Page::Activity)),
-        "apps" => window::open(app, Some(Page::Apps)),
+        "about" => window::open(app, Some(about_page(NSEvent::modifierFlags_class()))),
         "settings" => window::open(app, Some(Page::Settings)),
         "quit" => app.exit(0),
         other => {
@@ -284,6 +292,15 @@ pub fn chosen(app: &AppHandle, id: &str) {
                 shell.command(UiCommand::StopWaiting { id: wait.into() });
             }
         }
+    }
+}
+
+/// Whoever helps somebody has them hold Option, and is told what is inside.
+fn about_page(held: NSEventModifierFlags) -> Page {
+    if held.contains(NSEventModifierFlags::Option) {
+        Page::Support
+    } else {
+        Page::About
     }
 }
 
@@ -313,10 +330,34 @@ mod tests {
     #[test]
     fn the_menu_line_names_the_action_and_the_shortcut() {
         assert_eq!(
-            talk_line(Phase::Resting, "⌃⌥Space"),
-            "Talk to Tip (⌃⌥Space)"
+            ask_line(Phase::Resting, "⌃⇧Space"),
+            "Ask something (⌃⇧Space)"
         );
-        assert_eq!(talk_line(Phase::Listening, ""), "Send what I said");
+        assert_ne!(ask_line(Phase::Listening, ""), ask_line(Phase::Resting, ""));
+    }
+
+    #[test]
+    fn stop_is_there_whenever_there_is_something_to_stop() {
+        for phase in [
+            Phase::Listening,
+            Phase::Thinking,
+            Phase::Driving,
+            Phase::Asking,
+            Phase::Yielded,
+            Phase::Stuck,
+        ] {
+            assert_eq!(work_lines(phase, &[])[0].0, "stop", "{phase:?}");
+        }
+        for phase in [Phase::Resting, Phase::Done] {
+            assert!(work_lines(phase, &[]).is_empty());
+        }
+    }
+
+    #[test]
+    fn about_shows_the_details_only_with_option() {
+        assert_eq!(about_page(NSEventModifierFlags::empty()), Page::About);
+        assert_eq!(about_page(NSEventModifierFlags::Command), Page::About);
+        assert_eq!(about_page(NSEventModifierFlags::Option), Page::Support);
     }
 
     #[test]
@@ -326,10 +367,11 @@ mod tests {
             words: words.into(),
         };
         let long = "I’ll tell you when “".to_owned() + &"very ".repeat(40) + "long” appears";
-        let lines = wait_lines(&[
+        let two = [
             wait("w1", "I’ll click “Join” when it appears in Zoom"),
             wait("w2", &long),
-        ]);
+        ];
+        let lines = work_lines(Phase::Resting, &two);
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0].1, "I’ll click “Join” when it appears in Zoom");
         assert_eq!(
@@ -337,7 +379,7 @@ mod tests {
             ("stop-waiting:w1".into(), "Stop waiting".into(), true)
         );
         assert!(lines[2].1.chars().count() <= LONGEST + 1 && !lines[2].2);
-        assert!(wait_lines(&[]).is_empty());
+        assert_eq!(work_lines(Phase::Driving, &two).len(), 5);
     }
 
     #[test]

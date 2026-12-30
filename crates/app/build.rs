@@ -1,11 +1,7 @@
-//! Draws the menu bar poses from their SVG files, makes the sounds, and picks the web pages to embed.
+//! Draws the menu bar poses from their SVG files, and picks the web pages to embed.
 
 use resvg::{tiny_skia, usvg};
 use std::{env, fs, path::Path};
-
-#[allow(dead_code)] // The app's tests use the rest of it.
-#[path = "src/taps.rs"]
-mod taps;
 
 const POSES: [&str; 4] = ["perched", "listening", "gliding", "mitts-up"];
 /// 18 points at 2x, the size macOS gives a menu bar picture.
@@ -23,14 +19,6 @@ fn main() {
         .expect("write menu bar pose");
     }
 
-    println!("cargo:rerun-if-changed=src/taps.rs");
-    for tap in taps::Tap::ALL {
-        fs::write(
-            Path::new(&out).join(format!("{}.wav", tap.name())),
-            tap.wav(),
-        )
-        .expect("write sound");
-    }
     // The speech bridge finds Swift's concurrency library through the run path. See the build script of `voice`.
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 

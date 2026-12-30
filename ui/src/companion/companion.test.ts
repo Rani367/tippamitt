@@ -370,6 +370,24 @@ describe("other states", () => {
     expect(sent).toEqual([{ type: "submit", text: "Open Notes" }]);
   });
 
+  it("says that the microphone is still open after a request, for as long as it is", async () => {
+    const agent = open("done", "move");
+    await flush();
+    const ears = () => companion.element.querySelector<HTMLElement>(".view-done .ears")!.hidden;
+    expect(ears()).toBe(true);
+    agent.events.emit({ type: "microphone", open: true });
+    await flush();
+    expect(ears()).toBe(false);
+    agent.events.emit({ type: "microphone", open: false });
+    await flush();
+    expect(ears()).toBe(true);
+    // Waiting for his name is not the same as listening.
+    agent.events.emit({ type: "name_watch", on: true, off: null });
+    agent.events.emit({ type: "microphone", open: true });
+    await flush();
+    expect(ears()).toBe(true);
+  });
+
   it("shows nothing at rest and asks for the size of the notch", async () => {
     open("resting", "move");
     await flush();

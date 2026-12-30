@@ -462,7 +462,18 @@ impl Session {
         {
             *origin = Origin::Read;
         }
+        let is_more = self.writing.as_ref().is_some_and(|w| !w.text.is_empty());
         let record = &mut self.task.record;
+        if self.writing.is_some()
+            && let Act::Type { text, origin, .. } = &mut act
+        {
+            // It comes in pieces, and is one text.
+            if is_more && let Some(Act::Type { text: whole, .. }) = record.acts.last_mut() {
+                whole.append(text);
+                return;
+            }
+            *origin = Origin::MadeUp;
+        }
         match &act {
             Act::Open { app, .. } => record.app.clone_from(app),
             Act::OpenUrl { .. } | Act::Media { .. } => {}
@@ -624,7 +635,29 @@ impl Session {
                 (plain, first)
             }
         };
-        let mut acts = only_what_counts(&last.acts, &distilled.fresh, &distilled.drop);
+        for gap in &mut distilled.gaps {
+            // As it was typed, and not as it was said.
+            let bare = gap.trim_end_matches(['.', '!', ' ']);
+            if !request.contains(gap.as_str()) && !bare.is_empty() {
+                *gap = bare.to_string();
+            }
+        }
+        // What is said each time need not be made up as well.
+        let is_said = |n: &usize| {
+            let act = n.checked_sub(1).and_then(|i| last.acts.get(i));
+            let Some(Act::Type { text, .. }) = act else {
+                return false;
+            };
+            let text = fill(text, &[]);
+            distilled.gaps.iter().any(|gap| text.contains(gap.as_str()))
+        };
+        let fresh: Vec<usize> = distilled
+            .fresh
+            .iter()
+            .copied()
+            .filter(|n| !is_said(n))
+            .collect();
+        let mut acts = only_what_counts(&last.acts, &fresh, &distilled.drop);
         if waits(&last.words.join(". ")) && !acts.iter().any(is_wait) {
             // Nothing may go out before its time, so the model does this one, and has the steps to go by.
             acts.insert(0, some_wait());
@@ -675,7 +708,7 @@ impl Session {
             proofs: Vec::new(),
             done: Vec::new(),
             by_hand: last.by_hand,
-            made: now(),
+            made: now(""),
             stumbled: None,
             schedule: None,
             last: None,
@@ -738,11 +771,11 @@ impl Session {
         self.phase(Phase::Thinking);
         let day = json!({"type": "integer", "minimum": 0, "maximum": 6});
         let schema = json!({
-            "type": "object", "additionalProperties": false, "required": ["fits", "days", "at"],
+            "type": "object", "additionalProperties": false, "required": ["days", "at", "fits"],
             "properties": {
-                "fits": {"type": "boolean"},
                 "days": {"type": "array", "maxItems": 7, "items": day},
-                "at": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
+                "at": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+                "fits": {"type": "boolean"}
             }
         });
         let question = format!("WHEN {}\n", quote(when, 300));
@@ -1031,7 +1064,7 @@ fn is_gap(gap: &str, request: &str, acts: &[Act], by_hand: bool) -> bool {
     let one = [gap.to_string()];
     let is_typed = |a: &Act| matches!(a, Act::Type { text, .. } if fill(text, &[]) == gap);
     let was_said = has_gap(&cut(request, &one), 0) || (by_hand && acts.iter().any(is_typed));
-    let is_anew = |a: &Act| matches!(a, Act::Type { origin, .. } if *origin == Origin::Anew);
+    let is_anew = |a: &Act| matches!(a, Act::Type { origin, .. } if matches!(origin, Origin::Anew | Origin::MadeUp));
     let is_used = acts.iter().any(is_anew) || with_gaps(acts, &one) != with_gaps(acts, &[]);
     !gap.trim().is_empty() && was_said && is_used
 }

@@ -1,5 +1,6 @@
 use crate::apps;
 use crate::finding::{Finding, Stance, Until};
+use crate::fit::{self, Theirs, Unfit};
 use crate::lexicon::Kind;
 use crate::origin::Memory;
 use crate::permit::{Note, Permit, digest};
@@ -10,7 +11,7 @@ use crate::task::Task;
 use crate::text::{clean, shorten};
 use crate::url;
 use contract::{
-    AppInfo, Button, Element, Epoch, Input, Ref, Snapshot,
+    AppInfo, Button, Element, Epoch, Input, Ref, Snapshot, Target, WindowInfo,
     ui::{Approval, AskMe, Risk},
 };
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,8 @@ pub enum Verdict {
     Refuse {
         reason: String,
     },
+    /// It has no place in this request, so it does not run and nobody is asked. Another way may be fine.
+    Unfit(Unfit),
 }
 
 /// Something final that is about to happen. `verb` and `target` read as one line: "Sending", "to Sam".
@@ -150,6 +153,8 @@ pub(crate) struct Work {
     out: Vec<(String, Note)>,
     /// The list of choices that the last input opened.
     choosing: Option<Ref>,
+    /// What was open before the task began.
+    pub theirs: Theirs,
 }
 
 /// A request that waits for something, with its words and what was done for it. Only [`Gate::take_up`] can use it.
@@ -220,6 +225,18 @@ impl Gate {
     /// would, so it is not asked about. A rule of [`AppRule::Never`] still holds.
     pub fn started_in(&mut self, app: &AppInfo) {
         self.work.granted.insert(app.bundle_id.clone());
+        self.work.theirs.started_in(app);
+    }
+
+    /// Everything that was open when the person began their request. It is theirs, and stays open unless they want it
+    /// closed. What is not on this list was opened for the task, so Tip may close it again.
+    pub fn found_open(&mut self, open: &[(AppInfo, WindowInfo)]) {
+        self.work.theirs.found_open(open);
+    }
+
+    /// Why text that is still to be written has no place in this field, if so.
+    pub fn takes_no_text(&self, target: &Target, snapshot: &Snapshot) -> Option<Unfit> {
+        fit::misplaced(&self.work.task, snapshot, target, None).map(Unfit::Field)
     }
 
     /// Add more words from the person. Screen text must never reach this.
@@ -278,6 +295,7 @@ impl Gate {
     /// for snapshots and search results that are only read, so their addresses stay recognisable.
     pub fn observe(&mut self, app: &AppInfo, elements: &[Element]) {
         self.memory.observe(app, elements);
+        self.work.theirs.observe(app, elements);
     }
 
     pub fn judge(&mut self, input: Input, ctx: &Context<'_>, epoch: Epoch) -> Verdict {
@@ -288,7 +306,7 @@ impl Gate {
             };
         }
         if ctx.app.bundle_id == ctx.snapshot.app.bundle_id {
-            self.memory.observe(ctx.app, &ctx.snapshot.elements);
+            self.observe(ctx.app, &ctx.snapshot.elements);
         }
         let assessed = match self.assess(&input, ctx) {
             Ok(found) => found,
@@ -308,6 +326,10 @@ impl Gate {
             }
             Stance::Go => {}
         }
+        let is_named = self.is_named(&input, ctx);
+        if let Some(unfit) = fit::judge(&self.work.task, &self.work.theirs, &input, ctx, is_named) {
+            return Verdict::Unfit(unfit);
+        }
         let note = assessed.note(ctx.snapshot);
         let answer = self.answer(&assessed);
         // Whoever asks for one letter does not want it twice, and a planner that has lost the thread would send it again.
@@ -320,6 +342,7 @@ impl Gate {
                 let opened = opened_by(&input, ctx).filter(|_| self.asked_for_site(&input));
                 let grants = opened.into_iter().collect();
                 let after = After::new(&input, ctx);
+                self.work.theirs.runs(&input, ctx);
                 Verdict::Allow(self.issue(input, epoch, grants, note, after))
             }
             Answer::Tell => {
@@ -388,6 +411,7 @@ impl Gate {
         if still(card) != still(p.card.clone()) {
             return Err(GateError::Changed);
         }
+        self.work.theirs.runs(live, ctx);
         Ok(self.redeem(p))
     }
 
@@ -426,6 +450,19 @@ impl Gate {
         };
         url::host_of(url)
             .is_some_and(|h| self.work.task.gave_host(&h) || self.work.task.names_site(&h))
+    }
+
+    /// Whether the person spoke of what this input opens or brings to the front.
+    fn is_named(&self, input: &Input, ctx: &Context<'_>) -> bool {
+        match input {
+            Input::OpenApp { bundle_id } => {
+                let app = self.known_apps.get(bundle_id);
+                app.is_some_and(|a| self.work.task.names_app(a))
+            }
+            Input::OpenUrl { .. } => self.asked_for_site(input),
+            Input::FocusWindow { .. } => self.work.task.names_app(ctx.app),
+            _ => false,
+        }
     }
 
     fn redeem(&mut self, p: Pending) -> Permit {

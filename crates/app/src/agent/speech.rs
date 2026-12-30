@@ -1,9 +1,9 @@
 //! The microphone and the words that come from it.
 
 use super::{Core, Desk, lock, name::Waiting, shelf, words};
-use crate::{backend::Origin, sounds::Tap, types::Signal};
+use crate::{backend::Origin, sounds::Ear, types::Signal};
 use contract::{
-    ui::{Permission, UiCommand, UiEvent},
+    ui::{Permission, Phase, UiCommand, UiEvent},
     voice::{EndedReason, VoiceEvent, VoiceFailure},
 };
 use std::{
@@ -17,8 +17,8 @@ use voice::{Mode, VoiceSession};
 const NAMES_PATIENCE: Duration = Duration::from_millis(60);
 /// About sixty times a second.
 const TICK: Duration = Duration::from_millis(16);
-/// A tap that had to wait longer than this for the microphone to close would only confuse.
-const OWED: Duration = Duration::from_secs(1);
+/// How often to look whether Tip is still on screen while the microphone is open.
+const GLANCE: Duration = Duration::from_millis(250);
 
 /// What "Try again" means when nothing runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,8 +51,16 @@ pub struct Talk {
     single: bool,
     /// Tip opened the microphone by itself, which is not the person speaking up.
     unasked: bool,
+    /// It began with the talk key, which may still be down.
+    by_key: bool,
+    /// The harness knows that the person has begun the next request.
+    announced: bool,
     /// Whatever was said is to be dropped. The voice session may still be reporting it, until it opens again.
     deaf: bool,
+    /// The person has ended it, and the voice session has not said so yet.
+    is_ending: bool,
+    /// Tip asked something in that moment, so it opens again for the answer.
+    is_owed: bool,
     /// Waiting for the name, between the times of listening.
     pub name: Waiting,
 }
@@ -65,7 +73,11 @@ impl Default for Talk {
             mode: Mode::PushToTalk,
             single: false,
             unasked: false,
+            by_key: false,
+            announced: false,
             deaf: false,
+            is_ending: false,
+            is_owed: false,
             name: Waiting::default(),
         }
     }
@@ -76,9 +88,32 @@ impl Talk {
         self.stage == Stage::Closed
     }
 
-    /// The talk key may be down.
+    /// Tip has asked something. Whether the microphone can open for the answer now. If it is just closing, that is made up
+    /// for in [`Self::ended`].
+    fn may_open_for_answer(&mut self) -> bool {
+        self.is_owed = self.is_ending && !self.is_closed();
+        self.is_closed()
+    }
+
+    /// The voice session is done. Whether it has to open again, because a question came while it was closing.
+    fn ended(&mut self) -> bool {
+        self.stage = Stage::Closed;
+        self.is_ending = false;
+        std::mem::take(&mut self.is_owed)
+    }
+
+    /// The first words of another request, while the microphone was open anyway. Words during a task are for that task.
+    fn begins_next(&self, phase: Phase, words: &[&str]) -> bool {
+        let between = matches!(phase, Phase::Resting | Phase::Done | Phase::Stuck);
+        between
+            && !self.announced
+            && !self.is_closed()
+            && words.iter().any(|w| !w.trim().is_empty())
+    }
+
+    /// The talk key may be down. It repeats like any other key, which must not count as taking over.
     pub fn holds_key(&self) -> bool {
-        !self.is_closed() && self.mode == Mode::PushToTalk
+        !self.is_closed() && (self.mode == Mode::PushToTalk || self.by_key)
     }
 
     /// The name was heard, and the microphone that was open for it now listens to the person. False if the shortcut came at
@@ -91,7 +126,24 @@ impl Talk {
         self.number += 1;
         (self.stage, self.mode) = (Stage::Open, Mode::HandsFree);
         (self.single, self.unasked, self.deaf) = (!hands_free, false, false);
+        (self.by_key, self.is_ending, self.is_owed) = (false, false, false);
         true
+    }
+}
+
+/// Whether Tip has been on screen, and has left.
+#[derive(Default)]
+struct Visit {
+    was_there: bool,
+    /// He has listened since the key went down.
+    listened: bool,
+}
+
+impl Visit {
+    fn is_over(&mut self, phase: Phase) -> bool {
+        self.was_there |= phase != Phase::Resting;
+        self.listened |= phase == Phase::Listening;
+        self.was_there && phase == Phase::Resting
     }
 }
 
@@ -99,7 +151,8 @@ impl Core {
     /// The person wants to speak. Letting go of the key ends it, or a silence when there is no key to let go of.
     pub(super) fn listen(self: &Arc<Self>, desk: &mut Desk, from: Origin) {
         let hands_free = lock(&self.settings).hands_free;
-        let key = from == Origin::Shortcut && !hands_free;
+        let from_page = from == Origin::Page;
+        let key = !from_page && !hands_free;
         desk.talk.mode = if key {
             Mode::PushToTalk
         } else {
@@ -107,34 +160,46 @@ impl Core {
         };
         desk.talk.single = !key && (!hands_free || desk.practice);
         desk.talk.unasked = false;
-        self.tap(desk, Tap::Listening);
-        self.open_microphone(desk);
+        desk.talk.by_key = from == Origin::Shortcut;
+        // Whoever presses the key wants to speak at once, and the microphone never waits for a sound. The hollow is the
+        // answer. After a click there is time for one.
+        let mut from = Instant::now();
+        if from_page {
+            let cue = desk.cues.wakes(from);
+            self.play(desk, cue);
+            from = desk.words_from;
+        }
+        self.open_microphone(desk, from);
     }
 
     /// In hands-free mode a question can be answered by simply speaking, also after a long task.
     pub(super) fn listen_for_answer(self: &Arc<Self>, desk: &mut Desk) {
         let hands_free = lock(&self.settings).hands_free;
-        if hands_free && desk.by_voice && desk.talk.is_closed() && !desk.practice {
+        if hands_free && desk.by_voice && !desk.practice && desk.talk.may_open_for_answer() {
             desk.talk.mode = Mode::HandsFree;
             (desk.talk.single, desk.talk.unasked) = (false, true);
-            self.open_microphone(desk);
+            desk.talk.by_key = false;
+            // The sound of the question is one that an open microphone may hear.
+            self.open_microphone(desk, Instant::now());
         }
     }
 
-    /// Opens it after the tap has died away, with the names that are on screen now if they are there in time.
-    fn open_microphone(self: &Arc<Self>, desk: &mut Desk) {
+    /// Opens it at this time, with the names that are on screen now if they are there soon after.
+    fn open_microphone(self: &Arc<Self>, desk: &mut Desk, from: Instant) {
         desk.talk.number += 1;
         desk.talk.stage = Stage::Opening { finish: false };
+        (desk.talk.is_ending, desk.talk.is_owed) = (false, false);
         self.watch_person(desk);
-        let (number, quiet) = (desk.talk.number, desk.loud_until);
+        let number = desk.talk.number;
+        self.sounds.ear(Ear::Opening);
         let core = self.clone();
         self.runtime.spawn(async move {
             let mut names = core.look_for_words();
-            let patience = quiet
+            let patience = from
                 .saturating_duration_since(Instant::now())
                 .max(NAMES_PATIENCE);
             let found = tokio::time::timeout(patience, &mut names).await;
-            tokio::time::sleep_until(quiet.into()).await;
+            tokio::time::sleep_until(from.into()).await;
             let late = found.is_err();
             if let Ok(Ok(words)) = found {
                 lock(&core.desk).words = words;
@@ -156,12 +221,20 @@ impl Core {
             return;
         }
         desk.talk.stage = Stage::Open;
-        let (words, mode) = (desk.words.clone(), desk.talk.mode);
+        let (words, mode, unasked) = (desk.words.clone(), desk.talk.mode, desk.talk.unasked);
         let started = self.with_voice(|voice| {
             voice.set_vocabulary(words)?;
-            voice.start(mode)?;
+            if unasked {
+                // The question may still be read out.
+                voice.join(mode)?;
+            } else {
+                voice.start(mode)?;
+            }
             if finish { voice.finish() } else { Ok(()) }
         });
+        if started {
+            self.leave_with_tip(&desk);
+        }
         if !started {
             drop(desk);
             // Nothing else would ever end this.
@@ -172,6 +245,21 @@ impl Core {
             self.heard(VoiceEvent::Ended {
                 reason: EndedReason::Failed,
             });
+        }
+    }
+
+    /// A microphone that stays open for the next request does so only while Tip is on screen.
+    fn leave_with_tip(self: &Arc<Self>, desk: &Desk) {
+        let Talk {
+            number,
+            mode,
+            single,
+            ..
+        } = desk.talk;
+        if mode == Mode::HandsFree && !single && !desk.practice {
+            let core = self.clone();
+            self.runtime
+                .spawn(async move { core.close_when_tip_leaves(number).await });
         }
     }
 
@@ -202,12 +290,26 @@ impl Core {
         });
     }
 
+    /// The key turned out to be held, so it decides when the person is finished, and not a pause.
+    pub(super) fn hold(&self, desk: &mut Desk) {
+        if !desk.talk.by_key || desk.talk.mode == Mode::PushToTalk || desk.talk.is_closed() {
+            return;
+        }
+        desk.talk.mode = Mode::PushToTalk;
+        // One that is still opening starts that way.
+        if desk.talk.stage == Stage::Open {
+            self.with_voice(VoiceSession::hold);
+        }
+    }
+
     /// The key is up. What was said still counts.
     pub(super) fn finish_listening(&self, desk: &mut Desk) {
+        desk.talk.by_key = false;
         match &mut desk.talk.stage {
             Stage::Closed => {}
             Stage::Opening { finish } => *finish = true,
             Stage::Open => {
+                desk.talk.is_ending = true;
                 self.with_voice(VoiceSession::finish);
             }
         }
@@ -217,8 +319,10 @@ impl Core {
     pub(super) fn close_microphone(&self, desk: &mut Desk) {
         desk.talk.number += 1;
         desk.talk.stage = Stage::Closed;
+        (desk.talk.is_ending, desk.talk.is_owed) = (false, false);
         desk.talk.deaf = true;
         self.with_voice(VoiceSession::stop);
+        self.ear_is_closed();
     }
 
     /// Typed words take the place of spoken ones. A hands-free microphone stays open for the next request.
@@ -286,6 +390,10 @@ impl Core {
             // The recogniser works on its own thread, and this was on its way when the person stopped.
             return;
         }
+        if matches!(event, VoiceEvent::Final { .. } | VoiceEvent::Ended { .. }) {
+            (desk.talk.announced, desk.talk.by_key) = (false, false);
+        }
+        let mut is_owed = false;
         match &event {
             // Nobody speaks up yet, so this is nothing for the harness. The microphone is open all the same, and the pages
             // say so.
@@ -298,6 +406,7 @@ impl Core {
                 return self.publish(desk, UiEvent::Microphone { open: *open });
             }
             VoiceEvent::Called => return self.called(desk),
+            VoiceEvent::Talking { on } => self.sounds.tip(*on),
             VoiceEvent::Mic { open } => {
                 desk.talk.deaf &= !open;
                 self.show_microphone(desk, *open);
@@ -311,7 +420,8 @@ impl Core {
             }
             // Starting again replaces the end, so this is about the last start.
             VoiceEvent::Ended { .. } if desk.talk.stage == Stage::Open => {
-                desk.talk.stage = Stage::Closed;
+                is_owed = desk.talk.ended();
+                self.ear_is_closed();
                 self.watch_person(desk);
             }
             _ => {}
@@ -320,6 +430,19 @@ impl Core {
             return self.rehearsed(desk, event);
         }
         match &event {
+            // The next request, with nothing pressed for it. From here on it is like the first one: Tip shows that it
+            // listens, and gets ready.
+            VoiceEvent::Partial {
+                committed,
+                tentative,
+            } if desk
+                .talk
+                .begins_next(desk.director.phase(), &[committed, tentative]) =>
+            {
+                desk.talk.announced = true;
+                self.brain.wake();
+                self.harness.command(UiCommand::StartListening);
+            }
             VoiceEvent::Final { text } => {
                 desk.by_voice = true;
                 if !desk.director.in_task() {
@@ -347,7 +470,8 @@ impl Core {
         );
         self.harness.voice(event);
         // "Stop" has to work for as long as Tip does.
-        if idle && desk.director.in_task() {
+        let is_asked = desk.director.phase() == Phase::Asking;
+        if (idle && desk.director.in_task()) || (is_owed && is_asked) {
             self.listen_for_answer(desk);
         }
     }
@@ -369,6 +493,7 @@ impl Core {
         self.harness.command(UiCommand::StartListening);
         self.show_microphone(desk, true);
         self.harness.voice(VoiceEvent::Mic { open: true });
+        self.leave_with_tip(desk);
     }
 
     fn rehearsed(self: &Arc<Self>, desk: &mut Desk, event: VoiceEvent) {
@@ -416,14 +541,43 @@ impl Core {
 
     fn show_microphone(self: &Arc<Self>, desk: &mut Desk, open: bool) {
         self.mic.store(open, Ordering::SeqCst);
+        self.sounds.ear(if open { Ear::Open } else { Ear::Closed });
         self.publish(desk, UiEvent::Microphone { open });
         if open {
             let core = self.clone();
             self.runtime.spawn(async move { core.show_levels().await });
-        } else if let Some((tap, since)) = desk.owed.take()
-            && since.elapsed() < OWED
-        {
-            self.tap(desk, tap);
+        }
+    }
+
+    /// For one that never opened. An open one says itself when it is closed.
+    fn ear_is_closed(&self) {
+        if !self.mic.load(Ordering::SeqCst) {
+            self.sounds.ear(Ear::Closed);
+        }
+    }
+
+    /// Hands-free listening ends when Tip leaves the screen after a request. Nobody should be heard by somebody they
+    /// cannot see.
+    async fn close_when_tip_leaves(self: Arc<Self>, number: u64) {
+        let mut visit = Visit::default();
+        loop {
+            tokio::time::sleep(GLANCE).await;
+            let mut desk = lock(&self.desk);
+            if desk.talk.number != number || desk.talk.is_closed() || desk.practice {
+                return;
+            }
+            let phase = desk.director.phase();
+            if visit.is_over(phase) {
+                return self.finish_listening(&mut desk);
+            }
+            // A short press never says that it is over. Once Tip works again, it is, and the person's hands count.
+            if desk.talk.by_key
+                && visit.listened
+                && matches!(phase, Phase::Thinking | Phase::Driving)
+            {
+                desk.talk.by_key = false;
+                self.watch_person(&desk);
+            }
         }
     }
 
@@ -498,5 +652,76 @@ mod tests {
         talk.name.on = false;
         assert!(!talk.name.takes_microphone(true), "and this is the other");
         assert!(!Talk::default().is_called(false));
+    }
+
+    #[test]
+    fn listening_ends_when_tip_leaves_and_not_before_he_came() {
+        let mut visit = Visit::default();
+        let over = [
+            Phase::Resting,
+            Phase::Listening,
+            Phase::Thinking,
+            Phase::Done,
+            Phase::Resting,
+        ]
+        .map(|phase| visit.is_over(phase));
+        assert_eq!(over, [false, false, false, false, true]);
+        assert!(visit.listened);
+    }
+
+    /// Both happen within milliseconds of each other, and on a busy Mac in either order.
+    #[test]
+    fn a_question_that_comes_while_the_microphone_closes_opens_it_again() {
+        let open = || Talk {
+            stage: Stage::Open,
+            mode: Mode::HandsFree,
+            ..Talk::default()
+        };
+        let mut talk = open();
+        talk.is_ending = true;
+        assert!(!talk.may_open_for_answer(), "not yet");
+        assert!(talk.ended() && talk.is_closed());
+        assert!(talk.may_open_for_answer() && !talk.ended(), "only once");
+        // Whoever closes it while a question stands does not want to be heard.
+        let mut talk = open();
+        assert!(!talk.may_open_for_answer());
+        talk.is_ending = true;
+        assert!(!talk.ended());
+    }
+
+    #[test]
+    fn the_next_request_is_announced_once_and_only_between_tasks() {
+        let mut talk = Talk {
+            stage: Stage::Open,
+            mode: Mode::HandsFree,
+            ..Talk::default()
+        };
+        for phase in [Phase::Done, Phase::Stuck, Phase::Resting] {
+            assert!(talk.begins_next(phase, &["", "open"]), "{phase:?}");
+        }
+        for phase in [Phase::Driving, Phase::Asking, Phase::Listening] {
+            assert!(!talk.begins_next(phase, &["", "open"]), "{phase:?}");
+        }
+        assert!(!talk.begins_next(Phase::Done, &["", " "]), "no words yet");
+        talk.announced = true;
+        assert!(!talk.begins_next(Phase::Done, &["open", "Safari"]));
+    }
+
+    #[test]
+    fn the_held_key_is_no_hand_on_the_mac_in_either_mode() {
+        for mode in [Mode::PushToTalk, Mode::HandsFree] {
+            let mut talk = Talk {
+                stage: Stage::Open,
+                mode,
+                by_key: true,
+                ..Talk::default()
+            };
+            assert!(talk.holds_key(), "{mode:?}");
+            talk.by_key = false;
+            // Without a key nobody holds one, although the microphone stays open.
+            assert_eq!(talk.holds_key(), mode == Mode::PushToTalk);
+            talk.stage = Stage::Closed;
+            assert!(!talk.holds_key());
+        }
     }
 }

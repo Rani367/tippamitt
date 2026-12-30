@@ -120,6 +120,10 @@
 .dialog::backdrop { background: rgb(28 34 51 / 0.55); }
 .dialog h2 { outline: none; }
 .dialog-body { display: grid; gap: var(--s3); margin-top: var(--s3); }
+/* What does not fit scrolls, and the buttons stay in view. */
+.dialog[open] { display: flex; flex-direction: column; }
+.dialog > * { flex: none; }
+.dialog > .dialog-body { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; margin-inline: -0.375rem; padding-inline: 0.375rem; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); margin-top: var(--s5); }
 
 @media (prefers-reduced-motion: reduce) {

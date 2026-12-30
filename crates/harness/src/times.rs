@@ -1,6 +1,6 @@
 //! Times of day and how long something takes, as people say them and as a calendar shows them.
 
-use crate::days::is_on;
+use crate::days::{is_on, names_a_day};
 use crate::words::telling;
 use chrono::NaiveDate;
 use policy::normalise;
@@ -135,7 +135,14 @@ fn is_same(a: u32, b: u32) -> bool {
 
 /// Part of a quick entry that was not understood stays in the name of what came of it, as in "Swimming 45 min".
 fn has_leftovers(title: &str) -> bool {
-    length(title).is_some() || !times(title).is_empty()
+    const UNITS: &[&str] = &["m", "min", "mins", "h", "hr", "hrs", "std"];
+    let normal = normalise(title);
+    // "45min", without a space.
+    let is_length = |w: &str| {
+        let unit = w.trim_start_matches(|c: char| c.is_ascii_digit());
+        unit.len() < w.len() && UNITS.contains(&unit)
+    };
+    length(title).is_some() || !times(title).is_empty() || normal.split(' ').any(is_length)
 }
 
 /// What stands in quotation marks.
@@ -147,6 +154,37 @@ fn quoted(need: &str) -> Vec<String> {
 
 pub fn is_entry(says: &str) -> bool {
     span(says).is_some()
+}
+
+/// Whether something was made that is just what this need says: its name, its day, its beginning, and its end or how long
+/// it takes. Then nobody has to be asked whether it is so. `day` is the one that the person has named. Only if they said
+/// nothing in the whole `request` about how long it is, any end will do.
+pub fn is_just_that<'a>(
+    need: &str,
+    request: &str,
+    day: (&str, NaiveDate),
+    mut made: impl Iterator<Item = Entry<'a>>,
+) -> bool {
+    let about = telling(need);
+    let (wanted, long, names) = (times(need), length(need), quoted(need));
+    let Some(start) = wanted.first() else {
+        return false;
+    };
+    made.any(|Entry { title, says, place }| {
+        let Some(is) = span(says).filter(|_| span(title).is_none()) else {
+            return false;
+        };
+        let called = telling(title);
+        let is_it = !called.is_empty()
+            && called.iter().all(|w| about.contains(w))
+            && names.iter().all(|n| *n == normalise(title));
+        let ends = match (wanted.get(1), long) {
+            (Some(end), _) => is_same(*end, is.end),
+            (None, Some(long)) => is.start + long == is.end,
+            (None, None) => length(request).is_none() && times(request).len() < 2,
+        };
+        is_it && is_same(*start, is.start) && ends && names_a_day(place) && is_on(place, day.1)
+    })
 }
 
 /// Something with a beginning and an end was made or changed for this need, and it is at another time, or its name holds
@@ -178,11 +216,15 @@ pub fn wrong_entry<'a>(
         {
             return None;
         }
-        wrong = Some(if is_day {
+        let mut now = if is_day {
             says.trim().to_string()
         } else {
             format!("{} on {place}", says.trim())
-        });
+        };
+        if has_leftovers(title) {
+            now.push_str(", with a time in its name");
+        }
+        wrong = Some(now);
     }
     wrong
 }
@@ -234,6 +276,8 @@ mod tests {
         assert!(on("Start date 06/05/2026")(need, &[right]).is_some());
         let told = on("Wednesday 6 May, today")(need, &[right]).unwrap();
         assert!(told.ends_with("on Wednesday 6 May, today"), "{told}");
+        let tight = ("Swimming 45min", "Swimming 45min, 17:00 to 17:45");
+        assert!(check(need, &[tight]).is_some_and(|w| w.contains("in its name")));
         for wrong in [late, long, messy] {
             assert!(check(need, &[wrong]).is_some(), "{wrong:?}");
             assert_eq!(check(need, &[wrong, right]), None, "it was put right");
@@ -252,6 +296,45 @@ mod tests {
         );
         assert_eq!(check(need, &[("Lunch", "Lunch, 12:00 to 13:00")]), None);
         assert_eq!(check(need, &[("Lee", "Lee 09:12 about swimming")]), None);
+        // Only what fits in every way needs nobody's word.
+        let day = ("tomorrow", NaiveDate::from_ymd_opt(2026, 5, 7).unwrap());
+        let is_it = |need: &str, (title, says): (&'static str, &'static str), place| {
+            let request = "swimming tomorrow at 17:00 for 45 minutes";
+            is_just_that(
+                need,
+                request,
+                day,
+                [Entry { title, says, place }].into_iter(),
+            )
+        };
+        let (title, says) = right;
+        let made = [Entry {
+            title,
+            says,
+            place: "Thursday 7 May",
+        }];
+        let short = "swimming tomorrow at 5 pm";
+        assert!(is_just_that(short, short, day, made.into_iter()));
+        assert!(is_it(need, right, "Thursday 7 May"));
+        assert!(is_it(
+            "Swimming on 7 May, 5 pm to 5:45 pm",
+            right,
+            "Thursday 7 May"
+        ));
+        for (need, entry, place) in [
+            (need, right, "a pool"),
+            (need, right, "Friday 8 May"),
+            (need, late, "Thursday 7 May"),
+            (need, long, "Thursday 7 May"),
+            ("swimming tomorrow at 17:00", right, "Thursday 7 May"),
+            (
+                "lunch tomorrow at 17:00 for 45 minutes",
+                right,
+                "Thursday 7 May",
+            ),
+        ] {
+            assert!(!is_it(need, entry, place), "{need} {entry:?} {place}");
+        }
         let note = "Pool Swimming from 11:00 to 15:00";
         assert_eq!(check(need, &[(note, note)]), None, "a line of a list");
     }

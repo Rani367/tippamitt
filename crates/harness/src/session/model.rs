@@ -8,6 +8,7 @@ use super::{
 };
 use crate::ask::AskError;
 use crate::context::Context;
+use crate::days::weekday;
 use crate::fastpath::{self, same_words};
 use crate::grammar::Thought;
 use crate::journal::Event;
@@ -35,18 +36,23 @@ pub(super) struct Ahead {
     context: Context,
     shown: Option<Arc<Snapshot>>,
     told: Vec<WindowRef>,
+    /// The window of which it has a picture.
+    pictured: Option<WindowRef>,
     generation: Generation,
 }
 
 /// The time the person said something, as the model sees it. Counting days is easy to get wrong, so the next one is
-/// written out.
-pub(super) fn now() -> String {
+/// written out, and so is a day of the week that they name.
+pub(super) fn now(words: &str) -> String {
     let now = chrono::Local::now();
     let next = now.date_naive() + chrono::Days::new(1);
+    let named = weekday(words, now.date_naive()).filter(|(_, day)| *day != next);
+    let named = named.map(|(name, day)| format!(", {name} is {}", day.format("%Y-%m-%d")));
     format!(
-        "{}, tomorrow is {}",
+        "{}, tomorrow is {}{}",
         now.format("%A %Y-%m-%d %H:%M"),
-        next.format("%A %Y-%m-%d")
+        next.format("%A %Y-%m-%d"),
+        named.unwrap_or_default()
     )
 }
 
@@ -99,6 +105,14 @@ impl Session {
         };
         let mut context = self.context.clone();
         context.screen(self.describe_screen(&screen));
+        let mut pictured = self.pictured;
+        if let Some((window, sight)) = self.sight_between(&screen).await {
+            pictured = Some(window);
+            context.screen(sight.describe());
+            if let Some(png) = sight.png {
+                context.picture(png);
+            }
+        }
         let open = self.open_windows().await;
         let told = match self.describe_windows(open) {
             Some((text, refs)) => {
@@ -108,7 +122,8 @@ impl Session {
             None => self.told.clone(),
         };
         context.sync(&self.world.shelf.memory(), words);
-        context.task(words, &now(), asked(is_lesson, self.language.as_deref()));
+        let asked = asked(words, is_lesson, Some(&screen), self.language.as_deref());
+        context.task(words, &now(words), asked);
         hint(&mut context, &self.world.shelf.routines(), words);
         context.screen(hints(&[words.to_string()], &screen));
         let thought = if has_parts(words) {
@@ -116,7 +131,8 @@ impl Session {
         } else {
             Thought::None
         };
-        self.begin_ahead(words, context, thought, Some(screen), told);
+        let form = self.form(thought, is_lesson, words, Some(&screen));
+        self.begin_ahead(words, context, form, Some(screen), (told, pictured));
     }
 
     /// The person paused while correcting a running task.
@@ -138,25 +154,33 @@ impl Session {
         context.correction(words, &self.done_so_far());
         context.result(self.switch_note(words));
         let (shown, told) = (self.shown.clone(), self.told.clone());
-        self.begin_ahead(words, context, Thought::Think, shown, told);
+        let pictured = self.pictured;
+        let form = self.form(
+            Thought::Think,
+            self.task.lesson.is_on,
+            words,
+            shown.as_deref(),
+        );
+        self.begin_ahead(words, context, form, shown, (told, pictured));
     }
 
     fn begin_ahead(
         &mut self,
         words: &str,
         mut context: Context,
-        thought: Thought,
+        form: serde_json::Value,
         shown: Option<Arc<Snapshot>>,
-        told: Vec<WindowRef>,
+        (told, pictured): (Vec<WindowRef>, Option<WindowRef>),
     ) {
         let mut request = context.request();
-        request.schema = Some(self.form(thought, shown.as_deref()));
+        request.schema = Some(form);
         self.ahead = Some(Ahead {
             words: words.to_string(),
             generation: self.generate(request),
             context,
             shown,
             told,
+            pictured,
         });
     }
 
@@ -191,6 +215,7 @@ impl Session {
         self.known.extend(refs);
         self.shown = ahead.shown;
         self.told = ahead.told;
+        self.pictured = ahead.pictured;
         self.next = Some(ahead.generation);
         true
     }

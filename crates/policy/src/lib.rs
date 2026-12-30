@@ -8,6 +8,7 @@ mod apps;
 mod asked;
 mod entity;
 mod finding;
+mod fit;
 mod gate;
 mod keys;
 mod lexicon;
@@ -24,10 +25,11 @@ mod url;
 
 pub use entity::redact;
 pub use finding::Until;
+pub use fit::Unfit;
 pub use gate::{AppRule, Aside, Context, Gate, GateError, HeadsUp, Verdict};
 pub use permit::{Note, Permit};
 pub use place::{Place, place_of};
-pub use scene::{finds, only_moves_about};
+pub use scene::{finds, is_address_line, only_moves_about};
 pub use secret::{holds_secret, names_secret, shield, speaks_of_signing_in};
 pub use task::{
     asks_for_a_change, asks_for_leave, asks_to_create, asks_to_reach_others, asks_to_remove,

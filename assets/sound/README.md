@@ -145,3 +145,28 @@ What is said about tone comes from measurements and spectra, not from listening.
 - **Loudness and peaks** agree with ffmpeg's meter: `dusk` is at -18.0 LUFS with a true peak of -4.2 dB.
 
 Nobody has listened to it yet. What numbers cannot tell: whether the old piano is charming or tired, whether the slurs convince, and whether the room feels warm.
+
+## Into the app
+
+`crates/app/bundle/build.sh` packs `effects/` and `music/` with `cargo run --release -p sound --bin sound-pack -- assets/sound OUT`. It checks every file after packing, and refuses more than 25 MB. Without a folder `music` there is no music, and everything else works.
+
+`music/` holds `tour-1.wav` to `tour-6.wav`, `lift-1.wav` to `lift-5.wav` and `leap.wav`, and the numbers from the composer's notes in `notes.json`:
+
+```json
+{
+  "tempo": 66,
+  "beats": 4,
+  "loops": { "tour-1": [0, 1396364] },
+  "lifts": { "lift-1": 2 },
+  "lands": 96000
+}
+```
+
+| | |
+|---|---|
+| `tempo`, `beats` | Beats a minute and beats in a bar, the same everywhere |
+| `loops` | The first sample of a loop and the one after its last. Left out, it is the whole file. A loop needs whole bars, to within 1 ms |
+| `lifts` | Bars after which the next loop begins. Left out, as many as fit. The rest of the file rings on over it |
+| `lands` | The sample of `leap.wav` at which Tip lands. He flies for 1.25 s, so the piece is entered 60,000 samples before that |
+
+`lift-3` lies between stops 3 and 4, and is used in both directions. A long way uses only the lift beside the stop where it ends. `signature.wav` is left out, because nothing in the app plays it yet. The music plays 6 dB below its own loudness, so that the small sounds are heard over it (`GAIN` in `crates/sound/src/score.rs`).

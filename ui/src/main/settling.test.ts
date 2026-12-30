@@ -1,34 +1,31 @@
 import { describe, expect, it } from "vitest";
-import type { DownloadProgress, Hardware, Model } from "../shared/bridge.ts";
-import { type Parts, settling } from "./settling.ts";
+import type { Settle } from "../onboarding/settle.ts";
+import { settling } from "./settling.ts";
 
-const model = (patch: Partial<Model> = {}): Model => ({ kind: "agent", id: "m", name: "Holo4 35B (IQ3_M)", source: "huggingface.co/x", license: "MIT", download_bytes: 20e9, memory_gb: 21, recommended: true, fits: true, note: "", state: "available", active: false, ...patch });
-const mac: Hardware = { chip: "Apple M5", memory_gb: 32, free_disk_gb: 400, macos: "27.3", supported: true, engine_modes: true, expectation: "Fine." };
-const at = (done: number): Parts["progress"] => new Map<string, DownloadProgress>([["m", { id: "m", state: "downloading", done_bytes: done, total_bytes: 20e9, bytes_per_second: 100e6, error: "HTTP 503 from huggingface.co" }]]);
-const see = (parts: Partial<Parts>) => settling({ models: [model()], progress: new Map(), engine: null, mac, ...parts });
+const ready = { state: "ready", name: "Splash", detail: "" } as const;
+const failed = { state: "failed", name: "Splash", detail: "exit status 1" } as const;
 
-describe("settling in", () => {
+describe("settling in, under Tip", () => {
   it("says nothing while Tip has what he needs, or before anything is known", () => {
-    expect(see({ models: null })).toBeNull();
-    expect(see({ models: [model({ state: "ready", active: true })], engine: { state: "stopped", name: "Splash", detail: "" } })).toBeNull();
+    expect(settling({ state: "unknown" }, null)).toBeNull();
+    expect(settling({ state: "here" }, ready)).toBeNull();
   });
 
   it("starts with one button, and shows time and not parts", () => {
-    expect(see({})).toMatchObject({ words: "Tip needs 20 GB of room and a few minutes to settle in.", action: { label: "Settle in", does: "fetch", id: "m" } });
-    expect(see({ models: [model({ state: "downloading" })], progress: at(5e9) })).toMatchObject({ title: "Settling in", words: "About 3 minutes left.", share: 0.25, action: null });
+    expect(settling({ state: "new", room: "21 GB" }, null)).toMatchObject({ words: "Tip needs about 21 GB of room, and a while to settle in.", action: { label: "Settle in", does: "begin" } });
+    expect(settling({ state: "coming", share: 0.25, left: "about 3 minutes left", cut: false }, null)).toMatchObject({ title: "Settling in", words: "About 3 minutes left.", share: 0.25, action: null });
+    expect(settling({ state: "coming", share: 0.25, left: null, cut: true }, null)).toMatchObject({ words: "Waiting for the internet.", action: null });
   });
 
   it("names the one thing that helps", () => {
-    expect(see({ models: [model({ state: "failed" })], progress: at(5e9) })?.action).toMatchObject({ label: "Carry on", does: "fetch" });
-    expect(see({ models: [model({ state: "failed" })], progress: at(5e9), mac: { ...mac, free_disk_gb: 4 } })).toMatchObject({ title: "Your disk is full", words: "Make 12 GB of room, and Tip carries on." });
-    expect(see({ models: [model({ state: "ready", active: true })], engine: { state: "failed", name: "Splash", detail: "exit status 1" } })?.action).toMatchObject({ does: "start", id: "m" });
-    expect(see({ mac: { ...mac, supported: false, expectation: "This Mac has an Intel chip." } })).toMatchObject({ words: "This Mac has an Intel chip.", action: null });
+    expect(settling({ state: "full", missing: "12 GB" }, null)).toMatchObject({ words: "Make 12 GB of room, and Tip carries on.", action: { does: "storage" } });
+    expect(settling({ state: "costly", rest: "21 GB" }, null)).toMatchObject({ title: "Waiting for Wi-Fi", action: { does: "anyway" } });
+    expect(settling({ state: "here" }, failed)?.action).toMatchObject({ does: "wake" });
+    expect(settling({ state: "damaged" }, null)?.words).toContain("Install it again");
   });
 
   it("never shows machinery, whatever happens", () => {
-    for (const state of ["available", "queued", "downloading", "paused", "checking", "failed", "ready"] as const) {
-      const shown = JSON.stringify({ ...see({ models: [model({ state })], progress: at(5e9) }), action: null });
-      expect(shown).not.toMatch(/Holo|35B|huggingface|HTTP|Splash|model/i);
-    }
+    const all: Settle[] = [{ state: "unfit", old: true }, { state: "new", room: "21 GB" }, { state: "full", missing: "2 GB" }, { state: "costly", rest: "21 GB" }, { state: "damaged" }, { state: "coming", share: 0.5, left: null, cut: false }, { state: "here" }];
+    for (const now of all) expect(JSON.stringify(settling(now, failed))).not.toMatch(/Splash|exit|model|engine|download/i);
   });
 });

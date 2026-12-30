@@ -2,6 +2,7 @@
 
 mod engine;
 mod front;
+mod own;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "parakeet")]
@@ -9,14 +10,16 @@ mod upgrade;
 mod waiting;
 
 pub use engine::{FINAL_LIMIT, Mode, Parts, SessionConfig};
+pub use own::OwnSounds;
 
 use crate::name::{AppleNameCheck, NameCheck};
+use crate::recognizer::Pair;
 #[cfg(feature = "phonon")]
 use crate::speaker::Phonon;
 use crate::speaker::Polyglot;
 use crate::{
-    AppleRecognizer, AppleSynthesizer, EnergyVad, LevelMeter, Microphone, PlayerSpeaker,
-    Recognizer, Speakers, TextTurn, VoiceError,
+    AppleSynthesizer, EnergyVad, LevelMeter, Microphone, PlayerSpeaker, Recognizer, Speakers,
+    TextTurn, VoiceError,
 };
 #[cfg(feature = "parakeet")]
 use crate::{SpeechModels, Stage, TurnModel, VoiceActivity};
@@ -46,6 +49,9 @@ pub(crate) enum Part {
 enum Command {
     WarmUp,
     Start(Mode),
+    Join(Mode),
+    Share(Box<dyn OwnSounds>),
+    Hold,
     Finish,
     Stop,
     Say(String, Option<String>),
@@ -104,7 +110,7 @@ impl VoiceSession {
         let speaker = PlayerSpeaker::new(Box::new(voice), Box::new(Speakers::default()));
         let parts = Parts {
             input: Box::new(Microphone::default()),
-            recognizer: Box::new(AppleRecognizer::new(vec![locale.into()])),
+            recognizer: Box::new(Pair::apple(vec![locale.into()])),
             speaker: Box::new(speaker.speaking(locale)),
             activity: Box::new(EnergyVad::new()),
             turn: Box::new(TextTurn),
@@ -185,6 +191,24 @@ impl VoiceSession {
     /// Opens the microphone, and silences the app if it is talking.
     pub fn start(&self, mode: Mode) -> Result<(), VoiceError> {
         self.send(Command::Start(mode))
+    }
+
+    /// Opens the microphone while the app may go on talking, for example to hear the answer to a question that is
+    /// being asked out loud. The app's own voice is taken out of the sound.
+    pub fn join(&self, mode: Mode) -> Result<(), VoiceError> {
+        self.send(Command::Join(mode))
+    }
+
+    /// Takes the sounds that the app plays by itself out of what the microphone hears, and tells them when the person
+    /// speaks.
+    pub fn share(&self, sounds: Box<dyn OwnSounds>) -> Result<(), VoiceError> {
+        self.send(Command::Share(sounds))
+    }
+
+    /// The key that began this stays down. From now on only [`finish`](Self::finish) ends the turn, and no pause does.
+    /// Everything that was said since the microphone opened belongs to it.
+    pub fn hold(&self) -> Result<(), VoiceError> {
+        self.send(Command::Hold)
     }
 
     /// The person let go of the key: close the microphone and transcribe what was said.
@@ -318,15 +342,22 @@ impl Worker {
 
     fn obey(&mut self, command: Command, now: Instant) {
         let engine = &mut self.engine;
+        let hush = !matches!(command, Command::Join(_));
         match command {
             Command::WarmUp => engine.warm_up(),
-            Command::Start(mode) => {
+            Command::Start(mode) | Command::Join(mode) => {
                 #[cfg(feature = "parakeet")]
                 if let Some(upgrade) = &mut self.upgrade {
                     upgrade.check(engine);
                 }
-                engine.start(mode, now);
+                if hush {
+                    engine.start(mode, now);
+                } else {
+                    engine.join(mode, now);
+                }
             }
+            Command::Share(sounds) => engine.share(sounds),
+            Command::Hold => engine.hold(now),
             Command::Finish => engine.finish(now),
             Command::Stop => engine.stop(now),
             Command::Say(text, language) => engine.say(&text, language.as_deref()),
@@ -338,7 +369,7 @@ impl Worker {
                 if let Some(upgrade) = &mut self.upgrade {
                     return upgrade.set_languages(languages, engine);
                 }
-                engine.adopt(Part::Recognizer(Box::new(AppleRecognizer::new(languages))));
+                engine.adopt(Part::Recognizer(Box::new(Pair::apple(languages))));
             }
             #[cfg(feature = "parakeet")]
             Command::Models(models) => {

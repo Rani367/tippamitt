@@ -326,7 +326,8 @@ pub fn tell(input: &Input, element: Option<&Element>, said: &[String]) -> Told {
             let text = shorten(&clean(text), 80);
             one(match (is_theirs, mode) {
                 (true, TypeMode::Insert) => say!("Type “{text}”", text = text),
-                (true, TypeMode::Replace) => say!("Replace this with “{text}”", text = text),
+                // A date or a time in the form that the field has is no example, and typed behind the old one it is nothing.
+                (_, TypeMode::Replace) => say!("Replace this with “{text}”", text = text),
                 (false, _) => say!("Type it here, for example “{text}”", text = text),
             })
         }
@@ -575,8 +576,11 @@ impl Judge {
                 has_typed && (elsewhere || now.digest != self.first.digest || rests(pause / 2))
             }
         };
+        // A field may drop what it cannot read, and then nobody would ever see that something was typed.
+        let is_dropped =
+            matches!(self.part, Part::Type { .. }) && has_typed && rests(pause * 4) && !did;
         // Something else came of it, such as a window that was closed. A flicker is not worth starting over.
-        self.odd_for = if now.gone || elsewhere {
+        self.odd_for = if now.gone || elsewhere || is_dropped {
             self.odd_for + step
         } else {
             Duration::ZERO
@@ -749,6 +753,11 @@ mod tests {
                 typing("Groceries", TypeMode::Replace),
                 None,
                 "Replace this with “Groceries”",
+            ),
+            (
+                typing("01/02/2030", TypeMode::Replace),
+                None,
+                "Replace this with “01/02/2030”",
             ),
             (
                 typing("Harbour", TypeMode::Insert),
@@ -1170,5 +1179,29 @@ mod tests {
             ),
             Progress::Did
         );
+    }
+
+    #[test]
+    fn a_field_that_drops_what_was_typed_does_not_hold_up_the_lesson() {
+        let part = Part::Type {
+            text: "01/02/2030".into(),
+        };
+        let now = |since_key| Now {
+            since_key,
+            since_touch: MS(60_000),
+            state: "30/12/2029".into(),
+            ..Now::default()
+        };
+        let mut judge = Judge::new(part, now(MS(60_000)));
+        let pause = MS(100);
+        assert_eq!(judge.see(now(MS(10)), MS(50), pause), Progress::NotYet);
+        let mut last = Progress::NotYet;
+        for i in 1..40 {
+            last = judge.see(now(MS(10 + i * 50)), MS(50), pause);
+            if last != Progress::NotYet {
+                break;
+            }
+        }
+        assert_eq!(last, Progress::SomethingElse);
     }
 }

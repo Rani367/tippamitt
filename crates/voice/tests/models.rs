@@ -6,8 +6,9 @@ use common::{models, noise, spoken};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use voice::{
-    FRAME, ParakeetRecognizer, RATE, Recognizer, SessionConfig, SileroVad, SmartTurn, SpeechModels,
-    Stage, Transcript, TurnModel, Update, Utterance, VoiceActivity, VoiceSession,
+    AppleRecognizer, FRAME, Pair, ParakeetRecognizer, RATE, Recognizer, SessionConfig, SileroVad,
+    SmartTurn, SpeechModels, Stage, Transcript, TurnModel, Update, Utterance, VoiceActivity,
+    VoiceSession,
 };
 
 /// Waits for the end and returns what came before it too.
@@ -83,6 +84,36 @@ fn parakeet_reads_along_and_uses_the_vocabulary() {
         without.contains("window") && !without.contains("Annelise"),
         "{without}"
     );
+}
+
+#[test]
+fn both_recognisers_together_find_the_names_on_the_screen() {
+    let Some(models) = models() else { return };
+    let mut apple = AppleRecognizer::new(vec!["en-US".into()]);
+    if apple.prepare().is_err() {
+        eprintln!("skipped: no English speech recognition on this Mac");
+        return;
+    }
+    let careful = ParakeetRecognizer::new(models.recognizer).at_pauses();
+    let mut pair = Pair::new(Some(Box::new(careful)), Box::new(apple), true);
+    pair.prepare().unwrap();
+    let names = ["Finder", "Save", "Documents", "WhatsApp", "Kateryna"].map(String::from);
+    let audio = spoken(
+        "Open the last chat in WhatsApp, but don't send it to Kateryna.",
+        "pair-names",
+        RATE,
+    );
+    let mut utterance = pair.begin(&names).unwrap();
+    assert!(utterance.answers_pauses());
+    for block in audio.chunks(1_600) {
+        utterance.feed(block);
+        let _ = utterance.poll();
+    }
+    utterance.finish();
+    let text = finish(utterance.as_mut()).1;
+    for word in ["WhatsApp", "don't send", "Kateryna"] {
+        assert!(text.contains(word), "{word}: {text}");
+    }
 }
 
 #[test]

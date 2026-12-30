@@ -56,7 +56,7 @@ export const tauriBridge: Bridge = {
 
   hardware: () => invoke<Hardware>("hardware"),
   models: () => invoke<Model[]>("models"),
-  downloadModel: (id) => invoke("download_model", { id }),
+  downloadModel: (id, anyway) => invoke("download_model", { id, anyway }),
   pauseDownload: (id) => invoke("pause_download", { id }),
   cancelDownload: (id) => invoke("cancel_download", { id }),
   activateModel: (id) => invoke("activate_model", { id }),
@@ -78,6 +78,7 @@ export const tauriBridge: Bridge = {
   restoreRoutine: (id) => invoke<Routine>("restore_routine", { id }),
 
   speechLanguages: () => invoke<SpeechLanguage[]>("speech_languages"),
+  moment: (moment) => invoke("moment", { moment }),
 
   settings: () => invoke<Settings>("settings"),
   saveSettings: (patch) => invoke<Settings>("save_settings", { patch }),
@@ -87,5 +88,7 @@ export const tauriBridge: Bridge = {
   resizeCompanion: (width, height) => invoke("resize_companion", { width, height }),
   showMainWindow: (page) => invoke("show_main_window", { page }),
   finishOnboarding: () => invoke("finish_onboarding"),
+  openStorage: () => invoke("open_storage"),
+  restart: () => invoke("restart"),
   uninstall: () => invoke("uninstall"),
 };

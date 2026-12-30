@@ -1,5 +1,5 @@
 import type { PermissionKind, UiCommand } from "../shared/bridge.ts";
-import { SHAPES } from "../shared/tip/geometry.ts";
+import { MITT } from "../shared/mitt-picture.ts";
 import { VoiceText } from "../shared/voice-text.ts";
 import { t } from "../shared/words.ts";
 import { ARMING_MS, headsUpWords, plain, result, type State, stuckWords, type View, wordsFor } from "./state.ts";
@@ -49,29 +49,24 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, 
   return el;
 }
 
-function icon(name: "check" | "mitt" | "screen" | "open"): SVGSVGElement {
+function icon(name: "check" | "screen" | "open"): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", `icon icon-${name}`);
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   const drawings = {
     check: ["0 0 16 16", "M3 8.6L6.4 12L13 4.6"],
-    mitt: ["-24 -47 58 58", SHAPES.mitt],
     screen: ["0 0 20 20", "M2.5 4H17.5V13.5H2.5ZM7 17H13M10 13.5V17"],
     open: ["0 0 16 16", "M8 2.5A5.5 5.5 0 1 1 7.99 2.5Z"],
   } as const;
   svg.setAttribute("viewBox", drawings[name][0]);
   path.setAttribute("d", drawings[name][1]);
   svg.append(path);
-  if (name === "mitt") {
-    // The cuff makes it a mitt and not a blob.
-    const cuff = path.cloneNode() as SVGPathElement;
-    cuff.setAttribute("d", SHAPES.cuff);
-    cuff.setAttribute("class", "icon-cuff");
-    svg.append(cuff);
-  }
   return svg;
 }
+
+/** Marks the step in progress. */
+const mitt = (): HTMLElement => h("img", { class: "now-mitt", src: MITT, alt: "", draggable: "false" });
 
 /** Words from the person, the model or another app. They keep their own order, whatever language is around them. */
 const theirs = (text = ""): HTMLElement => h("bdi", {}, text);
@@ -192,7 +187,7 @@ const thinkingWords = (state: State): string => (state.lesson ? t("Finding the n
 
 function driving(_: State, panel: Panel): Made {
   const label = theirs();
-  const title = h("h1", { class: "now" }, icon("mitt"), h("span", { class: "clamp" }, label));
+  const title = h("h1", { class: "now" }, mitt(), h("span", { class: "clamp" }, label));
   const before = h("p", { class: "quiet before" });
   return {
     element: section("driving", title, h("div", { class: "row" }, before, stop(panel))),
@@ -328,7 +323,7 @@ function lesson(_: State, panel: Panel): Made {
   const title = theirs();
   const more = theirs();
   return {
-    element: section("lesson", h("h1", { class: "now" }, icon("mitt"), h("span", {}, title)), h("p", { class: "quiet" }, more),
+    element: section("lesson", h("h1", { class: "now" }, mitt(), h("span", {}, title)), h("p", { class: "quiet" }, more),
       h("div", { class: "row" }, stop(panel),
         button(t("Next"), "", () => panel.send({ type: "resume" })),
         // Their words decide, whether they say them or press them. Rust knows these in English.
@@ -393,6 +388,8 @@ function done(state: State, panel: Panel): Made {
   const finished = state.finished!;
   const facts = h("span", {});
   const line = h("p", {}, icon(finished.verified ? "check" : "open"), facts);
+  // Nobody should be heard without knowing it, and the next request needs no key.
+  const ears = h("p", { class: "quiet ears", hidden: true }, t("I’m still listening."));
   // There from the start, so that VoiceOver reads what comes into it.
   const offered = h("p", { class: "quiet", role: "status" });
   const keep = button(t("Remember"), "", () => {
@@ -409,9 +406,10 @@ function done(state: State, panel: Panel): Made {
   let id: string | undefined;
   let kept = false;
   return {
-    element: section("done", h("h1", {}, theirs(plain(finished.summary))), h("div", { class: "row" }, line, close), offer),
+    element: section("done", h("h1", {}, theirs(plain(finished.summary))), ears, h("div", { class: "row" }, line, close), offer),
     width: 460,
     update(next) {
+      ears.hidden = !next.microphone || next.forName;
       const words = result(finished, next.drawing);
       facts.textContent = words;
       line.className = finished.steps === 0 ? "quiet is-plain" : finished.verified ? "checked" : "quiet unchecked";

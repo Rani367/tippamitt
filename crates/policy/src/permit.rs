@@ -52,6 +52,11 @@ impl Permit {
         &self.note
     }
 
+    /// What it allows. Only for looking at: doing it takes the permit itself.
+    pub fn input(&self) -> &Input {
+        &self.input
+    }
+
     pub fn epoch(&self) -> Epoch {
         self.epoch
     }

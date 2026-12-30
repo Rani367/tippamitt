@@ -2,10 +2,10 @@ import { type ReactNode, useState } from "react";
 import { type AskMe, bridge, type PermissionKind, type Permissions, type Settings, type SpeechLanguage, type TextSize, type Tongue } from "../shared/index.ts";
 import { Button, Dialog, type Option, Segmented, Select, Switch } from "../shared/controls/index.tsx";
 import { ShortcutField } from "../shared/controls/shortcut.tsx";
+import { spoken } from "../shared/controls/shortcut.ts";
 import { forced } from "../shared/tongue.ts";
 import { locale, OFFERED, t, TONGUES } from "../shared/words.ts";
 import { allowed, KINDS, paneOf } from "../onboarding/permission.ts";
-import { About } from "./about.tsx";
 import { sentence, type SettingsHandle, useLoaded, usePermissions } from "./data.ts";
 import { list } from "./format.ts";
 import { Failed, Heading, Mark, Waiting } from "./parts.tsx";
@@ -28,14 +28,13 @@ const offered = (): readonly Tongue[] => (forced() ? (Object.keys(TONGUES) as To
 const Group = ({ title, children }: { title: string; children: ReactNode }) => <section className="group"><h2>{title}</h2>{children}</section>;
 const Act = ({ title, hint, children }: { title: string; hint: string; children: ReactNode }) => <div className="act"><p><b>{title}</b><span className="field-hint">{hint}</span></p>{children}</div>;
 
-export function SettingsPage({ handle, onRestart }: { handle: SettingsHandle; onRestart: () => void }) {
+export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsHandle; onRestart: () => void; onAbout: (details: boolean) => void }) {
   const { settings: s, slow, failed, reload, save } = handle;
   const permissions = usePermissions();
   const { value: languages } = useLoaded(() => bridge.speechLanguages());
   const [error, setError] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [forgotten, setForgotten] = useState(false);
-  const [about, setAbout] = useState<"closed" | "open" | "details">("closed");
 
   if (failed && !s) return <><Heading title={t("Settings")} /><Failed title={t("Your settings could not be loaded")} retry={reload} /></>;
   if (!s) return <><Heading title={t("Settings")} /><Waiting slow={slow} /></>;
@@ -45,7 +44,7 @@ export function SettingsPage({ handle, onRestart }: { handle: SettingsHandle; on
     const wrong = await save(patch);
     if (wrong !== null) setError(wrong || t("That could not be saved. Try again."));
   };
-  const flip = (key: "hands_free" | "spoken_replies" | "sounds" | "open_at_login" | "keep_history") => (on: boolean): void => void change({ [key]: on })();
+  const flip = (key: "hands_free" | "spoken_replies" | "sounds" | "music" | "open_at_login" | "keep_history") => (on: boolean): void => void change({ [key]: on })();
   const tour = async (): Promise<void> => {
     const wrong = await save({ onboarded: false, onboarding_step: 0 });
     if (wrong === null) onRestart();
@@ -77,10 +76,11 @@ export function SettingsPage({ handle, onRestart }: { handle: SettingsHandle; on
       {error && <p className="problem" role="alert">{error}</p>}
       {permissions && missing.length > 0 && <Group title={t("macOS is holding Tip back")}><Missing kinds={missing} permissions={permissions} onError={setError} /></Group>}
       <Group title={t("Talking to Tip")}>
-        <ShortcutField label={t("Shortcut")} hint={t("Wakes Tip in any app.")} value={s.shortcut} onChange={(shortcut) => save({ shortcut })} />
-        <Switch label={t("Keep listening")} hint={t("Wake Tip once and keep talking. After half a minute of silence the microphone closes.")} checked={s.hands_free} onChange={flip("hands_free")} />
+        <ShortcutField label={t("Shortcut")} hint={s.shortcut_before ? t("Wakes Tip in any app. Something else on this Mac uses {keys}, so Tip took this one.", { keys: spoken(s.shortcut_before) }) : t("Wakes Tip in any app.")} value={s.shortcut} onChange={(shortcut) => save({ shortcut })} />
+        <Switch label={t("Keep listening")} hint={t("Press the shortcut once and just talk. The microphone closes when Tip leaves, or after half a minute of silence. Turned off, you press again when you’re done. Holding the shortcut while you talk always works.")} checked={s.hands_free} onChange={flip("hands_free")} />
         <Switch label={t("Tip’s voice")} hint={t("Tip answers out loud, too.")} checked={s.spoken_replies} onChange={flip("spoken_replies")} />
-        <Switch label={t("Sounds")} hint={t("Short taps when Tip listens, needs you, finishes or stops.")} checked={s.sounds} onChange={flip("sounds")} />
+        <Switch label={t("Sounds")} hint={t("You hear when Tip listens, needs you, finishes or stops.")} checked={s.sounds} onChange={flip("sounds")} />
+        <Switch label={t("Music")} hint={t("It plays while Tip shows you around.")} checked={s.music} onChange={flip("music")} />
       </Group>
       <Group title={t("Languages")}>
         <Heard languages={languages} />
@@ -110,7 +110,7 @@ export function SettingsPage({ handle, onRestart }: { handle: SettingsHandle; on
       </Group>
       <Group title={t("Tippamitt")}>
         <Act title={t("The tour")} hint={t("Meet Tip again.")}><Button onClick={() => void tour()}>{t("Repeat the tour")}</Button></Act>
-        <Act title={t("About")} hint={t("Who made the parts that Tip is built with.")}><Button onClick={(e) => setAbout(e.altKey ? "details" : "open")}>{t("About Tippamitt")}</Button></Act>
+        <Act title={t("About")} hint={t("Who made the parts that Tip is built with.")}><Button onClick={(e) => onAbout(e.altKey)}>{t("About Tippamitt")}</Button></Act>
         <Act title={t("Remove")} hint={t("Removes the app and everything it keeps on this Mac.")}><Button onClick={() => void attempt(() => bridge.uninstall())}>{t("Remove Tippamitt")}</Button></Act>
       </Group>
       <Dialog open={forgetting} title={t("Forget everything?")} onClose={() => setForgetting(false)} actions={<>
@@ -119,7 +119,6 @@ export function SettingsPage({ handle, onRestart }: { handle: SettingsHandle; on
       </>}>
         <p>{t("Your notes, your routines and the list of what Tip did go for good. This cannot be undone.")}</p>
       </Dialog>
-      <About open={about !== "closed"} details={about === "details"} onClose={() => setAbout("closed")} />
     </>
   );
 }
@@ -141,12 +140,15 @@ function Heard({ languages }: { languages: readonly SpeechLanguage[] | null }) {
 function Missing({ kinds, permissions, onError }: { kinds: readonly PermissionKind[]; permissions: Permissions; onError: (words: string) => void }) {
   const what: Record<PermissionKind, string> = { microphone: t("Tip can’t hear you"), screen: t("Tip can’t see the screen"), control: t("Tip can’t use your Mac") };
   const open = (kind: PermissionKind): void => void bridge.openPermissionSettings(kind).catch(() => onError(t("System Settings did not open. Open it yourself and go to Privacy & Security.")));
+  const reopen = (): void => void bridge.restart().catch(() => onError(t("That did not work. Quit Tippamitt, and open it again.")));
   return (
     <ul className="missing">
       {kinds.map((kind) => (
         <li key={kind}>
           <Mark kind="no" />
           <p><b>{what[kind]}</b><span className="field-hint">{t("Turn on Tippamitt under “{pane}”.", { pane: t(paneOf(kind, permissions)) })}</span></p>
+          {/* macOS shows an app the screen only after it was opened again. */}
+          {kind === "screen" && <Button kind="plain" onClick={reopen}>{t("It’s on already")}</Button>}
           <Button onClick={() => open(kind)}>{t("Open System Settings")}<span className="sr-only"> {t(paneOf(kind, permissions))}</span></Button>
         </li>
       ))}

@@ -238,6 +238,8 @@ pub struct Mac {
     pub languages: Vec<String>,
     scrolls: HashMap<AppId, Scrolls>,
     menu: Option<Vec<MenuItem>>,
+    /// What a pair of good eyes looks for in the picture to tell whether the task is done. For planners without a model.
+    pub(crate) eyes: Option<fn(&Mac) -> crate::tasks::Goal>,
 }
 
 /// One window as it is now.
@@ -296,6 +298,7 @@ impl Mac {
             languages: Vec::new(),
             scrolls: HashMap::new(),
             menu: None,
+            eyes: None,
             shared,
         }
     }
@@ -559,9 +562,10 @@ impl Mac {
                 _ => Ok(()),
             };
         }
-        let is_field = self
-            .view(app, window)
-            .is_some_and(|v| v.node(key).is_some_and(|n| n.role == "field" && !n.locked));
+        let is_field = self.view(app, window).is_some_and(|v| {
+            v.node(key)
+                .is_some_and(|n| matches!(n.role, "field" | "editor") && !n.locked)
+        });
         (self.marked, self.hovered) = (None, None);
         if is_field && how == Press::Once {
             self.focus
@@ -571,6 +575,10 @@ impl Mac {
         let (owner, sh) = self.app_mut(app);
         owner.press(window, key, how, sh);
         self.settle(app, window);
+        if is_field && app == AppId::Safari && key == "address" {
+            // Browsers select all of it, so that whatever is typed or pasted takes its place.
+            self.selected = Some(ALL);
+        }
         Ok(())
     }
 

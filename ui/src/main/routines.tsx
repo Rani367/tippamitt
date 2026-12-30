@@ -1,8 +1,9 @@
 import { Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { bridge, type Routine, type Schedule } from "../shared/index.ts";
+import { type AppEntry, bridge, type Routine, type Schedule } from "../shared/index.ts";
 import { Button, Dialog, Switch, TextField } from "../shared/controls/index.tsx";
 import { useFocusNext } from "../shared/controls/keep-focus.ts";
 import { t } from "../shared/words.ts";
+import { AppIcon } from "./app-icon.tsx";
 import { sentence, useLoaded } from "./data.ts";
 import { dayName, lastRun, rhythm, week } from "./format.ts";
 import { Erased, Failed, Heading, Sentence, Waiting } from "./parts.tsx";
@@ -21,9 +22,18 @@ export function toggled(schedule: Schedule, day: number): Schedule | null {
   return days.length ? { ...schedule, days } : null;
 }
 
+/** The apps that a routine opens, as many as fit beside its name. Only those with an icon, because it is there to be recognised. */
+export function appsOf(routine: Pick<Routine, "steps">, apps: readonly AppEntry[]): AppEntry[] {
+  // Rust writes the same sentence without the marks that keep a name in its own direction.
+  const opens = (app: AppEntry): string => t("Open {name}", { name: app.name }).replace(/[\u2068\u2069]/g, "");
+  const opened = routine.steps.map((step) => apps.find((app) => app.icon_png_base64 && step === opens(app)));
+  return [...new Set(opened)].filter((app) => app !== undefined).slice(0, 3);
+}
+
 /** What Tip can do again by name. */
 export function Routines({ busy }: { busy: boolean }) {
   const { value: routines, slow, failed, reload, set } = useLoaded(() => bridge.routines());
+  const { value: apps } = useLoaded(() => bridge.apps());
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState<Routine | null>(null);
   const [erased, setErased] = useState<ReadonlyMap<string, Routine>>(new Map());
@@ -84,7 +94,11 @@ export function Routines({ busy }: { busy: boolean }) {
         : all.length === 0 ? (
           <div className="empty">
             <h2>{t("Nothing learnt yet")}</h2>
-            <p>{t("Ask Tip for something, and when it’s done say “Remember how you did that”.")}</p>
+            <ol className="steps">
+              <li><span>{t("Ask Tip for something you need often, such as “Put my screenshots into one folder.”")}</span></li>
+              <li><span>{t("When it’s done, say “Remember how you did that.”")}</span></li>
+              <li><span>{t("From then on Tip does it whenever you ask, or by the clock.")}</span></li>
+            </ol>
           </div>
         ) : (
           <ul className="routines">
@@ -93,7 +107,7 @@ export function Routines({ busy }: { busy: boolean }) {
               return (
                 <li key={routine.id}>
                   {gone ? <Erased onUndo={() => void undo(gone)} /> : (
-                    <Row routine={routine} busy={busy} onSave={(name, schedule) => save(routine, name, schedule)} onErase={() => void erase(routine)}
+                    <Row routine={routine} apps={appsOf(routine, apps ?? [])} busy={busy} onSave={(name, schedule) => save(routine, name, schedule)} onErase={() => void erase(routine)}
                       onRun={() => (routine.say.some((piece) => typeof piece === "number") ? setRunning(routine) : run(routine, []))} />
                   )}
                 </li>
@@ -112,13 +126,14 @@ const spoken = (say: Routine["say"], gap: (index: number, before: string) => Rea
 
 interface RowProps {
   routine: Routine;
+  apps: readonly AppEntry[];
   busy: boolean;
   onSave: (name: string, schedule: Schedule | null) => Promise<boolean>;
   onErase: () => void;
   onRun: () => void;
 }
 
-function Row({ routine, busy, onSave, onErase, onRun }: RowProps) {
+function Row({ routine, apps, busy, onSave, onErase, onRun }: RowProps) {
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState(false);
   const focusNext = useFocusNext();
@@ -138,6 +153,7 @@ function Row({ routine, busy, onSave, onErase, onRun }: RowProps) {
             <span><Sentence text={t("“{words}”")} words={<bdi>{spoken(routine.say, (i) => <u>{routine.gaps[i]}</u>)}</bdi>} /></span>
             <span className="quiet">{facts}</span>
           </span>
+          <span className="routine-apps">{apps.map((app) => <AppIcon key={app.bundle_id} name={app.name} png={app.icon_png_base64} size={28} />)}</span>
           <span className="chevron" />
         </button>
         <Button data-run={routine.id} disabled={busy} title={busy ? t("Tip is busy") : undefined} onClick={onRun}>{t("Run")}<span className="sr-only"> {name}</span></Button>

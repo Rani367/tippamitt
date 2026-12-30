@@ -1,11 +1,12 @@
 //! The person's choices, kept in `settings.json`.
 
 use crate::{
+    shortcut,
     store::{self, Loaded},
     types::Fault,
 };
 pub use contract::ui::AskMe;
-use contract::words::Tongue;
+use contract::{say, words::Tongue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -35,9 +36,13 @@ impl TextSize {
 #[serde(default)]
 pub struct Settings {
     pub shortcut: String,
+    /// What woke Tip until something else on this Mac turned out to use it. `None` once the person has picked one.
+    pub shortcut_before: Option<String>,
     pub hands_free: bool,
     pub spoken_replies: bool,
     pub sounds: bool,
+    /// In the tour.
+    pub music: bool,
     /// When Tip asks before it acts.
     pub ask_me: AskMe,
     pub text_size: TextSize,
@@ -54,11 +59,12 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            // ctrl+space belongs to the input source switcher.
-            shortcut: "ctrl+opt+space".into(),
-            hands_free: false,
+            shortcut: shortcut::CANDIDATES[0].into(),
+            shortcut_before: None,
+            hands_free: true,
             spoken_replies: false,
             sounds: true,
+            music: true,
             ask_me: AskMe::Surprises,
             text_size: TextSize::Normal,
             language: None,
@@ -86,11 +92,18 @@ impl Settings {
         for (name, value) in patch {
             match whole.get_mut(&name) {
                 Some(slot) => *slot = value,
-                None => return Err(Fault::new(format!("There is no setting called “{name}”."))),
+                None => {
+                    return Err(Fault::new(say!(
+                        "There is no setting called “{name}”.",
+                        name = name
+                    )));
+                }
             }
         }
-        serde_json::from_value(whole)
-            .map_err(|e| Fault::new(format!("That setting could not be saved: {e}.")))
+        serde_json::from_value(whole).map_err(|e| {
+            tracing::warn!("a setting was refused: {e}");
+            Fault::new(say!("That could not be saved. Try again."))
+        })
     }
 }
 
@@ -107,6 +120,32 @@ fn tongue(chosen: Option<Tongue>, languages: &[String], offered: &[Tongue]) -> T
         .unwrap_or_default()
 }
 
+/// Every setting is written down, also those that nobody ever touched. So a new default reaches a file only if the file
+/// says which defaults it knows.
+///
+/// 2: hands-free is on.
+const EDITION: u32 = 2;
+
+#[derive(Serialize, Deserialize)]
+struct File {
+    /// Files from before editions have none.
+    #[serde(default)]
+    edition: u32,
+    #[serde(flatten)]
+    settings: Settings,
+}
+
+impl File {
+    /// Brings in the defaults that changed since the file was written.
+    fn up_to_date(self) -> Settings {
+        let mut settings = self.settings;
+        if self.edition < 2 {
+            settings.hands_free = Settings::default().hands_free;
+        }
+        settings
+    }
+}
+
 pub struct SettingsFile {
     path: PathBuf,
     current: Settings,
@@ -115,8 +154,8 @@ pub struct SettingsFile {
 impl SettingsFile {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("settings.json");
-        let current = match store::read(&path) {
-            Ok(Loaded::Read(settings)) => settings,
+        let current = match store::read::<File>(&path) {
+            Ok(Loaded::Read(file)) => file.up_to_date(),
             Ok(Loaded::Missing) => Settings::default(),
             Ok(Loaded::Damaged(_)) => {
                 tracing::warn!("settings.json was damaged and has been set aside");
@@ -139,12 +178,17 @@ impl SettingsFile {
         if next == self.current {
             return Ok(());
         }
-        store::write(&self.path, &next).map_err(|e| {
-            Fault::new(format!(
-                "Your settings could not be saved: {e}. Check that the disk is not full."
+        let file = File {
+            edition: EDITION,
+            settings: next,
+        };
+        store::write(&self.path, &file).map_err(|e| {
+            tracing::warn!("settings.json cannot be written: {e}");
+            Fault::new(say!(
+                "Your settings could not be saved. Your disk may be full: make some room, and try again."
             ))
         })?;
-        self.current = next;
+        self.current = file.settings;
         Ok(())
     }
 }
@@ -180,6 +224,7 @@ mod tests {
         for bad in [
             json!({ "sounds": false, "nope": 1 }),
             json!({ "sounds": null }),
+            json!({ "shortcut": null }),
             json!({ "onboarding_step": -1 }),
             json!({ "text_size": "enormous" }),
             json!({ "ask_me": "sometimes" }),
@@ -273,6 +318,23 @@ mod tests {
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(SettingsFile::open(dir.path()).get(), &Settings::default());
         assert!(dir.path().join("settings.damaged.json").exists());
+    }
+
+    #[test]
+    fn hands_free_comes_on_once_and_then_the_person_decides() {
+        assert!(Settings::default().hands_free);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // As the first version wrote it, whether or not anybody had chosen this.
+        std::fs::write(&path, r#"{ "hands_free": false, "sounds": false }"#).unwrap();
+        let mut file = SettingsFile::open(dir.path());
+        assert!(file.get().hands_free && !file.get().sounds);
+        file.replace(Settings {
+            hands_free: false,
+            ..file.get().clone()
+        })
+        .unwrap();
+        assert!(!SettingsFile::open(dir.path()).get().hands_free);
     }
 
     #[test]

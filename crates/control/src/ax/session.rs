@@ -3,9 +3,10 @@
 use super::{
     Fault,
     chromium::{self, WebAccess},
+    editor::{self, Editor},
     element::{Element, Live},
     tree::{Fingerprint, Item, coverage},
-    walk::{self, Limits, Walk},
+    walk::{self, Limits, Source as _, Walk},
 };
 use crate::{
     coords, process,
@@ -27,6 +28,8 @@ pub(crate) struct Entry {
     key: usize,
     pub fingerprint: Fingerprint,
     pub window: WindowRef,
+    /// It stands for a page that draws itself, and for the frame that its window had then.
+    editor: Option<(Editor, Rect)>,
 }
 
 /// Elements remembered per app before the oldest are dropped.
@@ -65,6 +68,13 @@ impl Stage {
     }
 }
 
+/// A window, and where it is.
+#[derive(Clone, Copy)]
+struct Place {
+    window: WindowRef,
+    frame: Rect,
+}
+
 /// The front window as read just now.
 pub(crate) struct Look {
     pub window: WindowInfo,
@@ -79,6 +89,8 @@ pub(crate) struct Resolved {
     pub element: Element,
     pub item: Item,
     pub window: WindowRef,
+    /// A page that draws itself, and not this element, is what is meant. Its window has this frame.
+    pub drawn_in: Option<Rect>,
 }
 
 impl Resolved {
@@ -327,6 +339,18 @@ impl Session {
             }
             elements.push(describe(r, item));
         }
+        let place = Place {
+            window: window_ref,
+            frame,
+        };
+        if let Some((r, item)) = self.place_to_write(walk, &elements, focused, place) {
+            if item.states.focused {
+                focus = Some(r);
+            }
+            // It is described once, and not as a field of one pixel as well.
+            elements.retain(|e| e.r != r);
+            elements.push(describe(r, item));
+        }
         Look {
             window: info,
             focus,
@@ -334,6 +358,109 @@ impl Session {
             partial: walk.partial,
             coverage,
         }
+    }
+
+    /// What the walk could not list: a field that has the keyboard, and a page that draws itself, with its caret or
+    /// without.
+    fn place_to_write(
+        &mut self,
+        walk: &Walk<Element>,
+        listed: &[contract::Element],
+        focused: Option<&Element>,
+        place: Place,
+    ) -> Option<(Ref, Item)> {
+        let Place { window, frame } = place;
+        let page = editor::page_in(&walk.tree, frame);
+        let items = walk.tree.prune(frame);
+        let drawn = page.and_then(|p| editor::drawn_part(&walk.tree, &items, p, !walk.partial));
+        let caret = focused.and_then(|f| Some((f, self.live.facts(f).ok()?)));
+        if let Some((element, facts)) = caret {
+            let own_page = self.page_of(element).and_then(|p| p.frame());
+            let is_hidden = editor::catches_keys(&facts, own_page, frame);
+            let is_page = drawn.is_some() && own_page.is_some() && self.takes_keys(element, &facts);
+            if is_hidden || is_page {
+                let area = drawn.or(page.map(|(_, shown)| shown)).unwrap_or(frame);
+                let name = editor::name_of(&facts);
+                let value = is_hidden
+                    .then(|| self.live.value(element, &facts))
+                    .flatten();
+                let value = value.map(|v| v.shown());
+                return Some(self.editor(
+                    element,
+                    Editor { name, area },
+                    window,
+                    frame,
+                    true,
+                    value,
+                ));
+            }
+            let (role, _) = facts.kind();
+            let is_listed = || {
+                let known = self.by_key.get(&element.key()).into_iter().flatten();
+                known.copied().any(|r| listed.iter().any(|e| e.r == r))
+            };
+            if super::role::is_editable(role) && drawn.is_none() && !is_listed() {
+                // The time was up before the walk came here, or it is out of view.
+                let soon = Instant::now() + Duration::from_millis(100);
+                let (own, index) = self.reread(element, soon).ok()?;
+                let r = self.reference(element, own.tree.fingerprint(index), window);
+                return Some((r, own.tree.item(index)));
+            }
+        }
+        let (index, _) = page.filter(|_| drawn.is_some())?;
+        let name = editor::name_of(&walk.tree.nodes[index].facts);
+        let area = drawn?;
+        let page = walk.handles[index].clone();
+        Some(self.editor(&page, Editor { name, area }, window, frame, false, None))
+    }
+
+    fn editor(
+        &mut self,
+        element: &Element,
+        editor: Editor,
+        window: WindowRef,
+        frame: Rect,
+        has_caret: bool,
+        value: Option<String>,
+    ) -> (Ref, Item) {
+        let item = editor.item(0, has_caret, value);
+        // Its label may say where the caret is, so only that it is the same element counts.
+        let r = self.reference(element, Fingerprint::of_editor(), window);
+        if let Some(entry) = self.entries.get_mut(&r) {
+            entry.editor = Some((editor, frame));
+        }
+        (r, item)
+    }
+
+    /// The page around an element, or the element itself if it is one.
+    fn page_of(&self, element: &Element) -> Option<Element> {
+        const MAX_PARENTS: usize = 90;
+        std::iter::successors(Some(element.clone()), |e| e.element("AXParent").ok())
+            .take(MAX_PARENTS)
+            .find(|e| e.text("AXRole").as_deref() == Some("AXWebArea"))
+    }
+
+    /// Whether a page or a part of it that has the keyboard does something with letters. WebKit names the element around
+    /// the one that it leaves out, and a page without a caret takes letters for shortcuts.
+    fn takes_keys(&self, element: &Element, facts: &super::tree::Facts) -> bool {
+        let (role, _) = facts.kind();
+        !facts.is_secure()
+            && (super::role::is_editable(role) || element.is_settable("AXSelectedTextRange"))
+    }
+
+    /// The element that would take the keys, if typing goes into the drawn page and not into the address bar, a password
+    /// or a field of its own beside the text.
+    pub fn caret_in(&self, area: Rect) -> Option<Element> {
+        const MOST_OF_IT: f64 = 0.2;
+        let element = self.focused()?;
+        let facts = self.live.facts(&element).ok()?;
+        let page = self.page_of(&element)?;
+        let window = self.front_window().ok()?.frame()?;
+        let covers = facts.frame.and_then(|f| coords::intersect(f, area));
+        let is_large = covers.is_some_and(|c| coords::area(c) >= MOST_OF_IT * coords::area(area));
+        let takes = editor::catches_keys(&facts, page.frame(), window)
+            || (is_large && self.takes_keys(&element, &facts));
+        takes.then_some(element)
     }
 
     /// Search everything in the front window, including what is scrolled out of view.
@@ -384,6 +511,7 @@ impl Session {
                 key,
                 fingerprint,
                 window,
+                editor: None,
             },
         );
         self.by_key.entry(key).or_default().push(r);
@@ -403,6 +531,9 @@ impl Session {
     /// Read one element again. Fails unless it is still what the reference stood for.
     pub fn resolve(&self, r: Ref, deadline: Instant) -> Result<Resolved, ControlError> {
         let entry = self.entries.get(&r).ok_or(ControlError::StaleRef { r })?;
+        if let Some((editor, was)) = &entry.editor {
+            return self.resolve_editor(r, entry, editor, *was);
+        }
         let (walk, index) = self.reread(&entry.element, deadline).map_err(|f| {
             if f == Fault::Gone {
                 ControlError::StaleRef { r }
@@ -417,6 +548,43 @@ impl Session {
             element: entry.element.clone(),
             item: walk.tree.item(index),
             window: entry.window,
+            drawn_in: None,
+        })
+    }
+
+    /// The page may have moved with its window. It is the same as long as the element behind it exists.
+    fn resolve_editor(
+        &self,
+        r: Ref,
+        entry: &Entry,
+        editor: &Editor,
+        was: Rect,
+    ) -> Result<Resolved, ControlError> {
+        if let Err(fault) = self.live.facts(&entry.element) {
+            return Err(match fault {
+                Fault::Gone => ControlError::StaleRef { r },
+                fault => self.fail(fault),
+            });
+        }
+        let id = self.window_id(entry.window)?;
+        let listed = id.and_then(windows::by_id).map(|w| w.frame);
+        let now = listed.unwrap_or(was);
+        let area = Rect {
+            x: editor.area.x + now.x - was.x,
+            y: editor.area.y + now.y - was.y,
+            ..editor.area
+        };
+        let editor = Editor {
+            area,
+            ..editor.clone()
+        };
+        let is_front = self.front_window()?.window_id() == id;
+        let has_caret = is_front && self.caret_in(area).is_some();
+        Ok(Resolved {
+            element: entry.element.clone(),
+            item: editor.item(0, has_caret, None),
+            window: entry.window,
+            drawn_in: Some(now),
         })
     }
 
@@ -482,6 +650,7 @@ impl Session {
                         element: at,
                         item,
                         window,
+                        drawn_in: None,
                     },
                 )));
             }

@@ -1,16 +1,16 @@
 //! Speech to text.
 
 mod apple;
-#[cfg(feature = "parakeet")]
-mod backed;
 mod choice;
 mod languages;
+mod merge;
+mod pair;
+mod sound;
 
 pub use apple::AppleRecognizer;
 pub(crate) use apple::{c_string, within};
-#[cfg(feature = "parakeet")]
-pub(crate) use backed::Backed;
 pub use languages::{Heard, fetch_language, find_languages, language_of};
+pub use pair::Pair;
 
 use crate::VoiceError;
 
@@ -73,4 +73,10 @@ pub trait Utterance: Send {
     fn finish(&mut self);
     /// The newest state, if it changed since the last call.
     fn poll(&mut self) -> Option<Update>;
+}
+
+/// Whether `locale`, such as `en-US`, is one for English.
+pub(crate) fn is_english(locale: &str) -> bool {
+    let language = locale.split(['-', '_']).next().unwrap_or_default();
+    language.eq_ignore_ascii_case("en")
 }

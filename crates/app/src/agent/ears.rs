@@ -8,6 +8,8 @@ use std::{
 };
 use voice::{SpeechFile, SpeechModels};
 
+/// What reads speech together with macOS, in the engine's catalogue. It knows only English.
+pub const BETTER_EARS: &str = "parakeet-unified-en-0.6b";
 /// The better voice for English, in the engine's catalogue.
 const BETTER_VOICE: &str = "phonon-31m-en";
 
@@ -15,7 +17,7 @@ const BETTER_VOICE: &str = "phonon-31m-en";
 fn id_of(file: &SpeechFile) -> &'static str {
     let [recognizer, activity, _] = SpeechModels::FILES;
     if file.path == recognizer.path {
-        "parakeet-unified-en-0.6b"
+        BETTER_EARS
     } else if file.path == activity.path {
         "silero-vad-v6.2"
     } else {
@@ -56,7 +58,7 @@ impl Core {
         let library = self.library.clone();
         self.runtime.spawn_blocking(move || {
             if better_voice(&library).is_none()
-                && let Err(fault) = library.download(BETTER_VOICE)
+                && let Err(fault) = library.download(BETTER_VOICE, false)
             {
                 tracing::info!("the better voice stays away: {fault}");
             }

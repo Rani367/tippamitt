@@ -32,9 +32,6 @@ pub struct Hardware {
     pub free_disk_gb: u32,
     pub macos: String,
     pub supported: bool,
-    /// Its fast engine runs on this Mac.
-    pub engine_modes: bool,
-    pub expectation: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +63,8 @@ pub struct Model {
     pub source: String,
     pub license: String,
     pub download_bytes: u64,
+    /// How much more room the rest of it needs on this disk, next to what macOS keeps for itself.
+    pub missing_bytes: u64,
     pub memory_gb: f32,
     pub recommended: bool,
     pub fits: bool,
@@ -81,7 +80,25 @@ pub struct DownloadProgress {
     pub done_bytes: u64,
     pub total_bytes: u64,
     pub bytes_per_second: u64,
-    pub error: Option<String>,
+    /// Why nothing arrives, while that is so.
+    pub trouble: Option<Trouble>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trouble {
+    /// The disk is. It goes on as soon as there is room.
+    Full,
+    /// Goes on when the internet is back.
+    Offline,
+    /// Something arrived damaged and is fetched again.
+    Broken,
+    /// Did not work, for a reason that nobody can do anything about. Tried again later.
+    Refused,
+    /// This copy of the app is, and has to be installed again.
+    Damaged,
+    /// Only a phone or a plan that counts leads to the internet. Goes on with a better connection, or with a yes.
+    Costly,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,6 +228,10 @@ pub enum Page {
     Memory,
     Apps,
     Settings,
+    /// Settings, with the box about Tippamitt open.
+    About,
+    /// The same with the technical details, for whoever helps somebody.
+    Support,
 }
 
 impl Page {
@@ -221,6 +242,8 @@ impl Page {
             Page::Memory => "memory",
             Page::Apps => "apps",
             Page::Settings => "settings",
+            Page::About => "about",
+            Page::Support => "support",
         }
     }
 }
@@ -329,6 +352,7 @@ mod tests {
             source: "".into(),
             license: "".into(),
             download_bytes: 0,
+            missing_bytes: 0,
             memory_gb: 0.0,
             recommended: false,
             fits: true,
@@ -352,8 +376,6 @@ mod tests {
                 free_disk_gb: 0,
                 macos: "".into(),
                 supported: true,
-                engine_modes: true,
-                expectation: "".into()
             }),
             fields("Hardware")
         );
@@ -364,7 +386,7 @@ mod tests {
                 done_bytes: 0,
                 total_bytes: 0,
                 bytes_per_second: 0,
-                error: None
+                trouble: None
             }),
             fields("DownloadProgress")
         );
@@ -631,12 +653,14 @@ mod tests {
         );
     }
 
-    const PAGES: [Page; 5] = [
+    const PAGES: [Page; 7] = [
         Page::Activity,
         Page::Routines,
         Page::Memory,
         Page::Apps,
         Page::Settings,
+        Page::About,
+        Page::Support,
     ];
 
     #[test]
@@ -731,6 +755,16 @@ mod tests {
             json!([ModelKind::Agent, ModelKind::Voice]),
             json!(["agent", "voice"])
         );
+        let troubles = [
+            Trouble::Full,
+            Trouble::Offline,
+            Trouble::Broken,
+            Trouble::Refused,
+            Trouble::Damaged,
+            Trouble::Costly,
+        ];
+        let troubles = troubles.map(|t| json!(t).to_string()).join(" | ");
+        assert!(BRIDGE.contains(&format!("trouble: {troubles} | null")));
         assert!(BRIDGE.contains("state: \"ready\" | \"missing\" | \"adding\""));
         assert_eq!(
             json!([

@@ -100,6 +100,11 @@ pub fn asks_to_set(words: &str) -> bool {
 
 /// The number of things that these words are about, as in "3 lamps". Times, days and larger numbers mean something else.
 pub fn how_many(words: &str) -> Option<u32> {
+    amounts(words).into_iter().find(|n| *n > 1)
+}
+
+/// Every number of things in a text, such as 2 and 1 in "2 lamps and 1 chair".
+pub fn amounts(words: &str) -> Vec<u32> {
     const UNITS: &[&str] = &[
         "am",
         "pm",
@@ -147,33 +152,64 @@ pub fn how_many(words: &str) -> Option<u32> {
         "at", "by", "until", "um", "bis", "las", "room", "platform", "seat", "page", "step",
     ];
     let said: Vec<&str> = words.split_whitespace().collect();
-    said.iter().enumerate().find_map(|(at, w)| {
-        let number: u32 = w.parse().ok().filter(|n| (2..=20).contains(n))?;
+    let all = said.iter().enumerate().filter_map(|(at, w)| {
+        let number: u32 = w.parse().ok().filter(|n| (1..=20).contains(n))?;
         let next = normalise(said.get(at + 1)?);
         let before = at.checked_sub(1).map(|i| normalise(said[i]));
         let is_date =
             before.is_some_and(|b| BEFORE.contains(&b.as_str()) || UNITS.contains(&b.as_str()));
         let is_word = next.chars().next().is_some_and(char::is_alphabetic);
         (is_word && !is_date && !UNITS.contains(&next.as_str())).then_some(number)
-    })
+    });
+    all.collect()
 }
 
 /// Whether somebody wants a thing to be in another place, and not in both.
 pub fn asks_to_move(words: &str) -> bool {
     let goes = ["go in", "goes in", "go into", "go to", "go there"];
     let normal = format!(" {} ", normalise(words));
-    let is_to_go = goes.iter().any(|g| normal.contains(&format!(" {g} ")));
+    // "Go to the calendar" is about where to look, and "these go in Taxes" about where things belong.
+    const LEADS: &str = "please now then and can could you ok okay so just";
+    let first = normal
+        .split_whitespace()
+        .find(|w| !LEADS.split(' ').any(|l| l == *w));
+    let is_to_go = first != Some("go") && goes.iter().any(|g| normal.contains(&format!(" {g} ")));
     let is_move = begins_or_holds(
         words,
         "move moving belong verschieb beweg mueve mover traslad deplace sposta",
         "移 העבר תעביר انقل",
     );
-    (is_move || is_to_go)
+    // "Put it from the desktop into the pictures" leaves nothing on the desktop.
+    let carries = begins_or_holds(words, "put take bring get", "");
+    let is_carried = carries
+        && [" from ", " off "].iter().any(|f| normal.contains(f))
+        && [" into ", " in ", " to ", " onto "]
+            .iter()
+            .any(|t| normal.contains(t));
+    (is_move || is_to_go || is_carried)
         && !begins_or_holds(
             words,
             "copy copies duplicat kopier copia copie",
             "复制 複製 コピー העתק انسخ",
         )
+}
+
+/// Whether the part of a request that is about this thing wants it moved or made, while another part wants something else
+/// gone. In "delete the review and move lunch to one", lunch stays.
+pub fn is_to_stay(name: &str, request: &str) -> bool {
+    let about: HashSet<String> = telling(name)
+        .into_iter()
+        .filter(|w| !w.chars().any(|c| c.is_ascii_digit()))
+        .collect();
+    let clauses = request.split([',', '.', ';']);
+    let clauses = clauses
+        .flat_map(|c| c.split(" and "))
+        .flat_map(|c| c.split(" then "));
+    let mut own = clauses
+        .filter(|c| telling(c).iter().any(|w| about.contains(w)))
+        .peekable();
+    let stays = |c: &str| (asks_to_move(c) || policy::asks_to_create(c)) && !policy::takes_away(c);
+    own.peek().is_some() && own.all(stays)
 }
 
 /// Whether somebody wants a search and what it brings up.
@@ -252,8 +288,38 @@ quante qual quais quem onde ha";
         "מה", "מתי", "איפה", "מי", "כמה", "האם", "איזה", "איזו", "ما", "ماذا", "متى", "أين", "اين",
         "من", "كم", "هل", "تגיד",
     ];
-    /// "Tell me" in one word.
-    const TELL_WITHIN: &[&str] = &["תגיד לי", "תגידי לי", "קל لي", "قل لي", "أخبرني"];
+    /// To be read aloud, which is also something to hear.
+    const READ: &[&str] = &[
+        "read me",
+        "read it to me",
+        "read that to me",
+        "read this to me",
+        "read out",
+        "read aloud",
+        "lies mir",
+        "lies vor",
+        "leeme",
+        "lis moi",
+        "leggimi",
+        "le para mim",
+        "le me",
+    ];
+    /// "Tell me" and "read me" in one word.
+    const TELL_WITHIN: &[&str] = &[
+        "תקרא לי",
+        "תקריא לי",
+        "תקראי לי",
+        "הקרא לי",
+        "اقرأ لي",
+        "読んで",
+        "念给我",
+        "读给我",
+        "תגיד לי",
+        "תגידי לי",
+        "קל لي",
+        "قل لي",
+        "أخبرني",
+    ];
     if policy::asks_for_a_change(words)
         || policy::asks_to_reach_others(words)
         || asks_to_set(words)
@@ -271,7 +337,14 @@ quante qual quais quem onde ha";
         {
             rest = next;
         }
-        let first = rest.split(' ').next().unwrap_or_default();
+        let mut each = rest.split(' ');
+        let first = each.next().unwrap_or_default();
+        // "Do you know", and not "do just what I said".
+        let is_order = first == "do"
+            && !matches!(
+                each.next(),
+                Some("i" | "you" | "we" | "they" | "my" | "these" | "those" | "any")
+            );
         if ["what about", "how about"]
             .iter()
             .any(|p| rest.starts_with(p))
@@ -281,12 +354,365 @@ quante qual quais quem onde ha";
         }
         let is_asked = matches!(first, "cuando" | "quand" | "quando") && words.contains('?');
         is_asked
-            || BEGINS.split_whitespace().any(|b| b == first)
+            || (!is_order && BEGINS.split_whitespace().any(|b| b == first))
             || FIRST.contains(&first)
-            || WHEN.iter().any(|w| rest.starts_with(w))
+            || WHEN.iter().chain(READ).any(|w| rest.starts_with(w))
     };
+    // "Where are my pictures, just open the folder" ends in an order, and then the answer is not enough.
+    const OPENS: &str = "open show go switch bring launch start play offne oeffne zeig abre abra muestra ouvre montre apri mostra";
+    const SOFTLY: &str = "just please then can could would you and so now";
+    let is_order = |clause: &str| {
+        let normal = normalise(clause);
+        let first = normal
+            .split(' ')
+            .find(|w| !SOFTLY.split(' ').any(|s| s == *w));
+        first.is_some_and(|f| OPENS.split(' ').any(|o| o == f))
+    };
+    if words.split([',', '.', ';']).any(is_order) {
+        return false;
+    }
     words.split([',', '.', ';', '،', '。']).any(begins)
         || WITHIN.iter().chain(TELL_WITHIN).any(|w| words.contains(w))
+}
+
+/// Whether somebody wants a text that has to be made up, and that is longer than a line or two. "Write a title for this
+/// story" is about a line, and "make it longer" is about the text from before.
+pub fn asks_for_a_text(words: &str) -> bool {
+    let normal = normalise(words);
+    let all: Vec<&str> = normal.split(' ').collect();
+    let has = |list: &str| all.iter().any(|w| list.split_whitespace().any(|l| l == *w));
+    let is_text = has(
+        "story stories tale poem essay article report speech letter chapter novel fairytale blog review biography summary \
+        geschichte gedicht aufsatz artikel bericht rede marchen kapitel erzahlung cuento historia poema ensayo articulo informe \
+        discurso capitulo histoire conte poeme redaction rapport discours chapitre storia racconto poesia saggio articolo \
+        relazione discorso conto redacao relatorio song lyrics paragraph paragraphs absatz parrafo paragraphe paragrafo \
+        longer langer",
+    ) || "物語 小説 作文 故事 小说 小說 文章 قصة مقال סיפור שיר מאמר"
+        .split_whitespace()
+        .any(|w| words.contains(w));
+    let is_line = has(
+        "title titles heading headline sentence line name caption word titel uberschrift satz zeile titulo frase linea titre \
+        phrase ligne titolo riga linha",
+    );
+    // "Is the report ready?" makes up nothing.
+    let is_made = has(
+        "write writing compose draft make create invent tell continue finish add put give do go type schreib schreibe \
+        verfasse erfinde dichte setz setze mach escribe escribeme redacta inventa crea pon continua ecris redige invente ajoute \
+        continue scrivi componi inventa aggiungi escreve escreva cria",
+    ) || "書い 書き 写 寫 اكتب כתוב תכתוב"
+        .split_whitespace()
+        .any(|w| words.contains(w));
+    // "Write something nice about penguins". A note, a mail or a reminder about something is short, and so is an answer.
+    let is_open = has("write schreib schreibe escribe ecris scrivi")
+        && has("about uber sobre sur")
+        && !has(
+            "note notes reminder mail email message comment list back answer reply notiz nachricht zuruck antwort nota mensaje \
+            respuesta message rappel reponse risposta messaggio resposta",
+        );
+    ((is_text && is_made) || is_open) && !is_line
+}
+
+/// Whether somebody wants to have something open before them, as in "show me the invoices". Marking the way there is not
+/// what they mean.
+pub fn asks_to_see(words: &str) -> bool {
+    const SHOW: &[&str] = &[
+        "show me",
+        "let me see",
+        "can i see",
+        "zeig mir",
+        "zeige mir",
+        "muestrame",
+        "ensename",
+        "montre moi",
+        "mostrami",
+        "fammi vedere",
+        "mostra me",
+        "me mostra",
+    ];
+    let n = format!(" {} ", normalise(words));
+    SHOW.iter().any(|s| n.contains(&format!(" {s} "))) && !asks_to_mark(words, false)
+}
+
+/// Text for a document without a last "here" that says where it goes, as in "write see you at six here". In "I am here" and
+/// "come over here" it is a part of the text.
+pub fn without_place<'a>(text: &'a str, request: &str) -> &'a str {
+    const HERE: &[&str] = &[
+        "here",
+        "in here",
+        "in this document",
+        "in this doc",
+        "into this document",
+        "hier",
+        "aqui",
+        "ici",
+        "qui",
+        "כאן",
+        "פה",
+    ];
+    const BELONGS: &str = "am is are was were be been s re m get got come coming stay live work right over from out up down near around \
+bin bist ist sind komm komme estoy esta estan ven suis est sommes viens sono e vieni estou vem";
+    let said = normalise(request);
+    let normal = normalise(text);
+    if !said.ends_with(&normal) || said == normal {
+        return text;
+    }
+    let place = HERE
+        .iter()
+        .filter(|h| normal.ends_with(&format!(" {h}")))
+        .max_by_key(|h| h.len());
+    let Some(place) = place else {
+        return text;
+    };
+    let rest = normal[..normal.len() - place.len()].trim_end();
+    let last = rest.rsplit(' ').next().unwrap_or_default();
+    if BELONGS.split_whitespace().any(|b| b == last) || !rest.contains(' ') {
+        return text;
+    }
+    let mut out = text.trim_end();
+    for _ in place.split(' ') {
+        out = out
+            .rsplit_once(char::is_whitespace)
+            .map_or("", |(before, _)| before.trim_end());
+    }
+    out.trim_end_matches([',', ':'])
+}
+
+/// The words to select without a label in front that only says what they are, if the request names them by it: "copy the
+/// address" means what stands behind "Address:".
+pub fn without_label<'a>(text: &'a str, request: &str) -> &'a str {
+    let Some((label, value)) = text.split_once(':') else {
+        return text;
+    };
+    let (label, said) = (telling(label), telling(request));
+    let is_named = !label.is_empty() && label.iter().all(|l| said.iter().any(|s| same(l, s)));
+    let value = value.trim_start();
+    if is_named && !value.is_empty() && !text.contains('\n') {
+        value
+    } else {
+        text
+    }
+}
+
+/// Whether somebody wants no more than a part of something, as in "copy only the address".
+pub fn asks_for_a_part(words: &str) -> bool {
+    const ONLY: &str =
+        "only just nur bloss solo solamente seulement soltanto apenas somente alleen";
+    const WITHIN: &[&str] = &["だけ", "只", "فقط", "רק"];
+    let n = normalise(words);
+    n.split(' ').any(|w| ONLY.split(' ').any(|o| o == w))
+        || WITHIN.iter().any(|w| words.contains(w))
+}
+
+/// Whether a sentence about the end of a task admits that it did not work.
+pub fn says_it_failed(evidence: &str) -> bool {
+    const FAILED: &[&str] = &[
+        "not sent",
+        "could not",
+        "couldn t",
+        "couldnt",
+        "cannot",
+        "can not",
+        "can t be",
+        "cant be",
+        "unable to",
+        "not possible",
+        "not found",
+        "does not exist",
+        "doesn t exist",
+        "doesnt exist",
+        "was blocked",
+        "failed to",
+        "did not work",
+        "konnte nicht",
+        "nicht gefunden",
+        "no se pudo",
+        "no encontrado",
+        "impossible de",
+        "introuvable",
+        "non trovato",
+        "impossibile",
+        "nao foi possivel",
+        "nao encontrado",
+    ];
+    const WITHIN: &[&str] = &[
+        "できません",
+        "見つかりません",
+        "无法",
+        "找不到",
+        "無法",
+        "تعذر",
+        "לא ניתן",
+        "לא נמצא",
+        "לא הצלחתי",
+    ];
+    let n = format!(" {} ", normalise(evidence));
+    FAILED.iter().any(|f| n.contains(&format!(" {f} ")))
+        || WITHIN.iter().any(|w| evidence.contains(w))
+}
+
+/// The mark that a request asks for by its name.
+pub fn wanted_mark(words: &str) -> Option<contract::Shape> {
+    use contract::Shape;
+    const MARKS: &[(Shape, &[&str])] = &[
+        (
+            Shape::Number,
+            &[
+                "number",
+                "numbers",
+                "put a 1",
+                "nummeriere",
+                "numeriere",
+                "numerote",
+                "numera",
+                "numere",
+            ],
+        ),
+        (
+            Shape::Underline,
+            &[
+                "underline",
+                "line under",
+                "unterstreiche",
+                "unterstreich",
+                "souligne",
+                "subraya",
+                "sottolinea",
+                "sublinhe",
+            ],
+        ),
+        (
+            Shape::Arrow,
+            &["arrow", "pfeil", "fleche", "flecha", "freccia", "seta"],
+        ),
+        (
+            Shape::Circle,
+            &[
+                "circle", "encircle", "kreise", "entoure", "rodea", "cerchia", "circule",
+            ],
+        ),
+    ];
+    let n = format!(" {} ", normalise(words));
+    let mut named = MARKS
+        .iter()
+        .filter(|(_, all)| all.iter().any(|w| n.contains(&format!(" {w} "))));
+    named
+        .next()
+        .filter(|_| named.next().is_none())
+        .map(|(shape, _)| *shape)
+}
+
+/// Whether a look is meant to tell if something is so, and not where something is.
+pub fn asks_to_check(what: &str) -> bool {
+    const CHECK: &str = "check verify confirm whether if see make";
+    let n = normalise(what);
+    n.split(' ')
+        .next()
+        .is_some_and(|w| CHECK.split(' ').any(|c| c == w))
+}
+
+/// Whether somebody wants something on the screen pointed out to them, as in "circle the button" or "where is the total?"
+/// An underline can also be a kind of letters, so whoever has a text in hand has to look at `is_writing` first.
+pub fn asks_to_mark(words: &str, is_writing: bool) -> bool {
+    /// Said first, after a greeting or a "can you".
+    const VERBS: &str = "circle encircle number point kreise nummeriere entoure numerote rodea numera cerchia circule numere";
+    const LINES: &str = "underline unterstreiche unterstreich souligne subraya sottolinea sublinhe";
+    const PHRASES: &[&str] = &[
+        "point at",
+        "point to it",
+        "point it out",
+        "point out",
+        "draw a circle",
+        "draw an arrow",
+        "draw a line under",
+        "put a circle",
+        "put an arrow",
+        "put a number",
+        "put numbers",
+        "put a 1",
+        "where is the",
+        "where are the",
+        "where is my",
+        "where do i",
+        "where can i",
+        "which button",
+        "wo ist der",
+        "wo ist die",
+        "wo ist das",
+        "wo finde ich",
+        "welcher knopf",
+        "ou est",
+        "ou se trouve",
+        "quel bouton",
+        "donde esta el",
+        "donde esta la",
+        "que boton",
+        "dove e il",
+        "dove si trova",
+        "quale pulsante",
+        "onde fica",
+        "onde esta",
+        "qual botao",
+        "maak een cirkel",
+        "waar is de",
+    ];
+    const WITHIN: &[&str] = &[
+        "丸で囲",
+        "どこにあ",
+        "圈出",
+        "在哪里",
+        "在哪裡",
+        "ضع دائرة",
+        "أين زر",
+        "תקיף",
+        "הקף",
+        "איפה הכפתור",
+    ];
+    const LEADS: &str = "please ok okay so hey tip um uh can could would you bitte kannst du puedes por favor peux tu puoi pode";
+    let n = normalise(words);
+    let first = n.split(' ').find(|w| !LEADS.split(' ').any(|l| l == *w));
+    let begins = |list: &str| first.is_some_and(|f| list.split(' ').any(|v| v == f));
+    let clauses = words.split([',', '.', ';']).map(normalise);
+    let has_line = clauses.clone().any(|c| {
+        let mut said = c.split(' ').filter(|w| !LEADS.split(' ').any(|l| l == *w));
+        said.next()
+            .is_some_and(|f| LINES.split(' ').any(|v| v == f))
+    });
+    let padded = format!(" {n} ");
+    let says = |p: &&str| padded.contains(&format!(" {p} "));
+    let is_line = |p: &&&str| **p == "draw a line under";
+    begins(VERBS)
+        || PHRASES
+            .iter()
+            .filter(|p| !(is_writing && is_line(p)))
+            .any(says)
+        || WITHIN.iter().any(|w| words.contains(w))
+        || (has_line && !is_writing)
+}
+
+/// Whether somebody wants a text to go on from where it ends, wherever the caret is.
+pub fn asks_to_go_on(words: &str) -> bool {
+    let normal = format!(" {} ", normalise(words));
+    let is_end = [
+        "at the end",
+        "to the end",
+        "am ende",
+        "al final",
+        "a la fin",
+        "alla fine",
+    ];
+    is_end.iter().any(|e| normal.contains(&format!(" {e} ")))
+        || begins_or_holds(
+            words,
+            "continue continuing finish append extend weiterschreib fortsetz erganz continua continue termina poursui prolong",
+            "続き 続け 续写 继续写 繼續寫 أكمل המשך תמשיך",
+        )
+}
+
+/// Whether most of this was said by the person, so that nobody has to make it up.
+pub fn was_said(text: &str, request: &str) -> bool {
+    let (wanted, said) = (telling(text), telling(request));
+    let known = wanted.iter().filter(|w| said.iter().any(|s| same(w, s)));
+    known.count() * 3 >= wanted.len() * 2
 }
 
 /// Whether words that come in the middle of a task put something in the place of what was asked before, as in "no, the
@@ -294,7 +720,24 @@ quante qual quais quem onde ha";
 pub fn replaces(words: &str) -> bool {
     const INSTEAD: &str = "instead other another rather wrong meant mean actually undo \
 stattdessen lieber falsch andere anderen anderes otro otra mejor autre plutot altro altra invece outro outra";
-    let normal = normalise(words);
+    /// "Just that, and nothing else" takes nothing back.
+    const NO_MORE: &[&str] = &[
+        "nothing else",
+        "nothing more",
+        "nichts anderes",
+        "sonst nichts",
+        "nada mas",
+        "rien d autre",
+        "nient altro",
+        "nada mais",
+    ];
+    let mut normal = normalise(words);
+    if NO_MORE.iter().any(|n| normal.contains(n)) {
+        for n in NO_MORE {
+            normal = normal.replace(n, "");
+        }
+        return replaces(&normal);
+    }
     policy::rules_something_out(words)
         || normal
             .split(' ')
@@ -521,7 +964,59 @@ fn spoken_numbers(said: &str) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_text_to_be_made_up_is_told_from_a_line() {
+        for words in [
+            "write a short story here",
+            "Schreib eine kurze Geschichte in dieses Dokument",
+            "écris un poème ici",
+            "短い物語をここに書いて",
+            "write something funny about my cat in the doc that's open",
+            "write a paragraph about dogs",
+            "write it again but longer",
+        ] {
+            assert!(super::asks_for_a_text(words), "{words}");
+        }
+        for words in [
+            "add a heading and a list",
+            "write a title for this story",
+            "type hello",
+            "write a note about milk",
+            "write a reminder about the meeting",
+            "dana wants to know about thursday, write back that Thursday works for me",
+        ] {
+            assert!(!super::asks_for_a_text(words), "{words}");
+        }
+        assert!(super::was_said(
+            "Dear Sam, I'm late",
+            "write a letter: Dear Sam, I'm late"
+        ));
+        assert!(!super::was_said(
+            "The keeper counted ships.",
+            "write a short story here"
+        ));
+    }
+
     use super::*;
+
+    #[test]
+    fn going_on_is_told_from_beginning() {
+        for words in [
+            "continue this text",
+            "finish the story",
+            "add a paragraph at the end",
+            "schreib am Ende noch einen Gruß",
+        ] {
+            assert!(asks_to_go_on(words), "{words}");
+        }
+        for words in [
+            "write a story here",
+            "put a title at the top",
+            "never ending story",
+        ] {
+            assert!(!asks_to_go_on(words), "{words}");
+        }
+    }
 
     #[test]
     fn setting_something_is_told_from_looking_at_it() {
@@ -670,7 +1165,12 @@ mod tests {
         ] {
             assert!(replaces(w), "{w}");
         }
-        for w in ["and also the red one", "make it quick", "danke, und Brot"] {
+        for w in [
+            "and also the red one",
+            "make it quick",
+            "danke, und Brot",
+            "just that, and nothing else",
+        ] {
             assert!(!replaces(w), "{w}");
         }
     }
@@ -707,5 +1207,142 @@ mod tests {
         assert_eq!(all("scan0042 and HX-48213-K"), ["48213", "scan0042"]);
         assert_eq!(all("at 3 pm for a while"), Vec::<String>::new());
         assert_eq!(all("one of them"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn pointing_something_out_is_told_from_changing_it() {
+        for w in [
+            "Circle the button for a new folder",
+            "can you point at the volume slider",
+            "please number the three tabs",
+            "where is the search field?",
+            "draw an arrow to the clock",
+            "this page here, can you underline the price",
+            "Unterstreiche die Summe",
+            "¿dónde está el botón de guardar?",
+        ] {
+            assert!(asks_to_mark(w, false), "{w}");
+        }
+        for w in [
+            "mark this mail as read",
+            "open Mail",
+            "what number does Tom have",
+            "show me the photos folder",
+            "write that the point is clear",
+        ] {
+            assert!(!asks_to_mark(w, false), "{w}");
+        }
+        // In a text, a line under a word is a kind of letters.
+        assert!(!asks_to_mark("underline the first word", true));
+        assert!(asks_to_mark("circle the bold button", true));
+        assert_eq!(
+            wanted_mark("number the three tabs"),
+            Some(contract::Shape::Number)
+        );
+        assert_eq!(wanted_mark("where is the clock"), None);
+        assert!(asks_to_see("show me the photos folder") && !asks_to_see("open the photos folder"));
+    }
+
+    #[test]
+    fn here_says_where_and_is_no_part_of_the_text() {
+        for (text, request, wanted) in [
+            (
+                "Buy more paint here",
+                "write Buy more paint here",
+                "Buy more paint",
+            ),
+            (
+                "Buy more paint, in here.",
+                "type: Buy more paint, in here",
+                "Buy more paint",
+            ),
+            ("I am here", "write I am here", "I am here"),
+            (
+                "Please come over here",
+                "type please come over here",
+                "Please come over here",
+            ),
+            ("Hello here", "write hello here", "Hello here"),
+            (
+                "the end is here now",
+                "write the end is here now",
+                "the end is here now",
+            ),
+            (
+                "Buy more paint",
+                "write Buy more paint here",
+                "Buy more paint",
+            ),
+            (
+                "Mehr Farbe kaufen hier",
+                "schreib mehr Farbe kaufen hier",
+                "Mehr Farbe kaufen",
+            ),
+        ] {
+            assert_eq!(without_place(text, request), wanted, "{request}");
+        }
+    }
+
+    #[test]
+    fn a_label_is_no_part_of_what_it_names() {
+        let ask = "copy only the phone number of the shop";
+        assert_eq!(without_label("Phone: 04 555 0111", ask), "04 555 0111");
+        assert_eq!(without_label("Phone number: 04 555", ask), "04 555");
+        assert_eq!(without_label("Fax: 04 555 0112", ask), "Fax: 04 555 0112");
+        assert_eq!(without_label("Phone: 1\nFax: 2", ask), "Phone: 1\nFax: 2");
+        assert!(asks_for_a_part(ask) && !asks_for_a_part("copy the note"));
+    }
+
+    #[test]
+    fn an_order_that_begins_with_do_is_no_question() {
+        assert!(asks_to_know("do I have a meeting tomorrow?"));
+        assert!(asks_to_know("read me the last message"));
+        assert!(!asks_to_know("open the note. Do just what I said"));
+        assert!(!asks_to_know("where are my pictures, just open the folder"));
+        assert!(asks_to_know("what does the open note say?"));
+        assert!(asks_to_check("verify that it is there") && !asks_to_check("the round button"));
+    }
+
+    #[test]
+    fn carrying_something_from_here_to_there_is_moving_it() {
+        assert!(asks_to_move(
+            "put the letter from the desktop into the archive"
+        ));
+        assert!(!asks_to_move("put the red cup into the basket"));
+        assert!(!asks_to_move(
+            "copy the letter from the desktop into the archive"
+        ));
+    }
+
+    #[test]
+    fn what_is_to_move_is_told_from_what_is_to_go() {
+        let ask = "remove the choir, move the dentist to 4 pm and write to Tom";
+        assert!(is_to_stay("Dentist, 14:00 to 15:00", ask));
+        assert!(!is_to_stay("Choir, 09:00 to 10:00", ask));
+        assert!(!is_to_stay("Lunch, 12:00 to 13:00", ask));
+        assert!(!is_to_stay("Dentist, 14:00", "delete the dentist"));
+        assert!(is_to_stay("Lunch, 12:30 to 13:30", "add lunch at noon"));
+        assert!(
+            !asks_to_move("go to the page with the choir") && asks_to_move("these go in Taxes")
+        );
+    }
+
+    #[test]
+    fn a_failure_is_known_by_its_words() {
+        for w in [
+            "The letter was not sent",
+            "The folder does not exist here",
+            "I could not open it",
+            "Die Datei wurde nicht gefunden",
+        ] {
+            assert!(says_it_failed(w), "{w}");
+        }
+        for w in [
+            "The letter is sent",
+            "Nothing else was changed",
+            "The note says: not today",
+        ] {
+            assert!(!says_it_failed(w), "{w}");
+        }
     }
 }

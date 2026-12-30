@@ -4,14 +4,16 @@ import type { HeadsUp } from "../companion/state.ts";
 import { Button } from "../shared/controls/index.tsx";
 import type { Climb } from "./climb.ts";
 import { type Notice, openHeadsUp } from "./heads-up.ts";
+import { tell } from "./moments.ts";
 import { Interrupted, Pointer } from "./pointer.ts";
+import { t } from "../shared/words.ts";
 import { Onward } from "./stops.tsx";
 
 type Mode = "ready" | "moving" | "sending" | "sent" | "packing" | "yielded" | "packed";
 
-const NOTE = "The picnic is on Sunday now. Same place, same sandwiches.";
-const THINGS = ["Blanket", "Sandwiches", "Lemonade", "Cups", "Acorns"] as const;
+const things = (): string[] => [t("Blanket"), t("Sandwiches"), t("Lemonade"), t("Cups"), t("Acorns")];
 
+/** In English, as Rust sends it. */
 const HEADS_UP: HeadsUp = { id: "practice", verb: "Sending", target: "to Sam", app: "the practice window", seconds: 2 };
 
 /** How long after the start a hand that was still moving from the click is ignored, and how far counts. */
@@ -33,7 +35,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
   const picnic = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const send = useRef<HTMLSpanElement>(null);
-  const things = useRef<HTMLUListElement>(null);
+  const basket = useRef<HTMLUListElement>(null);
   const main = useRef<HTMLButtonElement>(null);
   const frame = useRef<HTMLDivElement>(null);
 
@@ -55,6 +57,13 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     main.current?.focus({ preventScroll: true });
     main.current?.scrollIntoView?.({ block: "nearest" });
   }, [mode]);
+
+  // It sounds like the real thing.
+  useEffect(() => {
+    const what = mode === "sending" ? "heads_up" : mode === "sent" ? (sent ? "sent" : "stopped") : mode === "yielded" ? "stopped" : mode === "packed" ? "pleased" : null;
+    if (what) tell({ type: "practice", what });
+  }, [mode]);
+  useEffect(() => { if (packed > 0) tell({ type: "practice", what: "tick" }); }, [packed]);
 
   /** Tip glides off its branch and becomes the mitt. */
   const goOut = useCallback(async (near: Element): Promise<number> => {
@@ -93,18 +102,18 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     setSent(null);
     setPacked(0);
     setMode("moving");
-    setDoing("Finding the picnic");
+    setDoing(t("Finding the picnic"));
     const p = pointer.current!;
     const run = await goOut(picnic.current!);
-    await p.to(run, picnic.current!, "Pick up “Picnic”");
+    await p.to(run, picnic.current!, t("Pick up “Picnic”"));
     await p.pat(run);
-    setDoing("Moving the picnic to Sunday");
-    await p.to(run, slot.current!, "Drop on Sunday", picnic.current!);
+    setDoing(t("Moving the picnic to Sunday"));
+    await p.to(run, slot.current!, t("Drop on Sunday"), picnic.current!);
     flushSync(() => setSunday(true));
     picnic.current!.style.transform = "";
     await p.pat(run);
-    setDoing("The picnic is on Sunday. Now the note to Sam");
-    await p.to(run, send.current!, "Send");
+    setDoing(t("The picnic is on Sunday. Now the note to Sam"));
+    await p.to(run, send.current!, t("Send"));
 
     // The heads-up: said out loud for two seconds, then done.
     const again = p.begin();
@@ -120,7 +129,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     opened.close();
     notice.current = null;
     const last = await goOut(send.current!);
-    await p.to(last, send.current!, "Send");
+    await p.to(last, send.current!, t("Send"));
     await p.pat(last);
     setSent(true);
     comeBack("done");
@@ -139,12 +148,12 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
   const pack = (): Promise<void> => guard(async () => {
     setPacked(0);
     setMode("packing");
-    setDoing("Packing the basket");
+    setDoing(t("Packing the basket"));
     const p = pointer.current!;
-    const rows = [...things.current!.children];
+    const rows = [...basket.current!.children];
     const run = await goOut(rows[0]!);
     for (const [i, row] of rows.entries()) {
-      await p.to(run, row, `Tick “${THINGS[i]!}”`);
+      await p.to(run, row, t("Tick “{name}”", { name: things()[i]! }));
       await p.pat(run);
       setPacked(i + 1);
       await p.wait(run, 260);
@@ -187,54 +196,54 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
   }, [mode, comeBack, cancel]);
 
   const words: Record<Mode, string> = {
-    ready: "This is only practice, and nothing is really sent. I’ll move the picnic to Sunday and tell Sam. Just watch.",
+    ready: t("This is only practice, and nothing is really sent. I’ll move the picnic to Sunday and tell Sam. Just watch."),
     moving: doing,
-    sending: "Before I send something, I show it to you for two seconds. Then it goes, unless you stop me.",
-    sent: `${sent ? "Sent." : "You stopped me, so nothing was sent."} Now the most important thing: you can always take over. While I pack the basket, move the mouse or press any key.`,
-    packing: `${doing}. Move the mouse or press any key`,
-    yielded: "The mouse is yours. It’s like this everywhere: you move it, I let go.",
-    packed: "All packed. Want to try taking over? Press “Pack again”, and move the mouse while I pack.",
+    sending: t("Before I send something, I show it to you for two seconds. Then it goes, unless you stop me."),
+    sent: `${sent ? t("Sent.") : t("You stopped me, so nothing was sent.")} ${t("Now the most important thing: you can always take over. While I pack the basket, move the mouse or press any key.")}`,
+    packing: `${doing}. ${t("Move the mouse or press any key")}`,
+    yielded: t("The mouse is yours. It’s like this everywhere: you move it, I let go."),
+    packed: t("All packed. Want to try taking over? Press “Pack again”, and move the mouse while I pack."),
   };
 
   return (
     <>
-      <div ref={frame} className="play" role="group" aria-label="Practice window">
+      <div ref={frame} className="play" role="group" aria-label={t("Practice window")}>
         <div className="play-bar" aria-hidden="true"><i /><i /><i /></div>
         <div className="play-body">
           <div className="play-days">
-            {["Saturday", "Sunday"].map((day, i) => (
+            {[t("Saturday"), t("Sunday")].map((day, i) => (
               <div key={day}>
                 <h3>{day}</h3>
                 <div className="play-slot" ref={i ? slot : undefined}>
-                  {sunday === Boolean(i) && <div ref={picnic} className="play-event">Picnic with Sam</div>}
+                  {sunday === Boolean(i) && <div ref={picnic} className="play-event">{t("Picnic with Sam")}</div>}
                 </div>
               </div>
             ))}
           </div>
           <div className="play-pack">
-            <h3>Basket</h3>
-            <ul ref={things}>
-              {THINGS.map((thing, i) => (
+            <h3>{t("Basket")}</h3>
+            <ul ref={basket}>
+              {things().map((thing, i) => (
                 <li key={thing} data-done={i < packed || undefined}>
                   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2H14V14H2Z" />{i < packed && <path d="M4.5 8.4L7 11L11.8 5.4" />}</svg>
-                  {thing}{i < packed && <span className="sr-only">, packed</span>}
+                  {thing}{i < packed && <span className="sr-only">{t(", packed")}</span>}
                 </li>
               ))}
             </ul>
           </div>
           <div className="play-note">
-            <div><h3>To Sam</h3><p>{NOTE}</p></div>
-            <span ref={send} className="play-send">{sent ? "Sent" : "Send"}</span>
+            <div><h3>{t("To Sam")}</h3><p>{t("The picnic is on Sunday now. Same place, same sandwiches.")}</p></div>
+            <span ref={send} className="play-send">{sent ? t("Sent") : t("Send")}</span>
           </div>
         </div>
       </div>
       <p className="play-words" role="status">{words[mode]}</p>
       <div className="stop-actions">
-        {mode === "ready" && <Button kind="primary" size="large" onClick={() => void start()}>Show me</Button>}
-        {mode === "sent" && <Button ref={main} kind="primary" size="large" onClick={() => void pack()}>Pack the basket</Button>}
+        {mode === "ready" && <Button kind="primary" size="large" onClick={() => void start()}>{t("Show me")}</Button>}
+        {mode === "sent" && <Button ref={main} kind="primary" size="large" onClick={() => void pack()}>{t("Pack the basket")}</Button>}
         {(mode === "yielded" || mode === "packed") && <Onward ref={main} onClick={onNext} />}
-        {mode === "packed" && <Button size="large" onClick={() => void pack()}>Pack again</Button>}
-        {mode === "yielded" && <Button kind="plain" size="large" onClick={() => void start()}>Start again</Button>}
+        {mode === "packed" && <Button size="large" onClick={() => void pack()}>{t("Pack again")}</Button>}
+        {mode === "yielded" && <Button kind="plain" size="large" onClick={() => void start()}>{t("Start again")}</Button>}
       </div>
     </>
   );

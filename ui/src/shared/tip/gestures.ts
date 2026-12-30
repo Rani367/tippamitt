@@ -24,6 +24,9 @@ export interface PlayOptions {
 export interface Frame { at: number; pose: Partly; snap?: boolean }
 export interface Score { frames: Frame[]; length: number; still: Partly; hold: boolean; haste?: number; clip?: boolean; prop?: Prop }
 
+/** From one reach of a climb to the next, in milliseconds. */
+export const REACHING = 300;
+
 /** When a tossed acorn lies in the store, in milliseconds. */
 export const TOSSED = 640;
 
@@ -83,7 +86,7 @@ export function score(gesture: Gesture, options: PlayOptions): Score {
     }
     case "climb": {
       const times = options.times ?? 6;
-      return { frames: Array.from({ length: times }, (_, i) => ({ at: i * 300, pose: reach(i) })), length: times * 300, still: reach(0), hold };
+      return { frames: Array.from({ length: times }, (_, i) => ({ at: i * REACHING, pose: reach(i) })), length: times * REACHING, still: reach(0), hold };
     }
     case "let_go": {
       const up = poseOf("yielded");

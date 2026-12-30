@@ -10,12 +10,15 @@ use crate::{
 };
 use contract::Point;
 use objc2_app_kit::{
-    NSApplicationDidChangeScreenParametersNotification, NSResponder, NSScreen, NSWindow,
+    NSApplication, NSApplicationDidChangeScreenParametersNotification, NSEvent, NSResponder,
+    NSScreen, NSWindow, NSWindowAnimationBehavior, NSWindowOrderingMode,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, ns_string,
+    MainThreadMarker, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSRunLoop,
+    NSRunLoopCommonModes, NSSize, NSTimer, ns_string,
 };
 use std::{
+    ptr::NonNull,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -23,6 +26,11 @@ use tauri::{AppHandle, Manager, WebviewUrl, utils::config::BackgroundThrottlingP
 use tauri_nspanel::{
     CollectionBehavior, ManagerExt, PanelBuilder, PanelHandle, PanelLevel, StyleMask,
 };
+
+#[cfg(debug_assertions)]
+mod motion;
+#[cfg(debug_assertions)]
+pub use motion::is_measured;
 
 pub const LABEL: &str = "companion";
 
@@ -42,12 +50,23 @@ use hollow::Hollow;
 
 #[derive(Debug, Default)]
 struct State {
-    /// What the page asked for last.
-    size: Option<(f64, f64)>,
+    /// How big the hollow is, or is going to be in a moment. The page says so.
+    hollow: Option<(f64, f64)>,
     display: Option<u32>,
     shown: bool,
     told: Option<Notch>,
+    /// Tip is about to click something under the panel.
+    stands_aside: bool,
     lets_clicks_through: bool,
+    /// The timer that looks where the mouse is runs.
+    watched: bool,
+}
+
+impl State {
+    fn is_closed(&self) -> bool {
+        self.hollow
+            .is_none_or(|size| geometry::is_closed(size, self.told))
+    }
 }
 
 #[derive(Default)]
@@ -58,6 +77,13 @@ struct Companion {
 
 /// How long the page's messages wait for it to become visible. Measured on an M5: 10 to 70 ms.
 const PATIENCE: Duration = Duration::from_millis(150);
+
+/// The level of the mitt on the desktop, `LEVEL` in `control::pointer`. Just above pop-up menus.
+const MITT: i64 = 102;
+
+/// How often the panel looks whether the mouse is over the hollow, while it is on screen. A person needs longer than
+/// this between arriving at a button and pressing it.
+const LOOK: f64 = 1.0 / 30.0;
 
 /// Tells the shell that the page can draw now. See [`Gate`].
 const REPORT_VISIBLE: &str = "document.addEventListener('visibilitychange', () => { if (!document.hidden) window.__TAURI_INTERNALS__.invoke('companion_visible'); });";
@@ -120,7 +146,20 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                 .with_webview_configuration(configuration)
         })
         .build()?;
+    if let Some(panel) = panel(app) {
+        // Otherwise macOS zooms and fades the whole panel by itself for a quarter of a second each time it comes, goes or
+        // gives the keyboard back, on top of the movement that the page draws.
+        panel
+            .as_panel()
+            .setAnimationBehavior(NSWindowAnimationBehavior::None);
+        // Until the mouse is over the hollow.
+        panel.set_ignores_mouse_events(true);
+        state(app).lets_clicks_through = true;
+    }
+    place(app);
     follow_displays(app);
+    #[cfg(debug_assertions)]
+    motion::start_if_asked(app);
     Ok(())
 }
 
@@ -204,23 +243,20 @@ pub fn notch(app: &AppHandle) -> Option<Notch> {
     notch
 }
 
-/// Puts the panel where it belongs, in one step.
+/// Puts the panel where it belongs. Its size only depends on the display, so nothing moves while it is on screen.
 fn place(app: &AppHandle) {
     let (Some(panel), Some(display)) = (panel(app), current_display(app)) else {
         return;
     };
     let notch = display.notch();
-    let (size, news) = {
+    let news = {
         let mut state = state(app);
         state.display = Some(display.id);
         let news = state.told != notch;
         state.told = notch;
-        (state.size, news)
+        news
     };
-    // Before the page has spoken, the hollow is no bigger than the notch.
-    let (width, height) =
-        size.unwrap_or_else(|| notch.map_or((200.0, 32.0), |n| (n.width, n.height)));
-    if let Some(at) = display.hang(width, height) {
+    if let Some(at) = display.hang(geometry::PANEL.0, geometry::PANEL.1) {
         let frame = NSRect::new(NSPoint::new(at.x, at.y), NSSize::new(at.w, at.h));
         if panel.as_panel().frame() != frame {
             panel.as_panel().setFrame_display(frame, true);
@@ -231,16 +267,66 @@ fn place(app: &AppHandle) {
     }
 }
 
-/// The page asks for this once per layout change. It never brings the panel in, because the page also lays itself
-/// out while Tip rests. An empty size takes the panel out.
+/// The page says how big the hollow is going to be, once per layout change, and when it has closed. The panel around it
+/// keeps its size: only the part that takes the mouse changes.
 pub fn resize(app: &AppHandle, width: f64, height: f64) {
-    if width >= 1.0 && height >= 1.0 && width.is_finite() && height.is_finite() {
-        state(app).size = Some((width, height));
-        place(app);
-    } else {
-        state(app).size = None;
-        hide(app);
+    let real = width >= 1.0 && height >= 1.0 && width.is_finite() && height.is_finite();
+    let closed = {
+        let mut state = state(app);
+        state.hollow = real.then_some((width, height));
+        state.is_closed()
+    };
+    follow_mouse(app);
+    if closed {
+        give_keyboard_back(app);
     }
+}
+
+/// The mouse belongs to the panel only where the hollow is. macOS cannot decide that by itself: once a window has been
+/// told about mouse events, its clear parts take them too.
+fn follow_mouse(app: &AppHandle) {
+    let_mouse_in(app, NSEvent::mouseLocation());
+}
+
+fn let_mouse_in(app: &AppHandle, mouse: NSPoint) {
+    let Some(panel) = panel(app) else { return };
+    let mut state = state(app);
+    // Whoever holds a button down has started something, here or elsewhere, and finishes it there.
+    if NSEvent::pressedMouseButtons() != 0 && !state.stands_aside {
+        return;
+    }
+    let over = state.shown
+        && !state.stands_aside
+        && !state.is_closed()
+        && state.hollow.is_some_and(|size| {
+            geometry::hollow(&area(panel.as_panel().frame()), size).contains(mouse.x, mouse.y)
+        });
+    if std::mem::replace(&mut state.lets_clicks_through, !over) == over {
+        drop(state);
+        panel.set_ignores_mouse_events(!over);
+    }
+}
+
+/// Looks after the mouse until the panel is hidden.
+fn watch_mouse(app: &AppHandle) {
+    if std::mem::replace(&mut state(app).watched, true) {
+        return;
+    }
+    let app = app.clone();
+    let look = block2::RcBlock::new(move |timer: NonNull<NSTimer>| {
+        if is_shown(&app) {
+            follow_mouse(&app);
+        } else {
+            state(&app).watched = false;
+            // SAFETY: a timer hands itself to its block.
+            unsafe { timer.as_ref() }.invalidate();
+        }
+    });
+    // SAFETY: the block only touches the app handle, and runs on this thread, the main one.
+    let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(LOOK, true, &look) };
+    timer.setTolerance(LOOK / 4.0);
+    // SAFETY: the mode is a constant of the system.
+    unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
 }
 
 /// Brings the panel in, from any thread. The page's messages wait until it can draw them.
@@ -272,13 +358,21 @@ fn show(app: &AppHandle) {
     if let Some(panel) = panel(app) {
         panel.order_front_regardless();
     }
+    follow_mouse(app);
+    watch_mouse(app);
 }
 
-pub fn hide(app: &AppHandle) {
+/// Takes the panel out once nothing can be seen in it. Returns false while someone still writes in it.
+pub fn hide(app: &AppHandle) -> bool {
+    if !state(app).is_closed() && has_keyboard(app) {
+        return false;
+    }
     state(app).shown = false;
     if let Some(panel) = panel(app) {
         panel.hide();
     }
+    follow_mouse(app);
+    true
 }
 
 pub fn is_shown(app: &AppHandle) -> bool {
@@ -310,17 +404,51 @@ pub fn has_keyboard(app: &AppHandle) -> bool {
     panel(app).is_some_and(|p| p.as_panel().isKeyWindow())
 }
 
-/// Before Tip types, the keyboard must belong to the other app again.
-/// Ordering the panel out and in within one screen update does that without a flicker.
+/// Before Tip types, the keyboard must belong to the other app again. The panel stays where it is: ordering it out and in
+/// would also do, but then the page is hidden for a moment, and jumps to the end of whatever it was drawing.
 pub fn give_keyboard_back(app: &AppHandle) {
-    if let Some(panel) = panel(app).filter(|p| p.as_panel().isKeyWindow()) {
+    let (Some(panel), Some(main)) = (panel(app), MainThreadMarker::new()) else {
+        return;
+    };
+    if !panel.as_panel().isKeyWindow() {
+        return;
+    }
+    let us = NSApplication::sharedApplication(main);
+    match us.mainWindow() {
+        // The person has our own window in front.
+        Some(window) => window.makeKeyWindow(),
+        // Also hands over the keyboard when we are not the active app, which is the usual case here.
+        None => us.deactivate(),
+    }
+    if panel.as_panel().isKeyWindow() {
         panel.hide();
         panel.order_front_regardless();
     }
 }
 
-/// When Tip is about to click something under the hollow, or to drag something there, that has to pass through it.
-/// Without targets the hollow takes clicks again.
+/// While Tip works, the panel is on the level of his mitt. `control` knows our windows on that level as ones that let
+/// clicks through. Any other window of ours in front of a target makes it send the click to the app alone, which many web
+/// pages ignore, and the panel is in front of a large part of the display.
+pub fn work_through(app: &AppHandle, works: bool) {
+    let Some(panel) = panel(app) else { return };
+    let level = if works {
+        MITT
+    } else {
+        PanelLevel::Status.value()
+    };
+    let window = panel.as_panel();
+    if window.level() == level as isize {
+        return;
+    }
+    panel.set_level(level);
+    if works && is_shown(app) {
+        // Behind everything else on this level, so that the mitt is never hidden.
+        window.orderWindow_relativeTo(NSWindowOrderingMode::Below, 0);
+    }
+}
+
+/// When Tip is about to click something under the panel, or to drag something there, that has to pass through it, wherever
+/// the mouse is now. Without targets the hollow takes clicks again.
 pub fn let_clicks_through(app: &AppHandle, targets: &[Point]) {
     let (Some(panel), Some(main)) = (panel(app), MainThreadMarker::new()) else {
         return;
@@ -332,15 +460,36 @@ pub fn let_clicks_through(app: &AppHandle, targets: &[Point]) {
         && targets
             .iter()
             .any(|at| geometry::covers(&area(panel.as_panel().frame()), primary_height, *at));
-    // Left alone unless needed: macOS lets clicks through the clear corners only until this is first set.
-    if std::mem::replace(&mut state(app).lets_clicks_through, under) != under {
-        panel.set_ignores_mouse_events(under);
-    }
+    state(app).stands_aside = under;
+    follow_mouse(app);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Otherwise Tip's own clicks would count as covered wherever the clear panel is in front.
+    #[test]
+    fn the_panel_works_on_the_level_that_control_lets_through() {
+        let pointer = include_str!("../../control/src/pointer.rs");
+        assert!(pointer.contains(&format!("const LEVEL: isize = {MITT};")));
+    }
+
+    #[test]
+    fn the_panel_only_leaves_once_the_hollow_has_closed() {
+        let mut state = State {
+            told: Some(Notch {
+                width: 185.0,
+                height: 32.0,
+            }),
+            ..State::default()
+        };
+        assert!(state.is_closed(), "before the page has spoken");
+        state.hollow = Some((542.0, 173.0));
+        assert!(!state.is_closed());
+        state.hollow = Some((185.0, 32.0));
+        assert!(state.is_closed());
+    }
 
     #[test]
     fn pages_cannot_leave_the_app() {

@@ -2,37 +2,51 @@
 
 use super::{
     Outcome, Session,
-    act::{Plan, Ran, step_key},
+    act::{HAS_TO_WAIT, Plan, Ran, label_of_writing, step_key},
     asked,
+    drawn::shows_the_end,
     input::Interrupt,
+    is_mark,
     model::{Generation, now},
-    replay::hint,
+    replay::{NOTES_FOR_A_TEXT, hint},
+    write::{self, Trouble},
 };
 use crate::codec::{CodecError, Piece, TurnReader};
 use crate::diff::{Change, between};
 use crate::effects::{
-    Silence, Told, also_selects, called, drawn_again, is_meant, is_only_selected, likely,
-    named_exactly, needs_a_look, target_of, tell, told_as_text, way_out, ways_on,
+    Silence, Told, all_named, also_selects, called, drawn_again, is_meant, is_only_selected,
+    likely, named_exactly, needs_a_look, picked, target_of, tell, told_as_text, way_out, ways_on,
 };
-use crate::fastpath::Command;
-use crate::grammar::{AHEAD, Choices, Thought, shape, takes_text};
+use crate::fastpath::{Command, gives_up, spoken_address, spoken_url};
+use crate::grammar::{
+    AHEAD, Choices, NOT_FIRST_FOR_A_MARK, NOT_FOR_A_MARK, NOT_IN_A_LESSON, Thought, shape,
+    takes_text,
+};
 use crate::journal::Event;
 use crate::look::{Picture, Seen, locate, shows_it};
-use crate::loops::Advice;
+use crate::loops::{Advice, Try};
+use crate::memory::standing;
 use crate::route::Route;
+use crate::routine::{awaited, is_wait};
 use crate::snapshot::{
-    fingerprint, header, is_loading, is_renaming, is_undecided, is_unreadable, line, prune, quote,
-    render,
+    editor, fingerprint, header, is_entry, is_loading, is_renaming, is_sheet, is_undecided,
+    is_unreadable, line, prune, quote, render,
 };
-use crate::verify::{Claim, Proof, is_english, is_read_from, judge, quotes};
-use crate::witness::letters;
-use crate::words::{apart, asks_to_know, asks_to_move, same, spoken_digits, telling};
+use crate::verify::{
+    Claim, Proof, fewer_than_claimed, is_english, is_read_from, judge, quotes, read_again,
+};
+use crate::witness::{in_sidebar, letters};
+use crate::words::{
+    apart, asks_for_a_part, asks_for_a_text, asks_to_check, asks_to_go_on, asks_to_know,
+    asks_to_mark, asks_to_move, asks_to_see, asks_to_set, is_to_stay, same, says_it_failed,
+    spoken_digits, telling, wanted_mark, was_said, without_label, without_place,
+};
 use contract::{
-    ControlError, DoneStatus, Effect, Element, Frame, Input, ModelError, PermissionKind, Point,
-    Ref, Request, Snapshot, Step, Target, Then, TypeMode, WindowRef, say,
+    ControlError, DoneStatus, Effect, Element, Frame, Input, ModelError, Perceive, PermissionKind,
+    Point, Ref, Request, Snapshot, Step, Target, Then, TypeMode, WindowRef, say,
     ui::{Phase, UiEvent},
 };
-use policy::{Place, Until, clean, normalise};
+use policy::{Place, Unfit, Until, clean, normalise};
 use std::{fmt::Write, sync::Arc, time::Instant};
 use tokio::time::{sleep, timeout};
 
@@ -45,6 +59,8 @@ const MAX_CRASHES: u32 = 2;
 /// How often the same thing is pressed without a look at what it does, and at all before something else is done.
 const ENOUGH_IN_A_ROW: u32 = 5;
 const MOST_IN_A_ROW: u32 = 10;
+/// The same reply so many times in one task is no accident, whatever came in between.
+const ROUNDS_WITHOUT_END: u32 = 3;
 /// How often the person is asked how to go on. After that the task ends with what is known.
 const MAX_CALLS_FOR_HELP: u32 = 1;
 /// How often a task goes on by itself after its budget of turns and time is spent.
@@ -53,6 +69,8 @@ const MAX_ROUNDS: u32 = 4;
 const WORDS_WORTH_A_PLAN: usize = 12;
 /// Places from searches and looks that can still be pointed at.
 const MAX_REMEMBERED: usize = 40;
+/// Whoever goes from app to app so often without doing anything there has lost the thread.
+const MOST_HOPS: u32 = 3;
 
 /// What one turn did. Written into the conversation even if the turn was cut short.
 #[derive(Default)]
@@ -64,12 +82,20 @@ pub(super) struct Log {
     pub moved: bool,
     /// Something may have changed on screen.
     pub acted: bool,
+    /// A step had no place in the request, or led on to yet another app.
+    strayed: bool,
+    /// It was not believed that the task is finished, which is worth a thought.
+    doubted: bool,
     /// Where the last step typed something.
     typed: Option<Ref>,
+    /// Where text was typed last, whatever was pressed since then.
+    begun: Option<Ref>,
     /// Text went to the field that had the keyboard, whichever that was.
     has_guessed: bool,
     /// The last step, if it was a click.
     clicked: Option<Ref>,
+    /// The last step, if it was a click that brought up what an entry of a list says, such as a note.
+    unread: Option<String>,
     /// The operation of the last step.
     op: Option<String>,
     /// Windows that the steps have left behind, as they looked then.
@@ -175,6 +201,7 @@ impl Session {
         if let Some(app) = &self.origin {
             self.gate.started_in(app);
         }
+        self.mark_what_is_open().await?;
         let workplace = self.workplace(words).map(Command::Open);
         self.origin = None;
         let ran_early = self.partial.ran.take().filter(super::Early::is_fresh);
@@ -225,7 +252,10 @@ impl Session {
         self.forget_ahead();
         self.await_prefill().await?;
         match self.glance().await? {
-            Ok(screen) => self.show_screen(screen),
+            Ok(screen) => {
+                self.show_screen(screen);
+                self.show_drawn(false).await?;
+            }
             Err(e) => self.context.screen(format!("SCREEN not readable: {e}\n")),
         }
         self.survey().await?;
@@ -246,11 +276,32 @@ impl Session {
         self.converse().await
     }
 
+    /// Everything that is open now belongs to the person, and Tip closes none of it unasked.
+    pub(super) async fn mark_what_is_open(&mut self) -> Result<(), Interrupt> {
+        match self.read(|p| p.everything_open()).await? {
+            Ok(open) => self.gate.found_open(&open),
+            Err(e) => {
+                tracing::debug!(error = %e, "no list of windows");
+                // The one in front is theirs in any case.
+                if let Ok(front) = self.glance().await? {
+                    self.gate
+                        .found_open(&[(front.app.clone(), front.window.clone())]);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Tell the model what the person wants.
     pub(super) fn put_task(&mut self, words: &str) {
         self.context.sync(&self.world.shelf.memory(), words);
-        let asked = asked(self.task.lesson.is_on, self.task.language.as_deref());
-        self.context.task(words, &now(), asked);
+        let asked = asked(
+            words,
+            self.task.lesson.is_on,
+            self.shown.as_deref(),
+            self.task.language.as_deref(),
+        );
+        self.context.task(words, &now(words), asked);
     }
 
     /// `Ok(None)` if it did not run. Used while the person is still speaking.
@@ -277,7 +328,16 @@ impl Session {
             Command::Url(url) => Plan::Fixed(Input::OpenUrl { url: url.clone() }),
             Command::Quit(app) => {
                 // The app of this one answer is the only one that may get the shortcut.
-                let front = match self.read(|p| p.frontmost()).await? {
+                let mut front = self.read(|p| p.frontmost()).await?;
+                if let (Some(app), Ok(other)) = (app, &front)
+                    && app.bundle_id != other.bundle_id
+                {
+                    if let Err(why) = self.bring_to_front(app).await? {
+                        return not_possible(why);
+                    }
+                    front = self.read(|p| p.frontmost()).await?;
+                }
+                let front = match front {
                     Ok(front) => front,
                     Err(e) => return not_possible(&e.to_string()),
                 };
@@ -291,7 +351,13 @@ impl Session {
             }
             Command::Type(text) => {
                 let focus = match self.glance().await? {
-                    Ok(s) => s.focus,
+                    // In front of a document, the words are meant for it and not for the address bar.
+                    Ok(s) => {
+                        let document = editor(&s).map(|e| e.r);
+                        let has_focus = s.elements.iter().find(|e| Some(e.r) == s.focus);
+                        let finds = has_focus.is_some_and(policy::finds);
+                        document.filter(|_| finds).or(s.focus).or(document)
+                    }
                     Err(e) => return not_possible(&e.to_string()),
                 };
                 let Some(r) = focus else {
@@ -320,6 +386,26 @@ impl Session {
             // It may have been called by a name that it does not show.
             self.wait_until_open(&app.bundle_id).await?;
         }
+        if let (Command::Quit(_), Plan::Fixed(Input::Key { app, .. }), Ran::Effect { .. }) =
+            (command, &plan, &ran)
+        {
+            // It may ask whether to save something, and that also looks like a change.
+            return Ok(if self.has_quit(app).await? {
+                Quick::Ran { confirmed: true }
+            } else {
+                Quick::NotPossible(
+                    "it is still open. It may ask something first, such as whether to save. The person decides that"
+                        .into(),
+                )
+            });
+        }
+        if let (Command::Key { keys: "cmd+w", .. }, Ran::Effect { before, .. }) = (command, &ran)
+            && !before.window.modal
+            && let Ok(now) = self.glance().await?
+            && now.window.modal
+        {
+            return not_possible("it asks something first, and the person decides that");
+        }
         Ok(match ran {
             Ran::Effect { effect, .. } => Quick::Ran {
                 confirmed: matches!(effect, Effect::Confirmed { .. }),
@@ -331,9 +417,44 @@ impl Session {
             Ran::Declined => Quick::Closed("You said no, so I left it.".into()),
             Ran::IsOut => Quick::Closed("That went out already.".into()),
             Ran::Refused(reason) => Quick::Closed(reason),
+            Ran::Unfit(unfit) => Quick::NotPossible(unfit.reason().into()),
             Ran::Moved => Quick::NotPossible("the window changed".into()),
             Ran::Failed(e) => Quick::NotPossible(e.to_string()),
         })
+    }
+
+    /// An app that is open comes to the front. One that is not does not start for this.
+    async fn bring_to_front(
+        &mut self,
+        app: &contract::AppInfo,
+    ) -> Result<Result<(), &'static str>, Interrupt> {
+        let open = self.read(|p| p.windows()).await?.unwrap_or_default();
+        if !open.iter().any(|(a, _)| a.bundle_id == app.bundle_id) {
+            return Ok(Err("it has no window on this screen"));
+        }
+        let open = Plan::Fixed(Input::OpenApp {
+            bundle_id: app.bundle_id.clone(),
+        });
+        let ran = self.carry_out(&open, None).await?;
+        if !matches!(ran, Ran::Effect { .. }) || !self.wait_until_open(&app.name).await? {
+            return Ok(Err("it did not come to the front"));
+        }
+        Ok(Ok(()))
+    }
+
+    /// Whether all windows of an app have gone, within a moment.
+    async fn has_quit(&mut self, app: &contract::AppInfo) -> Result<bool, Interrupt> {
+        let started = Instant::now();
+        loop {
+            let open = self.read(|p| p.windows()).await?;
+            if open.is_ok_and(|all| !all.iter().any(|(a, _)| a.bundle_id == app.bundle_id)) {
+                return Ok(true);
+            }
+            if started.elapsed() >= self.config.pace.quiet {
+                return Ok(false);
+            }
+            self.during(sleep(self.config.pace.poll)).await?;
+        }
     }
 
     /// Let a running prefill finish, because the real request would read the same text again.
@@ -369,6 +490,19 @@ impl Session {
 
     /// As brief as possible, given what the model has seen already.
     pub(super) fn describe_screen(&self, screen: &Snapshot) -> String {
+        let is_new = self
+            .shown
+            .as_deref()
+            .is_none_or(|old| !asks_for_a_password(old));
+        let gate = if is_new && asks_for_a_password(screen) {
+            "SIGN IN this page asks for a password, and what they want may be behind that. Click the protected field for it, the person signs in, and then go on\n"
+        } else {
+            ""
+        };
+        self.describe_window(screen) + gate
+    }
+
+    fn describe_window(&self, screen: &Snapshot) -> String {
         let budget = self.config.budget;
         let whole = match self.shown.as_deref() {
             None => render(screen, budget),
@@ -395,18 +529,29 @@ impl Session {
                 && let Ok(screen) = self.glance().await?
             {
                 self.show_screen(screen);
+                self.show_drawn(false).await?;
                 self.survey().await?;
             }
             let mut log = Log::default();
+            let deeds = self.task.witness.count_deeds();
             let result = self.turn(&mut log).await;
             self.write_down(&log);
             // Exactly the same reply once more will not help either. Without its last operation, it has to be another one.
             let reply = log.reader.transcript();
             let is_same = reply.is_some() && reply == self.task.last_reply;
             self.task.barred = log.op.take().filter(|_| is_same);
+            // After every change the same things have other numbers.
+            let times = reply.as_deref().map(without_refs).map_or(0, |reply| {
+                let times = self.task.replies.entry(reply).or_default();
+                *times += 1;
+                *times
+            });
+            let goes_round = times >= ROUNDS_WITHOUT_END;
             self.task.last_reply = reply;
             self.task.turns += 1;
             self.task.is_puzzled = !log.moved
+                || log.doubted
+                || goes_round
                 || self.task.barred.is_some()
                 || std::mem::take(&mut self.task.is_restarting);
             // Whatever is refused as a restart did begin in the same way.
@@ -416,6 +561,18 @@ impl Session {
             if let End::Finished(outcome) = result? {
                 return Ok(outcome);
             }
+            let mut is_still = false;
+            if goes_round {
+                self.context.result(format!("RESULT note: you have sent this very reply {times} times, only with other refs, and it leads back to the same place. If each time was for another thing that they asked for, go on with what is left. Otherwise take only the next single step, and look at SCREEN before the one after it\n"));
+            }
+            let mut went = if log.strayed || !log.moved || goes_round {
+                Try::Useless
+            } else if self.task.witness.count_deeds() > deeds {
+                self.task.hops = 0;
+                Try::Good
+            } else {
+                Try::Neutral
+            };
             if log.full_screen {
                 self.shown = None;
             }
@@ -430,12 +587,29 @@ impl Session {
                         .shown
                         .as_deref()
                         .is_some_and(|old| fingerprint(old) != fingerprint(&screen));
+                    if changed && !log.strayed && went == Try::Useless {
+                        // Something came of it after all, only later.
+                        went = Try::Neutral;
+                    }
                     if let Some(action) = log.no_change.filter(|_| changed) {
                         self.task.loops.worked(&action);
                     }
                     self.show_screen(screen);
+                    is_still = self.show_drawn(log.acted).await?;
                 }
                 Err(e) => self.context.screen(format!("SCREEN not readable: {e}\n")),
+            }
+            if is_still && went != Try::Useless {
+                // Once may be the caret, which nobody sees move. Twice is no progress.
+                self.task.still += 1;
+                went = if self.task.still > 1 {
+                    Try::Useless
+                } else {
+                    Try::Neutral
+                };
+                self.task.is_puzzled |= went == Try::Useless;
+            } else if !is_still {
+                self.task.still = 0;
             }
             if log.acted {
                 self.survey().await?;
@@ -447,7 +621,7 @@ impl Session {
                     "RESULT note that the person said last: {last}. That wins over what they asked before\n"
                 ));
             }
-            if let Some(outcome) = self.heed_loops().await? {
+            if let Some(outcome) = self.heed_loops(went).await? {
                 return Ok(outcome);
             }
         }
@@ -457,7 +631,9 @@ impl Session {
     fn next_request(&mut self) -> Request {
         let thought = self.thought();
         let mut request = self.context.request();
-        request.schema = Some(self.form(thought, self.shown.as_deref()));
+        let is_lesson = self.task.lesson.is_on;
+        let words = self.task.words.last().map_or("", String::as_str);
+        request.schema = Some(self.form(thought, is_lesson, words, self.shown.as_deref()));
         request
     }
 
@@ -474,7 +650,13 @@ impl Session {
         }
     }
 
-    pub(super) fn form(&self, thought: Thought, screen: Option<&Snapshot>) -> serde_json::Value {
+    pub(super) fn form(
+        &self,
+        thought: Thought,
+        is_lesson: bool,
+        words: &str,
+        screen: Option<&Snapshot>,
+    ) -> serde_json::Value {
         let print = screen.map(fingerprint).unwrap_or_default();
         let mut worn_out = self.task.loops.worn_out(print);
         worn_out.extend(self.task.barred.clone());
@@ -482,6 +664,15 @@ impl Session {
             screen,
             found: &self.task.found,
             worn_out: &worn_out,
+            barred: match () {
+                () if is_lesson => NOT_IN_A_LESSON,
+                () if is_mark(words, screen) => match thought {
+                    Thought::None | Thought::Plan => NOT_FIRST_FOR_A_MARK,
+                    Thought::Left | Thought::Think => NOT_FOR_A_MARK,
+                },
+                () if asks_to_see(words) => &["show"],
+                () => &[],
+            },
         };
         shape(thought, &choices, |action| {
             self.task.loops.is_useless(action, print)
@@ -506,7 +697,9 @@ impl Session {
         for l in &log.lines {
             _ = writeln!(out, "{l}");
         }
-        if let Some(running) = &log.running {
+        if let Some(cut) = self.task.cut_off.as_ref().filter(|_| log.running.is_some()) {
+            _ = writeln!(out, " {}", cut.told);
+        } else if let Some(running) = &log.running {
             _ = writeln!(
                 out,
                 " interrupted during: {}. It may or may not have happened",
@@ -521,9 +714,21 @@ impl Session {
 
     /// Notice when work goes in circles. The model gets a chance to think first. The person is asked only if that did not
     /// help, and only once.
-    async fn heed_loops(&mut self) -> Result<Option<Outcome>, Interrupt> {
-        let screen = self.shown.as_deref().map(fingerprint).unwrap_or_default();
-        match self.task.loops.after_turn(screen, self.task.active()) {
+    async fn heed_loops(&mut self, went: Try) -> Result<Option<Outcome>, Interrupt> {
+        let mut screen = self.shown.as_deref().map(fingerprint).unwrap_or_default();
+        let active = self.task.active();
+        let by_result = self.task.loops.after_try(went, active);
+        if self.shown.as_deref().and_then(editor).is_some() {
+            // It looks the same as text, however much has been written into it. Its picture tells.
+            screen = screen.wrapping_add(self.task.sight);
+        }
+        let by_screen = self.task.loops.after_turn(screen, active);
+        let advice = match (by_result, by_screen) {
+            (Advice::Continue, other) => other,
+            (Advice::Nudge, other @ (Advice::AskPerson | Advice::OutOfBudget)) => other,
+            (result, _) => result,
+        };
+        match advice {
             Advice::Continue => {}
             Advice::Nudge => {
                 let useless = self.task.loops.useless(screen);
@@ -532,49 +737,92 @@ impl Session {
                 self.task.is_puzzled = true;
             }
             Advice::AskPerson if self.task.calls_for_help >= MAX_CALLS_FOR_HELP => {
-                return Ok(Some(Outcome::Stuck {
-                    summary: match &self.task.dead_end {
-                        Some(label) => format!(
-                            "I could not finish this. What I tried last had no effect: {label}"
-                        ),
-                        None => {
-                            "I could not finish this. I kept coming back to the same place.".into()
-                        }
-                    },
-                }));
+                return Ok(Some(self.no_way_on()));
             }
             Advice::AskPerson => {
                 self.task.calls_for_help += 1;
-                let question = match &self.task.dead_end {
-                    Some(label) => format!(
-                        "I am not getting any further. This has no effect here: {label}. How else can it be done?"
-                    ),
-                    None => format!(
-                        "I am not getting any further in {}. What should I do next?",
-                        self.shown
-                            .as_deref()
-                            .map_or("this app".into(), |s| clean(&s.app.name))
-                    ),
-                };
-                self.question(&question).await?;
+                let question = self.plea();
+                let answer = self.question(&question).await?;
+                if gives_up(&answer) {
+                    return Ok(Some(self.no_way_on()));
+                }
+                self.task.obstacle = None;
+                self.shown = None;
+                if let Ok(screen) = self.glance().await? {
+                    // They may have clicked where it goes on.
+                    self.show_screen(screen);
+                    self.show_drawn(true).await?;
+                }
                 self.task.loops.go_on();
                 self.task.is_puzzled = true;
             }
             Advice::OutOfBudget if self.task.rounds >= MAX_ROUNDS => {
                 return Ok(Some(Outcome::Stuck {
-                    summary: "I could not finish this. I worked on it for a long time and stopped."
-                        .into(),
+                    summary: say!(
+                        "I could not finish this. I worked on it for a long time and stopped."
+                    ),
                 }));
             }
             // Whoever wants it to end says stop.
             Advice::OutOfBudget => {
                 self.task.rounds += 1;
-                self.say("This is taking a while. I am still on it.");
+                self.say(&say!("This is taking a while. I am still on it."));
                 self.task.loops.go_on();
                 self.task.waited = self.task.started.elapsed();
             }
         }
         Ok(None)
+    }
+
+    /// The honest end of a task that could not be finished.
+    fn no_way_on(&self) -> Outcome {
+        Outcome::Stuck {
+            summary: match &self.task.dead_end {
+                _ if matches!(self.task.obstacle, Some(Unfit::Field(_))) => say!(
+                    "I could not write this. I found no place to write in {place}.",
+                    place = self.place_in_front()
+                ),
+                Some(label) => say!(
+                    "I could not finish this. What I tried last had no effect: {label}",
+                    label = label
+                ),
+                None => say!("I could not finish this. I kept coming back to the same place."),
+            },
+        }
+    }
+
+    /// The window that the person has before them, for a sentence about it.
+    fn place_in_front(&self) -> String {
+        let Some(s) = self.shown.as_deref() else {
+            return say!("the app in front");
+        };
+        let app = clean(&s.app.name);
+        match policy::shorten(&s.window.title, 60) {
+            title if title.is_empty() => app,
+            title => say!("“{title}” in {app}", title = title, app = app),
+        }
+    }
+
+    /// One question that can be answered, about the thing that is in the way.
+    fn plea(&self) -> String {
+        let place = self.place_in_front();
+        match (&self.task.obstacle, &self.task.dead_end) {
+            (Some(Unfit::Field(_)), _) => say!(
+                "I cannot find where to write in {place}. Please click where the text should go, then tell me to go on.",
+                place = place
+            ),
+            (Some(Unfit::Closes(_) | Unfit::Leaves(_) | Unfit::Early(_)), _) | (None, None) => {
+                say!(
+                    "I am not getting any further in {place}. What should I do there next?",
+                    place = place
+                )
+            }
+            (None, Some(label)) => say!(
+                "I am not getting any further in {place}. This has no effect: {label}. How else can it be done?",
+                place = place,
+                label = label
+            ),
+        }
     }
 
     /// Wait until two looks in a row agree, within a limit. A page that is still loading gets more time, once.
@@ -659,6 +907,8 @@ impl Session {
                         let mut step = self.find_goal(step, log).await?;
                         if log.is_restart(&step, on.as_deref(), &self.task.began_with) {
                             self.task.is_restarting = true;
+                            // Whoever insists has a reason, and would never get any further otherwise.
+                            self.task.began_with.clear();
                             log.push(false, format!("{} not run: your last reply began with the same steps, and they worked. Go on from what SCREEN shows now, and not from the beginning", short(&step)));
                             return Ok(Answer::End(End::Batch));
                         }
@@ -678,6 +928,10 @@ impl Session {
                         } else if let Some(why) =
                             self.is_mistaken(&step, on.as_deref(), log.now.as_deref())
                         {
+                            if self.is_app_in_front(&step, on.as_deref(), log.now.as_deref()) {
+                                log.push(true, format!("{} is in front already", short(&step)));
+                                continue;
+                            }
                             let name = on.as_deref().unwrap_or_default();
                             if let Some(meant) = self.by_name(&step, name, log).await? {
                                 expected = log.now.as_deref().map(|s| s.window.window);
@@ -685,7 +939,11 @@ impl Session {
                             } else {
                                 // Worth a thought if the same mistake was pointed out before.
                                 log.moved = self.task.mistakes.insert(step_key(&step));
+                                log.op = op_of(&step);
                                 let mut hint = self.seen_elsewhere(on.as_deref());
+                                if hint.is_empty() && !step_is_text(&step) {
+                                    hint = self.something_like(on.as_deref(), log).await?;
+                                }
                                 if let Some(last) = log.typed.filter(|_| step_is_text(&step)) {
                                     _ = write!(
                                         hint,
@@ -773,7 +1031,21 @@ impl Session {
         log: &mut Log,
         expected: &mut Option<WindowRef>,
     ) -> Result<Option<End>, Interrupt> {
+        if let Step::Show { r, .. } = step
+            && self.task.lesson.is_on
+        {
+            // To show somebody a button in a lesson is to have them press it.
+            step = Step::Click { r };
+        }
+        log.op = op_of(&step);
         match &step {
+            Step::Write { r, .. } if self.task.lesson.is_on => {
+                log.push(
+                    false,
+                    format!("write into {r} not run: in a lesson, the person writes the text. Use type, with a few words as an example"),
+                );
+                return Ok(Some(End::Batch));
+            }
             Step::Hover { .. } | Step::Watch { .. } if self.task.lesson.is_on => {
                 log.push(
                     false,
@@ -821,11 +1093,20 @@ impl Session {
                 self.task.asked.insert(normalise(question));
                 log.moved = true;
                 log.push(true, "asked the person".into());
-                self.question(&clean(question)).await?;
+                let answer = self.question(&clean(question)).await?;
+                if gives_up(&answer) {
+                    return Ok(Some(End::Finished(Outcome::Stuck {
+                        summary: say!("You said no, so I left it."),
+                    })));
+                }
                 return Ok(Some(End::Batch));
             }
             Step::Find { query } => return self.find(query, log).await.map(Some),
             Step::Look { what } => return self.look(what, log).await.map(Some),
+            Step::WaitFor { .. } if let Some(why) = self.has_to_wait(&step) => {
+                log.push(false, format!("wait_for not run: {why}"));
+                return Ok(Some(End::Batch));
+            }
             Step::WaitFor { text } => {
                 let seen = self.wait_for(text).await?;
                 // The model waited for this window, so it may act in it.
@@ -844,9 +1125,12 @@ impl Session {
                 return Ok((!seen).then_some(End::Batch));
             }
             Step::Show { r, mark, note } => {
-                let r = *r;
+                let (r, mark) = (
+                    *r,
+                    wanted_mark(&self.task.words.join(". ")).unwrap_or(*mark),
+                );
                 return match self.read(move |p| p.resolve(r)).await? {
-                    Ok(t) => Ok(self.point_out(&t, *mark, note, log)),
+                    Ok(t) => Ok(self.point_out(&t, mark, note, log)),
                     Err(e) => Ok(Some(self.failed(&step, &e, log))),
                 };
             }
@@ -857,6 +1141,17 @@ impl Session {
         }
 
         let looks = [log.now.as_deref(), self.shown.as_deref()];
+        if let Step::Type { r, mode, .. } = &mut step
+            && *mode == TypeMode::Insert
+        {
+            let mut all = looks.iter().flatten().flat_map(|s| &s.elements);
+            let held = all.find(|e| e.r == *r && policy::finds(e));
+            let held = held.and_then(|e| e.value.as_deref());
+            // Whatever a search or an address bar shows from before is no part of a new search.
+            if held.is_some_and(|v| !self.task.witness.typed().contains(v.trim())) {
+                *mode = TypeMode::Replace;
+            }
+        }
         if let Step::Type { r, text, .. } = &mut step
             && text.contains('\n')
         {
@@ -870,7 +1165,55 @@ impl Session {
                     .join(" ");
             }
         }
+        let request = self.task.words.join(". ");
+        match &mut step {
+            // "Example dot com" is how it was said, and no address.
+            Step::OpenUrl { url } if url.contains(" dot ") => {
+                if let Some(address) = spoken_address(url) {
+                    *url = address;
+                }
+            }
+            Step::Type { r, text, .. } => {
+                *text = without_place(text, &request).into();
+                let mut all = looks.iter().flatten().flat_map(|s| &s.elements);
+                let is_address =
+                    text.contains(" dot ") && all.any(|e| e.r == *r && policy::finds(e));
+                if let Some(address) = spoken_url(text).filter(|_| is_address) {
+                    *text = address;
+                }
+                let is_table = text.contains(['\t', '\n']) && !text.ends_with('\n');
+                if is_table && self.shown.as_deref().is_some_and(is_sheet) {
+                    // The last cell counts only once the caret has left it.
+                    text.push('\n');
+                }
+            }
+            Step::Select { r, text } if text.trim().is_empty() && asks_for_a_part(&request) => {
+                let mut all = looks.iter().flatten().flat_map(|s| &s.elements);
+                let is_long = all.any(|e| {
+                    e.r == *r && e.value.as_deref().is_some_and(|v| v.trim().contains('\n'))
+                });
+                if is_long && self.task.mistakes.insert("only a part".into()) {
+                    log.push(false, format!("select in {r} not run: that would select all of it, and they want only a part. Put the exact words of that part into text"));
+                    return Ok(Some(End::Batch));
+                }
+            }
+            Step::Select { text, .. } => *text = without_label(text, &request).into(),
+            _ => {}
+        }
         let target = looks.iter().find_map(|s| target_of(&step, (*s)?));
+        if let Step::Click { r } = step
+            && looks
+                .iter()
+                .flatten()
+                .any(|s| s.elements.iter().any(|e| e.r == r && e.role == "slider"))
+        {
+            // A press somewhere on it would set it to anything. What comes next is mostly the slide itself.
+            log.push(
+                true,
+                format!("click {r} not needed: slide sets a slider, with to from 0 to 100"),
+            );
+            return Ok(None);
+        }
         let mut what = match (&step, &target) {
             (Step::Drag { r, onto, to }, target) => {
                 let name = on.as_deref().map(|on| quote(on, 50));
@@ -886,6 +1229,38 @@ impl Session {
         };
         let in_menu =
             matches!(step, Step::Menu { .. }) || looks.iter().flatten().any(|s| is_command(s));
+        let replaces_unread = matches!(&step, Step::Type { r, mode: TypeMode::Replace, .. }
+            if looks.iter().flatten().any(|s| editor(s).is_some_and(|e| e.r == *r && e.value.is_none())));
+        if let Step::Type {
+            r,
+            text,
+            mode: TypeMode::Replace,
+        } = &step
+            && let Some(old) = looks
+                .iter()
+                .flatten()
+                .find_map(|s| text_at_risk(s, *r, text))
+        {
+            let is_theirs = !self.task.witness.typed().contains(old.trim());
+            let is_asked = policy::asks_for_a_change(&request) || asks_for_a_text(&request);
+            // Said once to whoever is to change this text, and always to whoever only passes by.
+            let first = self.task.mistakes.insert("a text at risk".into());
+            if is_theirs && (first || !is_asked) {
+                log.push(false, format!("{what} not run: that would throw away all that is written there, {}. mode insert adds to it. If they want this very text changed, send all of it with the change", quote(&old, 80)));
+                return Ok(Some(End::Batch));
+            }
+        }
+        if let Step::Type { r, text, .. } = &step
+            && is_in_other_letters(text)
+            && looks
+                .iter()
+                .flatten()
+                .any(|s| is_unknown_there(s, *r, text))
+            && self.task.mistakes.insert("a name in other letters".into())
+        {
+            log.push(false, format!("{what} not run: nobody on SCREEN is written {}, and then the app may not find an address for it. Write the name as this Mac would, in the letters of the other names there. Send the same again only if they really are called that here", quote(text, 40)));
+            return Ok(Some(End::Batch));
+        }
         let is_wrong_way = in_menu && moves_to_the_wrong_place(&self.task.words.join(". "), &what);
         let clicked = match step {
             Step::Click { r } => log.clicked.replace(r),
@@ -897,8 +1272,8 @@ impl Session {
         {
             what.push_str(&format!(" as well, with {keys}"));
             step = Step::Key { keys: keys.into() };
+            log.op = op_of(&step);
         }
-        log.op = op_of(&step);
         if let Step::Key { keys } = &step
             && names_no_key(keys)
         {
@@ -913,6 +1288,10 @@ impl Session {
             log.push(false, format!("{what} not run: that was done {MOST_IN_A_ROW} times in a row already. Look at SCREEN for what came of it, and do something else first"));
             return Ok(Some(End::Batch));
         }
+        if let Some(why) = self.has_to_wait(&step) {
+            log.push(false, format!("{what} not run: {why}"));
+            return Ok(Some(End::Batch));
+        }
         let slip = match clicked {
             Some(last) => {
                 let now = self.glance().await?.ok();
@@ -920,9 +1299,42 @@ impl Session {
             }
             None => None,
         };
+        let removes =
+            matches!(&step, Step::Key { keys } if deletes(keys)) || policy::takes_away(&what);
+        let slip = match slip {
+            None if removes => {
+                let now = self.glance().await?.ok();
+                let kept = now.as_deref().and_then(picked).map(|e| clean(&e.name));
+                kept.filter(|name| is_to_stay(name, &request)).map(|name| {
+                    format!(
+                        "this would delete {}, and they want to have it. Open it and change its time or its place instead",
+                        quote(&name, 60)
+                    )
+                })
+            }
+            slip => slip,
+        };
         let slip = slip.or(is_wrong_way.then(|| {
             "this takes it away, and the person asked to move it. cmd+c, then cmd+opt+v in the right folder moves files".into()
         }));
+        let slip = match slip {
+            None if matches!(&step, Step::Key { keys } if normalise(keys) == "cmd shift n") => {
+                let now = self.glance().await?.ok();
+                now.and_then(|now| goes_deeper(&request, &now))
+            }
+            slip => slip,
+        };
+        const COPIES: &str = "copy copies duplicate kopier kopiere copie copia copiar";
+        let copies = normalise(&request)
+            .split(' ')
+            .any(|w| COPIES.split(' ').any(|c| c == w));
+        if !copies && self.leaves_copies(&step).is_some() {
+            step = Step::Key {
+                keys: "cmd+opt+v".into(),
+            };
+            log.op = op_of(&step);
+            what = "key cmd+opt+v, which moves it instead of leaving a copy behind,".into();
+        }
         if let Some(why) = slip.or(self.leaves_copies(&step))
             && self.task.mistakes.insert(step_key(&step))
         {
@@ -940,10 +1352,26 @@ impl Session {
         {
             return self.sign_in(log).await.map(Some);
         }
+        if let Some((r, brief)) = self.to_be_written(&step, log) {
+            return self.write_step(r, &brief, on, log, expected).await;
+        }
+        if replaces_unread && self.task.mistakes.insert(step_key(&step)) {
+            // Said once, as above.
+            log.push(false, format!("{what} not run: SCREEN cannot tell what this document holds, and replace would take all of it away. Use mode insert, which types at the caret"));
+            return Ok(Some(End::Batch));
+        }
         let leaves = matches!(
             step,
             Step::Open { .. } | Step::OpenUrl { .. } | Step::Focus { .. }
         );
+        if let Some(entry) = log.unread.take().filter(|_| leaves) {
+            log.push(false, format!("{what} not run yet: you have not read what {entry} says, and SCREEN shows it now. Take from it what the task needs, word for word, and then go on"));
+            return Ok(Some(End::Batch));
+        }
+        if let Some(app) = self.is_left_behind(&step, log) {
+            log.push(false, format!("{what} not run: that is in {}, which is not in front now. Open {} first, and read there what it says", quote(&app, 40), quote(&app, 40)));
+            return Ok(Some(End::Batch));
+        }
         if leaves
             && log.acted
             && let Ok(screen) = self.settled().await?
@@ -998,6 +1426,7 @@ impl Session {
                 }
                 let is_line = matches!(step, Step::Type { .. }) && told.ok;
                 log.typed = step.target().filter(|_| is_line);
+                log.begun = log.typed.or(log.begun);
                 if let Some(r) = step.target().filter(|_| is_line)
                     && let Some(now) = &log.now
                     && now.elements.iter().any(|e| e.r == r && !e.multiline)
@@ -1011,6 +1440,14 @@ impl Session {
                     );
                 }
                 log.moved |= told.moved;
+                if matches!(step, Step::Click { .. } | Step::DoubleClick { .. }) && told.moved {
+                    let now = self.glance().await?.ok();
+                    log.unread = now.and_then(|now| brings_up_a_text(&step, &before, &now));
+                }
+                if leaves {
+                    self.task.hops += 1;
+                    log.strayed |= self.task.hops > MOST_HOPS;
+                }
                 log.push(told.ok, format!("{what} {}", told.text));
                 log.no_change = (!told.ok).then(|| step_key(&step));
                 if let Step::Open { app } = &step {
@@ -1036,15 +1473,36 @@ impl Session {
                 (!(told.goes_on || told.opened) || is_open).then_some(End::Batch)
             }
             Ran::Taught { seen, before } => {
-                log.moved = true;
                 let how = if seen {
                     "the person did it"
                 } else {
                     "the person says that it is done"
                 };
-                log.push(true, format!("{what} {how}"));
+                let is_click = matches!(step, Step::Click { .. } | Step::DoubleClick { .. });
+                let now = if is_click {
+                    self.settled().await?.ok()
+                } else {
+                    self.glance().await?.ok()
+                };
+                let is_same = now.as_deref().is_some_and(|now| {
+                    fingerprint(now) == fingerprint(&before) && now.focus == before.focus
+                });
+                let is_idle = seen
+                    && is_click
+                    && is_same
+                    && !is_unreadable(&before)
+                    && editor(&before).is_none();
+                if is_idle {
+                    // They did as they were told, so it was the wrong thing to tell them.
+                    self.task
+                        .loops
+                        .was_so_already(&step_key(&step), fingerprint(&before));
+                    log.push(true, format!("{what} {how}. Nothing in the window has changed, so do not send it again"));
+                } else {
+                    log.moved = true;
+                    log.push(true, format!("{what} {how}"));
+                }
                 // Only steps that are meant for a window or a menu that has come up may follow.
-                let now = self.glance().await?.ok();
                 log.opened = now.is_some_and(|now| {
                     now.window.window != before.window.window
                         || (is_undecided(&now) && !is_undecided(&before))
@@ -1056,6 +1514,7 @@ impl Session {
                 log.push(false, format!("{what}: the person did something else. Look at the screen, and lead on from there"));
                 Some(End::Batch)
             }
+            Ran::Unfit(unfit) => Some(self.leave_out(&what, unfit, &step, log)),
             Ran::Moved => {
                 log.push(
                     false,
@@ -1121,13 +1580,239 @@ impl Session {
         })
     }
 
+    /// The text that has to be made up for this step, if so. A story of one sentence in a step is none: the format leaves
+    /// a small model no room for more, so it gets to write it without.
+    fn to_be_written(&self, step: &Step, log: &Log) -> Option<(Ref, String)> {
+        const SHORT: usize = 80;
+        let (r, text) = match step {
+            Step::Write { r, what } => return Some((*r, what.clone())),
+            Step::Type {
+                r,
+                text,
+                mode: TypeMode::Insert,
+            } => (*r, text),
+            _ => return None,
+        };
+        let request = self.task.words.join(". ");
+        // A signature that they want under every mail is their own words, too.
+        let (notes, _) = standing(&self.world.shelf.memory(), NOTES_FOR_A_TEXT);
+        let theirs = format!("{request}. {notes}");
+        let screens = [log.now.as_deref(), self.shown.as_deref()];
+        let mut all = screens.into_iter().flatten().flat_map(|s| &s.elements);
+        let has_room = all.any(|e| e.r == r && e.multiline && takes_text(e));
+        let is_stub = !self.task.lesson.is_on
+            && text.split_whitespace().count() < SHORT
+            && !self.task.has_written
+            && asks_for_a_text(&request)
+            && !was_said(text, &theirs);
+        (is_stub && has_room).then(|| (r, "all of the text that ASKED wants".into()))
+    }
+
+    /// Write a longer text into a field or a document while it is being made up.
+    async fn write_step(
+        &mut self,
+        r: Ref,
+        brief: &str,
+        on: Option<String>,
+        log: &mut Log,
+        expected: &mut Option<WindowRef>,
+    ) -> Result<Option<End>, Interrupt> {
+        let step = Step::Write {
+            r,
+            what: brief.into(),
+        };
+        let Some(screen) = log.now.clone().or_else(|| self.shown.clone()) else {
+            return Ok(Some(End::Batch));
+        };
+        let what = match target_of(&step, &screen).or(on) {
+            Some(target) => format!("write into {r} {target}"),
+            None => format!("write into {r}"),
+        };
+        let target = match self.read(move |p| p.resolve(r)).await? {
+            Ok(t) => t,
+            Err(e) => return Ok(Some(self.failed(&step, &e, log))),
+        };
+        // Before a word is made up for a place that cannot take it.
+        if let Some(unfit) = self.gate.takes_no_text(&target, &screen) {
+            return Ok(Some(self.leave_out(&what, unfit, &step, log)));
+        }
+        if let Some(end) = self.go_to_the_end(r, &screen, *expected, log).await? {
+            return Ok(Some(end));
+        }
+        log.op = op_of(&step);
+        log.running = Some(label_of_writing(r, &screen));
+        let written = self.write_text(r, brief, &screen, *expected).await?;
+        log.running = None;
+        log.acted = true;
+        log.typed = Some(r);
+        let has_any = !written.text.is_empty();
+        self.task.has_written |= has_any;
+        log.moved |= has_any;
+        let is_whole = written.trouble.is_none() && has_any;
+        if has_any {
+            let is_drawn = screen
+                .elements
+                .iter()
+                .any(|e| e.r == r && e.role == "editor");
+            log.push(
+                is_whole,
+                format!("{what} {}", write::told(&written, is_drawn)),
+            );
+        }
+        let why = match written.trouble {
+            None if has_any => return Ok(None),
+            None => "nothing came to mind. Try again and say more about what it should be".into(),
+            Some(Trouble::Model(e)) => clean(&e.to_string()),
+            Some(Trouble::Step(ran)) => match ran {
+                Ran::Unfit(unfit) => {
+                    return Ok(Some(self.leave_out(&what, unfit, &step, log)));
+                }
+                Ran::Declined => {
+                    self.task.loops.refused(&step_key(&step));
+                    log.push(false, format!("{what} not run: the person said no"));
+                    return Ok(Some(self.count_refusal()));
+                }
+                Ran::Refused(reason) => {
+                    self.task.loops.refused(&step_key(&step));
+                    log.push(false, format!("{what} refused: {reason}"));
+                    return Ok(Some(self.count_refusal()));
+                }
+                Ran::Failed(e) => return Ok(Some(self.failed(&step, &e, log))),
+                Ran::HandedOver | Ran::Taught { .. } | Ran::Strayed => {
+                    "the person had to do something first. Look at it again".into()
+                }
+                Ran::Moved => "another window is in front now".into(),
+                Ran::IsOut => "exactly this went out already".into(),
+                Ran::Effect { .. } => {
+                    let screen = self.shown.as_deref().map(fingerprint).unwrap_or_default();
+                    self.task.loops.was_so_already(&step_key(&step), screen);
+                    "the text did not arrive there. Click where it should go and look".into()
+                }
+            },
+        };
+        log.push(false, format!("{what} stopped: {why}"));
+        Ok(Some(End::Batch))
+    }
+
+    /// A document that was just opened has its caret in front of the first word, and "continue this" means behind the last.
+    /// Not if the planner has moved the caret already.
+    async fn go_to_the_end(
+        &mut self,
+        r: Ref,
+        screen: &Snapshot,
+        expected: Option<WindowRef>,
+        log: &mut Log,
+    ) -> Result<Option<End>, Interrupt> {
+        let field = screen.elements.iter().find(|e| e.r == r);
+        let Some(field) = field.filter(|_| asks_to_go_on(&self.task.words.join(". "))) else {
+            return Ok(None);
+        };
+        let has_caret = field.states.focused || screen.focus == Some(r);
+        let is_drawn = field.role == "editor";
+        if self.task.has_written || log.acted || !(is_drawn || has_caret) {
+            return Ok(None);
+        }
+        if !has_caret {
+            let click = Plan::Step(Step::Click { r });
+            if let Ran::Failed(e) = self.carry_out(&click, expected).await? {
+                return Ok(Some(self.failed(&Step::Click { r }, &e, log)));
+            }
+        }
+        let end = Step::Key {
+            keys: "cmd+down".into(),
+        };
+        self.carry_out(&Plan::Step(end), expected).await?;
+        Ok(None)
+    }
+
+    /// A step that has no place in the request did not run. Says why, and what is the right place.
+    fn leave_out(&mut self, what: &str, unfit: Unfit, step: &Step, log: &mut Log) -> End {
+        let screen = log.now.as_deref().or(self.shown.as_deref());
+        let place = match (&unfit, screen) {
+            (Unfit::Closes(_) | Unfit::Early(_), _) | (_, None) => String::new(),
+            (_, Some(s)) => where_to_write(s),
+        };
+        log.strayed = true;
+        log.push(false, format!("{what} not run: {}{place}", unfit.reason()));
+        let print = self.shown.as_deref().map(fingerprint).unwrap_or_default();
+        self.task.loops.was_so_already(&step_key(step), print);
+        if let (Unfit::Field(_), Some(r)) = (&unfit, step.target()) {
+            // No other text will fit there either.
+            let field = format!("type {r}");
+            self.task.loops.was_so_already(&field, print);
+        }
+        self.task.obstacle = Some(unfit);
+        End::Batch
+    }
+
+    /// The first step of a request that is to be done only once something has come. Said once, because it may have come
+    /// already, and "Tom is free when I arrive" can be a part of a letter. The window that they spoke in front of tells.
+    fn has_to_wait(&mut self, step: &Step) -> Option<String> {
+        let is_first = self.task.steps == 0 && !self.task.record.acts.iter().any(is_wait);
+        let request = self.task.words.join(". ");
+        if !is_first || matches!(step, Step::Focus { .. }) || asks_to_know(&request) {
+            return None;
+        }
+        let (clause, is_first) = awaited(&request)?;
+        let about = telling(&clause);
+        let speaks_of_it = |l: &String| telling(l).iter().any(|w| about.iter().any(|a| same(a, w)));
+        let screen = self.shown.as_deref()?;
+        let mut lines = screen.elements.iter().map(|e| clean(&e.name));
+        let seen = lines.find(speaks_of_it);
+        if !(is_first || seen.is_some()) || !self.task.mistakes.insert(HAS_TO_WAIT.into()) {
+            return None;
+        }
+        let seen = seen.map_or(String::new(), |l| {
+            format!(" SCREEN shows {}.", quote(&l, 80))
+        });
+        Some(format!(
+            "they want this only once something has happened: {}.{seen} If that is still to come, use watch now and nothing else: until gone for words that go away then, appears for words that come up then, with then go_on. If it has happened already, send the same steps again",
+            quote(&clause, 80)
+        ))
+    }
+
     /// Where something of this name was seen before, for a model that has lost its way.
     fn seen_elsewhere(&self, name: Option<&str>) -> String {
         let place = name.and_then(|n| self.task.witness.last_seen_in(n));
+        if place.is_none() && name.is_some_and(|n| self.is_on_a_page_before(n)) {
+            return ". It was on the page before this one, and key cmd+[ goes back to it".into();
+        }
         place.map_or(String::new(), |p| {
             let name = quote(name.unwrap_or_default(), 50);
             format!(". {name} was seen in the window {} before", quote(p, 60))
         })
+    }
+
+    /// The app of an entry that the model saw before another app came to the front in the same reply. A click would still
+    /// reach it, and nobody would see what it brings up.
+    fn is_left_behind(&self, step: &Step, log: &Log) -> Option<String> {
+        let (Step::Click { r } | Step::DoubleClick { r }) = step else {
+            return None;
+        };
+        let (now, then) = (log.now.as_deref()?, self.shown.as_deref()?);
+        let has = |s: &Snapshot| s.elements.iter().any(|e| e.r == *r && is_entry(&e.role));
+        let is_gone = now.app.pid != then.app.pid && !has(now) && has(then);
+        is_gone.then(|| then.app.name.clone())
+    }
+
+    /// Whether a click is only meant to open the app that is open. What comes after it is meant for that app.
+    fn is_app_in_front(&self, step: &Step, on: Option<&str>, now: Option<&Snapshot>) -> bool {
+        let screen = now.or(self.shown.as_deref());
+        matches!(step, Step::Click { .. } | Step::DoubleClick { .. })
+            && on
+                .zip(screen)
+                .is_some_and(|(on, s)| letters(on) == letters(&s.app.name))
+    }
+
+    /// Whether something of this name was seen in this task and is not here, in a window that can go back.
+    fn is_on_a_page_before(&self, name: &str) -> bool {
+        let Some(screen) = self.shown.as_deref() else {
+            return false;
+        };
+        let mut buttons = screen.elements.iter();
+        let can_go_back =
+            buttons.any(|e| e.role == "button" && e.name == "Back" && !e.states.disabled);
+        can_go_back && called(name, screen).is_empty() && self.task.witness.has_shown(name)
     }
 
     /// Finder moves what was copied only with one shortcut. The usual one leaves everything where it was as well.
@@ -1174,7 +1859,7 @@ impl Session {
         {
             return Ok(None);
         }
-        let is_text = matches!(step, Step::Type { .. });
+        let is_text = step_is_text(step);
         let screen = if log.acted {
             self.settled().await?.ok()
         } else {
@@ -1207,6 +1892,8 @@ impl Session {
             (is_free && (is_new || step.target() == Some(AHEAD))).then_some(r)
         };
         let named = named_exactly(on, is_text, &screen);
+        // A list to choose from does not take the words, and the field beside it is not meant either.
+        let is_no_field = named.is_none() && !all_named(on, false, &screen).is_empty();
         // Only the first field of a form that nobody has seen can be filled blindly. The next one is anybody's guess.
         let has_seen = |s: &Snapshot| s.window.window == screen.window.window;
         let is_same = |r: &Ref| {
@@ -1216,7 +1903,18 @@ impl Session {
         let is_form = screen.elements.iter().filter(|e| takes_text(e)).count() > 1;
         let is_seen = self.shown.as_deref().is_some_and(has_seen);
         let may_guess = is_seen || !is_form || !log.has_guessed;
+        // Going on in the text that these steps have begun is no guess.
+        let is_same_text = |r: &Ref| {
+            let mut all = screen.elements.iter();
+            log.begun == Some(*r) && all.any(|e| e.r == *r && e.multiline)
+        };
+        let may_guess =
+            !is_no_field && (may_guess || screen.focus.as_ref().is_some_and(is_same_text));
         let mut found = named.or_else(|| new_focus().filter(|r| may_guess && !is_same(r)));
+        if found.is_none() && is_text && step.target() == Some(AHEAD) {
+            // Nothing has the keyboard, and this page has one place for text.
+            found = editor(&screen).map(|e| e.r);
+        }
         log.has_guessed |= named.is_none() && found.is_some();
         if found.is_none() && !is_text {
             found = self.seen_as(on);
@@ -1277,6 +1975,37 @@ impl Session {
         Ok(Some(one.0))
     }
 
+    /// What the window has under a similar name, also out of view, for a model that knows only half of it.
+    async fn something_like(&mut self, name: Option<&str>, log: &Log) -> Result<String, Interrupt> {
+        const MOST: usize = 4;
+        let screen = log.now.clone().or_else(|| self.shown.clone());
+        let screen = screen.filter(|s| self.gate.may_read(&s.app) && !is_undecided(s));
+        let (Some(name), Some(screen)) = (name.filter(|n| !letters(n).is_empty()), screen) else {
+            return Ok(String::new());
+        };
+        let wanted = name.to_string();
+        let Ok((mut found, _)) = self.read(move |p| search(p, &wanted)).await? else {
+            return Ok(String::new());
+        };
+        policy::shield(&mut found);
+        found.retain(|e| !e.secure);
+        let is_search = |e: &Element| policy::finds(e) && e.value.is_some();
+        if !found.is_empty() && found.iter().all(is_search) {
+            return Ok(format!(
+                ". The search field has {} in it and nothing was found. Put another word of the task there, with mode replace",
+                quote(name, 40)
+            ));
+        }
+        found.retain(|e| !is_search(e));
+        if found.is_empty() || found.len() > MOST {
+            return Ok(String::new());
+        }
+        self.gate.observe(&screen.app, &found);
+        self.remember(found.iter().map(|e| (e.r, takes_text(e))));
+        let lines: Vec<String> = found.iter().map(|e| found_line(e, &screen)).collect();
+        Ok(format!(". Something like it is here: {}", lines.join(", ")))
+    }
+
     /// The place where a drag ends has a name and a number like the thing that is carried. If the number is of no use, the
     /// name may still fit one thing exactly.
     async fn find_goal(&mut self, step: Step, log: &Log) -> Result<Step, Interrupt> {
@@ -1302,7 +2031,17 @@ impl Session {
 
     /// Why something cannot be put down there. The place may be in a window behind this one, whose names are not at hand.
     fn is_wrong_goal(&self, onto: &str, to: Ref) -> Option<String> {
+        const FINDER: &str = "com.apple.finder";
         let name = quote(onto, 50);
+        let is_list = self
+            .shown
+            .as_deref()
+            .is_some_and(|s| s.app.bundle_id == FINDER);
+        if is_list && (to == AHEAD || !self.known.contains(&to)) {
+            return Some(format!(
+                "a drag needs both ends on the screen, and {name} is not there. Do it like this: click the file, press cmd+c, open {name} with double_click, press cmd+opt+v"
+            ));
+        }
         if to == AHEAD || !self.known.contains(&to) {
             return Some(format!(
                 "you have not seen {name} as {to}. onto and to have to be the name and the ref of something that SCREEN showed"
@@ -1310,6 +2049,19 @@ impl Session {
         }
         let screen = self.shown.as_deref()?;
         let e = screen.elements.iter().find(|e| e.r == to)?;
+        // "The Invoices folder in Documents" is not Documents, if the person spoke of both.
+        let words = telling(&self.task.words.join(" "));
+        let own = telling(&e.name);
+        let is_more = |w: &String| words.contains(w) && !own.contains(w);
+        let names_another = is_list
+            && telling(onto).iter().any(|w| own.contains(w))
+            && telling(&without_folder(onto)).iter().any(is_more);
+        if names_another {
+            return Some(format!(
+                "{to} is {}, and you meant {name}. Do it like this: press cmd+c, open that folder with double_click until its name is the title of the window, press cmd+opt+v",
+                quote(&e.name, 40)
+            ));
+        }
         if is_meant(onto, screen, e) {
             return None;
         }
@@ -1335,6 +2087,27 @@ impl Session {
         let r = step.target()?;
         if r == AHEAD {
             let there = now.or(self.shown.as_deref());
+            if let Some((r, what)) = there
+                .filter(|_| step_is_text(step))
+                .and_then(|s| no_field(on.unwrap_or_default(), s))
+            {
+                return Some(format!(
+                    "{r} is {what}, and nothing can be typed there. click it, and choose from what comes up"
+                ));
+            }
+            let several = there.map_or(Vec::new(), |s| {
+                called(on.unwrap_or_default(), s)
+                    .into_iter()
+                    .filter_map(|r| Some(format!("{r} {}", target_of(&Step::Click { r }, s)?)))
+                    .collect()
+            });
+            if several.len() > 1 {
+                return Some(format!(
+                    "there is no single {} now, there are {}. Use the ref of the right one",
+                    quote(on.unwrap_or_default(), 50),
+                    several.join(" and ")
+                ));
+            }
             let is_menu = |s: &Snapshot| s.elements.iter().any(|e| e.role == "menuitem");
             let there = there
                 .filter(|s| step_is_text(step) || is_menu(s))
@@ -1354,6 +2127,10 @@ impl Session {
                 "you have not seen {r}. {}Use only refs that SCREEN shows, or right_click, a menu or a key",
                 named.unwrap_or_default()
             ));
+        }
+        if matches!(step, Step::Scroll { .. }) {
+            // What scrolls has no name of its own, and scrolling the wrong thing does no harm.
+            return None;
         }
         let (on, screen) = (on?, self.shown.as_deref()?);
         let is_there = |s: &Snapshot| s.elements.iter().any(|e| e.r == r);
@@ -1625,37 +2402,8 @@ impl Session {
                 ));
             }
         };
-        let (wanted, digits, apart) = (query.to_string(), spoken_digits(query), apart(query));
-        let found = self
-            .read(move |p| {
-                let found = p.find(&wanted)?;
-                // A code that was spelled out is written in digits.
-                let found = match digits.filter(|_| found.is_empty()) {
-                    Some(digits) => p.find(&digits)?,
-                    None => found,
-                };
-                if !found.is_empty() || apart.len() < 2 {
-                    return Ok((found, true));
-                }
-                // Few people remember how something is called word for word.
-                let mut some: Vec<(usize, Element)> = Vec::new();
-                for word in &apart {
-                    for e in p.find(word)? {
-                        match some.iter_mut().find(|(_, known)| known.r == e.r) {
-                            Some((times, _)) => *times += 1,
-                            None => some.push((1, e)),
-                        }
-                    }
-                }
-                let most = some.iter().map(|(times, _)| *times).max();
-                some.retain(|(times, _)| Some(*times) == most);
-                // One common word on many lines says nothing.
-                if some.len() > MAX_FOUND {
-                    some.clear();
-                }
-                Ok((some.into_iter().map(|(_, e)| e).collect(), false))
-            })
-            .await?;
+        let wanted = query.to_string();
+        let found = self.read(move |p| search(p, &wanted)).await?;
         // The search ran in whichever app was in front by then, which may be a private one.
         let front = self.read(|p| p.frontmost()).await?;
         if !front.is_ok_and(|a| a.pid == readable.app.pid && a.bundle_id == readable.app.bundle_id)
@@ -1705,7 +2453,7 @@ impl Session {
                         ". The whole window was searched, also what is out of view, so scrolling will not help. It may be on another page, in another folder or app, or under another name",
                     );
                 }
-                if found.is_empty() {
+                if found.is_empty() || !is_exact {
                     text.push_str(&self.seen_elsewhere(Some(query)));
                 }
                 let ways = if found.is_empty() {
@@ -1750,19 +2498,32 @@ impl Session {
             }
             Err(e) => return Ok(self.failed(&step, &e, log)),
         };
-        let as_text = if is_unreadable(&before) {
+        let is_drawn = is_unreadable(&before) || editor(&before).is_some();
+        let as_text = if is_drawn {
             Vec::new()
         } else {
             told_as_text(what, &before)
         };
+        if !is_drawn && as_text.is_empty() && asks_to_check(what) {
+            log.push(
+                false,
+                format!("look {shown} not run: look finds one thing that has no ref. This window can be read as text, so read in SCREEN whether it is so"),
+            );
+            return Ok(End::Batch);
+        }
         if !as_text.is_empty() {
             // Reading it takes no time, and what a picture shows of it is less exact.
             log.moved = true;
             log.push(
                 false,
                 format!(
-                    "look {shown} not run: this window can be read as text, and says\n  {}",
-                    as_text.join("\n  ")
+                    "look {shown} not run: this window can be read as text, and says\n  {}\n Looking again will say the same. {}",
+                    as_text.join("\n  "),
+                    if self.task.lesson.is_on {
+                        "Send the step that they have to do there, such as click, and the app marks it for them"
+                    } else {
+                        "Take one of these refs and go on"
+                    }
                 ),
             );
             return Ok(End::Batch);
@@ -1807,7 +2568,10 @@ impl Session {
         let mut text = format!("look {shown}: ");
         let mut is_there = false;
         match picture.place {
-            None => text.push_str("not visible"),
+            None if is_drawn => text.push_str("not visible"),
+            None => text.push_str(
+                "not visible in this window. It may be in another app: files and folders are in Finder, events in Calendar, messages in Mail",
+            ),
             Some(point) => match self.adopt(&frame, point, clean(what)).await? {
                 Ok(t) => {
                     is_there = true;
@@ -1816,8 +2580,18 @@ impl Session {
                 Err(e) => return Ok(self.failed(&step, &e, log)),
             },
         }
+        if !is_there && !is_drawn {
+            let ways = ways_on(what, &before);
+            if !ways.is_empty() {
+                _ = write!(
+                    text,
+                    "\n  Ways to other places from here, and a search takes the words of the task: {}",
+                    ways.join(", ")
+                );
+            }
+        }
         text.push_str(&self.describe_picture(&frame, picture).await?);
-        if !is_unreadable(&before) {
+        if !is_drawn {
             text.push_str(
                 "\n  SCREEN has the words of this window as text. To check files, fields or settings, read it there",
             );
@@ -1878,13 +2652,46 @@ impl Session {
         if status != DoneStatus::Complete && self.is_for_the_person(evidence) {
             return self.sign_in(log).await;
         }
+        // "The message was not sent" is no success, whatever the model calls it.
+        let request = self.task.words.join(". ");
+        let is_failure = says_it_failed(evidence)
+            && !policy::rules_something_out(&request)
+            && !asks_to_know(&request);
+        let status = match status {
+            DoneStatus::Complete if is_failure => DoneStatus::Blocked,
+            status => status,
+        };
+        const HARDLY_TRIED: u32 = 2;
+        let is_early = status == DoneStatus::Blocked
+            && self.task.turns <= HARDLY_TRIED
+            && self.task.refusals == 0
+            && self.task.asked.is_empty();
+        if is_early && self.task.mistakes.insert("gave up early".into()) {
+            let ways = self.shown.as_deref().map(|s| ways_on(&request, s));
+            let ways = ways.filter(|w| !w.is_empty());
+            let ways = ways.map_or(String::new(), |w| format!(", such as {}", w.join(", ")));
+            log.push(false, format!("done not run: you have hardly tried yet, and other places may have it. Go on with one of them{ways}"));
+            return Ok(End::Batch);
+        }
         match status {
             DoneStatus::Complete => {
+                if self.task.lesson.is_on
+                    && !self.task.lesson.has_begun()
+                    && self.task.mistakes.insert("no lesson yet".into())
+                {
+                    log.push(false, "done not run: they want to do it with their own hands, and you have not sent a step yet. Send the steps that do it, beginning with the first one, such as a click. The app marks each of them on the screen".into());
+                    return Ok(End::Batch);
+                }
                 if self.counts_to_one() && self.task.mistakes.insert("one number".into()) {
                     log.push(false, "done not run: only one thing has a number. Mark the others that the person means as well".into());
                     return Ok(End::Batch);
                 }
-                if let Some(outcome) = self.shown() {
+                // Whoever asks what something says wants to hear it, and a mark beside it is only a help.
+                let is_answer = {
+                    let words = self.task.words.join(". ");
+                    asks_to_know(&words) && !asks_to_mark(&words, false)
+                };
+                if let Some(outcome) = self.shown().filter(|_| !is_answer) {
                     log.push(true, "done accepted".into());
                     return Ok(End::Finished(outcome));
                 }
@@ -1908,8 +2715,18 @@ impl Session {
                 });
             }
         }
-        if let Some(seen) = self.see_for_itself().await? {
+        if let Some((seen, is_read_back)) = self.see_for_itself().await? {
             let shows = clean(&seen.shows);
+            if seen.done && is_read_back {
+                log.push(
+                    true,
+                    "done accepted. The text can be read in the document".into(),
+                );
+                return Ok(End::Finished(Outcome::Done {
+                    summary,
+                    verified: true,
+                }));
+            }
             if seen.done {
                 log.push(
                     true,
@@ -1936,6 +2753,9 @@ impl Session {
                 verified: false,
             }));
         }
+        if let Some(end) = self.compare_answer(&summary, log).await? {
+            return Ok(end);
+        }
         let proof = match self.settled().await? {
             Err(ControlError::PermissionDenied {
                 kind,
@@ -1956,8 +2776,16 @@ impl Session {
                 log.push(true, "done accepted".into());
                 let is_question =
                     self.task.witness.only_looked() && asks_to_know(&self.task.words.join(". "));
+                let is_answered = !is_question || is_read_from(&summary, &self.task.record.checks);
+                if !is_answered && self.task.mistakes.insert("no answer".into()) {
+                    log.lines.pop();
+                    log.ok -= 1;
+                    log.push(false, "done not run: they want to hear what it says, and evidence is all that they hear. Put the answer itself into evidence, in their language".into());
+                    log.moved = true;
+                    return Ok(End::Batch);
+                }
                 let done = Outcome::Done {
-                    verified: !is_question || is_read_from(&summary, &self.task.record.checks),
+                    verified: is_answered,
                     summary,
                 };
                 return Ok(End::Finished(self.taught(true).unwrap_or(done)));
@@ -1965,10 +2793,34 @@ impl Session {
             Proof::Weak(w) => (w, true),
             Proof::Missing(m) => (m, false),
         };
+        // What has gone out cannot be mended, and a second letter would only make it worse.
+        let is_only_out = self.task.witness.has_sent()
+            && missing.iter().all(|m| policy::says_it_was_sent_or_paid(m));
+        if is_only_out && self.task.correction.is_none() {
+            let missing = missing.join("; ");
+            self.note(
+                Event::Refused,
+                &format!("sent, without proof of: {missing}"),
+            );
+            return Ok(End::Finished(Outcome::Done {
+                summary,
+                verified: false,
+            }));
+        }
         // Whoever did something about it since the last time is getting on. Saying the same again is not.
         let did_more = self.task.steps > self.task.steps_at_claim;
         self.task.steps_at_claim = self.task.steps;
-        self.task.refused_done = if did_more {
+        // Whoever only had to look around has not come any closer by doing more of it, and may do harm on the way.
+        let is_to_look = self.task.witness.only_looked() && {
+            let words = self.task.words.join(". ");
+            let does = [
+                policy::asks_for_a_change,
+                policy::asks_to_create,
+                policy::asks_to_reach_others,
+            ];
+            !does.iter().any(|asks| asks(&words)) && !asks_to_move(&words) && !asks_to_set(&words)
+        };
+        self.task.refused_done = if did_more && !is_to_look {
             1
         } else {
             self.task.refused_done + 1
@@ -1976,9 +2828,17 @@ impl Session {
         self.task.claims += 1;
         let missing = missing.join("; ");
         self.note(Event::Refused, &format!("done without proof of: {missing}"));
+        log.doubted = true;
+        let again = self.task.witness.pressed_again();
+        let again = again.map_or(String::new(), |(label, times)| {
+            format!(
+                ". You did {} {times} times by now, and each time may have added one more. Look at what came of it before you do that again",
+                quote(label, 60)
+            )
+        });
         log.push(
             false,
-            format!("done refused. Not proven: {}", quote(&missing, 300)),
+            format!("done refused. Not proven: {}{again}", quote(&missing, 300)),
         );
         if self.task.refused_done < MAX_REFUSED_DONE && self.task.claims < MAX_CLAIMS {
             return Ok(End::Batch);
@@ -2017,25 +2877,99 @@ impl Session {
         }))
     }
 
-    /// What was done last can only be seen, as in a drawing. A look at the picture tells whether it is finished, and what
-    /// is missing if not. `None` if there is no picture, or if the window can be read.
-    async fn see_for_itself(&mut self) -> Result<Option<Seen>, Interrupt> {
-        let screen = self.glance().await?;
-        let screen = screen.ok().filter(|s| is_unreadable(s));
-        let Some(window) = screen.filter(|_| self.task.witness.is_blind()) else {
+    /// An answer to a question is compared with what somebody else reads on the same window. `None` if this was no
+    /// question, or if the window does not say.
+    async fn compare_answer(
+        &mut self,
+        answer: &str,
+        log: &mut Log,
+    ) -> Result<Option<End>, Interrupt> {
+        let words = self.task.words.join(". ");
+        let is_question = asks_to_know(&words) && self.task.witness.only_looked();
+        if !is_question || self.task.lesson.is_on {
+            return Ok(None);
+        }
+        let screen = self.settled().await?.ok();
+        let Some(screen) = screen.filter(|s| self.gate.may_read(&s.app)) else {
             return Ok(None);
         };
-        let window = window.window.window;
+        let planner = self.world.planner.clone();
+        let (whole, now) = (render(&screen, self.config.budget), now(&words));
+        let read = self
+            .side_question(|| read_again(&*planner, &words, &whole, &now, &screen))
+            .await?;
+        let Some(checks) = read.ok().filter(|checks| !checks.is_empty()) else {
+            return Ok(None);
+        };
+        if is_read_from(answer, &checks) {
+            log.push(true, "done accepted".into());
+            self.keep_checks(checks);
+            return Ok(Some(End::Finished(Outcome::Done {
+                summary: answer.into(),
+                verified: true,
+            })));
+        }
+        if !self.task.mistakes.insert("another answer".into()) {
+            return Ok(Some(End::Finished(Outcome::Done {
+                summary: answer.into(),
+                verified: false,
+            })));
+        }
+        let lines: Vec<String> = checks
+            .iter()
+            .flat_map(|c| &c.seen)
+            .take(6)
+            .map(|l| quote(l, 160))
+            .collect();
+        log.moved = true;
+        log.push(
+            false,
+            format!(
+                "done not run: a second look at the window finds the answer in {}, under {}. Compare the days, names and times. evidence has to say what stands there in a sentence of their language, with every name exactly as it stands there, because it is all that they hear",
+                lines.join(", "),
+                quote(&checks[0].need, 80)
+            ),
+        );
+        Ok(Some(End::Batch))
+    }
+
+    /// What was done last can only be seen, as in a drawing. A look at the picture tells whether it is finished, and what
+    /// is missing if not. `None` if there is no picture, or if the window can be read.
+    ///
+    /// Also tells whether the end of what was typed can be read in the picture, which is more than an impression.
+    async fn see_for_itself(&mut self) -> Result<Option<(Seen, bool)>, Interrupt> {
+        let screen = self.glance().await?;
+        let has_typed = !self.task.drawn_text.is_empty();
+        let is_seen_only = |s: &Snapshot| match editor(s) {
+            Some(_) => has_typed || self.task.witness.is_blind(),
+            None => is_unreadable(s) && self.task.witness.is_blind(),
+        };
+        let Some(screen) = screen.ok().filter(|s| is_seen_only(s)) else {
+            return Ok(None);
+        };
+        let window = screen.window.window;
+        let mut is_read_back = false;
+        if let Some(place) = Self::drawn_part(&screen).filter(|_| has_typed) {
+            let limit = self.config.pace.sight;
+            let sight = self.see_drawn(place, false, limit).await?;
+            is_read_back = sight.is_some_and(|s| shows_the_end(&s.lines, &self.task.drawn_text));
+        }
+        let words = self.task.words.join(". ");
+        if is_read_back && self.task.has_written && asks_for_a_text(&words) && !has_parts(&words) {
+            // The text was all they wanted, and its last words can be read. A picture of one page of it says less.
+            let shows = String::new();
+            return Ok(Some((Seen { done: true, shows }, true)));
+        }
         let Ok(frame) = self.read(move |p| p.capture(window)).await? else {
             return Ok(None);
         };
         let planner = self.world.planner.clone();
-        let words = self.task.words.join(". ");
+        let typed = has_typed.then(|| crate::scribe::summary(&self.task.drawn_text));
         let seen = self
-            .side_question(|| shows_it(&*planner, &frame, &words))
+            .side_question(|| shows_it(&*planner, &frame, &words, typed.as_deref()))
             .await?;
         self.task.loops.looked();
-        Ok(seen.ok())
+        Ok(seen.ok().map(|seen| (seen, is_read_back)))
     }
 
     async fn prove(&mut self, evidence: &str, screen: &Arc<Snapshot>) -> Result<Proof, Interrupt> {
@@ -2056,7 +2990,12 @@ impl Session {
         let mut accepted = None;
         let proof = answer.map(|answer| match answer {
             Ok(checks) => {
-                let proof = judge(&checks, &claim);
+                let proof = match judge(&checks, &claim) {
+                    // Every part may be proven, and the model itself names more than there is.
+                    Proof::Accepted => fewer_than_claimed(&claim, evidence)
+                        .map_or(Proof::Accepted, |short| Proof::Weak(vec![short])),
+                    proof => proof,
+                };
                 accepted = (proof == Proof::Accepted).then_some(checks);
                 proof
             }
@@ -2068,6 +3007,38 @@ impl Session {
         }
         proof
     }
+}
+
+/// Everything in the window that is called so, also what is out of view, and whether that is the whole name. Otherwise
+/// what has the most words of it.
+fn search(p: &dyn Perceive, query: &str) -> Result<(Vec<Element>, bool), ControlError> {
+    let found = p.find(query)?;
+    // A code that was spelled out is written in digits.
+    let found = match spoken_digits(query).filter(|_| found.is_empty()) {
+        Some(digits) => p.find(&digits)?,
+        None => found,
+    };
+    let apart = apart(query);
+    if !found.is_empty() || apart.len() < 2 {
+        return Ok((found, true));
+    }
+    // Few people remember how something is called word for word.
+    let mut some: Vec<(usize, Element)> = Vec::new();
+    for word in &apart {
+        for e in p.find(word)? {
+            match some.iter_mut().find(|(_, known)| known.r == e.r) {
+                Some((times, _)) => *times += 1,
+                None => some.push((1, e)),
+            }
+        }
+    }
+    let most = some.iter().map(|(times, _)| *times).max();
+    some.retain(|(times, _)| Some(*times) == most);
+    // One common word on many lines says nothing.
+    if some.len() > MAX_FOUND {
+        some.clear();
+    }
+    Ok((some.into_iter().map(|(_, e)| e).collect(), false))
 }
 
 /// A search result with the row it is in or the words beside it, because several may have the same name.
@@ -2099,6 +3070,116 @@ fn found_line(e: &Element, readable: &Snapshot) -> String {
     out
 }
 
+fn asks_for_a_password(s: &Snapshot) -> bool {
+    s.elements
+        .iter()
+        .any(|e| e.secure && !e.states.disabled && takes_text(e))
+}
+
+/// The entry of a list that was opened by this step, if the window shows a long text now that was not there before.
+fn brings_up_a_text(step: &Step, before: &Snapshot, now: &Snapshot) -> Option<String> {
+    let r = step.target()?;
+    let mut entries = before.elements.iter().filter(|e| is_entry(&e.role));
+    let entry = entries.find(|e| e.r == r)?;
+    let texts = |s: &Snapshot| -> Vec<String> {
+        let all = s.elements.iter().filter(|e| e.multiline && !e.secure);
+        all.filter_map(|e| e.value.clone())
+            .filter(|v| v.trim().contains('\n'))
+            .collect()
+    };
+    let known = texts(before);
+    let is_new = texts(now).iter().any(|t| !known.contains(t));
+    (is_new && before.app.pid == now.app.pid).then(|| quote(&clean(&entry.name), 40))
+}
+
+/// A name without the words that only say what it is.
+fn without_folder(name: &str) -> String {
+    const KIND: &str = "folder folders sidebar row in the";
+    let normal = normalise(name);
+    let words = normal
+        .split(' ')
+        .filter(|w| !KIND.split(' ').any(|k| k == *w));
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// A new folder is about to be made in the open one, and the person also spoke of a folder inside of it.
+fn goes_deeper(request: &str, s: &Snapshot) -> Option<String> {
+    const SHORTEST: usize = 3;
+    let spoken = format!(" {} ", normalise(request));
+    let is_spoken = |name: &str| {
+        let name = normalise(name);
+        name.chars().count() >= SHORTEST && spoken.contains(&format!(" {name} "))
+    };
+    let mut inside = prune(s.elements.iter())
+        .into_iter()
+        .filter(|x| is_entry(&x.element.role) && !in_sidebar(x.element))
+        .map(|x| clean(x.label.unwrap_or(&x.element.name)));
+    let name = inside.find(|name| is_spoken(name))?;
+    is_spoken(&s.window.title).then(|| {
+        format!(
+            "it would be made in {}, and they also speak of {}, which is a folder in it. If the new one belongs in there, open {} first. Otherwise do this once more",
+            quote(&s.window.title, 40), quote(&name, 40), quote(&name, 40)
+        )
+    })
+}
+
+/// A reply with the names of what it is about, and without their numbers.
+fn without_refs(reply: &str) -> String {
+    let parts = reply.split("\"r").map(|part| {
+        let is_ref = part.starts_with(|c: char| c.is_ascii_digit());
+        part.trim_start_matches(|c: char| is_ref && c.is_ascii_digit())
+    });
+    parts.collect::<Vec<_>>().join("\"r")
+}
+
+/// Whether a name is in none of the letters that most address books use.
+fn is_in_other_letters(name: &str) -> bool {
+    /// Where the letters begin that are not Latin.
+    const OTHER: char = '\u{370}';
+    let mut letters = name.chars().filter(|c| c.is_alphabetic()).peekable();
+    letters.peek().is_some() && letters.all(|c| c >= OTHER)
+}
+
+/// Whether this is the address line of a letter, and nobody is called that in a window whose names are in Latin letters.
+fn is_unknown_there(s: &Snapshot, r: Ref, name: &str) -> bool {
+    let is_line = s
+        .elements
+        .iter()
+        .any(|e| e.r == r && policy::is_address_line(e));
+    let texts = || {
+        s.elements
+            .iter()
+            .flat_map(|e| [Some(e.name.as_str()), e.value.as_deref()])
+            .flatten()
+    };
+    is_line && !texts().any(|t| t.contains(name.trim()))
+}
+
+/// What a field holds, if it is a text of several lines or sentences and hardly any of it is in what is to replace it.
+fn text_at_risk(s: &Snapshot, r: Ref, new: &str) -> Option<String> {
+    const LONG: usize = 80;
+    let e = s
+        .elements
+        .iter()
+        .find(|e| e.r == r && e.multiline && !e.secure)?;
+    let old = e.value.as_deref()?.trim();
+    let is_long =
+        old.lines().filter(|l| !l.trim().is_empty()).count() > 1 || old.chars().count() > LONG;
+    let (was, is) = (telling(old), telling(new));
+    let kept = was.iter().filter(|w| is.contains(*w)).count();
+    (is_long && kept * 2 < was.len()).then(|| old.to_string())
+}
+
+/// The one thing of this name, if it is none that takes text, and what it is.
+fn no_field(name: &str, s: &Snapshot) -> Option<(Ref, String)> {
+    let r = named_exactly(name, false, s)?;
+    let e = s.elements.iter().find(|e| e.r == r)?;
+    if takes_text(e) {
+        return None;
+    }
+    Some((r, target_of(&Step::Click { r }, s)?))
+}
+
 /// Whether a window has these words, in its title or anywhere in it.
 pub(super) fn says(text: &str, s: &Snapshot) -> bool {
     let wanted = clean(text).to_lowercase();
@@ -2110,6 +3191,8 @@ pub(super) fn says(text: &str, s: &Snapshot) -> bool {
 /// What an open menu or a form offers, for a model that looks for something else in it.
 fn on_offer(s: &Snapshot) -> String {
     let items = s.elements.iter().filter(|e| e.role == "menuitem");
+    // The menus of a page that draws itself stand in its toolbar all the time.
+    let items = items.filter(|_| editor(s).is_none());
     let names: Vec<String> = items.take(20).map(|e| quote(&e.name, 40)).collect();
     if !names.is_empty() {
         return format!(
@@ -2140,6 +3223,30 @@ fn on_offer(s: &Snapshot) -> String {
     )
 }
 
+/// The right place for text in this window, for a model that has just tried a wrong one.
+fn where_to_write(s: &Snapshot) -> String {
+    const MOST: usize = 3;
+    if let Some(e) = editor(s) {
+        return format!(
+            ". The document is {} {}. type and write go there",
+            e.r,
+            quote(&e.name, 40)
+        );
+    }
+    let is_place = |e: &&Element| e.multiline && takes_text(e) && !e.secure && !e.states.disabled;
+    let places: Vec<String> = prune(s.elements.iter())
+        .iter()
+        .map(|x| x.element)
+        .filter(is_place)
+        .take(MOST)
+        .map(|e| format!("{} {}", e.r, quote(&e.name, 40)))
+        .collect();
+    if places.is_empty() {
+        return ". SCREEN shows no place for a text in this window. Look for one, click it, and type into \"focused\". If there is none, say so with status blocked".into();
+    }
+    format!(". Longer text goes into {}", places.join(" or "))
+}
+
 /// Whether the model says that nothing is left to do.
 fn is_nothing(left: &str) -> bool {
     const NOTHING: &[&str] = &["", "nothing", "none", "nichts", "nada", "rien", "niente"];
@@ -2156,13 +3263,24 @@ fn is_nothing(left: &str) -> bool {
             .any(|n| normal.starts_with(n))
 }
 
+/// The keys that take away what is selected.
+fn deletes(keys: &str) -> bool {
+    let last = keys
+        .rsplit('+')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    matches!(last.as_str(), "delete" | "backspace" | "forward_delete")
+}
+
 /// Whether a command takes something away that somebody only wanted in another place.
 fn moves_to_the_wrong_place(asked: &str, command: &str) -> bool {
     asks_to_move(asked) && policy::takes_away(command) && !policy::asks_to_remove(asked)
 }
 
 fn step_is_text(step: &Step) -> bool {
-    matches!(step, Step::Type { .. })
+    matches!(step, Step::Type { .. } | Step::Write { .. })
 }
 
 /// The name of an operation, as the model writes it.
@@ -2217,6 +3335,7 @@ fn short(step: &Step) -> String {
         Step::DoubleClick { r } => format!("double_click {r}"),
         Step::RightClick { r } => format!("right_click {r}"),
         Step::Type { r, .. } => format!("type into {r}"),
+        Step::Write { r, .. } => format!("write into {r}"),
         Step::Key { keys } => format!("key {}", clean(keys)),
         Step::Scroll { r, .. } => format!("scroll {r}"),
         Step::Drag { r, to, .. } => format!("drag {r} to {to}"),

@@ -3,6 +3,7 @@
 //! result back and claims success only when the change itself was seen.
 
 mod drag;
+mod editor;
 mod hover;
 mod media;
 pub(crate) mod menu;
@@ -18,7 +19,7 @@ pub(crate) use drag::drag;
 pub(crate) use hover::hover;
 pub(crate) use media::media;
 pub(crate) use menu::choose as menu;
-pub(crate) use open::{app as open_app, app_for_url, shows_page, url as open_url};
+pub(crate) use open::{app as open_app, app_for_url, let_pass, shows_page, url as open_url};
 pub(crate) use scroll::{scroll, scroll_area};
 pub(crate) use select::select;
 pub(crate) use slide::slide;
@@ -277,6 +278,9 @@ pub(crate) fn click(
     count: u8,
 ) -> Result<Effect, ControlError> {
     let live = prepare(s, hand, target)?;
+    if live.drawn_in.is_some() {
+        return editor::click(s, hand, &live, button, count);
+    }
     if let Some(p) = target.point.filter(|p| !s.is_at(&live.element, *p)) {
         return Err(ControlError::NotFound {
             what: format!("\"{}\" at {:.0}, {:.0}", target.name, p.x, p.y),
@@ -384,6 +388,14 @@ fn aim(
 }
 
 fn is_uncovered(s: &Session, live: &Resolved, at: Point) -> Result<(), ControlError> {
+    if let Some(frame) = live.drawn_in {
+        // What takes the keys of such a page lies elsewhere, so only its window can be told.
+        let now = place(s, live.window)?.window;
+        return match now {
+            Some((_, now)) if coords::same_place(now, frame) => Ok(()),
+            _ => Err(ControlError::WindowChanged),
+        };
+    }
     if s.is_at(&live.element, at) {
         Ok(())
     } else {

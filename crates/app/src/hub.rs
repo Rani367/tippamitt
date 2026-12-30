@@ -341,7 +341,7 @@ mod tests {
             done_bytes: 1,
             total_bytes: 2,
             bytes_per_second: 3,
-            error: None,
+            trouble: None,
         }
     }
 

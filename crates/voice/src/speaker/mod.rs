@@ -59,10 +59,3 @@ pub trait Synthesizer: Send {
     /// Stops all rendering that is under way.
     fn stop(&mut self);
 }
-
-/// Any kind of English, such as `en-IL`.
-#[cfg(any(feature = "parakeet", feature = "phonon"))]
-pub(crate) fn is_english(language: &str) -> bool {
-    let primary = language.split(['-', '_']).next().unwrap_or_default();
-    primary.eq_ignore_ascii_case("en")
-}

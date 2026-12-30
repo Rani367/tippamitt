@@ -20,6 +20,8 @@ mod recognizer;
 mod resample;
 mod session;
 mod speaker;
+#[cfg(feature = "recording")]
+mod take;
 mod vad;
 mod wake;
 
@@ -35,15 +37,19 @@ pub use permission::{
     Access, microphone_access, request_microphone, request_speech, speech_access,
 };
 pub use recognizer::{
-    AppleRecognizer, Heard, Recognizer, Transcript, Update, Utterance, fetch_language,
+    AppleRecognizer, Heard, Pair, Recognizer, Transcript, Update, Utterance, fetch_language,
     find_languages, language_of,
 };
-pub use session::{EventSink, FINAL_LIMIT, Languages, Mode, Parts, SessionConfig, VoiceSession};
+pub use session::{
+    EventSink, FINAL_LIMIT, Languages, Mode, OwnSounds, Parts, SessionConfig, VoiceSession,
+};
 #[cfg(feature = "phonon")]
 pub use speaker::PHONON;
 pub use speaker::{
     AppleSynthesizer, AudioOutput, Mixer, Pcm, PlayerSpeaker, Speaker, Speakers, Synthesizer,
 };
+#[cfg(feature = "recording")]
+pub use take::Take;
 pub use vad::{EnergyVad, Hysteresis, VoiceActivity};
 
 /// A file to download, pinned to one version of its source.

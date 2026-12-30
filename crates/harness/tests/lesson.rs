@@ -521,3 +521,28 @@ async fn what_has_no_place_on_the_screen_is_not_claimed_to_be_marked() {
     assert!(!rig.finished().await.1);
     assert!(rig.mac.mac().drawn.is_empty());
 }
+
+/// Tip shows where, and the words are the person's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_is_not_made_up_in_a_lesson() {
+    let mut rig = rig(|m| {
+        let mut page = field("Page", "");
+        page.multiline = true;
+        m.open("Notes", "All Notes", vec![page]);
+    });
+    rig.turn(|v| {
+        let step = json!({"op": "write", "on": "Page", "r": v.r("Page"), "what": "a story"});
+        steps(&[step.to_string()])
+    })
+    .turn(|v| {
+        assert!(v.last.contains("the person writes the text"), "{}", v.last);
+        let step =
+            json!({"op": "type", "on": "Page", "r": v.r("Page"), "text": "Once", "mode": "insert"});
+        steps(&[step.to_string()])
+    });
+    rig.say("Show me how to write a story here");
+    let (number, _) = rig.your_turn().await;
+    assert_eq!(number, 1);
+    assert!(!touched(&rig));
+    assert!(rig.model.writing.lock().unwrap().is_empty());
+}

@@ -6,6 +6,7 @@ pub mod backend;
 #[cfg(debug_assertions)]
 mod check;
 mod children;
+mod clashes;
 mod commands;
 mod companion;
 mod demo;
@@ -16,6 +17,7 @@ mod history;
 pub mod hub;
 mod login;
 mod menus;
+pub mod network;
 mod pointer;
 mod progress;
 pub mod settings;
@@ -23,8 +25,8 @@ mod shell;
 mod shortcut;
 pub mod sounds;
 mod store;
+mod system;
 mod talk;
-mod taps;
 pub mod types;
 mod uninstall;
 mod webkit;
@@ -131,6 +133,7 @@ fn forget(app: &tauri::AppHandle, label: &str) {
     // Only the tour asks for practice. Without this, a closed window would leave the shortcut without effect.
     if label == window::LABEL {
         shell.command(UiCommand::Practice { on: false });
+        shell.backend.moment(sounds::Moment::Over);
     }
 }
 

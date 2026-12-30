@@ -7,7 +7,7 @@ import { type Act, clampStop, type Climb } from "./climb.ts";
 import { type Moment, onMoment, tell } from "./moments.ts";
 import { LATE_MS, nextOf, viewOf } from "./permission.ts";
 import { curve, Interrupted, Pointer } from "./pointer.ts";
-import { ACORNS, acornsOf, ears, type Facts, settle, type Settling, useSettle } from "./settle.ts";
+import { ACORNS, acornsOf, type Facts, type Known, settle, type Settle, type Settling, useSettle } from "./settle.ts";
 import { Hello, Home, missing, PermissionStop, SettlingIn } from "./stops.tsx";
 import { Travel } from "./travel.ts";
 
@@ -137,30 +137,41 @@ describe("what is still missing at the end", () => {
   });
 });
 
-describe("settling in", () => {
-  const model = (state: Model["state"], more: Partial<Model> = {}): Model => ({ id: "a", kind: "agent", name: "Secret 35B", source: "secret.example", license: "Secret-1.0", download_bytes: 20e9, memory_gb: 20, recommended: true, fits: true, note: "secret", state, active: false, ...more });
-  const voice = (state: Model["state"]): Model => model(state, { id: "v", kind: "voice", download_bytes: 1e9, recommended: false });
-  const mac: Hardware = { chip: "Apple M5", memory_gb: 32, free_disk_gb: 400, macos: "27.3", supported: true, engine_modes: true, expectation: "secret" };
-  const facts = (state: Model["state"], more: Partial<Facts> = {}): Facts => ({ models: [model("available", { id: "b", recommended: false }), model(state), voice("available")], done: new Map(), mac, begun: false, cut: false, ...more });
-  const some = (bytes: number, rate = 0): Facts["done"] => new Map([["a", { bytes, rate }]]);
+/** Nothing can be asked of it. */
+const quiet: Omit<Settling, "now"> = { begin: () => {}, anyway: () => {}, wake: () => {}, failed: false };
 
-  it("asks once, with the room for everything", () => {
-    expect(settle(facts("available"))).toEqual({ state: "new", room: "21 GB" });
+describe("settling in", () => {
+  const model = (state: Model["state"], more: Partial<Model> = {}): Model => ({ id: "a", kind: "agent", name: "Secret 35B", source: "secret.example", license: "Secret-1.0", download_bytes: 20e9, missing_bytes: 0, memory_gb: 20, recommended: true, fits: true, note: "secret", state, active: false, ...more });
+  const voice = (state: Model["state"]): Model => model(state, { id: "v", kind: "voice", download_bytes: 1e9, recommended: false });
+  const mac: Hardware = { chip: "Apple M5", memory_gb: 32, free_disk_gb: 400, macos: "27.3", supported: true };
+  const facts = (state: Model["state"], more: Partial<Facts> = {}): Facts => ({ models: [model("available", { id: "b", recommended: false }), model(state), voice("available")], known: new Map(), mac, begun: false, cut: false, ...more });
+  const some = (bytes: number, rate = 0, trouble: Known["trouble"] = null): Facts["known"] => new Map([["a", { bytes, rate, trouble }]]);
+
+  it("asks once, with the room for what he needs", () => {
+    expect(settle(facts("available"))).toEqual({ state: "new", room: "20 GB" });
     expect(settle(facts("available", { begun: true }))).toMatchObject({ state: "coming", share: 0 });
     expect(settle({ ...facts("available"), models: null })).toEqual({ state: "unknown" });
   });
   it("says how long it takes, and goes on in silence after a break or a broken file", () => {
-    expect(settle(facts("downloading", { done: some(10.5e9, 35e6) }))).toEqual({ state: "coming", share: 0.5, left: "about 5 minutes left", cut: false });
-    expect(settle(facts("failed", { done: some(10.5e9) }))).toMatchObject({ state: "coming", cut: false });
-    expect(settle(facts("failed", { done: some(10.5e9), cut: true }))).toMatchObject({ state: "coming", cut: true });
+    expect(settle(facts("downloading", { known: some(10e9, 35e6) }))).toEqual({ state: "coming", share: 0.5, left: "about 5 minutes left", cut: false });
+    for (const trouble of ["broken", "refused"] as const) expect(settle(facts("failed", { known: some(10e9, 0, trouble) }))).toMatchObject({ state: "coming", cut: false });
+    expect(settle(facts("failed", { known: some(10e9, 0, "offline") }))).toMatchObject({ state: "coming", cut: true });
+    expect(settle(facts("failed", { known: some(10e9), cut: true }))).toMatchObject({ state: "coming", cut: true });
   });
-  it("says how much room is missing, and leaves the ears out before it asks for more", () => {
-    // 20 GB to come, and the 10.7 that stay free for macOS.
-    expect(settle(facts("available", { mac: { ...mac, free_disk_gb: 9 } }))).toEqual({ state: "full", missing: "22 GB" });
-    expect(settle(facts("failed", { done: some(12e9), mac: { ...mac, free_disk_gb: 9 } }))).toEqual({ state: "full", missing: "10 GB" });
-    const tight = facts("available", { mac: { ...mac, free_disk_gb: 31 } });
-    expect(ears(tight)).toEqual([]);
-    expect(settle(tight)).toEqual({ state: "new", room: "20 GB" });
+  it("says how much room is missing, in the words that Rust counted", () => {
+    const tight = (state: Model["state"], missing_bytes: number): Settle => settle(facts(state, { models: [model(state, { missing_bytes })] }));
+    expect(tight("available", 21.7e9)).toEqual({ state: "full", missing: "22 GB" });
+    expect(tight("failed", 9.7e9)).toEqual({ state: "full", missing: "10 GB" });
+    expect(tight("failed", 1e6)).toEqual({ state: "full", missing: "1 GB" });
+    expect(tight("downloading", 5e9).state).toBe("coming");
+  });
+  it("does not spend somebody’s money without a yes, and says what is still to come", () => {
+    expect(settle(facts("paused", { known: some(8.4e9, 0, "costly") }))).toEqual({ state: "costly", rest: "12 GB" });
+    const host = document.createElement("div"), root = createRoot(host), anyway = vi.fn();
+    act(() => root.render(<SettlingIn settling={{ ...quiet, now: { state: "costly", rest: "12 GB" }, anyway }} onNext={() => {}} />));
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Use it anyway")!.click());
+    expect(anyway).toHaveBeenCalledOnce();
+    act(() => root.unmount());
   });
   it("knows a Mac that is too small from one that is too old", () => {
     const no = { models: [model("available", { recommended: false, fits: false })] };
@@ -173,11 +184,13 @@ describe("settling in", () => {
     expect(acornsOf(settle(facts("ready")))).toBe(ACORNS);
     expect(acornsOf({ state: "new", room: "" })).toBe(0);
   });
-  it("shows one button and never what is inside", () => {
-    const host = document.createElement("div"), root = createRoot(host), begin = vi.fn();
-    for (const f of [facts("available"), facts("downloading", { done: some(1e9, 1e6) }), facts("ready"), facts("failed", { mac: { ...mac, free_disk_gb: 1 } }), facts("available", { models: null }), facts("available", { mac: { ...mac, supported: false } })]) {
-      act(() => root.render(<SettlingIn settling={{ now: settle(f), begin }} onNext={() => {}} />));
-      expect(host.querySelectorAll("button")).toHaveLength(1);
+  it("shows one big button and never what is inside", () => {
+    const host = document.createElement("div"), root = createRoot(host);
+    const all = [facts("available"), facts("downloading", { known: some(1e9, 1e6) }), facts("ready"), facts("failed", { models: [model("failed", { missing_bytes: 1e9 })] }), facts("paused", { known: some(0, 0, "costly") }), facts("failed", { known: some(0, 0, "damaged") }), facts("available", { models: null }), facts("available", { mac: { ...mac, supported: false } })];
+    expect(new Set(all.map((f) => settle(f).state)).size).toBe(all.length);
+    for (const f of all) {
+      act(() => root.render(<SettlingIn settling={{ ...quiet, now: settle(f) }} onNext={() => {}} />));
+      expect(host.querySelectorAll("button.is-primary")).toHaveLength(1);
       expect(host.textContent).not.toMatch(/secret|35B|model|licen|download/i);
     }
     act(() => root.unmount());
@@ -188,23 +201,22 @@ describe("settling in", () => {
 });
 
 describe("getting everything here", () => {
-  const mac: Hardware = { chip: "Apple M5", memory_gb: 32, free_disk_gb: 400, macos: "27.3", supported: true, engine_modes: true, expectation: "" };
-  let now: Model, asked: string[], tell: (p: DownloadProgress) => void, room: number;
+  const mac: Hardware = { chip: "Apple M5", memory_gb: 32, free_disk_gb: 400, macos: "27.3", supported: true };
+  let now: Model, asked: [string, boolean][], tell: (p: DownloadProgress) => void;
   beforeEach(() => {
     vi.useFakeTimers();
     asked = [];
-    room = 400;
-    now = { id: "a", kind: "agent", name: "", source: "", license: "", download_bytes: 20e9, memory_gb: 20, recommended: true, fits: true, note: "", state: "available", active: false };
+    now = { id: "a", kind: "agent", name: "", source: "", license: "", download_bytes: 20e9, missing_bytes: 0, memory_gb: 20, recommended: true, fits: true, note: "", state: "available", active: false };
     vi.spyOn(bridge, "models").mockImplementation(async () => [now]);
-    vi.spyOn(bridge, "hardware").mockImplementation(async () => ({ ...mac, free_disk_gb: room }));
-    vi.spyOn(bridge, "downloadModel").mockImplementation(async (id) => { asked.push(id); });
+    vi.spyOn(bridge, "hardware").mockImplementation(async () => mac);
+    vi.spyOn(bridge, "downloadModel").mockImplementation(async (id, anyway) => { asked.push([id, anyway]); });
     vi.spyOn(bridge, "onDownload").mockImplementation((handler) => { tell = handler; return () => {}; });
   });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
   const wait = (ms: number): Promise<void> => act(async () => void await vi.advanceTimersByTimeAsync(ms));
-  const report = async (state: Model["state"], done_bytes: number, bytes_per_second = 0): Promise<void> => {
+  const report = async (state: Model["state"], done_bytes: number, bytes_per_second = 0, trouble: DownloadProgress["trouble"] = null): Promise<void> => {
     now = { ...now, state };
-    act(() => tell({ id: "a", state, done_bytes, total_bytes: 20e9, bytes_per_second, error: null }));
+    act(() => tell({ id: "a", state, done_bytes, total_bytes: 20e9, bytes_per_second, trouble }));
     await wait(0);
   };
   const follow = async () => {
@@ -223,41 +235,54 @@ describe("getting everything here", () => {
     expect(asked).toEqual([]);
     act(() => seen.current!.begin());
     await wait(10);
-    expect(asked).toEqual(["a"]);
+    expect(asked).toEqual([["a", false]]);
     end();
   });
-  it("tries again by itself, later each time, and says so only when nothing comes for a while", async () => {
+  it("leaves the trying again to Rust, and says that nothing comes only after a while", async () => {
     const { seen, end } = await follow();
     act(() => seen.current!.begin());
+    await wait(10);
     await report("downloading", 5e9, 50e6);
     expect(seen.current!.now).toMatchObject({ state: "coming", cut: false });
-    asked = [];
-    for (let i = 0; i < 4; i++) {
-      await report("failed", 5e9);
-      await wait(20_000);
-      // Reading what is here starts at nothing, which is not news for the person.
-      await report("queued", 0);
-      expect(seen.current!.now).toMatchObject({ share: 0.25 });
-    }
-    expect(asked.length).toBeGreaterThanOrEqual(3);
-    expect(asked.length).toBeLessThan(12);
+    await report("failed", 5e9, 0, "refused");
+    expect(seen.current!.now).toMatchObject({ state: "coming", cut: false });
+    // Reading what is here starts at nothing, which is not news for the person.
+    await report("queued", 0);
+    expect(seen.current!.now).toMatchObject({ share: 0.25 });
+    await wait(20_000);
     expect(seen.current!.now).toMatchObject({ state: "coming", cut: true });
     await report("downloading", 5.1e9, 50e6);
     expect(seen.current!.now).toMatchObject({ state: "coming", cut: false });
+    expect(asked).toEqual([["a", false]]);
     end();
   });
-  it("goes on by itself once there is room", async () => {
-    room = 9;
-    now = { ...now, state: "failed" };
+  it("waits for Wi-Fi, unless the person says that it need not", async () => {
     const { seen, end } = await follow();
-    expect(seen.current!.now.state).toBe("full");
-    await wait(20_000);
-    expect(asked).toEqual([]);
-    room = 100;
-    await wait(6000);
-    expect(seen.current!.now.state).toBe("coming");
+    act(() => seen.current!.begin());
     await wait(10);
-    expect(asked).toEqual(["a"]);
+    await report("paused", 0, 0, "costly");
+    expect(seen.current!.now).toEqual({ state: "costly", rest: "20 GB" });
+    act(() => seen.current!.anyway());
+    await wait(10);
+    expect(asked).toEqual([["a", false], ["a", true]]);
+    end();
+  });
+  it("sees by itself when there is room", async () => {
+    now = { ...now, missing_bytes: 3e9 };
+    const { seen, end } = await follow();
+    expect(seen.current!.now).toEqual({ state: "full", missing: "3 GB" });
+    now = { ...now, missing_bytes: 0 };
+    await wait(6000);
+    expect(seen.current!.now.state).toBe("new");
+    expect(asked).toEqual([]);
+    end();
+  });
+  it("says so when the yes did not arrive", async () => {
+    const { seen, end } = await follow();
+    vi.spyOn(bridge, "downloadModel").mockRejectedValue("");
+    act(() => seen.current!.begin());
+    await wait(10);
+    expect(seen.current).toMatchObject({ failed: true, now: { state: "new" } });
     end();
   });
 });
@@ -330,9 +355,9 @@ describe("saying hello without luck", () => {
 });
 
 describe("the last stop", () => {
-  const show = (now: Settling["now"], keys: string | null, handsFree = false) => {
+  const show = (now: Settling["now"], keys: string | null, handsFree = false, before: string | null = null) => {
     const host = document.createElement("div"), root = createRoot(host), went: string[] = [];
-    act(() => root.render(<Home shortcut="ctrl+opt+space" handsFree={handsFree} notch settling={{ now, begin: () => went.push("begin") }} keys={keys} current onGo={(stop) => went.push(stop)} onFinish={() => went.push("finish")} />));
+    act(() => root.render(<Home shortcut="ctrl+shift+space" before={before} handsFree={handsFree} notch settling={{ ...quiet, now, begin: () => went.push("begin") }} keys={keys} current onGo={(stop) => went.push(stop)} onFinish={() => went.push("finish")} />));
     return { host, went, buttons: () => [...host.querySelectorAll<HTMLButtonElement>(".stop-actions button")], end: () => act(() => root.unmount()) };
   };
   const main = (buttons: HTMLButtonElement[]): string[] => buttons.filter((b) => b.classList.contains("is-primary")).map((b) => b.textContent!);
@@ -364,6 +389,13 @@ describe("the last stop", () => {
     expect(host.textContent).toContain("I stop.");
     end();
     vi.useRealTimers();
+  });
+  it("says why the shortcut is not the usual one", () => {
+    for (const before of ["ctrl+opt+space", null]) {
+      const { host, end } = show({ state: "here" }, null, true, before);
+      expect(host.textContent!.includes("Something else on this Mac uses Control Option Space")).toBe(before !== null);
+      end();
+    }
   });
   it("says when to press the shortcut again", () => {
     for (const free of [true, false]) {

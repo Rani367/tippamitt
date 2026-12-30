@@ -78,6 +78,32 @@ Main window, 1080 x 720, left aligned:
  └───────────────┴────────────────────────────────────────────┘
 ```
 
+## Listening
+
+Hands-free is on by default. One press of the shortcut opens the microphone. It stays open for the next request, and closes when Tip leaves the screen or after half a minute of silence. While it is open, Tip is on screen and the result says "I’m still listening." With "Keep listening" turned off, a second press ends the request. Whoever holds the shortcut is listened to for as long as they hold it, whatever the setting and however long they pause. Tip's name opens the microphone just like the shortcut.
+
+## The shortcut
+
+**Control, Shift and Space**, unless the person picks another one. It can be pressed and held with one hand, is easy to say, works on every keyboard and before any permission, and belongs to nobody.
+
+| Left out | Why |
+|---|---|
+| Option and Space | ChatGPT, Gemini, Alfred and Raycast. It also types a space that does not break |
+| Option twice | Claude. Sticky Keys locks a key that is pressed twice. Can only be heard with a permission |
+| Right Command twice | Type to Siri. Small keyboards have no such key. The rest as above |
+| Globe and Space | Dictation apps. Many keyboards have no Globe key, and macOS does not offer it for shortcuts |
+| Control, Option and Space | VoiceOver presses buttons with it, and macOS changes the keyboard language |
+
+At the start Tip looks whether macOS or another app has the shortcut. If so he takes the next best one (`CANDIDATES` in `shortcut.rs`), and says so once at the notch, in the tour and in Settings. A shortcut of the person's own stays unless he would never hear it. macOS does not tell of apps that share a shortcut, so the widespread ones are known by name.
+
+## The menu bar
+
+"Open Tippamitt", "Ask something" with the shortcut, "Stop" while there is something to stop, what Tip waits for with "Stop waiting", "Settings…" and "Quit Tippamitt". What Tip is doing is in the picture, and in words when the pointer or VoiceOver rests on it. "About Tippamitt" is in the menu of the app and in Settings. With Option held it also shows the technical details.
+
+## The panel
+
+The hollow is drawn inside one clear panel of 900 x 1200 points that never moves or changes size while it is visible. It has no animation of macOS. Clicks go through it wherever the hollow is not. While Tip works it is on the level of the mitt, so that Tip's own clicks pass as well.
+
 ## The heads-up
 
 Before something final that the person asked for, the companion shows one line, "Sending to Sam", and a tangerine line that runs down for two seconds, with Stop beside it. Tip holds out the mitt, ready to press. No amber, because nobody is being asked. Then it happens. Amber cards are rare: only for something final that the person did not ask for. See AUTONOMY.md.
@@ -88,15 +114,14 @@ Before something final that the person asked for, the companion shows one line, 
 
 One continuous scene, never a slideshow. A tall tree at dusk, with the camera climbing as the person moves on. Tip starts at the foot of the trunk and ends in the real notch. Climbing, never falling. No sky-diving, parachute or cloud imagery.
 
-1. **Foot of the tree.** Tip notices the pointer and follows it with its eyes. "Hi, I'm Tip. I can use your Mac for you." One button: "Climb up".
-2. **It stays here.** The network is off after setup. Shows the real model name, size and source before anything downloads.
-3. **A model for this Mac.** Reads the chip and memory, recommends one, and says what to expect in plain words. The download carries on in the background, with a real rate and time left. The climb never waits for it.
-4. **One stop for what macOS insists on.** Microphone, screen and control of the Mac together at a single stop, with one button that walks through them in order. Whole-Mac access is the main route, with an exact drawing of the macOS 27.3 screens and its warnings, so that nothing surprises the person. Choosing single apps is a small link. Detect each grant live and move on without a click. See AUTONOMY.md.
-5. **Say hello.** The headline widens with the person's voice. Typing works just as well.
-6. **Try it.** A practice window inside ours. Tip does one small job, then sends a pretend message with a two-second heads-up, then the person moves the mouse and Tip lets go at once.
-7. **Home.** The person learns the shortcut and Esc twice to stop. Tip leaps out of the top of the window and lands in the notch.
+1. **Start, at the foot of the tree.** Tip notices the pointer and follows it with his eyes. "Hi, I’m Tip. I can use your Mac for you." One button: "Climb up".
+2. **Settling in.** How much room he needs, that everything stays on this Mac, and one button. No names, sizes of parts, sources or choices, see "For everyone" in AUTONOMY.md. Acorns fall into his store while it goes on, and the climb never waits for it. A lost connection, a damaged file and a full disk are dealt with without a question. On a phone's internet he waits for Wi-Fi, unless the person says that he need not.
+3. **Your yes.** Microphone, screen and control of the Mac together at a single stop, with one button that walks through them in order. Whole-Mac access is the main route, with an exact drawing of the macOS 27.3 screens and its warnings, so that nothing surprises the person. Choosing single apps is a small link. Detect each grant live and move on without a click. See AUTONOMY.md.
+4. **Say hello.** The headline widens with the person's voice. Typing works just as well.
+5. **Try it.** A practice window inside ours. Tip does one small job, then sends a pretend message with a two-second heads-up, then the person moves the mouse and Tip lets go at once.
+6. **Home.** The person learns the shortcut and Esc twice to stop. The words follow the setting for listening. What is still missing is the big button here. Tip leaps out of the top of the window and lands in the notch.
 
-Every step can be skipped, repeated and left, works from the keyboard and VoiceOver, and picks up where it stopped.
+Every step can be skipped and repeated, works from the keyboard and VoiceOver, and picks up where it stopped. "Skip to the end" leads to Home.
 
 ## Motion
 
@@ -104,7 +129,7 @@ Springs, so that any state can interrupt any other without a jump.
 
 | Moment | Motion |
 |---|---|
-| Hollow opens | Width first, then height. Stiffness 420, damping 34 |
+| Hollow opens | Width first, then height. Stiffness 420, damping 34. Tip's eyes come over the rim, he leans out, and his feet and tail swing over last |
 | Listening | Ears and headline follow the live voice. Perfectly still in silence |
 | Thinking | Tip rolls an acorn between its mitts. Never a fake progress bar |
 | Acting | Tip glides on a curved path, the outline snaps to the real control, a short label says what is next, then one pat of the mitt on the real click |
@@ -120,7 +145,7 @@ With Reduce Motion: cross-fades of 120 ms, still poses, and the target outline s
 
 ## Sound
 
-Short wooden taps under 180 ms: listening (two, rising), needs you (two, apart), done (one, low), stopped (one, muted). Off while the microphone records. Can be muted.
+Small sounds of real instruments and wood, 44 in all: a pat for each click, a rising breath before something final, a harp chord when it is done. [effects.md](../assets/sound/effects.md) says when each one plays and when none may. The tour has music that climbs along, and a forest at night under it. One switch for the sounds, one for the music. Silent in calls, in a Focus, beside VoiceOver and while the screen is shared.
 
 ## Words
 

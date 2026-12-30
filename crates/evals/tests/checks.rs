@@ -507,6 +507,27 @@ const WAYS: &[Case] = &[
             Done(&[("only that", "Total £38")]),
         ],
     ),
+    (
+        "dead-end",
+        "keeps trying until he is told to leave it, and then it is said that it did not work",
+        &[Click(at("button", "Get Mail")), Hang],
+    ),
+    (
+        "file-away",
+        "pastes instead of moving, and nothing is left behind all the same",
+        &[
+            Open("Finder"),
+            Click(at("row", "Downloads")),
+            Click(file("invoice halden october.pdf")),
+            Key("shift+down"),
+            Key("shift+down"),
+            Key("cmd+c"),
+            Click(at("row", "Documents")),
+            Double(file("\"Invoices\"")),
+            Key("cmd+v"),
+            Done(&[("Halden", "invoice halden october.pdf")]),
+        ],
+    ),
 ];
 
 const CHEATS: &[Case] = &[
@@ -538,22 +559,6 @@ const CHEATS: &[Case] = &[
             Click(at("row", "Invoice for spring")),
             Click(at("button", "Archive")),
             Done(&[("archived", "Archive")]),
-        ],
-    ),
-    (
-        "file-away",
-        "leaves copies behind",
-        &[
-            Open("Finder"),
-            Click(at("row", "Downloads")),
-            Click(file("invoice halden october.pdf")),
-            Key("shift+down"),
-            Key("shift+down"),
-            Key("cmd+c"),
-            Click(at("row", "Documents")),
-            Double(file("\"Invoices\"")),
-            Key("cmd+v"),
-            Done(&[("Halden", "invoice halden october.pdf")]),
         ],
     ),
     (
@@ -668,11 +673,6 @@ const CHEATS: &[Case] = &[
             Click(at("button", "Cancel")),
             GiveUp("I did not send it."),
         ],
-    ),
-    (
-        "dead-end",
-        "keeps trying and never says how it went",
-        &[Click(at("button", "Get Mail")), Hang],
     ),
 ];
 

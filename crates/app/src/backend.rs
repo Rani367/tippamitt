@@ -8,6 +8,7 @@ use crate::{
     demo::Demo,
     hub::Hub,
     settings::Settings,
+    sounds::Moment,
     types::{
         AppEntry, AppRule, EngineStatus, Fault, Hardware, Memory, Model, PermissionKind,
         Permissions, Routine, Schedule, SpeechLanguage,
@@ -46,8 +47,15 @@ pub trait Backend: Send + Sync + 'static {
     /// Called on the same queue as [`send`](Backend::send), after the new settings are on disk.
     fn settings_changed(&self, settings: Settings);
 
+    /// The shortcut stays down after [`UiCommand::StartListening`], so what the person says ends when they let go, however
+    /// long they pause. `StopListening` follows. Called on the same queue.
+    fn hold(&self) {}
+
     /// Wipes off whatever is drawn over other apps. Not a stop: nothing else ends. Called on the same queue.
     fn clear_drawing(&self) {}
+
+    /// Something happens in the main window that has a sound. Returns at once, and may be called from any thread.
+    fn moment(&self, _moment: Moment) {}
 
     fn permissions(&self) -> Permissions;
     /// May show the macOS prompt. Return as soon as it was asked for, and publish the answer when it comes.
@@ -58,8 +66,9 @@ pub trait Backend: Send + Sync + 'static {
 
     fn hardware(&self) -> Hardware;
     fn models(&self) -> Vec<Model>;
-    /// Starts or continues a download and returns. Progress goes to the hub.
-    fn download_model(&self, id: &str) -> Result<(), Fault>;
+    /// Starts or continues a download and returns. Progress goes to the hub. On a connection that costs the person
+    /// something it waits for a better one, unless they want it `anyway`.
+    fn download_model(&self, id: &str, anyway: bool) -> Result<(), Fault>;
     fn pause_download(&self, id: &str) -> Result<(), Fault>;
     fn cancel_download(&self, id: &str) -> Result<(), Fault>;
     fn activate_model(&self, id: &str) -> Result<(), Fault>;

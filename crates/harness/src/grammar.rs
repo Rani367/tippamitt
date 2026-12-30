@@ -39,7 +39,8 @@ impl Thought {
         let text =
             |min: u32, max: u32| json!({"type": "string", "minLength": min, "maxLength": max});
         let left = (LEFT, text(4, 200));
-        let part = json!({"type": "string", "maxLength": 100});
+        // Every word of it stands between the person and the first step.
+        let part = json!({"type": "string", "maxLength": 60});
         let plan = json!({"type": "array", "minItems": 1, "maxItems": 6, "items": part});
         match self {
             Thought::None => Vec::new(),
@@ -58,7 +59,12 @@ pub struct Choices<'a> {
     pub found: &'a [(Ref, bool)],
     /// Operations that have led nowhere so often that something else has to be tried.
     pub worn_out: &'a [String],
+    /// Operations that have no place in this request.
+    pub barred: &'a [&'a str],
 }
+
+/// The person does the steps of a lesson, so only those are on offer that somebody can do by hand.
+pub const NOT_IN_A_LESSON: &[&str] = &["write", "hover", "watch"];
 
 pub fn takes_text(e: &Element) -> bool {
     matches!(
@@ -67,19 +73,51 @@ pub fn takes_text(e: &Element) -> bool {
     )
 }
 
+/// Whoever wants something pointed out wants nothing changed.
+pub const NOT_FOR_A_MARK: &[&str] = &["type", "write", "slide", "drag", "select", "media", "watch"];
+/// Neither does a press begin with it, because it would only take away what they are looking at.
+pub const NOT_FIRST_FOR_A_MARK: &[&str] = &[
+    "type",
+    "write",
+    "slide",
+    "drag",
+    "select",
+    "media",
+    "watch",
+    "click",
+    "double_click",
+    "right_click",
+    "key",
+    "menu",
+];
+
+/// Says which text is wanted, and what was said about it.
+const LONGEST_BRIEF: usize = 120;
+
+/// The operation that a part of the schema stands for.
+fn op_in(step: &Value) -> Option<&str> {
+    step["properties"]["op"]["const"].as_str()
+}
+
 /// The schema for the next turn. `is_useless` is asked with an operation and a reference, such as `click r5`, and only
 /// for a turn that begins with a thought.
 pub fn shape(thought: Thought, choices: &Choices<'_>, is_useless: impl Fn(&str) -> bool) -> Value {
     let mut schema = Turn::schema();
     let steps = &mut schema["properties"]["steps"]["items"]["anyOf"];
     if let Some(steps) = steps.as_array_mut() {
+        steps.retain(|s| op_in(s).is_none_or(|op| !choices.barred.contains(&op)));
         steps.iter_mut().for_each(name_target);
+        for step in steps.iter_mut().filter(|s| op_in(s) == Some("write")) {
+            // With more room, a model begins to write the text itself.
+            step["properties"]["what"]["maxLength"] = json!(LONGEST_BRIEF);
+        }
     }
     if let Some(screen) = choices.screen.filter(|_| thought == Thought::Think) {
         let steps = &mut schema["properties"]["steps"]["items"]["anyOf"];
         if let Some(steps) = steps.as_array_mut() {
-            let op = |s: &Value| s["properties"]["op"]["const"].as_str().map(str::to_string);
-            steps.retain(|s| op(s).is_none_or(|op| !choices.worn_out.contains(&op)));
+            steps.retain(|s| {
+                op_in(s).is_none_or(|op| !choices.worn_out.iter().any(|worn| worn == op))
+            });
             narrow(steps, screen, choices.found, is_useless);
         }
     }
@@ -160,7 +198,7 @@ fn narrow(
             continue;
         };
         let fits = |p: &&Place| match op.as_str() {
-            "type" => p.takes_text,
+            "type" | "write" => p.takes_text && !is_useless(&format!("type {}", p.r)),
             "slide" => p.slides,
             "select" => p.has_words,
             "click" | "double_click" | "right_click" => !is_useless(&format!("{op} {}", p.r)),
@@ -205,6 +243,7 @@ mod tests {
             screen: Some(&screen),
             found: &[(Ref(9), true)],
             worn_out: &["key".into()],
+            barred: &[],
         };
         let schema = shape(Thought::Think, &choices, |a| a == "click r1");
         assert_eq!(refs(&schema, "click").unwrap(), ["r2", "r9", "r0"]);
@@ -213,6 +252,12 @@ mod tests {
             ["r1", "r2", "r9", "r0"]
         );
         assert_eq!(refs(&schema, "type").unwrap(), ["r2", "r9", "r0"]);
+        assert_eq!(refs(&schema, "write").unwrap(), ["r2", "r9", "r0"]);
+        // A field that has turned a text away is not offered for the next one.
+        let schema = shape(Thought::Think, &choices, |a| a == "type r2");
+        assert_eq!(refs(&schema, "type").unwrap(), ["r9", "r0"]);
+        assert_eq!(refs(&schema, "write").unwrap(), ["r9", "r0"]);
+        let schema = shape(Thought::Think, &choices, |a| a == "click r1");
         assert!(!ops(&schema).contains(&"key".into()) && ops(&schema).contains(&"menu".into()));
         for thought in [Thought::None, Thought::Plan, Thought::Left] {
             let schema = shape(thought, &choices, |_| true);
@@ -228,10 +273,24 @@ mod tests {
             screen: Some(&bare),
             found: &[],
             worn_out: &[],
+            barred: &[],
         };
         let schema = shape(Thought::Think, &choices, |_| false);
         assert_eq!(refs(&schema, "type").unwrap(), ["r0"]);
         assert_eq!(refs(&schema, "click").unwrap(), ["r1", "r0"]);
+    }
+
+    #[test]
+    fn in_a_lesson_only_what_a_person_can_do_is_on_offer() {
+        let choices = Choices {
+            barred: NOT_IN_A_LESSON,
+            ..Choices::default()
+        };
+        for thought in [Thought::None, Thought::Plan, Thought::Think] {
+            let left = ops(&shape(thought, &choices, |_| false));
+            assert!(left.contains(&"click".into()) && left.contains(&"type".into()));
+            assert!(!left.iter().any(|op| NOT_IN_A_LESSON.contains(&op.as_str())));
+        }
     }
 
     #[test]
@@ -258,7 +317,7 @@ mod tests {
     #[test]
     fn the_prompt_tells_of_every_operation_that_is_offered() {
         let all = ops(&shape(Thought::None, &Choices::default(), |_| false));
-        assert_eq!(all.len(), 22);
+        assert_eq!(all.len(), 23);
         let prompt = include_str!("prompt/system.txt");
         let words: Vec<&str> = prompt
             .split(|c: char| !c.is_alphanumeric() && c != '_')

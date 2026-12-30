@@ -4,8 +4,8 @@
 //! only, nothing is picked up that could end up hanging on the pointer of the person.
 
 use super::{
-    Seen, explain_change, failed, is_uncovered, look_up, prepare, refuse_prompts_at, same_target,
-    slide,
+    Seen, explain_change, failed, is_uncovered, let_pass, look_up, prepare, refuse_prompts_at,
+    same_target, slide,
 };
 use crate::{
     ax::{
@@ -87,6 +87,7 @@ pub(crate) fn drag(
             return Err(failed("these are at the same place"));
         }
         let route = route(permissions::control_scope(), &source, &target)?;
+        let_pass(&hand, &source.app, control.own_pid)?;
         carry(control, &hand, &source, &target, route, &screen)
     })
 }
@@ -155,7 +156,7 @@ fn find(
                     .and_then(|f| coords::click_point(f, place.1, &displays))
                     .ok_or_else(hidden)?;
                 // What lies behind another window comes to the front later. Everything else has to be there now.
-                if on_top(&screen, place, at, own_pid) && !s.is_at(&live.element, at) {
+                if on_top(&screen, place, at, own_pid) && is_uncovered(s, &live, at).is_err() {
                     return Err(hidden());
                 }
                 Ok((live.window, place, at))
@@ -220,6 +221,11 @@ fn grip(live: &Resolved) -> Result<Option<Rect>, ControlError> {
     let element = &live.element;
     Ok(match live.item.role {
         "row" => label_of(element).or(live.item.frame),
+        "editor" => {
+            return Err(failed(
+                "this page draws itself, so say with look which thing in it to carry",
+            ));
+        }
         "field" | "combobox" => {
             let selected = element
                 .range("AXSelectedTextRange")

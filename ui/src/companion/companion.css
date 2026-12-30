@@ -24,11 +24,10 @@
   width: 1px;
   height: 1px;
   overflow: visible;
-  filter: drop-shadow(0 4px 7px rgb(12 16 28 / 0.3));
+  filter: drop-shadow(0 4px 7px rgb(12 16 28 / calc(0.3 * var(--depth, 1))));
 }
 .hollow-dark { fill: #000; }
 .hollow-amber { fill: var(--amber); opacity: 0; transition: opacity var(--fast) linear; }
-.companion[data-view="hidden"] .hollow { filter: none; }
 
 /* Waiting for the person: the one time the whole panel is amber. */
 .companion:is([data-view="approval"], [data-view="question"]) {
@@ -47,6 +46,7 @@
 /* Gone once the amber covers it, or it would show as a dark thread around the edge. */
 .companion:is([data-view="approval"], [data-view="question"]) .hollow-dark { opacity: 0; transition: opacity 0s linear var(--fast); }
 
+.room { position: absolute; top: 0; left: 0; }
 .stage { position: absolute; top: var(--notch); left: 0; }
 .view {
   position: absolute;
@@ -66,10 +66,9 @@
 .view p { overflow-wrap: anywhere; }
 
 .seat, .acorn { position: absolute; top: 0; left: 0; pointer-events: none; }
-.seat { width: 7.375rem; height: 7.375rem; transition: opacity 90ms linear; }
-.companion[data-view="hidden"] .seat { opacity: 0; }
-.seat.is-out { opacity: 0; transition: opacity 140ms linear; }
-.acorn { width: 2rem; height: 2.5rem; opacity: 0; }
+.seat, .sprout { width: 7.375rem; height: 7.375rem; }
+.sprout { transform-origin: 50% 95%; }
+.acorn { width: 2rem; height: 2.5rem; opacity: 0; transition: opacity 90ms linear; }
 .companion:is([data-view="driving"], [data-view="lesson"]) .acorn { opacity: 1; transition: opacity 120ms linear 60ms; }
 
 .row { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; }
@@ -93,8 +92,7 @@
 /* Driving: the mitt marks the step in progress */
 .view:is(.view-driving, .view-lesson) { padding-left: 6.25rem; }
 .now { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem; }
-.icon-mitt { width: 1em; height: 1em; margin-top: 0.02em; fill: var(--tangerine); stroke: none; overflow: visible; }
-.icon-cuff { fill: #fff1dc; }
+.now-mitt { width: 1.75em; height: 1.75em; margin-block: -0.3em; margin-inline: -0.4em -0.15em; }
 .before { display: flex; align-items: center; gap: 0.4rem; }
 .before span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .before .icon-check, .checked .icon { color: var(--text-fern); }
@@ -145,6 +143,5 @@
 .offer { padding-top: 0.625rem; border-top: 1.5px solid #39435c; }
 .offer[hidden] { display: none; }
 
-@media (prefers-reduced-motion: reduce) {
-  .seat, .seat.is-out, .companion:is([data-view="driving"], [data-view="lesson"]) .acorn { transition-duration: 120ms; transition-delay: 0s; }
-}
+/* Reduce Motion */
+.is-still .sprout, .is-still .acorn, .companion.is-still:is([data-view="driving"], [data-view="lesson"]) .acorn { transition: opacity 120ms linear; }

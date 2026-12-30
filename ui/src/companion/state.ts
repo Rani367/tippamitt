@@ -28,6 +28,8 @@ export interface State {
   lost: string;
   /** The microphone is really open. */
   microphone: boolean;
+  /** Only for Tip's name. Nobody is listened to beyond that. */
+  forName: boolean;
   waits: Wait[];
   /** The words of the newest wait, while they are shown. */
   armed: string | null;
@@ -40,7 +42,7 @@ export interface State {
 
 export const START: State = {
   phase: "resting", epoch: 0, committed: "", tentative: "", doing: "", said: "", steps: [],
-  headsUp: null, approval: null, question: null, finished: null, problem: null, blocked: null, handOff: null, lost: "", microphone: false,
+  headsUp: null, approval: null, question: null, finished: null, problem: null, blocked: null, handOff: null, lost: "", microphone: false, forName: false,
   waits: [], armed: null, drawing: false, lesson: false, yourTurn: null, learning: null, offer: null,
 };
 
@@ -52,8 +54,8 @@ export function reduce(state: State, event: UiEvent): State {
       const next = { ...state, phase: event.phase, epoch: event.epoch };
       const fresh = event.phase !== state.phase || event.epoch !== state.epoch;
       // Facts of their own, whatever Tip is doing.
-      const { microphone, waits, drawing } = state;
-      const facts = { microphone, waits, drawing };
+      const { microphone, forName, waits, drawing } = state;
+      const facts = { microphone, forName, waits, drawing };
       if (event.phase === "resting") return { ...START, epoch: event.epoch, ...facts };
       if (event.phase === "listening" && fresh) return { ...START, phase: "listening", epoch: event.epoch, ...facts };
       if (event.phase !== "driving" || event.epoch !== state.epoch) next.headsUp = null;
@@ -118,8 +120,9 @@ export function reduce(state: State, event: UiEvent): State {
       return { ...state, offer: { id: event.id, text: event.text } };
     case "happened":
       return { ...state, committed: event.request, tentative: "", steps: [], finished: null, armed: null };
-    // Shown in the main window and the menu bar.
     case "name_watch":
+      return { ...state, forName: event.on };
+    // Shown in the main window.
     case "practice":
       return state;
   }

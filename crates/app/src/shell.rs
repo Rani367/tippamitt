@@ -4,11 +4,13 @@
 use crate::{
     agent::languages,
     backend::{Backend, Origin},
-    children, companion,
+    children,
+    clashes::{self, Owner},
+    companion,
     history::{History, Recorder},
     hub::Hub,
     login,
-    menus::MenuBar,
+    menus::{self, MenuBar},
     pointer::{self, Show},
     settings::{Settings, SettingsFile},
     shortcut,
@@ -16,10 +18,11 @@ use crate::{
     types::{Fault, HistoryItem},
 };
 use contract::{
-    Point,
+    Point, say,
     ui::{Phase, UiCommand, UiEvent, Wait},
-    words,
+    words::{self, Tongue},
 };
+use objc2_foundation::MainThreadMarker;
 use serde_json::{Map, Value};
 use std::{
     path::PathBuf,
@@ -35,8 +38,13 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::oneshot;
 
-/// How long the page may take to close the hollow by itself before the shell hides it.
+/// How long the panel stays after Tip has come to rest. The hollow has closed by then, and the panel is clear. Someone who
+/// speaks up again within this time does not even wait for the panel.
 const CLOSING: Duration = Duration::from_millis(1_200);
+/// The app has just started, and everything else goes first.
+const BEFORE_NEWS: Duration = Duration::from_secs(4);
+/// Time to read one sentence twice.
+const NEWS_SHOWN: Duration = Duration::from_secs(14);
 /// How long the backend gets to stop cleanly when the app quits.
 const GRACE: Duration = Duration::from_secs(3);
 
@@ -44,6 +52,8 @@ const GRACE: Duration = Duration::from_secs(3);
 enum Job {
     Command(UiCommand, Option<oneshot::Sender<Result<(), Fault>>>),
     ClearDrawing,
+    /// The shortcut is held down.
+    Hold,
     Settings(Settings),
 }
 
@@ -91,6 +101,30 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Looks whether something else on this Mac uses the shortcut, and takes the next best if so. True if it did. On the main
+/// thread.
+fn settle_shortcut(file: &mut SettingsFile) -> bool {
+    let main = MainThreadMarker::new().expect("the shell starts on the main thread");
+    let settings = file.get().clone();
+    // A shortcut that takes something from VoiceOver still wakes Tip, so whoever chose one keeps it.
+    let is_lost =
+        |keys: &Shortcut| matches!(clashes::owner(keys, main), Some(Owner::Macos | Owner::App));
+    let next = shortcut::instead_of(&settings.shortcut, is_lost, clashes::is_shared);
+    let Some(next) = next else {
+        return false;
+    };
+    let moved = Settings {
+        shortcut: next.into(),
+        shortcut_before: Some(settings.shortcut),
+        ..settings
+    };
+    if let Err(fault) = file.replace(moved) {
+        tracing::warn!("{fault}");
+        return false;
+    }
+    true
+}
+
 impl Shell {
     pub fn start(
         app: &AppHandle,
@@ -99,10 +133,13 @@ impl Shell {
     ) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
         let (jobs, job_list) = mpsc::channel();
         let (chores, chore_list) = mpsc::channel();
+        let mut settings = SettingsFile::open(&data_dir);
+        words::set(settings.get().tongue(&languages()));
+        let moved = settle_shortcut(&mut settings);
         let shell = Arc::new(Self {
             app: app.clone(),
             hub: Arc::default(),
-            settings: Mutex::new(SettingsFile::open(&data_dir)),
+            settings: Mutex::new(settings),
             changing: Mutex::default(),
             history: Mutex::new(History::open(&data_dir)),
             recorder: Mutex::default(),
@@ -120,7 +157,10 @@ impl Shell {
             data_dir,
         });
         app.manage(shell.clone());
-        words::set(shell.settings().tongue(&languages()));
+        // It was made before anybody knew the language.
+        if words::now() != Tongue::En {
+            shell.rename_menus();
+        }
         pointer::set_text_size(shell.settings().text_size.scale());
         shell.hub.settings(shell.settings_now());
 
@@ -153,8 +193,52 @@ impl Shell {
             Ok(keys) => shell.menu_bar.show_shortcut(Some(&keys))?,
             Err(fault) => tracing::error!("the shortcut does not work: {fault}"),
         }
+        // The tour shows the shortcut anyway.
+        if moved && shell.settings().onboarded {
+            shell.mention_shortcut();
+        }
         shell.quit_on_signals();
         Ok(shell)
+    }
+
+    /// Comes out for a moment and says which keys wake Tip from now on.
+    fn mention_shortcut(self: &Arc<Self>) {
+        let Settings {
+            shortcut,
+            shortcut_before: Some(before),
+            ..
+        } = self.settings()
+        else {
+            return;
+        };
+        let summary = say!(
+            "Something else on this Mac uses {before}, so from now on you wake me with {keys}",
+            before = shortcut::spoken(&before),
+            keys = shortcut::spoken(&shortcut)
+        );
+        let shell = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(BEFORE_NEWS).await;
+            // Whoever is busy with Tip already has found out how to wake him.
+            if !lock(&shell.talk).is_idle() {
+                return;
+            }
+            let turn = shell.phases.load(Ordering::Relaxed);
+            let epoch = shell.epoch.load(Ordering::Relaxed);
+            let phase = |phase| UiEvent::Phase { phase, epoch };
+            shell.hub.event(phase(Phase::Done));
+            shell.hub.event(UiEvent::Finished {
+                summary,
+                verified: true,
+                seconds: 0.0,
+                steps: 0,
+            });
+            tokio::time::sleep(NEWS_SHOWN).await;
+            // Showing it counts as one.
+            if shell.phases.load(Ordering::Relaxed) <= turn + 1 {
+                shell.hub.event(phase(Phase::Resting));
+            }
+        });
     }
 
     // What the person does.
@@ -185,6 +269,7 @@ impl Shell {
                     }
                 }
                 Job::ClearDrawing => self.backend.clear_drawing(),
+                Job::Hold => self.backend.hold(),
                 Job::Settings(settings) => self.backend.settings_changed(settings),
             }
         }
@@ -230,27 +315,32 @@ impl Shell {
     fn act(self: &Arc<Self>, act: Option<Act>) {
         match act {
             None => {}
-            Some(Act::Listen) => {
+            Some(Act::Listen(count)) => {
                 // The panel comes in while the microphone opens, so no time is lost.
                 if !self.practising.load(Ordering::Relaxed) {
                     self.phases.fetch_add(1, Ordering::Relaxed);
                     companion::open(&self.app);
                 }
                 self.command(UiCommand::StartListening);
+                self.check_later(count);
             }
+            Some(Act::Hold) => drop(self.jobs.send(Job::Hold)),
             Some(Act::StopListening) => self.command(UiCommand::StopListening),
             Some(Act::Focus) => {
                 companion::take_keyboard(&self.app);
             }
-            Some(Act::CheckLater(count)) => {
-                let shell = self.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(HOLD).await;
-                    let act = lock(&shell.talk).still_held(count, Instant::now());
-                    shell.act(act);
-                });
-            }
+            Some(Act::CheckLater(count)) => self.check_later(count),
         }
+    }
+
+    /// Whether the key is still down then.
+    fn check_later(self: &Arc<Self>, count: u64) {
+        let shell = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(HOLD).await;
+            let act = lock(&shell.talk).still_held(count, Instant::now());
+            shell.act(act);
+        });
     }
 
     pub fn talk_from_menu(self: &Arc<Self>) {
@@ -277,14 +367,17 @@ impl Shell {
                 shell.act(act);
             })
             .map_err(|_| {
-                Fault::new(format!(
-                    "{} is already used by another app or by macOS. Choose another shortcut.",
-                    shortcut::symbols(&keys)
+                Fault::new(say!(
+                    "Another app already uses {keys}. Try another one.",
+                    keys = shortcut::symbols(&keys)
                 ))
             })
     }
 
     fn watch_escape(self: &Arc<Self>, watch: bool) {
+        // A measurement must not take Esc away from whoever works on this Mac meanwhile.
+        #[cfg(debug_assertions)]
+        let watch = watch && !companion::is_measured();
         let (keys, escape) = (
             self.app.global_shortcut(),
             Shortcut::new(None, Code::Escape),
@@ -455,6 +548,7 @@ impl Shell {
         if !pointer::stays(phase) && !is_their_turn {
             pointer::show(Show::Nothing);
         }
+        companion::work_through(&self.app, pointer::stays(phase));
         if phase != Phase::Driving {
             companion::let_clicks_through(&self.app, &[]);
         }
@@ -462,12 +556,18 @@ impl Shell {
             Phase::Resting => {
                 let shell = self.clone();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(CLOSING).await;
-                    let _ = shell.app.clone().run_on_main_thread(move || {
-                        if shell.phases.load(Ordering::Relaxed) == turn {
-                            companion::hide(&shell.app);
-                        }
-                    });
+                    // As long as nothing has happened since, and longer while the person writes in the panel.
+                    let mut waits = true;
+                    while waits {
+                        tokio::time::sleep(CLOSING).await;
+                        let (sender, hidden) = oneshot::channel();
+                        let late = shell.clone();
+                        let _ = shell.app.run_on_main_thread(move || {
+                            let current = late.phases.load(Ordering::Relaxed) == turn;
+                            let _ = sender.send(!current || companion::hide(&late.app));
+                        });
+                        waits = !hidden.await.unwrap_or(true);
+                    }
                 });
             }
             Phase::Driving => companion::give_keyboard_back(&self.app),
@@ -497,7 +597,7 @@ impl Shell {
     pub fn change_settings(self: &Arc<Self>, patch: Map<String, Value>) -> Result<Settings, Fault> {
         let _turn = lock(&self.changing);
         let before = self.settings_now();
-        let next = before.with(patch)?;
+        let mut next = before.with(patch)?;
 
         let (old_keys, new_keys) = (
             shortcut::parse(&before.shortcut).ok(),
@@ -505,7 +605,9 @@ impl Shell {
         );
         let moved = old_keys != Some(new_keys);
         if moved {
+            shortcut::refuse(&new_keys, self.owner_of(new_keys)?)?;
             self.listen_for(new_keys)?;
+            next.shortcut_before = None;
         }
         let login_moved = !self.backend.is_demo() && before.open_at_login != next.open_at_login;
         let saved = (|| {
@@ -530,12 +632,43 @@ impl Shell {
             let _ = self.menu_bar.show_shortcut(Some(&new_keys));
         }
         words::set(next.tongue(&languages()));
+        if before.language != next.language {
+            self.rename_menus();
+        }
         if before.text_size != next.text_size {
             pointer::set_text_size(next.text_size.scale());
         }
         self.hub.settings(next.clone());
         let _ = self.jobs.send(Job::Settings(next.clone()));
         Ok(next)
+    }
+
+    /// Only the main thread may ask.
+    fn owner_of(&self, keys: Shortcut) -> Result<Option<Owner>, Fault> {
+        let (tell, told) = mpsc::channel();
+        let asked = self.app.run_on_main_thread(move || {
+            let main = MainThreadMarker::new().expect("on the main thread");
+            let _ = tell.send(clashes::owner(&keys, main));
+        });
+        // Without an answer `tell` is gone as well.
+        asked
+            .ok()
+            .and_then(|()| told.recv().ok())
+            .ok_or_else(|| Fault::new(say!("Tippamitt is closing.")))
+    }
+
+    fn rename_menus(self: &Arc<Self>) {
+        let shell = self.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            let app = &shell.app;
+            let renamed = shell
+                .menu_bar
+                .write_words()
+                .and_then(|()| app.set_menu(menus::app_menu(app)?).map(drop));
+            if let Err(e) = renamed {
+                tracing::warn!("the menus keep their old language: {e}");
+            }
+        });
     }
 
     pub fn history(&self) -> Vec<HistoryItem> {

@@ -79,6 +79,15 @@ pub(crate) fn frontmost(own_pid: i32) -> Result<AppInfo, ControlError> {
         })
 }
 
+/// Whether macOS sends keys to this process now.
+pub(crate) fn is_active(pid: i32) -> bool {
+    autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .is_some_and(|a| a.processIdentifier() == pid)
+    })
+}
+
 /// Owner of the frontmost ordinary window that is not ours. The list is ordered front to back.
 fn first_other_app(windows: &[Listed], own_pid: i32) -> Option<i32> {
     windows

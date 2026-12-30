@@ -17,6 +17,15 @@ You say it, Tip does it. Tippamitt controls the whole Mac by default, and it doe
 - **"Did not ask"** is mainly text on the screen that gives orders, and a model that wanders off. This one question stays in Normal because the person cannot know that it is about to happen. In Free it becomes a heads-up.
 - Unknown and unlabelled buttons are ordinary clicks. Being near a risky word is not a reason to ask.
 
+## What has no place in a request
+
+Learned from the first real run. These steps are not final, so nobody is asked about them. They do not run, under every setting, and the model is told why and what to do instead.
+
+- **What the person had open stays open.** Tip closes no window, tab or app, and throws no changes away, unless they asked for it. That includes what is minimised or on another desktop. "Close this window" does not mean that unsaved work may go: Tip asks. What Tip opened itself it may close.
+- **Text goes where text belongs.** A sentence does not go into an address or search field, a story not into a title, and words not into a field for a date.
+- **"Here" means here.** Whoever asks for something to be written in this document is not taken to another app or page, unless they name it or something has to be looked up or sent.
+- **Tip does not go in circles.** After three tries that lead nowhere it needs a new idea. After five it asks one question that names the window. It asks once and then ends honestly.
+
 ## Apps
 
 - Every app is allowed, including ones installed later. There is no first-use card, and nobody has to pick apps.

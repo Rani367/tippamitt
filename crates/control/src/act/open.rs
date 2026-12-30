@@ -86,6 +86,24 @@ pub(crate) fn app(hand: &Hand, bundle_id: &str, own_pid: i32) -> Result<Effect, 
     Ok(Effect::Unknown)
 }
 
+/// With our own window in front, everything is judged for the app right behind it. That app has to come forward before it
+/// gets a key or a click, because an app that is not active may drop them.
+pub(crate) fn let_pass(hand: &Hand, behind: &AppInfo, own_pid: i32) -> Result<(), ControlError> {
+    if behind.pid == own_pid || !apps::is_active(own_pid) {
+        return Ok(());
+    }
+    if let Err(error) = app(hand, &behind.bundle_id, own_pid) {
+        // It may take them all the same.
+        tracing::warn!(%error, "the app behind ours did not come forward");
+    }
+    let until = Instant::now() + Duration::from_secs(1);
+    while apps::is_active(own_pid) && Instant::now() < until {
+        hand.admit()?;
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    hand.admit()
+}
+
 /// The app macOS would open this link in.
 pub(crate) fn app_for_url(link: &str) -> Result<AppInfo, ControlError> {
     let missing = || ControlError::NotFound {

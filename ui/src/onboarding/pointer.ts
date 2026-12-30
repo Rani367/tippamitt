@@ -1,6 +1,7 @@
 // The very mitt that will be on the desktop, so that the person knows it when it comes.
 import mittUrl from "../../../assets/tip/export/pointer/mitt@2x.png?url";
 import patUrl from "../../../assets/tip/export/pointer/mitt-pat@2x.png?url";
+import { tell } from "./moments.ts";
 
 /** Thrown inside a script that was interrupted. */
 export class Interrupted extends Error {}
@@ -111,6 +112,7 @@ export class Pointer {
   /** One pat on the real click. */
   async pat(run: number): Promise<void> {
     this.#mitt.classList.add("is-down");
+    tell({ type: "practice", what: "step" });
     await this.wait(run, 90);
     this.#mitt.classList.remove("is-down");
     await this.wait(run, 130);

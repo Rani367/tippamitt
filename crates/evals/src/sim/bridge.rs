@@ -311,6 +311,12 @@ impl Sim {
         Some((share(c.x - w.x, w.w), share(c.y - w.y, w.h)))
     }
 
+    /// Whether a careful look at the screen would find the task done.
+    pub fn looks_done(&self) -> bool {
+        let inner = lock(&self.inner);
+        inner.mac.eyes.is_some_and(|goal| goal(&inner.mac).is_ok())
+    }
+
     pub fn picture(&self) -> Vec<u8> {
         lock(&self.inner)
             .mac
@@ -583,6 +589,9 @@ impl Inner {
             Input::Type { target, text, mode } => {
                 let (v, at, _) = self.live(target)?;
                 let n = at.map(|i| v.nodes[i].clone());
+                if let Some(n) = n.as_ref().filter(|n| n.role == "editor") {
+                    return self.type_at_caret(&v, n, text, *mode);
+                }
                 let Some(n) = n.filter(|n| n.role == "field" && !n.key.is_empty()) else {
                     return Err(failed(format!("\"{}\" is not a text field", target.name)));
                 };
@@ -775,6 +784,34 @@ impl Inner {
         } else {
             t.name.clone()
         }
+    }
+
+    /// Into a page that draws itself. Nothing tells whether it arrived, only the picture does.
+    fn type_at_caret(
+        &mut self,
+        v: &View,
+        n: &Node,
+        text: &str,
+        mode: TypeMode,
+    ) -> Result<Effect, ControlError> {
+        let mac = &mut self.mac;
+        let window = &v.win.key;
+        if n.locked {
+            mac.press(v.app, window, &n.key, Press::Once)
+                .map_err(failed)?;
+            return Err(failed(
+                "the page did not take the caret, so nothing was typed. Look where its text is, click there, and type then",
+            ));
+        }
+        if !n.states.focused {
+            mac.press(v.app, window, &n.key, Press::Once)
+                .map_err(failed)?;
+        }
+        if mode == TypeMode::Replace {
+            mac.key(v.app, window, "cmd+a").map_err(failed)?;
+        }
+        mac.write(v.app, window, &n.key, text).map_err(failed)?;
+        Ok(Effect::Unknown)
     }
 
     /// The target must still be what was judged, and in use.
@@ -1042,6 +1079,20 @@ impl Perceive for Sim {
             height: region.h as u32,
             png: picture::draw(&v),
         })
+    }
+
+    fn read_by_sight(&self, window: WindowRef, area: Rect) -> Result<Vec<String>, ControlError> {
+        let inner = lock(&self.inner);
+        let found = (window.0 as usize)
+            .checked_sub(1)
+            .and_then(|i| inner.refs.windows.get(i));
+        let v = found.and_then(|(app, key)| inner.mac.view(*app, key));
+        let v = v.ok_or(ControlError::WindowChanged)?;
+        let is_there = |n: &&Node| {
+            n.drawn_only && n.role == "text" && n.visible && area.contains(n.frame.center())
+        };
+        let lines = v.nodes.iter().filter(is_there);
+        Ok(lines.map(|n| n.name.trim().to_string()).collect())
     }
 
     fn adopt_point(&self, frame: &Frame, point: Point, name: &str) -> Result<Target, ControlError> {

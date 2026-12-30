@@ -1,6 +1,7 @@
 //! Smart Turn listens to how somebody sounds and judges whether they have finished.
 
 use super::runtime::{failed, load};
+use crate::endpoint::FINISHED;
 use crate::{RATE, TextTurn, TurnModel, VoiceError, samples};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -14,6 +15,9 @@ const WINDOW: usize = 8 * RATE as usize;
 const AGAIN: Duration = Duration::from_millis(200);
 /// Two threads take about 35 ms, and leave the other cores alone.
 const THREADS: i32 = 2;
+
+/// The voice alone is wrong too often to say that more is certainly coming.
+const DOUBT: f32 = 0.1;
 
 /// A turn counts as finished only if both the voice and the words sound finished.
 pub struct SmartTurn {
@@ -109,7 +113,9 @@ impl TurnModel for SmartTurn {
     fn finished(&mut self, text: &str) -> f32 {
         let words = self.words.finished(text);
         match *self.verdict.lock().unwrap_or_else(PoisonError::into_inner) {
-            Verdict::Heard { pause, finished } if pause == self.pause => words.min(finished),
+            // Words that call for more settle it. Otherwise the voice knows best.
+            Verdict::Heard { pause, .. } if pause == self.pause && words < FINISHED => words,
+            Verdict::Heard { pause, finished } if pause == self.pause => finished.max(DOUBT),
             // No answer yet. It takes a moment.
             Verdict::Heard { .. } => 0.0,
             Verdict::Broken => words,

@@ -7,21 +7,26 @@ use super::{
 };
 use crate::{
     hub::Hub,
+    network::Network,
     types::{
         DownloadProgress, EngineState, Fault, Hardware as Shown, Model, ModelKind, ModelState,
+        Trouble,
     },
 };
 use engine::{
     Catalogue, Downloader, EngineKind, Hardware, Mode, ModelFile, ModelPaths, Profile, VoiceModel,
     download::{Controller, DownloadError, Progress, Stage, StoredState, control},
-    hardware::{GIB, free_space, recommend},
+    hardware::{DISK_RESERVE, GIB, free_space, recommend},
     launch::Folders,
     select,
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -37,6 +42,7 @@ const GONE: &str = "That model is not in the list any more. Open the list again.
 
 struct Running {
     controller: Controller,
+    what: Work,
     task: JoinHandle<()>,
 }
 
@@ -55,6 +61,12 @@ pub struct Library {
     latest: Mutex<HashMap<String, DownloadProgress>>,
     /// How often in a row a download has stopped, by the id of its model.
     stops: Mutex<HashMap<String, usize>>,
+    network: watch::Receiver<Network>,
+    /// The person wants it although it costs them something. Counts until they are on a better connection.
+    agreed: AtomicBool,
+    /// What waits for a connection that costs nothing.
+    held: Mutex<BTreeSet<String>>,
+    hears_only_english: fn() -> bool,
     /// Runs when a voice file has arrived or was removed.
     voice_changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -66,6 +78,16 @@ enum Work {
     Fetch,
     /// Only check. Nobody asked for a download.
     Check,
+}
+
+#[cfg(feature = "parakeet")]
+fn is_ears(id: &str) -> bool {
+    id == super::ears::BETTER_EARS
+}
+/// Without the feature nothing can use them.
+#[cfg(not(feature = "parakeet"))]
+fn is_ears(_: &str) -> bool {
+    false
 }
 
 /// Either kind, as the catalogue has it.
@@ -83,6 +105,9 @@ pub struct Setup {
     pub brain: Arc<Brain>,
     pub hub: Arc<Hub>,
     pub runtime: Handle,
+    pub network: watch::Receiver<Network>,
+    /// The person speaks nothing else to Tip.
+    pub hears_only_english: fn() -> bool,
     pub voice_changed: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -97,9 +122,11 @@ impl Library {
             brain,
             hub,
             runtime,
+            network,
+            hears_only_english,
             voice_changed,
         } = setup;
-        Arc::new_cyclic(|me| Self {
+        let library = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             catalogue,
             downloader,
@@ -112,8 +139,81 @@ impl Library {
             running: Mutex::default(),
             latest: Mutex::default(),
             stops: Mutex::default(),
+            network,
+            agreed: AtomicBool::new(false),
+            held: Mutex::default(),
+            hears_only_english,
             voice_changed,
-        })
+        });
+        let follower = Self::follow_network(library.me.clone(), library.network.clone());
+        library.runtime.spawn(follower);
+        library
+    }
+
+    // What the connection costs.
+
+    async fn follow_network(me: Weak<Self>, mut network: watch::Receiver<Network>) {
+        while network.changed().await.is_ok() {
+            let now = *network.borrow_and_update();
+            let Some(library) = me.upgrade() else { return };
+            if !now.costly {
+                library.agreed.store(false, Ordering::SeqCst);
+            }
+            if library.is_too_dear() {
+                library.hold_all();
+            } else if now.online {
+                library.go_on();
+            }
+        }
+    }
+
+    /// Nothing is fetched through a phone or on a plan that counts, unless the person said so.
+    fn is_too_dear(&self) -> bool {
+        self.network.borrow().costly && !self.agreed.load(Ordering::SeqCst)
+    }
+
+    fn hold_all(&self) {
+        let running = lock(&self.running);
+        let fetching = running
+            .iter()
+            .filter(|(_, run)| run.what == Work::Fetch && !run.task.is_finished());
+        for (id, run) in fetching {
+            lock(&self.held).insert(id.clone());
+            run.controller.pause();
+        }
+    }
+
+    /// Whatever waited for this connection, or was cut off by the last one.
+    fn go_on(&self) {
+        let mut ids = std::mem::take(&mut *lock(&self.held));
+        ids.extend(
+            lock(&self.latest)
+                .values()
+                .filter(|p| p.state == ModelState::Failed && p.trouble == Some(Trouble::Offline))
+                .map(|p| p.id.clone()),
+        );
+        for id in ids {
+            if let Err(fault) = self.begin(&id, Work::Fetch) {
+                tracing::warn!("{fault}");
+            }
+        }
+    }
+
+    fn wait_for_better(&self, id: &str, entry: &Entry<'_>) {
+        lock(&self.held).insert(id.to_owned());
+        self.publish(DownloadProgress {
+            id: id.to_owned(),
+            state: ModelState::Paused,
+            done_bytes: self.bytes_here(id),
+            total_bytes: self.bytes(entry),
+            bytes_per_second: 0,
+            trouble: Some(Trouble::Costly),
+        });
+    }
+
+    fn bytes_here(&self, id: &str) -> u64 {
+        let stored = self.stored();
+        stored.iter().find(|s| s.0 == id).map_or(0, |s| s.2)
     }
 
     pub fn profile(&self) -> Option<&Profile> {
@@ -146,7 +246,7 @@ impl Library {
                     done_bytes: stored.2,
                     total_bytes: self.entry(&stored.0).map_or(0, |e| self.bytes(&e)),
                     bytes_per_second: 0,
-                    error: None,
+                    trouble: None,
                 }),
             }
         }
@@ -158,6 +258,36 @@ impl Library {
         }
         let active = self.notes.get().active.and_then(|id| self.choice(&id));
         self.brain.choose(active, false);
+        self.fetch_better_ears();
+    }
+
+    /// Whether these files are of any use on this Mac.
+    fn helps(&self, voice: &VoiceModel) -> bool {
+        // Beside a language model there is no room for it on the smallest Macs.
+        self.hardware.memory_bytes >= 24 * GIB
+            && (!is_ears(&voice.id) || (self.hears_only_english)())
+    }
+
+    /// Once Tip has settled in, what makes him hear better comes as well. Nobody is asked or told, and it stays away where
+    /// it does not help.
+    fn fetch_better_ears(&self) {
+        let Some(me) = self.me.upgrade() else { return };
+        self.runtime.spawn_blocking(move || {
+            let active = me.notes.get().active;
+            let has_settled_in = active.is_some_and(|id| me.choice(&id).is_some());
+            let ears = me.catalogue.voice.iter().find(|v| is_ears(&v.id));
+            let Some(ears) = ears.filter(|v| has_settled_in && me.helps(v)) else {
+                return;
+            };
+            let is_here = |(id, state, _): &(String, StoredState, u64)| {
+                *id == ears.id && *state == StoredState::Ready
+            };
+            if !me.stored().iter().any(is_here)
+                && let Err(fault) = me.begin(&ears.id, Work::Fetch)
+            {
+                tracing::info!("the better ears stay away: {fault}");
+            }
+        });
     }
 
     /// Id, state and bytes on disk of everything from the catalogue that is here at least in part.
@@ -204,13 +334,18 @@ impl Library {
         let stored: HashMap<_, _> = self
             .stored()
             .into_iter()
-            .map(|(id, state, _)| (id, state))
+            .map(|(id, state, bytes)| (id, (state, bytes)))
             .collect();
+        let free = free_space(&self.places.models).unwrap_or(self.hardware.free_disk_bytes);
+        let missing = |id: &str, bytes: u64| match stored.get(id) {
+            Some((StoredState::Ready | StoredState::Unchecked, _)) => 0,
+            here => lacking(bytes, here.map_or(0, |(_, bytes)| *bytes), free),
+        };
         let latest = lock(&self.latest).clone();
         let state = |id: &str| {
             latest.get(id).map_or(
                 match stored.get(id) {
-                    Some(StoredState::Ready) => ModelState::Ready,
+                    Some((StoredState::Ready, _)) => ModelState::Ready,
                     Some(_) => ModelState::Paused,
                     None => ModelState::Available,
                 },
@@ -228,6 +363,7 @@ impl Library {
             source: source(m.files.first().map_or("", |f| &f.repo)),
             license: m.licence.clone(),
             download_bytes: self.bytes(&Entry::Agent(m)),
+            missing_bytes: missing(&m.id, self.bytes(&Entry::Agent(m))),
             memory_gb: gb(m.resident_bytes),
             recommended: best == Some(&m.id),
             fits: self.hardware.fits(m) && !self.engines(m).is_empty(),
@@ -242,6 +378,7 @@ impl Library {
             source: "On this Mac".into(),
             license: "Not known".into(),
             download_bytes: m.bytes,
+            missing_bytes: 0,
             memory_gb: gb(m.paths.resident_bytes),
             recommended: false,
             fits: true,
@@ -266,10 +403,10 @@ impl Library {
                 source: source(&v.file.repo),
                 license: v.licence.clone(),
                 download_bytes: v.bytes(),
+                missing_bytes: missing(&v.id, v.bytes()),
                 memory_gb: gb(v.resident_bytes),
                 recommended: false,
-                // Beside a language model there is no room for it on the smallest Macs.
-                fits: self.hardware.memory_bytes >= 24 * GIB,
+                fits: self.helps(v),
                 note: v.note.clone(),
                 state: state(&v.id),
                 active: state(&v.id) == ModelState::Ready,
@@ -279,9 +416,7 @@ impl Library {
 
     pub fn hardware(&self) -> Shown {
         let hw = &self.hardware;
-        let advice = recommend(hw, &self.catalogue);
-        let supported = advice.model.is_some();
-        let splash = supported && advice.engines.first() == Some(&EngineKind::Splash);
+        let supported = recommend(hw, &self.catalogue).model.is_some();
         let free = free_space(&self.places.models).unwrap_or(hw.free_disk_bytes);
         Shown {
             chip: hw.chip.clone(),
@@ -289,22 +424,18 @@ impl Library {
             free_disk_gb: (free / 1_000_000_000) as u32,
             macos: format!("{}.{}", hw.macos.0, hw.macos.1),
             supported,
-            engine_modes: splash,
-            expectation: if !supported {
-                advice.reason
-            } else if splash {
-                "Expect a second or two for each step, and a little longer when I have to look at a picture."
-                    .into()
-            } else {
-                "Expect about three seconds for each step. A Mac with an M3 or newer and macOS 26.4 is faster.".into()
-            },
         }
     }
 
     // Downloads.
 
-    /// Starts, goes on, or only checks what is already here.
-    pub fn download(&self, id: &str) -> Result<(), Fault> {
+    /// Starts, goes on, or only checks what is already here. `anyway`: also through a connection that costs the person
+    /// something.
+    pub fn download(&self, id: &str, anyway: bool) -> Result<(), Fault> {
+        if anyway {
+            self.agreed.store(true, Ordering::SeqCst);
+            self.go_on();
+        }
         self.begin(id, Work::Fetch)
     }
 
@@ -314,6 +445,10 @@ impl Library {
             && self.engines(model).is_empty()
         {
             return Err(Fault::new("This Mac cannot run that model."));
+        }
+        if what == Work::Fetch && self.is_too_dear() {
+            self.wait_for_better(id, &entry);
+            return Ok(());
         }
         let mut running = lock(&self.running);
         if let Some(run) = running.get(id).filter(|r| !r.task.is_finished()) {
@@ -326,7 +461,7 @@ impl Library {
             done_bytes: 0,
             total_bytes: self.bytes(&entry),
             bytes_per_second: 0,
-            error: None,
+            trouble: None,
         });
         let me = self
             .me
@@ -335,7 +470,12 @@ impl Library {
         let (controller, control) = control();
         let id = id.to_owned();
         let task = self.runtime.spawn(me.fetch(id.clone(), what, control));
-        running.insert(id, Running { controller, task });
+        let run = Running {
+            controller,
+            what,
+            task,
+        };
+        running.insert(id, run);
         Ok(())
     }
 
@@ -402,21 +542,22 @@ impl Library {
                 done_bytes: now.done_bytes,
                 total_bytes: now.total_bytes,
                 bytes_per_second: rate.at(now.done_bytes, Instant::now(), moving),
-                error: None,
+                trouble: (state == ModelState::Paused && lock(&self.held).contains(id))
+                    .then_some(Trouble::Costly),
             });
         }
     }
 
     fn finished(&self, id: &str, entry: &Entry<'_>, result: Result<(), DownloadError>) {
         let total_bytes = self.bytes(entry);
-        let tell = |state, done_bytes, error| {
+        let tell = |state, done_bytes, trouble| {
             self.publish(DownloadProgress {
                 id: id.into(),
                 state,
                 done_bytes,
                 total_bytes,
                 bytes_per_second: 0,
-                error,
+                trouble,
             });
         };
         match result {
@@ -440,6 +581,9 @@ impl Library {
                     }
                     Entry::Agent(_) => {}
                 }
+                if matches!(entry, Entry::Agent(_)) {
+                    self.fetch_better_ears();
+                }
             }
             Err(DownloadError::Cancelled) => {
                 lock(&self.stops).remove(id);
@@ -448,12 +592,8 @@ impl Library {
             }
             Err(e) => {
                 tracing::warn!("the download of {id} stopped: {e}");
-                let done = self
-                    .stored()
-                    .iter()
-                    .find(|s| s.0 == id)
-                    .map_or(0, |s| s.2.min(total_bytes));
-                tell(ModelState::Failed, done, Some(explain(&e)));
+                let done = self.bytes_here(id).min(total_bytes);
+                tell(ModelState::Failed, done, Some(trouble(&e)));
                 self.carry_on_later(id, &e);
             }
         }
@@ -515,6 +655,7 @@ impl Library {
 
     pub fn cancel(&self, id: &str) -> Result<(), Fault> {
         let entry = self.entry(id).ok_or_else(|| Fault::new(GONE))?;
+        lock(&self.held).remove(id);
         if let Some(run) = lock(&self.running)
             .get(id)
             .filter(|r| !r.task.is_finished())
@@ -530,7 +671,7 @@ impl Library {
             done_bytes: 0,
             total_bytes: self.bytes(&entry),
             bytes_per_second: 0,
-            error: None,
+            trouble: None,
         });
         Ok(())
     }
@@ -628,7 +769,7 @@ impl Library {
                 self.downloader
                     .adopt(model, &engines, &found.folder)
                     .map_err(|e| Fault::new(explain(&e)))?;
-                self.download(&model.id)?;
+                self.download(&model.id, false)?;
                 model.id.clone()
             }
             None => self.add_own(&found)?,
@@ -666,6 +807,7 @@ impl Library {
 
     /// Ends every download. What has arrived stays.
     pub fn close(&self) {
+        lock(&self.held).clear();
         for (_, run) in lock(&self.running).drain() {
             run.task.abort();
         }
@@ -789,6 +931,31 @@ fn next_try(error: &DownloadError, stops: usize) -> Option<Duration> {
     }
 }
 
+/// What the pages have words for. The details are in the log.
+fn trouble(error: &DownloadError) -> Trouble {
+    match error {
+        DownloadError::DiskFull { .. } => Trouble::Full,
+        DownloadError::Network(_) => Trouble::Offline,
+        DownloadError::WrongHash { .. } | DownloadError::WrongSize { .. } => Trouble::Broken,
+        DownloadError::Url(_) | DownloadError::Tls(_) | DownloadError::NoWeights => {
+            Trouble::Damaged
+        }
+        DownloadError::Refused { .. }
+        | DownloadError::Busy(_)
+        | DownloadError::Disk { .. }
+        | DownloadError::Cancelled => Trouble::Refused,
+    }
+}
+
+/// How many bytes of room are missing for a download, on top of what macOS needs for itself.
+fn lacking(total: u64, here: u64, free: u64) -> u64 {
+    match total.saturating_sub(here) {
+        0 => 0,
+        left => (left + DISK_RESERVE).saturating_sub(free),
+    }
+}
+
+/// For somebody who points at a file of their own.
 fn explain(error: &DownloadError) -> String {
     let gb = |bytes: &u64| bytes.div_ceil(1_000_000_000);
     match error {
@@ -846,6 +1013,15 @@ mod tests {
         assert!(waits[0] <= Duration::from_secs(60) && waits[4] <= Duration::from_secs(3_600));
         assert_eq!(next_try(&DownloadError::Cancelled, 1), None);
         assert_eq!(next_try(&DownloadError::NoWeights, 1), None);
+    }
+
+    #[test]
+    fn room_is_only_missing_for_what_is_still_to_come() {
+        const GB: u64 = 1_000_000_000;
+        assert_eq!(lacking(20 * GB, 0, 9 * GB), 11 * GB + DISK_RESERVE);
+        assert_eq!(lacking(20 * GB, 12 * GB, 9 * GB), DISK_RESERVE - GB);
+        assert_eq!(lacking(20 * GB, 0, 400 * GB), 0);
+        assert_eq!(lacking(20 * GB, 20 * GB, 0), 0, "it is all here");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Marking words: through accessibility in fields, and with clicks on pages.
 
 use super::{
-    Aim, Env, aim, app_route, click_with_events, failed, is_uncovered, look_up, spot, typing,
+    Aim, Env, aim, app_route, click_with_events, editor, failed, is_uncovered, look_up, spot,
+    typing,
 };
 use crate::{
     ax::{
@@ -77,6 +78,8 @@ fn by_app(
     }
     match live.item.role {
         "field" | "combobox" => in_field(s, hand, env, &live, words),
+        "editor" if words.is_empty() => editor::select_all(s, hand, env, &live),
+        "editor" => Err(only_whole()),
         "text" | "heading" => on_page(s, hand, &live, words),
         role => Err(failed(format!(
             "a {role} has no words to select. Click it to select it"

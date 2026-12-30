@@ -29,7 +29,7 @@ pub enum Command {
         label: &'static str,
         early: bool,
     },
-    /// Quits only if this app is in front.
+    /// Quits the app in front, or this one, which is brought to the front first.
     Quit(Option<AppInfo>),
     Menu {
         path: &'static [&'static str],
@@ -109,6 +109,53 @@ const STOP: &[&str] = &[
     "עצרי",
     "תפסיק",
     "בטל",
+];
+/// Answers to a question of Tip that give the task up. As a request of its own, "leave it" can mean many things.
+const DROP: &[&str] = &[
+    "leave it",
+    "leave it then",
+    "leave it be",
+    "leave it at that",
+    "just leave it",
+    "then leave it",
+    "forget it",
+    "forget it then",
+    "forget about it",
+    "drop it",
+    "skip it",
+    "let it go",
+    "dont bother",
+    "dont do it",
+    "dont do it then",
+    "give up",
+    "lass es",
+    "lass es sein",
+    "lass es gut sein",
+    "dann lass es",
+    "vergiss es",
+    "dejalo",
+    "dejalo asi",
+    "olvidalo",
+    "laisse",
+    "laisse tomber",
+    "tant pis",
+    "oublie",
+    "lascia stare",
+    "lascia perdere",
+    "deixa",
+    "deixa pra la",
+    "deixa para la",
+    "esquece",
+    "もういい",
+    "もういいよ",
+    "算了",
+    "不用了",
+    "اتركه",
+    "انس الأمر",
+    "עזוב",
+    "עזבי",
+    "תעזוב",
+    "לא משנה",
 ];
 const PAUSE: &[&str] = &[
     "wait",
@@ -274,6 +321,12 @@ pub fn control(words: &str) -> Option<Control> {
     }
 }
 
+/// Whether an answer says that the task is to be left as it is.
+pub fn gives_up(answer: &str) -> bool {
+    let w = plain(answer);
+    DROP.contains(&w.as_str()) || DROP.contains(&bare(&w))
+}
+
 /// "Stop waiting" and "clear the drawing" on their own.
 pub fn aside(words: &str) -> Option<Aside> {
     let w = plain(words);
@@ -422,8 +475,10 @@ const MENUS: &[(&[&str], &[&str], &str, &str)] = &[
         &[
             "window left",
             "move this window left",
+            "move this window to the left",
             "move the window to the left",
             "put this window on the left",
+            "put the window on the left",
         ],
         &["Window", "Move & Resize", "Left"],
         "fn+ctrl+left",
@@ -433,8 +488,10 @@ const MENUS: &[(&[&str], &[&str], &str, &str)] = &[
         &[
             "window right",
             "move this window right",
+            "move this window to the right",
             "move the window to the right",
             "put this window on the right",
+            "put the window on the right",
         ],
         &["Window", "Move & Resize", "Right"],
         "fn+ctrl+right",
@@ -748,7 +805,8 @@ fn whole(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Command> {
     if matches!(w.as_str(), "quit" | "quit this app" | "quit this") {
         return Some(Command::Quit(None));
     }
-    if let Some(app) = after(words, &["quit "]) {
+    if let Some(app) = after(words, &["quit ", "close ", "exit "]) {
+        let app = strip_start(app, "the ").unwrap_or(app);
         return find_app(app, apps).map(|a| Command::Quit(Some(a)));
     }
     if let Some(text) = after(words, &["type ", "dictate "]) {
@@ -758,7 +816,12 @@ fn whole(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Command> {
         words,
         &["search the web for ", "search online for ", "google "],
     ) {
-        return (!query.is_empty()).then(|| Command::Url(search_url.replace("{}", &encode(query))));
+        // "Google Docs" is a place and no search for "docs".
+        let first = plain(query);
+        let first = first.split(' ').next().unwrap_or_default();
+        let is_place = strip_start(words, "google ").is_some() && MADE_BY_GOOGLE.contains(&first);
+        return (!query.is_empty() && !is_place)
+            .then(|| Command::Url(search_url.replace("{}", &encode(query))));
     }
     let place = after(
         words,
@@ -802,7 +865,7 @@ fn find_app(name: &str, apps: &[AppInfo]) -> Option<AppInfo> {
         .or_else(|| latin(bare?))
 }
 
-/// Exactly one app must match, by full name or without the maker's name. `n` is `plain`.
+/// Exactly one app must match, by full name or without the maker's name. "Brave" is Brave Browser. `n` is `plain`.
 fn named(n: &str, apps: &[AppInfo]) -> Option<AppInfo> {
     let n = n.strip_suffix(" app").unwrap_or(n);
     if n.is_empty() {
@@ -813,6 +876,7 @@ fn named(n: &str, apps: &[AppInfo]) -> Option<AppInfo> {
         ["google ", "microsoft ", "apple ", "adobe ", "mozilla "]
             .iter()
             .find_map(|m| full.strip_prefix(m).map(str::to_string))
+            .or_else(|| full.strip_suffix(" browser").map(str::to_string))
             .unwrap_or(full)
     };
     let one = |mut found: Vec<&AppInfo>| {
@@ -823,8 +887,23 @@ fn named(n: &str, apps: &[AppInfo]) -> Option<AppInfo> {
         .or_else(|| one(apps.iter().filter(|a| short(a) == n).collect()))
 }
 
+/// What Google makes, by its second name.
+const MADE_BY_GOOGLE: &[&str] = &[
+    "doc", "docs", "sheet", "sheets", "slide", "slides", "drive", "forms", "maps", "calendar",
+    "chrome", "keep", "photos", "meet", "earth",
+];
+
 /// `example.com`, `example dot com` and `https://example.com/page`.
-fn spoken_url(place: &str) -> Option<String> {
+pub fn spoken_url(place: &str) -> Option<String> {
+    url_from(place, false)
+}
+
+/// The same for something that is an address for certain, so that any ending will do.
+pub fn spoken_address(place: &str) -> Option<String> {
+    url_from(place, true)
+}
+
+fn url_from(place: &str, is_certain: bool) -> Option<String> {
     let joined = place.replace(" dot ", ".").replace(" slash ", "/");
     let ok = !joined.contains(char::is_whitespace)
         && joined.is_ascii()
@@ -835,10 +914,23 @@ fn spoken_url(place: &str) -> Option<String> {
         .unwrap_or(&joined);
     let host = rest.split(['/', '?', '#']).next()?;
     let (name, tld) = host.rsplit_once('.')?;
-    let known = matches!(
-        tld.to_ascii_lowercase().as_str(),
-        "com" | "org" | "net" | "io" | "dev" | "app" | "ai" | "edu" | "gov" | "co" | "info" | "tv"
-    ) || tld.len() == 2 && tld.bytes().all(|b| b.is_ascii_alphabetic());
+    let known = is_certain
+        || matches!(
+            tld.to_ascii_lowercase().as_str(),
+            "com"
+                | "org"
+                | "net"
+                | "io"
+                | "dev"
+                | "app"
+                | "ai"
+                | "edu"
+                | "gov"
+                | "co"
+                | "info"
+                | "tv"
+        )
+        || tld.len() == 2 && tld.bytes().all(|b| b.is_ascii_alphabetic());
     let host_ok = !name.is_empty()
         && host
             .chars()
@@ -879,6 +971,7 @@ mod tests {
             "Mail",
             "Visual Studio Code",
             "Pages",
+            "Brave Browser",
         ]
         .iter()
         .map(|n| AppInfo {
@@ -938,11 +1031,19 @@ mod tests {
             ("please switch to chrome", "open Google Chrome"),
             ("could you open the Notes app please?", "open Notes"),
             ("Open my notes", "open Notes"),
+            ("open Brave", "open Brave Browser"),
             ("next tab", "ctrl+tab"),
             ("Scroll down!", "page_down"),
             ("close this tab", "cmd+w"),
             ("undo that", "cmd+z"),
             ("quit Mail", "quit Mail"),
+            ("Close Safari", "quit Safari"),
+            ("Close the Safari app, please", "quit Safari"),
+            (
+                "Google how tall it is",
+                "https://duckduckgo.com/?q=how+tall+it+is",
+            ),
+            ("move this window to the left", "Window>Move & Resize>Left"),
             ("maximise the window", "Window>Fill"),
             ("Turn it up a bit, please.", "VolumeUp"),
             ("quieter", "VolumeDown"),
@@ -1063,6 +1164,8 @@ mod tests {
             "find flights",
             "open Safari's settings",
             "quit smoking plan",
+            "Google Docs",
+            "google sheets with my budget",
             "open the pages I wrote",
             "delete this",
             "send it",
@@ -1186,6 +1289,35 @@ mod tests {
             "",
         ] {
             assert_eq!(control(w), None, "{w}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_was_spelled_out_is_written_as_one() {
+        let url = |s: &str| Some(s.to_string());
+        assert_eq!(
+            spoken_address("ferries dot test slash times"),
+            url("https://ferries.test/times")
+        );
+        assert_eq!(spoken_url("ferries dot test"), None, "it may be a search");
+        assert_eq!(spoken_url("ferries dot com"), url("https://ferries.com"));
+        assert_eq!(spoken_address("a red dot in the sky"), None);
+    }
+
+    #[test]
+    fn giving_a_task_up_is_told_from_other_answers() {
+        for w in [
+            "Leave it then.",
+            "forget it",
+            "No, leave it",
+            "Lass es",
+            "laisse tomber",
+            "עזוב",
+        ] {
+            assert!(gives_up(w), "{w}");
+        }
+        for w in ["leave it open", "the blue one", "no", "leave out the title"] {
+            assert!(!gives_up(w), "{w}");
         }
     }
 }

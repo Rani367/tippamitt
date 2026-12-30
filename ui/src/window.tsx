@@ -38,8 +38,7 @@ function Window() {
   // Without settings the app itself opens: it says what is wrong and offers to try again.
   useEffect(() => void words.then(() => bridge.settings()).then((s) => setOnboarded(s.onboarded), () => setOnboarded(true)), []);
   if (onboarded === null) return null;
-  // The words of the tour are not in the files yet, so it stays English and runs from the left.
-  if (!onboarded && Onboarding) return <div lang="en" dir="ltr" style={{ display: "contents" }}><Onboarding onDone={() => setOnboarded(true)} /></div>;
+  if (!onboarded && Onboarding) return <Onboarding onDone={() => setOnboarded(true)} />;
   return Main ? <Main onRestart={() => setOnboarded(false)} /> : null;
 }
 

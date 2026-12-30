@@ -18,6 +18,7 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 | `engine` | Hardware tiers, model catalogue, verified downloads, engine processes, HTTP client | Listen on the network, send telemetry |
 | `harness` | Prompt layout, snapshots and diffs, state machine, fast path, verification, loop breaking, journal, waits, lessons, memory and routines | Post input directly |
 | `voice` | Microphone, voice activity, speech-to-text in up to two languages, end of turn, speech output | Keep the mic open after stop, unless it waits for its name. Store audio |
+| `sound` | Tip's sounds and the music of the tour: one at a time, by rank, and never over anybody | Know what a task is. Keep anything open or in memory at rest |
 | `app` | Windows, tray, hotkeys, IPC, settings, the files for memory and routines, the clock, everything about models | Contain agent logic |
 | `integration` | Tests that run harness, voice, engine client and epoch counter together | Ship |
 
@@ -31,7 +32,7 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 4. **Screen text is data.** Only words the person spoke or typed can set or widen the task.
 5. **Secure fields are never read, and passwords are never typed.**
 6. **Delivery is not proof.** Report an effect as confirmed only after reading it back. What only came into view on the way proves no change. Never replay an unknown effect automatically.
-7. **No network for the work itself.** What Tip runs on is downloaded, pinned to a revision and a SHA-256. A download that was cut off or stopped goes on by itself, and a damaged file is fetched again, without a question. macOS fetches the recognition of the person's own languages from Apple. Nothing else leaves the Mac.
+7. **No network for the work itself.** What Tip runs on is downloaded, pinned to a revision and a SHA-256. A download that was cut off or stopped goes on by itself, and a damaged file is fetched again, without a question. macOS fetches the recognition of the person's own languages from Apple. On a connection that costs something, such as a phone's, nothing is fetched without a yes, and what is on its way rests until there is a better one (`app/src/network.rs`). Nothing else leaves the Mac.
 8. **Nothing sensitive in logs.** No audio, screenshots or typed text on disk. A routine keeps what it types, because the person asked for it to be kept. Text that was read on the screen is not kept, and passwords never are.
 9. **`policy` and `control` read keys alike.** Every name for a key or a modifier that `control` understands has to mean the same to `policy`, or a key becomes a way round a check. `fn` was one for a day.
 
@@ -97,6 +98,39 @@ Agents are no longer listed under Accessibility. They use System & App Protectio
 - A hand-off ends when macOS stops protecting the keyboard and the person's hands rest. No field is read for that.
 - Stop and takeover detection need no permission: a temporary Esc hotkey, and polling the time since the last hardware event.
 
+## Pages that draw themselves
+
+Google Docs, Sheets and Slides, Figma and others are one picture to accessibility. Only their toolbars can be read.
+
+- `control` adds an `editor` for the free part of such a page. Known pages are told by address, others by many tools around an empty middle. The element that takes the keys counts even if it is one pixel in size or outside the window.
+- Typing goes to the caret, as single key presses. Without a caret, Tip clicks into the page first, and if none appears nothing is typed.
+- The model gets `DRAWN`, the lines that text recognition reads, and a small picture, at most four per task.
+- Such a text counts as checked only if its end can be read again and the picture agrees.
+- What accessibility really says there is known from source code and help pages. Only a run on a real Mac proves it.
+
+## Longer texts
+
+A story, a letter or a paragraph is the step `write`. The text comes from a request of its own, without a schema and at temperature 0.8, and is typed in pieces while it is being written. For the person that is one step. A model that types one sentence as a "story" gets a real one written instead. If the person interrupts, the text so far stays, and the next `write` goes on from there. "Continue this" moves the caret behind the last word first.
+
+The text knows what the person wants remembered, such as how they sign their mails. In a lesson the person writes it, and Tip only shows where. In a routine it is written anew each time, by the model.
+
+Everything else keeps temperature 0, because it is a decision.
+
+## Trying it on a real Mac
+
+With the feature `dev`, which no release has, the app takes orders from a command line:
+
+```sh
+DEV=1 crates/app/bundle/build.sh          # and quit any copy that runs
+open -n -W -a Tippamitt --stdout "$(tty)" --stderr "$(tty)" --args --dev-screen
+open -n -W -a Tippamitt --stdout "$(tty)" --stderr "$(tty)" --args --dev-say "write a short story in this document"
+```
+
+- `--dev-screen` prints what the model would be shown of the window in front. `--dev-picture FILE` also saves the picture. Neither needs a model or touches anything.
+- `--dev-say WORDS` carries out a request and prints each step and the journal.
+- `--dev-wait SECONDS` is the time to bring the right window to the front, 3 if left out.
+- `open` matters: started from Terminal directly, the app would have Terminal's permissions.
+
 ## Prompt layout
 
 1. System prompt and examples: byte-identical for a given app version.
@@ -115,7 +149,7 @@ What the person wants remembered stands at the end of block 2 as `MEMORY` lines,
 | **Lessons** | The person does each step and Tip points at it. The takeover watch is off. What nobody asked for is never pointed at, whatever "Ask me" says. The end is proven like that of any other task | `session/teach.rs`, `lesson.rs` |
 | **Memory** | Only the person's own words become a note, cut out of the sentence they said. A note says who or what is meant and never asks for a step. In the middle of a task it is kept at once, and only the rest is a correction | `memory.rs`, `session/keep.rs` |
 | **Routines** | Learnt from what was done. Each step finds its control in the live window and passes the same gate as any other. At the first one that does not fit, the model takes over. A wait keeps its place, and nothing behind it is done before its time | `routine.rs`, `session/replay.rs` |
-| **Languages** | The language comes with the words, spoken or typed, and belongs to that one request. Typed words that could be in several count as the Mac's first language | `route.rs`, `app/src/agent/tongues.rs` |
+| **Languages** | The language comes with the words, spoken or typed, and belongs to that one request. Typed words that could be in several count as the Mac's first language. Whoever speaks only English to Tip has a second recogniser beside Apple's, and one text is made of both | `route.rs`, `app/src/agent/tongues.rs` |
 
 - **One order for reading a request**, in `route.rs`, for final words, for answers begun early and for early commands.
 - **Stop ends everything**: the step, the waits, the lesson and the drawing. Work that has turned into waiting less than a second ago counts as work, because nobody presses faster than that. Closing the hollow later leaves waits alone.

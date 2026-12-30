@@ -1,5 +1,7 @@
 // The complete interface between the web UI and Rust. The Rust side mirrors these names exactly.
 
+import type { Moment } from "../onboarding/moments.ts";
+
 export type Phase = "resting" | "listening" | "thinking" | "driving" | "asking" | "yielded" | "done" | "stuck";
 export type Risk = "observe" | "reversible" | "recoverable" | "external" | "hand_off" | "refuse";
 export interface Point { x: number; y: number }
@@ -111,10 +113,6 @@ export interface Hardware {
   free_disk_gb: number;
   macos: string;
   supported: boolean;
-  /** Its fast engine runs on this Mac. */
-  engine_modes: boolean;
-  /** One plain sentence on what to expect on this Mac. */
-  expectation: string;
 }
 
 export interface Model {
@@ -125,6 +123,8 @@ export interface Model {
   source: string;
   license: string;
   download_bytes: number;
+  /** How much more room the rest of it needs on this disk, next to what macOS keeps for itself. */
+  missing_bytes: number;
   memory_gb: number;
   recommended: boolean;
   fits: boolean;
@@ -139,7 +139,12 @@ export interface DownloadProgress {
   done_bytes: number;
   total_bytes: number;
   bytes_per_second: number;
-  error: string | null;
+  /**
+   * Why nothing arrives, while that is so. Rust goes on by itself: `full` once there is room, `offline` when the internet is
+   * back, `broken` and `refused` after a while, and `costly` with a better connection than a phone's, or with a yes.
+   * `damaged`: this copy of the app has to be installed again.
+   */
+  trouble: "full" | "offline" | "broken" | "refused" | "damaged" | "costly" | null;
 }
 
 /** `stopped` is normal: the chosen model starts with the next request. */
@@ -171,7 +176,8 @@ export interface HistoryItem {
 export type TextSize = "normal" | "large" | "larger";
 /** `surprises`: only before something final that the person did not ask for. `always`: before anything final. */
 export type AskMe = "never" | "surprises" | "always";
-export type Page = "activity" | "routines" | "memory" | "apps" | "settings";
+/** The last two are Settings with the box about Tippamitt open, for everybody and for support. */
+export type Page = "activity" | "routines" | "memory" | "apps" | "settings" | "about" | "support";
 /** The languages of the interface. */
 export type Tongue = "en" | "he" | "es" | "fr" | "de" | "ja";
 
@@ -201,10 +207,14 @@ export interface SpeechLanguage { code: string; name: string; state: "ready" | "
 
 export interface Settings {
   shortcut: string;
+  /** What woke Tip until something else on this Mac turned out to use it. Null once the person has picked one. */
+  shortcut_before: string | null;
   /** The microphone stays open between requests, and the end of each one is detected. It closes after half a minute of silence. */
   hands_free: boolean;
   spoken_replies: boolean;
   sounds: boolean;
+  /** In the tour. */
+  music: boolean;
   ask_me: AskMe;
   /** For both windows. */
   text_size: TextSize;
@@ -248,7 +258,8 @@ export interface Bridge {
 
   hardware(): Promise<Hardware>;
   models(): Promise<Model[]>;
-  downloadModel(id: string): Promise<void>;
+  /** On a connection that costs the person something it waits for a better one, unless they want it `anyway`. */
+  downloadModel(id: string, anyway: boolean): Promise<void>;
   pauseDownload(id: string): Promise<void>;
   cancelDownload(id: string): Promise<void>;
   activateModel(id: string): Promise<void>;
@@ -275,16 +286,23 @@ export interface Bridge {
 
   speechLanguages(): Promise<SpeechLanguage[]>;
 
+  /** Something that can be heard. Whether it is, the Mac and the settings decide. */
+  moment(moment: Moment): Promise<void>;
+
   settings(): Promise<Settings>;
   saveSettings(patch: Partial<Settings>): Promise<Settings>;
   /** Of the app, such as "1.0.2". */
   version(): Promise<string>;
 
   notch(): Promise<Notch | null>;
-  /** The companion asks for its window to be this big. Call once per layout change, never per frame. */
+  /** How big the hollow is, or is going to be in a moment. Only there does its window take the mouse. Call once per layout change, never per frame. */
   resizeCompanion(width: number, height: number): Promise<void>;
   showMainWindow(page?: Page): Promise<void>;
   finishOnboarding(): Promise<void>;
+  /** The page of System Settings that says what fills the disk. */
+  openStorage(): Promise<void>;
+  /** Quits, and macOS opens Tippamitt again. A permission for the screen only counts from then on. */
+  restart(): Promise<void>;
   /** Removes models, settings, history and permissions after a native confirmation. */
   uninstall(): Promise<void>;
 }

@@ -344,11 +344,15 @@ mod tests {
         let mut voice = PhononSynthesizer::start().unwrap();
         // Holds the worker until both texts are in line.
         let (go, wait) = channel::<()>();
+        let (begins, begun) = channel::<()>();
         let slow: Otherwise = Box::new(move || {
+            let _ = begins.send(());
             let _ = wait.recv();
             Err(VoiceError::Stopped)
         });
         let _first = voice.render("One.", slow).unwrap();
+        // Otherwise the stop may come before the first one, and nobody would wait.
+        begun.recv().unwrap();
         let second = voice.render("Two.", otherwise(0.5)).unwrap();
         voice.stop();
         go.send(()).unwrap();

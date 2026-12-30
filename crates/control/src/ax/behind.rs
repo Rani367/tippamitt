@@ -31,7 +31,9 @@ impl Session {
     /// Without an id only the app is known, and its front window is all there is to read.
     fn look_at(&mut self, id: Option<u32>, deadline: Instant) -> Result<Look, ControlError> {
         let (window, frame, walk) = self.read(id, deadline, true)?;
-        let focus = self.focused();
+        // The keyboard may be in another window of the same app, and is no part of this one.
+        let is_front = self.front_window().is_ok_and(|front| front == window);
+        let focus = self.focused().filter(|_| is_front);
         Ok(self.describe_all(&window, frame, &walk, focus.as_ref()))
     }
 }

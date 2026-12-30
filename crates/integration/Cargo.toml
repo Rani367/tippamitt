@@ -17,6 +17,7 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 policy.workspace = true
 serde_json.workspace = true
+sound = { path = "../sound" }
 tempfile = "3"
 tokio.workspace = true
 voice = { path = "../voice" }
