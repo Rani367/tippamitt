@@ -6,8 +6,8 @@
     python effects.py check       measures the finished files
 
 All of them happen in one place: the hollow, a very small wooden room. Tip wears knitted mittens, so nothing that he
-touches has a hard edge: `mitten` takes the top off every tap. Notes come from d e f# a b, so that they fit any of the
-music. Nothing is played through the speakers.
+touches has a hard edge: `mitten` takes the top off every tap. Notes come from f g a c d, which
+belong to every key of the music: F major, D minor and B flat major. Nothing is played through the speakers.
 """
 import dataclasses
 import functools
@@ -31,7 +31,7 @@ for _name, _i in list(band.INST.items()):
 # Some tongues of the kalimba start flat and rise into their note, which matters when only the start is played.
 # Two takes that waver are left out, and the others are helped by this many cents, by recorded key.
 band.bank()["kalimba"]["zones"] = [z for z in band.bank()["kalimba"]["zones"] if z["key"] not in ("kalimba-0-71-2.npy", "kalimba-0-63-7.npy")]
-HELP = {66: 6, 68: 7, 71: 8}
+HELP = {66: 6, 68: 7, 71: 8, 78: -8}
 
 # ------------------------------------------------------------------------------------------- playing
 
@@ -297,9 +297,9 @@ def six(name, count):
 
 @effect(-21.5, duration=0.35)
 def listening():
-    """An ear goes up: d, a. It stays open, because a question follows."""
+    """An ear goes up: f, c. It stays open, because a question follows."""
     t = Take(0.8)
-    for at, low, high, v, end in ((0, "d4", "d5", -12, 0.09), (0.119, "a4", "a5", -10, 0.185)):
+    for at, low, high, v, end in ((0, "f4", "f5", -12, 0.09), (0.119, "c5", "c6", -10, 0.185)):
         t.note(at, "kalimba", high, v - 5, until=end, damp=0.035, mitten=1950)
         t.note(at, "marimba", low, v, until=end, damp=0.04, mitten=1900)
     return t
@@ -307,11 +307,11 @@ def listening():
 
 @effect(-25)
 def heard():
-    """A nod. The a of the ear comes home to d."""
+    """A nod. The c of the ear comes home to f."""
     t = Take(0.9)
-    t.note(0, "kalimba", "d5", -12, until=0.2, damp=0.09, mitten=2400)
-    t.note(0, "marimba", "d4", -9, until=0.26, damp=0.1)
-    t.wood(0, "drumsoft", -13, tune="d3", mitten=900)
+    t.note(0, "kalimba", "f5", -12, until=0.2, damp=0.09, mitten=2400)
+    t.note(0, "marimba", "f4", -9, until=0.26, damp=0.1)
+    t.wood(0, "drumsoft", -13, tune="f3", mitten=900)
     return t
 
 
@@ -319,10 +319,10 @@ def heard():
 def thinking():
     """Two close thoughts, then a pause before the third. Quiet strings keep the space between them alive."""
     t = Take(4.2, 3)
-    for at, q, end, v in ((0, "b4", 1.06, -14), (0.49, "f#4", 2.04, -15), (1.9, "a4", 2.78, -16)):
+    for at, q, end, v in ((0, "d5", 1.06, -14), (0.49, "a4", 2.04, -15), (1.9, "c5", 2.78, -16)):
         t.note(at, "marimba", q, v, until=end, damp=0.24, mitten=1550)
         t.note(at, "harp", q, v - 3, until=end, damp=0.23, mitten=1550)
-    t.line("viola", [(0.09, 2.74, "f#3")], [(0, -32), (1.17, -22), (1.8, -24), (2.7, -33)], 1200)
+    t.line("viola", [(0.09, 2.74, "a3")], [(0, -32), (1.17, -22), (1.8, -24), (2.7, -33)], 1200)
     for at, v in ((1.18, -24), (1.32, -28)):
         t.wood(at, "log", v, shift=-4, until=at + 0.05, mitten=1200)
     return t
@@ -345,11 +345,11 @@ def step(i):
 def heads_up():
     """Leave the fifth and ninth in the air. Two seconds from the first touch, including the release."""
     t = Take(2.4, 4)
-    t.wood(0, "drumsoft", -18, tune="d3", until=0.07, mitten=800)
-    for at, q, end, v in ((0, "a3", 1.18, -13), (0.73, "b3", 1.55, -12), (1.36, "e4", 1.85, -11)):
+    t.wood(0, "drumsoft", -18, tune="f3", until=0.07, mitten=800)
+    for at, q, end, v in ((0, "c4", 1.18, -13), (0.73, "d4", 1.55, -12), (1.36, "g4", 1.85, -11)):
         t.note(at, "harp", q, v, until=end, damp=0.19, mitten=2200)
         t.note(at + 0.016, "marimba", q, v - 5, until=end, damp=0.16, mitten=1500)
-    t.line("clarinet", [(0.14, 0.75, "a4"), (0.75, 1.38, "b4"), (1.38, 1.89, "e5")],
+    t.line("clarinet", [(0.14, 0.75, "c5"), (0.75, 1.38, "d5"), (1.38, 1.89, "g5")],
            [(0, -32), (0.7, -29), (1.36, -24), (1.7, -26), (1.9, -31)], 1350)
     t.air(0, 2, "breath", -36, ((0, -26), (1, -8), (1.74, 0), (2, -18)), 0.82, ((0, 650), (1.9, 1450)), 1.15)
     return t
@@ -357,13 +357,13 @@ def heads_up():
 
 @effect(-21.5)
 def sent():
-    """The e resolves by one step. Let the thumb fall first and the top string sing."""
+    """The g resolves by one step. Let the thumb fall first and the top string sing."""
     t = Take(1.8)
-    t.wood(0, "drumsoft", -13, tune="d3", until=0.12, mitten=1050)
-    for at, q, v in ((0, "d3", -13), (0.024, "a3", -15), (0.055, "f#4", -14), (0.105, "d5", -11)):
+    t.wood(0, "drumsoft", -13, tune="f3", until=0.12, mitten=1050)
+    for at, q, v in ((0, "f3", -13), (0.024, "c4", -15), (0.055, "a4", -14), (0.105, "f5", -9)):
         t.note(at, "harp", q, v, until=0.65, damp=0.21, mitten=2500)
-    t.note(0, "marimba", "d4", -12, until=0.57, damp=0.16)
-    t.note(0.105, "kalimba", "d5", -19, until=0.5, damp=0.17, mitten=1750)
+    t.note(0, "marimba", "f4", -12, until=0.57, damp=0.16)
+    t.note(0.105, "kalimba", "f5", -19, until=0.5, damp=0.17, mitten=1750)
     return t
 
 
@@ -371,13 +371,13 @@ def sent():
 def needs_you():
     """One tentative touch and a lifted end to a single breath."""
     t = Take(2)
-    t.note(0, "harp", "a3", -13, until=0.55, damp=0.19, mitten=1900)
-    t.note(0, "marimba", "a4", -18, until=0.22, damp=0.08, mitten=1400)
-    t.say("clarinet", 0.03, ((0, "f#4"), (0.19, "a4"), (0.32, "a4"), (0.56, "b4"), (0.87, "b4")),
+    t.note(0, "harp", "c4", -13, until=0.55, damp=0.19, mitten=1900)
+    t.note(0, "marimba", "c5", -18, until=0.22, damp=0.08, mitten=1400)
+    t.say("clarinet", 0.03, ((0, "a4"), (0.19, "c5"), (0.32, "c5"), (0.56, "d5"), (0.87, "d5")),
           ((0, -24), (0.16, -14), (0.33, -16), (0.52, -12), (0.7, -15), (0.95, -36)),
-          ((0, 0.15), (0.54, 0.39), (0.82, 0.05)), "f#4")
+          ((0, 0.15), (0.54, 0.39), (0.82, 0.05)), "a4")
     t.air(0.02, 0.75, "breath", -36, ((0, -9), (0.4, 0), (0.75, -18)), 0.86)
-    t.note(0.41, "harp", "e4", -19, until=0.83, damp=0.2, mitten=1600)
+    t.note(0.41, "harp", "g4", -19, until=0.83, damp=0.2, mitten=1600)
     return t
 
 
@@ -385,9 +385,9 @@ def needs_you():
 def stopped():
     """Palm down, no upstroke."""
     t = Take(0.7)
-    t.wood(0, "drumsoftlow", -13, tune="d3", until=0.1, damp=0.035, mitten=750)
+    t.wood(0, "drumsoftlow", -13, tune="f3", until=0.1, damp=0.035, mitten=750)
     t.wood(0.084, "log2", -11, shift=-4, until=0.12, mitten=1000)
-    t.note(0.014, "harp", "d4", -11, until=0.105, damp=0.035, mitten=1100)
+    t.note(0.014, "harp", "f4", -11, until=0.105, damp=0.035, mitten=1100)
     t.air(0, 0.15, "beads", -19, ((0, -8), (0.04, 0), (0.15, -24)), 0.52, ((0, 1350), (0.15, 600)))
     return t
 
@@ -397,11 +397,11 @@ def stuck():
     """The acorn slips out of the mittens, and somebody sighs. He does not blame anybody."""
     t = Take(2.2, 2)
     for at, v in ((0, -13), (0.15, -18), (0.235, -22)):
-        t.note(at, "balafon", "a4", v, until=at + 0.05, damp=0.03, mitten=1800)
+        t.note(at, "balafon", "c5", v, until=at + 0.05, damp=0.03, mitten=1800)
         t.wood(at, "drumsoft", v - 3, until=at + 0.07, mitten=800)
-    t.line("viola", [(0.28, 0.67, "b3"), (0.67, 1.24, "a3")], [(0.28, -25), (0.58, -20), (0.8, -22), (1.24, -30)], 1250)
-    t.note(0.26, "harp", "b3", -16, until=0.62, damp=0.15, mitten=1600)
-    t.note(0.67, "harp", "a3", -15, until=1.17, damp=0.2)
+    t.line("viola", [(0.28, 0.67, "d4"), (0.67, 1.24, "c4")], [(0.28, -25), (0.58, -20), (0.8, -22), (1.24, -30)], 1250)
+    t.note(0.26, "harp", "d4", -16, until=0.62, damp=0.15, mitten=1600)
+    t.note(0.67, "harp", "c4", -15, until=1.17, damp=0.2)
     return t
 
 
@@ -410,13 +410,13 @@ def stuck():
 
 @effect(-24)
 def waking():
-    """He stretches: d, a, e, and the eyes are open on f#."""
+    """He stretches: f, c, g, and the eyes are open on a."""
     t = Take(2.6, 5)
-    for at, q, v in ((0, "d4", -10), (0.2, "a4", -10), (0.38, "e5", -10)):
+    for at, q, v in ((0, "f4", -10), (0.2, "c5", -10), (0.38, "g5", -10)):
         t.note(at, "harp", q, v, until=1.2, damp=0.25, mitten=3600)
-    t.note(0, "kalimba", "d4", -14, until=1.1, damp=0.25, mitten=2400)
-    t.note(0.54, "kalimba", "f#5", -15, until=1.25, damp=0.25, mitten=2800)
-    t.note(0.54, "marimba", "d5", -11, until=1.2, damp=0.25)
+    t.note(0, "kalimba", "f4", -14, until=1.1, damp=0.25, mitten=2400)
+    t.note(0.54, "kalimba", "a5", -15, until=1.25, damp=0.25, mitten=2800)
+    t.note(0.54, "marimba", "f5", -11, until=1.2, damp=0.25)
     t.air(0, 0.6, "breath", -35, ((0, -20), (0.42, 0), (0.6, -24)), 1.0, ((0, 800), (0.5, 2200)), 0.6)
     return t
 
@@ -425,26 +425,26 @@ def waking():
 def sleeping():
     """Fold the waking gesture down over an open fifth. The low string stays behind."""
     t = Take(4, 6)
-    for at, q, v in ((0, "b4", -14), (0.29, "a4", -15), (0.69, "f#4", -16), (1.23, "d4", -15)):
+    for at, q, v in ((0, "d5", -14), (0.29, "c5", -15), (0.69, "a4", -16), (1.23, "f4", -15)):
         t.note(at, "harp", q, v, until=1.95, damp=0.35, mitten=1800)
         t.note(at, "kalimba", q, v - 6, until=1.8, damp=0.25, mitten=1750)
-    t.note(0, "harp", "d3", -14, until=2.25, damp=0.33, mitten=1400)
-    t.note(1.23, "marimba", "d3", -14, until=2.1, damp=0.3)
-    t.line("cello", [(0.12, 2.32, "a3")], [(0, -32), (0.83, -24), (1.55, -23), (2.3, -34)], 1100)
+    t.note(0, "harp", "f3", -14, until=2.25, damp=0.33, mitten=1400)
+    t.note(1.23, "marimba", "f3", -14, until=2.1, damp=0.3)
+    t.line("cello", [(0.12, 2.32, "c4")], [(0, -32), (0.83, -24), (1.55, -23), (2.3, -34)], 1100)
     t.air(1.16, 1.24, "breath", -37, ((0, -30), (0.33, 0), (1.24, -30)), 0.85, ((0, 1250), (1.24, 600)), 1.05)
     return t
 
 
 @effect(-25)
 def memory():
-    """An acorn drops into the store, b, d, and a mitten pats it down."""
+    """An acorn drops into the store, d, f, and a mitten pats it down."""
     t = Take(1.4, 7)
-    t.wood(0, "log", -9, tune="d3", until=0.12, damp=0.05, mitten=1500)
-    t.note(0, "balafon", "b4", -14, until=0.05, damp=0.03, mitten=2200)
-    t.note(0.075, "kalimba", "b4", -13, until=0.17, damp=0.06, mitten=2600)
-    t.note(0.165, "kalimba", "d5", -9, until=0.52, damp=0.12, mitten=2600)
-    t.note(0.165, "marimba", "d4", -12, until=0.52, damp=0.12)
-    t.wood(0.46, "drumsoft", -21, tune="d3", until=0.56, mitten=800)
+    t.wood(0, "log", -9, tune="f3", until=0.12, damp=0.05, mitten=1500)
+    t.note(0, "balafon", "d5", -14, until=0.05, damp=0.03, mitten=2200)
+    t.note(0.075, "kalimba", "d5", -13, until=0.17, damp=0.06, mitten=2600)
+    t.note(0.165, "kalimba", "f5", -9, until=0.52, damp=0.12, mitten=2600)
+    t.note(0.165, "marimba", "f4", -12, until=0.52, damp=0.12)
+    t.wood(0.46, "drumsoft", -21, tune="f3", until=0.56, mitten=800)
     return t
 
 
@@ -456,8 +456,8 @@ def tick():
     """Two strokes of a pencil: a short one down, and a small bright one up."""
     t = Take(0.6, 8)
     t.air(0, 0.05, "beads", -11, ((0, -4), (0.015, 0), (0.05, -20)), 0.8, ((0, 2600), (0.05, 1700)), 0.5)
-    t.note(0.055, "balafon", "d5", -11, until=0.1, damp=0.04, mitten=2600)
-    t.note(0.055, "kalimba", "d5", -16, until=0.13, damp=0.05, mitten=2600)
+    t.note(0.055, "balafon", "f5", -11, until=0.1, damp=0.04, mitten=2600)
+    t.note(0.055, "kalimba", "f5", -16, until=0.13, damp=0.05, mitten=2600)
     return t
 
 
@@ -465,7 +465,7 @@ def tick():
 def button():
     t = Take(0.6)
     t.wood(0, "block3", -12, shift=-8, until=0.055, mitten=1600)
-    t.note(0.018, "marimba", "d4", -13, until=0.088, damp=0.034, mitten=1100)
+    t.note(0.018, "marimba", "f4", -13, until=0.088, damp=0.034, mitten=1100)
     return t
 
 
@@ -473,9 +473,9 @@ def button():
 def switch(i):
     """The pin and the catch. Leave time to hear which way it travelled."""
     t = Take(0.6)
-    for at, q in zip((0, 0.105), ("a3", "d5") if i == 0 else ("d5", "d4")):
+    for at, q in zip((0, 0.105), ("c4", "f5") if i == 0 else ("f5", "f4")):
         t.note(at, "marimba", q, -11, until=at + 0.039, damp=0.026, mitten=1750)
-        t.wood(at, "block" if q == "d5" else "log2", -19, shift=-5, until=at + 0.045, mitten=1300)
+        t.wood(at, "block" if q == "f5" else "log2", -19, shift=-5, until=at + 0.045, mitten=1300)
     return t
 
 
@@ -486,7 +486,7 @@ def switch(i):
 def page(i):
     """Three steps on tiptoe, and the leaves he brushes past."""
     t = Take(1.3, 20 + i)
-    for at, q, v in zip((0, 0.092, 0.197), ("d4", "f#4", "a4") if i == 0 else ("a4", "f#4", "d4"), (-12, -11, -9) if i == 0 else (-10, -11, -11)):
+    for at, q, v in zip((0, 0.092, 0.197), ("f4", "a4", "c5") if i == 0 else ("c5", "a4", "f4"), (-12, -11, -9) if i == 0 else (-10, -11, -11)):
         t.note(at, "viola.pizz", q, v, until=at + 0.22, damp=0.08, mitten=2600)
         t.note(at, "marimba", q, v - 3, until=at + 0.2, damp=0.08)
     way = ((0, 1100), (0.4, 2600)) if i == 0 else ((0, 2600), (0.4, 1100))
@@ -499,7 +499,7 @@ def paw(i):
     """Weight comes first, then a little give underfoot."""
     t = Take(0.6, 30 + i)
     t.wood(0, "drumsoftlow", -13, shift=[1, -2, -1, 3][i], until=0.065, damp=0.036, mitten=750)
-    t.note(0.018, "marimba", ["e4", "f#4", "e4", "d4"][i], -14, until=0.066, damp=0.03, mitten=950)
+    t.note(0.018, "marimba", ["g4", "a4", "g4", "f4"][i], -14, until=0.066, damp=0.03, mitten=950)
     t.air(0.012, 0.14, "beads", -23, ((0, -12), (0.055, 0), (0.14, -22)), 0.45, ((0, 950 + 80 * i),), 1.0)
     return t
 
@@ -520,9 +520,9 @@ def bark(i):
 def leap():
     """He pushes off, spreads the skin between wrist and ankle, and is gone after 1.25 s."""
     t = Take(1.8, 9)
-    t.wood(0, "drumsoftlow", -11, tune="d3", until=0.12, mitten=900)
-    t.wood(0, "log", -13, shift=5, until=0.1, mitten=1200)
-    for k, (q, v) in enumerate((("d4", -20), ("a4", -18), ("d5", -20), ("f#5", -23))):
+    t.wood(0, "drumsoftlow", -11, tune="f3", until=0.12, mitten=900)
+    t.wood(0, "log", -13, shift=6, until=0.1, mitten=1200)
+    for k, (q, v) in enumerate((("f4", -20), ("c5", -18), ("f5", -20), ("a5", -23))):
         t.note(0.05 + 0.068 * k, "harp", q, v, until=0.95, damp=0.2, mitten=3200)
     t.air(0.02, 1.3, "breath", -19, ((0, -24), (0.16, -8), (0.5, 0), (0.85, -7), (1.3, -38)), 0.8, ((0, 450), (0.55, 1190), (1.3, 2150)), 1.18)
     t.air(0.0, 0.35, ("shells", "beads"), -23, ((0, -6), (0.08, 0), (0.35, -24)), 0.55, ((0, 1800),), 0.6)
@@ -531,15 +531,16 @@ def leap():
 
 @effect(-22)
 def landing():
-    """Two feet in the hollow, the whole tree hums d, and a leaf settles."""
+    """Two feet in the hollow, the whole tree hums f, and a leaf settles. The c lies low, to keep the
+    chord darker than that of `sent`."""
     t = Take(2.0, 11)
-    t.wood(0, "drumsoftlow", -8, tune="d3", until=0.2, damp=0.06, mitten=900)
-    t.wood(0, "log", -10, tune="d3", until=0.25, damp=0.08, mitten=1500)
+    t.wood(0, "drumsoftlow", -8, tune="f3", until=0.2, damp=0.06, mitten=900)
+    t.wood(0, "log", -10, tune="f3", until=0.25, damp=0.08, mitten=1500)
     t.wood(0.097, "drumsoft", -8, mitten=900)
-    for at, q, v in ((0.0, "d4", -10), (0.02, "a4", -11), (0.05, "f#4", -15)):
+    for at, q, v in ((0.0, "f4", -10), (0.02, "c4", -11), (0.05, "a4", -15)):
         t.note(at, "harp", q, v, until=0.7, damp=0.22, mitten=3200)
-    t.note(0.0, "kalimba", "d5", -16, until=0.6, damp=0.2, mitten=2600)
-    t.note(0, "marimba", "d4", -12, until=0.7, damp=0.2)
+    t.note(0.0, "kalimba", "f5", -16, until=0.6, damp=0.2, mitten=2600)
+    t.note(0, "marimba", "f4", -12, until=0.7, damp=0.2)
     t.air(0.05, 0.6, ("shells", "beads"), -26, ((0, -6), (0.07, 0), (0.28, -14), (0.36, -9), (0.6, -28)), 0.5, ((0, 2300), (0.6, 1300)), 0.6)
     return t
 
@@ -563,9 +564,9 @@ def leaf(i):
 def tip_hello():
     """Two syllables, a little breath between them."""
     t = Take(1.0, 60)
-    t.say("clarinet", 0, ((0, "e4"), (0.1, "f#4"), (0.17, "f#4"), (0.26, "a4"), (0.36, "b4"), (0.55, "a4")),
+    t.say("clarinet", 0, ((0, "g4"), (0.1, "a4"), (0.17, "a4"), (0.26, "c5"), (0.36, "d5"), (0.55, "c5")),
           ((0, -15), (0.08, -10), (0.17, -25), (0.27, -11), (0.36, -9), (0.57, -35)),
-          ((0, 0.1), (0.08, 0.55), (0.17, 0.0), (0.3, 0.8), (0.55, 0.05)), "f#4")
+          ((0, 0.1), (0.08, 0.55), (0.17, 0.0), (0.3, 0.8), (0.55, 0.05)), "a4")
     t.air(0, 0.45, "breath", -30, ((0, -10), (0.18, 0), (0.45, -26)), 0.8)
     return t
 
@@ -574,9 +575,9 @@ def tip_hello():
 def tip_curious():
     """Hm? Down a little, and up with the ears."""
     t = Take(1.0, 61)
-    t.say("clarinet", 0, ((0, "f#4"), (0.16, "e4"), (0.26, "f#4"), (0.42, "b4"), (0.5, 71.35)),
+    t.say("clarinet", 0, ((0, "a4"), (0.16, "g4"), (0.26, "a4"), (0.42, "d5"), (0.5, 74.35)),
           ((0, -10), (0.1, -7), (0.24, -8), (0.4, -6), (0.52, -28)),
-          ((0, 0.05), (0.2, 0.1), (0.4, 0.75), (0.52, 0.7)), "f#4")
+          ((0, 0.05), (0.2, 0.1), (0.4, 0.75), (0.52, 0.7)), "a4")
     t.air(0, 0.45, "breath", -31, ((0, -6), (0.1, 0), (0.45, -20)), 0.9)
     return t
 
@@ -585,9 +586,9 @@ def tip_curious():
 def tip_pleased():
     """A soft chuckle. The third pulse barely escapes."""
     t = Take(1.1, 62)
-    t.say("flute", 0, ((0, "a4"), (0.075, "b4"), (0.15, "a4"), (0.24, "b4"), (0.32, "a4"), (0.43, "a4"), (0.59, "f#4")),
+    t.say("flute", 0, ((0, "c5"), (0.075, "d5"), (0.15, "c5"), (0.24, "d5"), (0.32, "c5"), (0.43, "c5"), (0.59, "a4")),
           ((0, -15), (0.07, -9), (0.15, -25), (0.235, -12), (0.33, -23), (0.41, -17), (0.6, -35)),
-          ((0, 0.2), (0.08, 0.8), (0.15, 0.1), (0.24, 1), (0.31, 0.2), (0.42, 0.5), (0.6, 0.1)), "b4")
+          ((0, 0.2), (0.08, 0.8), (0.15, 0.1), (0.24, 1), (0.31, 0.2), (0.42, 0.5), (0.6, 0.1)), "d5")
     t.air(0, 0.55, "breath", -27, ((0, -8), (0.09, 0), (0.17, -12), (0.26, 0), (0.34, -12), (0.43, -3), (0.55, -25)))
     return t
 
@@ -596,9 +597,9 @@ def tip_pleased():
 def tip_sorry():
     """Oh. The head goes down, and the mitten closes."""
     t = Take(1.2, 63)
-    t.say("clarinet", 0, ((0, "f#4"), (0.09, 66.4), (0.29, "e4"), (0.49, "d4"), (0.76, "b3")),
+    t.say("clarinet", 0, ((0, "a4"), (0.09, 69.4), (0.29, "g4"), (0.49, "f4"), (0.76, "d4")),
           ((0, -11), (0.12, -7), (0.34, -10), (0.52, -10), (0.82, -30)),
-          ((0, 0.2), (0.12, 0.6), (0.4, 0.28), (0.82, 0.0)), "e4")
+          ((0, 0.2), (0.12, 0.6), (0.4, 0.28), (0.82, 0.0)), "g4")
     t.air(0.19, 0.64, "breath", -28, ((0, -12), (0.28, 0), (0.64, -20)), 0.64)
     return t
 
@@ -609,7 +610,7 @@ def tip_asleep():
     t = Take(3.4, 64)
     t.air(0, 0.95, "breath", -24, ((0, -12), (0.55, 0), (0.95, -26)), 0.8, ((0, 800), (0.9, 1450)), 1.18)
     t.air(1.06, 1.56, "breath", -23, ((0, -34), (0.28, 0), (1.5, -32)), 0.74, ((0, 1000), (1.5, 600)), 1.25)
-    t.say("clarinet", 1.14, ((0, "f#4"), (0.3, "e4"), (1.0, "d4")), ((0, -20), (0.22, -10), (0.6, -13), (1.05, -34)), ((0, 0.25), (0.3, 0.2), (1.05, 0)), "f#4")
+    t.say("clarinet", 1.14, ((0, "a4"), (0.3, "g4"), (1.0, "f4")), ((0, -20), (0.22, -10), (0.6, -13), (1.05, -34)), ((0, 0.25), (0.3, 0.2), (1.05, 0)), "a4")
     return t
 
 

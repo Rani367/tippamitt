@@ -6,6 +6,8 @@ use crate::{
     mixer::{Desk, Mixer},
 };
 
+mod composer;
+
 /// A bar that is not a whole number of samples, as in real music.
 const BAR: f64 = 36_000.4;
 const BARS: u32 = 4;
@@ -113,13 +115,14 @@ impl Stage {
 
     /// Bar lines of what began at this sample.
     fn line(begins: u64, number: u64) -> u64 {
-        begins + (BAR * f64::from(BARS)).round() as u64 / u64::from(BARS) * number
+        let round = (BAR * f64::from(BARS)).round();
+        begins + (round * number as f64 / f64::from(BARS)).round() as u64
     }
 }
 
 /// Everything is heard alone from here on.
 fn settled(at: u64) -> u64 {
-    at + u64::from(RING) + 10
+    at + u64::from(OVERLAP) + 10
 }
 
 /// Goes from one stop to another in the middle of a bar, and returns the sample at which the lift began.
@@ -132,13 +135,14 @@ fn climb(stage: &mut Stage, from: usize, to: usize, lift: i16) {
     assert!(stage.go(to));
     stage.play_until(asked + 400_000);
 
-    // The loop goes on to the next line, and not one sample further alone.
+    // The loop goes on to the next line, and makes room for the lift just before it.
     let round = (BAR * f64::from(BARS)).round() as u64;
     let line = begins + round + (3.0 * round as f64 / f64::from(BARS)).round() as u64;
     assert!(line > asked && line < asked + BAR.ceil() as u64);
-    let place = ((line - 1 - begins) % round) as usize % PLACES;
-    assert_eq!(stage.at(line - 1), (99 + from as i16 + 1, place));
-    // The lift begins there. Its own first samples are the first ones that anybody hears of it.
+    let last = line - u64::from(EASE) - 1;
+    let place = ((last - begins) % round) as usize % PLACES;
+    assert_eq!(stage.at(last), (100 + from as i16, place));
+    // The lift begins there, and has the place to itself before its first beat.
     let later = settled(line);
     assert_eq!(
         stage.at(later),
@@ -161,7 +165,7 @@ fn a_loop_goes_round_without_a_seam() {
     assert!(stage.go(0));
     let round = (BAR * f64::from(BARS)).round() as u64;
     stage.play_until(AHEAD + 4 * round);
-    for sample in AHEAD + u64::from(RISE)..stage.now() {
+    for sample in AHEAD + u64::from(OVERLAP)..stage.now() {
         let place = ((sample - AHEAD) % round) as usize;
         assert_eq!(stage.at(sample), (100, place % PLACES), "sample {sample}");
     }
@@ -173,7 +177,7 @@ fn every_way_goes_over_a_lift_at_the_next_bar_line() {
     for (from, to, lift) in [
         (0, 1, 1),
         (2, 3, 3),
-        (3, 2, 3),
+        (3, 2, 2),
         (1, 0, 1),
         (0, 5, 5),
         (5, 0, 1),
@@ -212,12 +216,102 @@ fn a_new_goal_during_a_lift_waits_for_its_next_line() {
     stage.go(4);
     stage.play_until(line + 400_000);
     let next = line + BAR.round() as u64;
-    assert_eq!(stage.at(next - 1), (201, BAR.round() as usize % PLACES - 1));
+    let last = BAR.round() as usize - EASE as usize - 1;
+    assert_eq!(stage.at(line + last as u64), (201, last % PLACES));
     // The fourth lift has one bar, and then the fifth loop begins.
     let home = next + BAR.round() as u64;
     assert_eq!(stage.at(home - 1).0, 204);
     let later = settled(home);
     assert_eq!(stage.at(later), (104, (later - home) as usize % PLACES));
+}
+
+#[test]
+fn who_comes_too_late_for_a_line_leaves_at_the_next_one() {
+    // The planner is asked between two blocks, so these are the last block before the limit and the first one after it.
+    let line = Stage::line(AHEAD, 3);
+    let limit = line - u64::from(EASE) - AHEAD;
+    for (asked, leaves) in [
+        (limit - limit % 256, line),
+        (limit - limit % 256 + 256, Stage::line(AHEAD, 4)),
+        (line - 200, Stage::line(AHEAD, 4)),
+    ] {
+        let mut stage = Stage::new(pieces());
+        stage.go(1);
+        stage.play_until(asked);
+        stage.go(2);
+        stage.play_until(leaves + 20_000);
+        let round = Stage::line(0, u64::from(BARS));
+        for sample in AHEAD + u64::from(OVERLAP)..leaves - u64::from(EASE) {
+            let place = ((sample - AHEAD) % round) as usize % PLACES;
+            assert_eq!(stage.at(sample), (101, place), "asked at {asked}: {sample}");
+        }
+        let alone = settled(leaves);
+        assert_eq!(stage.at(alone), (202, (alone - leaves) as usize));
+    }
+}
+
+#[test]
+fn a_change_of_mind_under_way_never_cuts_off_what_has_begun() {
+    let (line, bar) = (Stage::line(AHEAD, 1), BAR.round() as u64);
+    // From the second stop to the third, over a lift of one bar, and then somewhere else.
+    let changed = |asked: u64, to: usize| {
+        let mut stage = Stage::new(pieces());
+        stage.go(1);
+        stage.play_until(2_000);
+        stage.go(2);
+        stage.play_until(asked);
+        stage.go(to);
+        stage.play_until(line + 300_000);
+        stage
+    };
+    // The old loop has begun to go. It does not come back, and the way back has its own lift.
+    let stage = changed(line - 5_000, 1);
+    assert_eq!(stage.at(settled(line)).0, 202);
+    assert_eq!(stage.at(settled(line + bar)).0, 201);
+    // The first lift has two bars.
+    assert_eq!(stage.at(settled(line + 3 * bar)).0, 101);
+
+    // Too late for the end of the lift: the loop comes, and is left again after its first bar.
+    let home = line + bar;
+    let stage = changed(home - 5_000, 3);
+    assert_eq!(stage.at(settled(home)).0, 102);
+    assert_eq!(stage.at(home + bar - u64::from(EASE) - 300).0, 102);
+    let left = settled(home + bar);
+    assert_eq!(stage.at(left).0, 203);
+
+    // Both ways over the first lift are the same, so nobody hears it twice.
+    let mut stage = Stage::new(pieces());
+    stage.go(0);
+    stage.play_until(2_000);
+    stage.go(1);
+    stage.play_until(line + 9_000);
+    stage.go(0);
+    stage.play_until(line + 300_000);
+    let home = line + (2.0 * BAR).round() as u64;
+    assert_eq!(stage.at(home - 1).0, 201);
+    let later = settled(home);
+    assert_eq!(stage.at(later), (100, (later - home) as usize));
+}
+
+#[test]
+fn a_lift_that_still_rings_goes_with_everything_else() {
+    let mut stage = Stage::new(pieces());
+    stage.go(1);
+    stage.play_until(2_000);
+    stage.go(2);
+    // The second lift has one bar and rings on over the third loop.
+    stage.play_until(Stage::line(AHEAD, 2) + 500);
+    stage.go(3);
+    let (now, mut orders) = (stage.now(), Vec::new());
+    stage.score.hush(now, 100, &mut orders);
+    stage.order(orders);
+    stage.play_until(now + 5_000);
+    assert_ne!(stage.out[now as usize], [0.0, 0.0]);
+    assert!(
+        stage.out[now as usize + 100..]
+            .iter()
+            .all(|f| *f == [0.0; 2])
+    );
 }
 
 #[test]
@@ -286,7 +380,7 @@ fn a_stop_without_music_is_quiet_and_a_missing_lift_is_left_out() {
     stage.play_until(150_000);
     assert!(stage.go(1));
     let asked = stage.now();
-    stage.play_until(asked + BAR.ceil() as u64 + u64::from(RING) + 100);
+    stage.play_until(asked + BAR.ceil() as u64 + u64::from(EASE + OVERLAP) + 100);
     assert_eq!(
         stage.at(stage.now() - 1).0,
         101,

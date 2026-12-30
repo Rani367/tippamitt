@@ -377,6 +377,14 @@ impl Worker {
         }
     }
 
+    /// For what cannot wait for the next look.
+    fn look_now(&mut self) {
+        if self.looked.is_none_or(|at| at.elapsed() > OLD) {
+            let facts = self.helper.surroundings.look();
+            self.know(facts);
+        }
+    }
+
     fn know(&mut self, facts: Facts) {
         self.rules.facts = facts;
         (self.looked, self.is_looking) = (Some(Instant::now()), false);
@@ -410,6 +418,8 @@ impl Worker {
         if self.line.is_some() {
             return true;
         }
+        // Otherwise it opens in silence, and the first notes of the tour are lost while the music comes back.
+        self.look_now();
         let (mixer, desk, played) = Mixer::new();
         if let Err(e) = self.output.open(mixer) {
             tracing::warn!("no sounds: {e}");
@@ -513,10 +523,7 @@ impl Worker {
         if !self.rules.is_on || self.library.entry(cue.takes()[0]).is_none() {
             return false;
         }
-        if self.looked.is_none_or(|at| at.elapsed() > OLD) {
-            let facts = self.helper.surroundings.look();
-            self.know(facts);
-        }
+        self.look_now();
         let name = self.dice.pick(cue);
         let heard = self.heard(name);
         let judge = |rules: &Rules| rules.judge(cue, heard, asked, Instant::now());

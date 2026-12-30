@@ -52,7 +52,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] 120 frames per second on this Mac, watched on a real display. No work at rest.
   - Open.
 - [ ] Sounds heard and judged. Reduce Motion, larger text, keyboard and VoiceOver tried by hand.
-  - Shown with a pretended loudspeaker: one sound at a time, no clicks, silence in calls and while somebody speaks, and that Tip does not take his own sounds for a person, with the real files in pretended rooms. Open: a real loudspeaker, a real room, and the music, which is being composed. Open: the rest of this line.
+  - Shown with a pretended loudspeaker: one sound at a time, no clicks, silence in calls and while somebody speaks, and that Tip does not take his own sounds for a person, with the real files in pretended rooms. The music of the tour is in the app and is joined as its composer joined it: every stop left after each of its twelve bars, sample by sample against the composer's own way, and the largest difference is 89 dB below full. Only the leap differs, because it does not wait for a bar line. The pitched sounds are now in the key of the music. Open: a real loudspeaker, a real room, and somebody who listens to the moved sounds and to both together. Its composer still hears a little stiffness in the clarinet on the way from the third stop to the fourth. Open: the rest of this line.
 - [ ] Real app icons, and no placeholder content anywhere.
   - The app sends real icons, and nobody has seen them on the page yet.
 
