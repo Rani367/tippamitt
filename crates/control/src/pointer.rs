@@ -161,10 +161,9 @@ fn arrow_layer() -> Retained<CALayer> {
 
 /// The layers on one display. Their origin is its top-left corner.
 pub(crate) struct Scene {
-    /// For the view. AppKit turns it as it likes, and takes back a flip that was set on it.
+    /// For the view. AppKit takes back a flip that is set on it, so it holds one layer that counts from the top, and
+    /// everything is drawn in that one.
     pub root: Retained<CALayer>,
-    /// Counts from the top, and holds everything that is drawn.
-    pub top: Retained<CALayer>,
     size: Rect,
     arrow: Retained<CALayer>,
     /// Takes the place of the arrow's picture for the moment of the click.
@@ -231,7 +230,6 @@ impl Scene {
         }
         Self {
             root,
-            top,
             size,
             arrow: pointer,
             pat: mitt.map(|m| Mitt::sharp(&m.pat, scale).clone()),

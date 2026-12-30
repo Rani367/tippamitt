@@ -349,10 +349,11 @@ fn a_view_shows_the_target_where_it_is(main: MainThreadMarker) {
     let view = scene.view(main);
     let shown = view.layer().expect("the view has our layer");
     assert!(!shown.isGeometryFlipped() && !view.isFlipped());
+    // SAFETY: nobody else changes the layers.
+    let drawn = unsafe { shown.sublayers() }.expect("everything is drawn in one layer");
+    let top = drawn.objectAtIndex(0);
     for (x, y) in [(300.0, 200.0), (0.0, 0.0), (1512.0, H)] {
-        let at = scene
-            .top
-            .convertPoint_toLayer(CGPoint::new(x, y), Some(&shown));
+        let at = top.convertPoint_toLayer(CGPoint::new(x, y), Some(&shown));
         assert_eq!((at.x, at.y), (x, H - y), "views count from the bottom");
     }
 }
