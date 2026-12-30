@@ -41,8 +41,8 @@ pub struct Person {
     pub words: &'static str,
     /// Time the recogniser takes for the final text. `None` means that it never comes.
     pub thinking: Option<Duration>,
-    /// macOS does not let the app use the microphone.
-    pub refused: bool,
+    /// Why no microphone opens.
+    pub fault: Option<VoiceError>,
     /// The microphone is open.
     pub recording: bool,
     /// How often it was opened, by anything.
@@ -68,8 +68,8 @@ struct Microphone {
 impl AudioInput for Microphone {
     fn open(&mut self, _: Leave) -> Result<InputFormat, VoiceError> {
         let mut person = self.person.lock().unwrap();
-        if person.refused {
-            return Err(VoiceError::MicrophoneDenied);
+        if let Some(fault) = person.fault.clone() {
+            return Err(fault);
         }
         person.recording = true;
         person.opened += 1;
@@ -121,7 +121,9 @@ impl Recognizer for Ear {
         self.0.lock().unwrap().is_loaded = false;
     }
     fn begin(&mut self, names: &[String]) -> Result<Box<dyn Utterance>, VoiceError> {
-        self.0.lock().unwrap().names = names.to_vec();
+        let mut person = self.0.lock().unwrap();
+        // It loads itself when it is needed.
+        (person.names, person.is_loaded) = (names.to_vec(), true);
         Ok(Box::new(Heard {
             person: self.0.clone(),
             voiced: 0,

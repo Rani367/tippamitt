@@ -41,6 +41,13 @@ enum Stage {
     Open,
 }
 
+/// How somebody is listened to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Manner {
+    mode: Mode,
+    single: bool,
+}
+
 /// One time of listening, from the wish for it to its end.
 #[derive(Debug)]
 pub struct Talk {
@@ -86,6 +93,24 @@ impl Default for Talk {
 impl Talk {
     pub fn is_closed(&self) -> bool {
         self.stage == Stage::Closed
+    }
+
+    /// The person has just asked to be heard, and the rest of the app may not know it yet.
+    pub fn is_beginning(&self) -> bool {
+        matches!(self.stage, Stage::Opening { .. }) && !self.unasked
+    }
+
+    /// How it would have to open again to go on. `None` if they are not listened to, or were just finished.
+    pub fn manner(&self) -> Option<Manner> {
+        let goes_on = match self.stage {
+            Stage::Closed => false,
+            Stage::Opening { finish } => !finish,
+            Stage::Open => !self.is_ending,
+        };
+        goes_on.then_some(Manner {
+            mode: self.mode,
+            single: self.single,
+        })
     }
 
     /// Tip has asked something. Whether the microphone can open for the answer now. If it is just closing, that is made up
@@ -174,14 +199,32 @@ impl Core {
 
     /// In hands-free mode a question can be answered by simply speaking, also after a long task.
     pub(super) fn listen_for_answer(self: &Arc<Self>, desk: &mut Desk) {
-        let hands_free = lock(&self.settings).hands_free && self.hearing.is_on();
+        let hands_free = lock(&self.settings).hands_free && self.hearing.may_open();
         if hands_free && desk.by_voice && !desk.practice && desk.talk.may_open_for_answer() {
-            desk.talk.mode = Mode::HandsFree;
-            (desk.talk.single, desk.talk.unasked) = (false, true);
-            desk.talk.by_key = false;
-            // The sound of the question is one that an open microphone may hear.
-            self.open_microphone(desk, Instant::now());
+            self.listen_beside(desk);
         }
+    }
+
+    /// Opens the microphone while something stands open that must not go for it, such as a question.
+    pub(super) fn listen_beside(self: &Arc<Self>, desk: &mut Desk) {
+        let hands_free = lock(&self.settings).hands_free;
+        self.listen_again(
+            desk,
+            Manner {
+                mode: Mode::HandsFree,
+                single: !hands_free,
+            },
+            true,
+        );
+    }
+
+    /// Nobody has pressed the talk key for it. The sound of a question is one that an open microphone may hear. `unasked`:
+    /// something stands open or goes on, and would not if the harness took this for them speaking up.
+    pub(super) fn listen_again(self: &Arc<Self>, desk: &mut Desk, manner: Manner, unasked: bool) {
+        (desk.talk.mode, desk.talk.single) = (manner.mode, manner.single);
+        desk.talk.unasked = unasked;
+        desk.talk.by_key = false;
+        self.open_microphone(desk, Instant::now());
     }
 
     /// Opens it at this time, with the names that are on screen now if they are there soon after.
@@ -254,12 +297,18 @@ impl Core {
             number,
             mode,
             single,
+            unasked,
             ..
         } = desk.talk;
         if mode == Mode::HandsFree && !single && !desk.practice {
             let core = self.clone();
+            // Opened beside something that stands open, he is there already, and may leave before the first glance.
+            let visit = Visit {
+                was_there: unasked,
+                ..Visit::default()
+            };
             self.runtime
-                .spawn(async move { core.close_when_tip_leaves(number).await });
+                .spawn(async move { core.close_when_tip_leaves(number, visit).await });
         }
     }
 
@@ -326,8 +375,9 @@ impl Core {
         self.ear_is_closed();
     }
 
-    /// Typed words take the place of spoken ones. A hands-free microphone stays open for the next request.
-    pub(super) fn typed_instead(&self, desk: &mut Desk) {
+    /// They have pressed something, which takes the place of what they were saying. A hands-free microphone stays open for
+    /// the next request.
+    pub(super) fn pressed_instead(&self, desk: &mut Desk) {
         if desk.talk.mode == Mode::PushToTalk || desk.talk.single {
             self.close_microphone(desk);
         }
@@ -391,9 +441,11 @@ impl Core {
             // The recogniser works on its own thread, and this was on its way when the person stopped.
             return;
         }
-        if !self.hearing.is_on() {
+        if !self.hearing.may_open() {
             return self.heard_after_all(desk, event);
         }
+        // What they left in the field may have been "stop".
+        let has_left_words = desk.writing.has_left_words() && desk.director.has_work();
         if matches!(event, VoiceEvent::Final { .. } | VoiceEvent::Ended { .. }) {
             (desk.talk.announced, desk.talk.by_key) = (false, false);
         }
@@ -455,19 +507,28 @@ impl Core {
                     desk.retry = Retry::Ask(text.clone());
                 }
             }
+            // Taken away since the last look. They can type, and that is all there is to say.
+            VoiceEvent::Failed {
+                kind: VoiceFailure::MicrophoneAccess,
+                ..
+            } => return self.is_kept_out(desk),
             // The key was pressed and nothing was said. That needs no message, and `Ended` follows.
             VoiceEvent::Failed {
                 kind: VoiceFailure::NothingHeard,
                 ..
             } if !desk.director.in_task() => return,
-            VoiceEvent::Failed { kind, .. } => {
-                if !desk.director.in_task() {
-                    desk.retry = Retry::Listen;
-                }
-                self.ask_for_microphone(*kind);
-            }
+            VoiceEvent::Failed { .. } if !desk.director.in_task() => desk.retry = Retry::Listen,
             _ => {}
         }
+        let event = match event {
+            VoiceEvent::Ended { .. } if has_left_words => {
+                desk.writing.say_why();
+                VoiceEvent::Ended {
+                    reason: EndedReason::Failed,
+                }
+            }
+            event => event,
+        };
         let idle = matches!(
             event,
             VoiceEvent::Ended {
@@ -482,7 +543,7 @@ impl Core {
         }
     }
 
-    /// The person only types by now, and this was still on its way. It must not disturb what they write.
+    /// The microphone is off by now, and this was still on its way. It must not disturb what they write.
     fn heard_after_all(self: &Arc<Self>, desk: &mut Desk, event: VoiceEvent) {
         match event {
             VoiceEvent::NameWatch { on } => {
@@ -533,7 +594,6 @@ impl Core {
             } => self.practised(desk, true, &committed, &tentative, false),
             VoiceEvent::Final { text } => self.practised(desk, false, &text, "", true),
             VoiceEvent::Failed { kind, message } => {
-                self.ask_for_microphone(kind);
                 if kind != VoiceFailure::NothingHeard {
                     let permission =
                         (kind == VoiceFailure::MicrophoneAccess).then_some(Permission::Microphone);
@@ -552,19 +612,11 @@ impl Core {
         }
     }
 
-    /// The first time, macOS can still ask by itself.
-    fn ask_for_microphone(self: &Arc<Self>, kind: VoiceFailure) {
-        use crate::types::PermissionState;
-        if kind == VoiceFailure::MicrophoneAccess {
-            let core = self.clone();
-            self.runtime.spawn_blocking(move || {
-                if core.mac.permissions().microphone == PermissionState::Unknown
-                    && let Err(fault) = core.request(Permission::Microphone)
-                {
-                    tracing::warn!("{fault}");
-                }
-            });
-        }
+    /// macOS does not let us have the microphone. The field is there all the same, and its button says that it is off.
+    fn is_kept_out(self: &Arc<Self>, desk: &mut Desk) {
+        self.access.store(false, Ordering::SeqCst);
+        self.follow_microphone(desk);
+        self.look_again.notify_one();
     }
 
     fn show_microphone(self: &Arc<Self>, desk: &mut Desk, open: bool) {
@@ -586,8 +638,7 @@ impl Core {
 
     /// Hands-free listening ends when Tip leaves the screen after a request. Nobody should be heard by somebody they
     /// cannot see.
-    async fn close_when_tip_leaves(self: Arc<Self>, number: u64) {
-        let mut visit = Visit::default();
+    async fn close_when_tip_leaves(self: Arc<Self>, number: u64, mut visit: Visit) {
         loop {
             tokio::time::sleep(GLANCE).await;
             let mut desk = lock(&self.desk);
@@ -630,14 +681,16 @@ impl Core {
         });
     }
 
-    /// Uses the voice files that are here. The session checks each one, and does without those it does not like. Whoever only
-    /// types needs none for listening.
+    /// Uses the voice files that are here. The session checks each one, and does without those it does not like. While the
+    /// microphone is off none is needed for listening, and what is in use already goes with the rest of the memory.
     pub(super) fn use_voice_files(&self) {
         #[cfg(feature = "parakeet")]
         self.with_voice(|voice| {
             voice.use_phonon(super::ears::better_voice(&self.library));
-            let hears = self.hearing.is_on();
-            voice.use_models(hears.then(|| super::ears::files(&self.library, &self.places)))
+            if !self.hearing.is_on() {
+                return Ok(());
+            }
+            voice.use_models(Some(super::ears::files(&self.library, &self.places)))
         });
     }
 }

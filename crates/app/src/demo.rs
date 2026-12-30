@@ -39,7 +39,7 @@ pub struct Demo {
     performer: Mutex<Option<JoinHandle<()>>>,
     /// Something would be drawn over other apps now.
     drawing: Arc<AtomicBool>,
-    types_only: Arc<AtomicBool>,
+    microphone_off: Arc<AtomicBool>,
 }
 
 struct Shared {
@@ -257,7 +257,7 @@ impl Demo {
             commands: Mutex::new(None),
             performer: Mutex::new(None),
             drawing: Arc::default(),
-            types_only: Arc::default(),
+            microphone_off: Arc::default(),
         }
     }
 
@@ -323,7 +323,7 @@ impl Default for Demo {
 impl Backend for Demo {
     fn start(&self, hub: Arc<Hub>, settings: Settings, data_dir: &Path) -> Result<(), Fault> {
         let (sender, receiver) = mpsc::channel();
-        self.types_only.store(settings.typing_only, SeqCst);
+        self.microphone_off.store(settings.microphone_off, SeqCst);
         let shelf = Arc::new(Files::open(&Places::new(data_dir)));
         if *shelf.memory() == Memory::default() && shelf.routines().is_empty() {
             fill_shelf(&shelf);
@@ -359,7 +359,7 @@ impl Backend for Demo {
             practice: Cell::new(false),
             shelf,
             drawing: self.drawing.clone(),
-            types_only: self.types_only.clone(),
+            microphone_off: self.microphone_off.clone(),
             waits: RefCell::default(),
             offer: RefCell::default(),
         };
@@ -379,10 +379,7 @@ impl Backend for Demo {
     }
 
     fn settings_changed(&self, settings: Settings) {
-        if self.types_only.swap(settings.typing_only, SeqCst) != settings.typing_only {
-            // Whoever was speaking or writing begins again in the other way.
-            let _ = self.send(UiCommand::StopListening, Origin::Page);
-        }
+        self.microphone_off.store(settings.microphone_off, SeqCst);
     }
 
     fn clear_drawing(&self) {
@@ -425,8 +422,12 @@ impl Backend for Demo {
         lock(&self.shared).permissions.clone()
     }
 
+    fn has_microphone(&self) -> bool {
+        lock(&self.shared).permissions.microphone == PermissionState::Granted
+    }
+
     fn request_permission(&self, kind: PermissionKind) -> Result<(), Fault> {
-        if kind == PermissionKind::Microphone && self.types_only.load(SeqCst) {
+        if kind == PermissionKind::Microphone && self.microphone_off.load(SeqCst) {
             return Ok(());
         }
         self.later(1_600, move |shared, hub| {
@@ -676,6 +677,8 @@ enum Break {
     /// The person has read the result.
     Dismiss,
     Listen,
+    /// They type, or have turned the microphone off, while he listened.
+    Write,
     Submit(String),
     Quit,
 }
@@ -756,7 +759,7 @@ struct Player {
     practice: Cell<bool>,
     shelf: Arc<Files>,
     drawing: Arc<AtomicBool>,
-    types_only: Arc<AtomicBool>,
+    microphone_off: Arc<AtomicBool>,
     waits: RefCell<Vec<Awaited>>,
     /// Id and words of what can be remembered now.
     offer: RefCell<Option<(String, String)>>,
@@ -808,6 +811,12 @@ impl Player {
                 continue;
             };
             let why = match command {
+                UiCommand::Microphone { on: true } if self.practice.get() => {
+                    match self.rehearse() {
+                        Err(Break::Quit) => return,
+                        _ => continue,
+                    }
+                }
                 UiCommand::Practice { on } => {
                     self.practice.set(on);
                     continue;
@@ -899,13 +908,8 @@ impl Player {
                 self.phase(Phase::Resting);
                 return Ok(());
             }
-            Break::Listen if self.types_only.load(SeqCst) => {
-                self.phase(Phase::Listening);
-                // Until they send something. Esc and leaving the field end it as well.
-                self.until(|command| matches!(command, UiCommand::StopListening).then_some(()))?;
-                self.phase(Phase::Resting);
-                return Ok(());
-            }
+            Break::Listen if self.microphone_off.load(SeqCst) => return self.read_along(false),
+            Break::Write => return self.read_along(true),
             Break::Listen => {
                 let script = Script::ALL[self.next % Script::ALL.len()];
                 self.next += 1;
@@ -934,6 +938,25 @@ impl Player {
             ),
         }
         self.wait(4_000)?;
+        self.phase(Phase::Resting);
+        Ok(())
+    }
+
+    /// Until they send something. Esc and leaving the field end it as well. `listens`: he listened before the first letter,
+    /// and does so again without letters.
+    fn read_along(&self, listens: bool) -> Played {
+        self.phase(Phase::Listening);
+        let listens_again = self.until(|command| match command {
+            UiCommand::StopListening => Some(false),
+            UiCommand::Field {
+                has_keyboard,
+                has_words,
+            } if listens && !(has_keyboard && has_words) => Some(true),
+            _ => None,
+        })?;
+        if listens_again {
+            return Err(Break::Listen);
+        }
         self.phase(Phase::Resting);
         Ok(())
     }
@@ -1105,9 +1128,7 @@ impl Player {
                 match self.commands.recv_timeout(left) {
                     Err(RecvTimeoutError::Timeout) | Ok(UiCommand::Resume) => break,
                     Err(RecvTimeoutError::Disconnected) => return Err(Break::Quit),
-                    Ok(UiCommand::Submit { text }) if text == "Do it for me" => {
-                        return Ok(Step::DoItForMe);
-                    }
+                    Ok(UiCommand::DoItForMe) => return Ok(Step::DoItForMe),
                     Ok(command) => self.interrupts(command).map_or(Ok(()), Err)?,
                 }
             }
@@ -1252,7 +1273,7 @@ impl Player {
             _ => None,
         });
         match answer {
-            Err(Break::Listen) if !self.types_only.load(SeqCst) => {
+            Err(Break::Listen) if !self.microphone_off.load(SeqCst) => {
                 self.listen(spoken_answer)?;
                 Ok(spoken_answer.into())
             }
@@ -1316,7 +1337,7 @@ impl Player {
 
     /// Words that never become a request.
     fn rehearse(&self) -> Played {
-        if self.types_only.load(SeqCst) {
+        if self.microphone_off.load(SeqCst) {
             for listening in [true, false] {
                 self.hub.event(UiEvent::Practice {
                     listening,
@@ -1388,6 +1409,13 @@ impl Player {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Err(Heard::Broke(Break::Quit)),
                 Ok(UiCommand::StopListening) => return Err(Heard::Enough),
+                Ok(
+                    UiCommand::Microphone { on: false }
+                    | UiCommand::Field {
+                        has_keyboard: true,
+                        has_words: true,
+                    },
+                ) => return Err(Heard::Broke(Break::Write)),
                 Ok(UiCommand::Stop) => return Err(Heard::Broke(Break::Stop)),
                 Ok(UiCommand::Submit { text }) => return Err(Heard::Broke(Break::Submit(text))),
                 Ok(UiCommand::Practice { on }) => {
@@ -1431,7 +1459,7 @@ impl Player {
             UiCommand::Stop => Some(Break::Stop),
             // Only a finished turn can be dismissed.
             UiCommand::Dismiss => Some(Break::Dismiss),
-            UiCommand::StartListening => Some(Break::Listen),
+            UiCommand::StartListening | UiCommand::Microphone { on: true } => Some(Break::Listen),
             UiCommand::Submit { text } => Some(Break::Submit(text)),
             UiCommand::Practice { on } => {
                 self.practice.set(on);
@@ -1519,13 +1547,13 @@ mod tests {
     }
 
     #[test]
-    fn whoever_types_sees_no_open_microphone_and_is_waited_for() {
+    fn no_microphone_opens_while_it_is_off_and_he_waits_for_what_they_type() {
         let stage = Stage::new();
-        let types = Settings {
-            typing_only: true,
+        let off = Settings {
+            microphone_off: true,
             ..Settings::default()
         };
-        stage.demo.settings_changed(types);
+        stage.demo.settings_changed(off);
         stage.send(UiCommand::StartListening);
         stage.until_phase(Phase::Listening);
         stage.send(UiCommand::StopListening);
@@ -1537,6 +1565,25 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, UiEvent::Step { .. })));
         let is_open = |e: &UiEvent| matches!(e, UiEvent::Microphone { .. });
         assert!(!events.iter().any(is_open), "{events:#?}");
+    }
+
+    #[test]
+    fn the_first_letter_closes_the_microphone_and_without_letters_he_listens_again() {
+        let stage = Stage::with_pace(1.0);
+        let microphone =
+            |on: bool| move |e: &UiEvent| matches!(e, UiEvent::Microphone { open } if *open == on);
+        let field = |has_words| UiCommand::Field {
+            has_keyboard: true,
+            has_words,
+        };
+        stage.send(UiCommand::StartListening);
+        stage.until(microphone(true));
+        stage.send(field(true));
+        stage.until(microphone(false));
+        stage.send(field(false));
+        stage.until(microphone(true));
+        stage.send(UiCommand::Stop);
+        stage.until_phase(Phase::Resting);
     }
 
     #[test]
@@ -1788,7 +1835,7 @@ mod tests {
         let stage = Stage::with_pace(0.1);
         stage.send(submit("Show me how to turn on dark mode"));
         stage.until(|e| matches!(e, UiEvent::YourTurn { .. }));
-        stage.send(submit("Do it for me"));
+        stage.send(UiCommand::DoItForMe);
         let events = stage.until(|e| matches!(e, UiEvent::Finished { .. }));
         assert_eq!(events[0], UiEvent::Lesson { on: false });
         assert!(events.iter().any(is_aim));

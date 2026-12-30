@@ -63,7 +63,11 @@ export function reduce(state: State, event: UiEvent): State {
       const facts = { microphone, forName, waits, drawing };
       const amid = WORK.has(state.phase);
       if (event.phase === "resting") return { ...START, epoch: event.epoch, ...facts };
-      if (event.phase === "listening" && fresh) return { ...START, phase: "listening", epoch: event.epoch, ...facts, amid: amid || (state.phase === "listening" && state.amid) };
+      if (event.phase === "listening" && fresh) {
+        // What only the person can do is still theirs when they have said or written nothing.
+        const { handOff, learning } = state;
+        return { ...START, phase: "listening", epoch: event.epoch, ...facts, handOff, learning, amid: amid || (state.phase === "listening" && state.amid) };
+      }
       if (event.phase !== "driving" || event.epoch !== state.epoch) next.headsUp = null;
       if (event.phase !== "asking") next.approval = next.question = null;
       if (event.phase !== "done" && event.phase !== "stuck") next.finished = null;
@@ -138,17 +142,17 @@ export type View = "hidden" | "listening" | "writing" | "thinking" | "driving" |
   | "yielded" | "lesson" | "learning" | "waiting" | "done" | "stuck";
 
 /**
- * What the panel shows. An approval always wins, so it can never be hidden behind another phase. Somebody who only types
- * gets a field where others are listened to, and it goes when he does.
+ * What the panel shows. An approval always wins, so it can never be hidden behind another phase. `reads`: the microphone is
+ * off, or somebody is typing, so Tip reads along instead of listening.
  * Null means the words for this phase have not arrived yet: keep showing what is there.
  */
-export function viewOf(state: State, typing: boolean, typesOnly = false): View | null {
+export function viewOf(state: State, reads = false): View | null {
   if (state.approval) return "approval";
   if (state.question) return "question";
   if (state.headsUp) return "heads-up";
   switch (state.phase) {
-    case "resting": return typing && !typesOnly ? "listening" : "hidden";
-    case "listening": return typesOnly ? "writing" : "listening";
+    case "resting": return "hidden";
+    case "listening": return reads ? "writing" : "listening";
     // Between two steps of a lesson the last one stays, for 1.2 s at most. Then the panel clears `yourTurn`.
     case "thinking": return state.lesson && state.yourTurn ? "lesson" : "thinking";
     case "driving": return "driving";

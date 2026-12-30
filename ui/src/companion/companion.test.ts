@@ -20,14 +20,14 @@ function open(phase: Held, scene: TaskScene, more: Partial<Bridge> = {}): MockAg
     ...mockBridge,
     onEvent: (handler) => agent.events.on(handler),
     onSignal: (handler) => agent.signal.on(handler),
-    send: async (command) => void sent.push(command),
+    send: async (command) => { if (command.type !== "field") sent.push(command); },
     resizeCompanion: async (w, h) => void sizes.push([w, h]),
     ...more,
   };
   companion = new Companion(document.body, bridge, { notch: { width: 185, height: 32 }, reducedMotion: true });
   return agent;
 }
-const buttons = (): HTMLButtonElement[] => [...companion.element.querySelectorAll<HTMLButtonElement>(".view:not([inert]) button:not([hidden])")];
+const buttons = (): HTMLButtonElement[] => [...companion.element.querySelectorAll<HTMLButtonElement>(":is(.view:not([inert]), .bar) .btn")].filter((b) => !b.closest("[hidden]"));
 const named = (name: string): HTMLButtonElement => buttons().find((b) => b.textContent === name)!;
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 
@@ -212,7 +212,7 @@ describe("a lesson", () => {
     named("Next").click();
     named("Do it for me").click();
     named("Stop").click();
-    expect(sent).toEqual([{ type: "resume" }, { type: "submit", text: "Do it for me" }, { type: "stop" }]);
+    expect(sent).toEqual([{ type: "resume" }, { type: "do_it_for_me" }, { type: "stop" }]);
   });
 
   it("explains itself twice, and gives the reason for a step when there is one", async () => {
@@ -324,16 +324,6 @@ describe("other languages", () => {
       if (scene !== "stuck") companion.destroy();
     }
   });
-
-  it("turn a typed line around with its first letter", async () => {
-    open("listening", "move");
-    await flush();
-    const input = companion.element.querySelector("textarea")!;
-    expect(input.dir).toBe("");
-    input.value = "פתח את הפתקים";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(input.dir).toBe("auto");
-  });
 });
 
 describe("other states", () => {
@@ -356,18 +346,6 @@ describe("other states", () => {
       expect(sent).toEqual([{ type: "stop" }]);
       if (phase === "thinking") companion.destroy();
     }
-  });
-
-  it("sends typed text with Return, but not while an input method is composing", async () => {
-    open("listening", "move");
-    await flush();
-    const input = companion.element.querySelector("textarea")!;
-    input.value = "Open Notes";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
-    expect(sent).toEqual([]);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    expect(sent).toEqual([{ type: "submit", text: "Open Notes" }]);
   });
 
   it("says that the microphone is still open after a request, for as long as it is", async () => {

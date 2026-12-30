@@ -26,7 +26,7 @@ mod shortcut;
 pub mod sounds;
 mod store;
 mod system;
-mod talk;
+pub mod talk;
 pub mod types;
 mod uninstall;
 mod webkit;

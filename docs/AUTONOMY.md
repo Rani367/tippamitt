@@ -34,7 +34,7 @@ Learned from the first real run. These steps are not final, so nobody is asked a
 
 ## macOS permissions
 
-- macOS itself insists on the microphone, screen recording and control of apps. No app can grant these to itself or hide the prompts. Tippamitt asks once, during setup, all in one place, and never again unless one is taken away. Whoever only types is never asked about the microphone.
+- macOS itself insists on the microphone, screen recording and control of apps. No app can grant these to itself or hide the prompts. Tippamitt asks once, during setup, all in one place, and never again unless one is taken away. Whoever would rather type is never asked about the microphone, and going without it is nowhere called a problem.
 - On macOS 27.3 and later the main route is whole-Mac access ("Override System Protections"). Choosing single apps is a small secondary link. If the person takes that route anyway, everything still works for the apps they chose.
 - Automation prompts are avoided by using other routes.
 
@@ -45,6 +45,15 @@ Learned from the first real run. These steps are not final, so nobody is asked a
 - Tip does not operate its own window or macOS security prompts.
 - Results are reported honestly: "checked" only when it was checked.
 - `Permit`, epochs and the task's origin tracking stay in the code. They are how Stop works and how asked is told from not asked.
+
+## Speaking and typing
+
+**Decided by the owner**, in these words: "By text-only mode, I just meant that you should always have the option to type, and when you do type a task to it, it should stop listening until you press a microphone button."
+
+- There is no mode, so nobody chooses one. Whenever Tip is at the notch there is a field, with the microphone button in it.
+- The first letter closes the microphone. What was half heard is dropped.
+- Once something typed is sent, the microphone stays off: for the next request, for a question, after the shortcut and after a restart. Only its button turns it on, not the shortcut and not holding it.
+- Whoever deletes the letters or leaves without sending has everything as it was.
 
 ## Setting
 
@@ -57,7 +66,7 @@ Learned from the first real run. These steps are not final, so nobody is asked a
 - **No machinery on screen.** Nowhere in the app: names of models, engines or recognisers, "35B", quantisation, tokens, memory use, file names, web addresses of downloads, licences, or a choice between technical modes. Licences and credits stand in one place, behind "About Tippamitt".
 - **No Models page and no model step.** Tip picks the best one for the Mac, fetches it, checks it, updates it, repairs it and removes what is no longer needed. In the tour he says one thing about it, for example "I need about 20 GB of room and ten minutes to settle in. We can go on meanwhile." One button starts it. After that it shows only as a small, friendly state: settling in, ready, or one plain sentence and one button when something needs the person ("Your disk is full. Make 12 GB of room and I'll carry on").
 - **Tip is useful before he has settled in.** Quick commands, such as opening apps, windows, volume and dictation, work from the first minute.
-- **Settings are few and in plain words:** speaking or typing only, the shortcut, listening, his voice, sounds and music, how he asks, text size, language, open at login, memory, forget everything, remove Tippamitt. Nothing that a person has to look up. No "Steady or Fast": the app decides.
+- **Settings are few and in plain words:** the shortcut, listening, his voice, sounds and music, how he asks, text size, language, open at login, memory, forget everything, remove Tippamitt. Nothing that a person has to look up. No "Steady or Fast": the app decides.
 - **A better microphone text, a voice, a language pack:** fetched quietly when they help, never offered as a choice of parts.
 - **Errors are in human words**, say what to do, and offer a button that does it. No codes and no names of programs.
 - **Everybody's voice.** Speech is judged on many real speakers: accents, ages, second-language speakers, quiet and fast speech, and noise. Nothing is tuned to one person, and no person is asked to train it.

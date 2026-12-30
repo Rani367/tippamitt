@@ -105,14 +105,16 @@ impl Upgrade {
         self.check(engine);
     }
 
-    /// Looks for files that arrived or went away. Cheap enough for every start.
+    /// Looks for files that arrived or went away. Cheap enough for every start. While the microphone is off nothing is
+    /// loaded, because it takes up a gigabyte, and what is loaded stays until it rests.
     pub fn check(&mut self, engine: &mut Engine) {
+        if !engine.hearing.is_on() {
+            return;
+        }
         for (i, stage) in Stage::ALL.into_iter().enumerate() {
-            // Whoever only types needs none of them, and they take up a gigabyte.
             let found = self
                 .models
                 .as_ref()
-                .filter(|_| engine.hearing.is_on())
                 .and_then(|m| m.file(stage, &self.languages))
                 .map(Version::of);
             let Some(found) = found else {

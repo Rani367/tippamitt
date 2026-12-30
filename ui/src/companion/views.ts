@@ -2,6 +2,8 @@ import type { PermissionKind, UiCommand } from "../shared/bridge.ts";
 import { MITT } from "../shared/mitt-picture.ts";
 import { VoiceText } from "../shared/voice-text.ts";
 import { t } from "../shared/words.ts";
+import { type Ask, change, next as whatNext } from "./composer.ts";
+import { h } from "./elements.ts";
 import { ARMING_MS, headsUpWords, plain, result, type State, stuckWords, type View, wordsFor } from "./state.ts";
 
 /** Handles a view needs from the panel around it. */
@@ -13,9 +15,12 @@ export interface Panel {
   /** Shows the macOS prompt for one app. */
   allow(bundleId: string): void;
   openSettings(kind: PermissionKind): void;
-  typed(text: string, caretX: number | null): void;
-  /** The person never speaks, so nothing here offers it. */
-  typesOnly(): boolean;
+  /** The microphone is off, so nothing here asks them to speak. */
+  isOff(): boolean;
+  /** They have pressed the microphone button, and are told how macOS lets us have it. */
+  asksMacos(): boolean;
+  /** What stands in the field now. */
+  words(): string;
   /** What they asked last, or wrote and did not send. */
   lastWords(): string;
   resized(): void;
@@ -25,34 +30,19 @@ export interface Panel {
 export interface Made {
   element: HTMLElement;
   width: number;
-  /** Extra window height kept free, so that growing text does not resize the window each time. */
-  spare?: number;
   update?(state: State): void;
   signal?(level: number, speaking: boolean): void;
   /** What Tip sits on when that is not the lip of the hollow. */
   ledge?: HTMLElement;
-  /** Moves down with the lip of the hollow when the panel grows. */
-  rides?: HTMLElement;
-  /** Letters that were typed before the field was there. */
-  begin?(text: string): void;
-  /** Where the focus starts. Always the safe choice. */
+  /** What the field below is for. */
+  ask(state: State): Ask;
+  /** Beside the field: the way out, always in the same place. */
+  ends?: readonly HTMLElement[];
+  /** Whatever they type now is for the field. */
+  takesKeys?: boolean;
+  /** Where the focus starts otherwise. Always the safe choice. */
   focus?: HTMLElement;
   destroy?(): void;
-}
-
-type Child = Node | string | null | undefined | false;
-
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string | boolean | EventListener>, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  // WebKit skips buttons with the Tab key unless they ask for it. See the note in controls/index.tsx.
-  if (tag === "button" || tag === "textarea") el.tabIndex = 0;
-  for (const [name, value] of Object.entries(props)) {
-    if (typeof value === "function") el.addEventListener(name, value);
-    else if (value === true) el.setAttribute(name, "");
-    else if (value !== false) el.setAttribute(name, value);
-  }
-  el.append(...children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false));
-  return el;
 }
 
 function icon(name: "check" | "screen" | "open"): SVGSVGElement {
@@ -88,44 +78,7 @@ const stop = (panel: Panel): HTMLButtonElement => {
 
 let ids = 0;
 
-function field(label: string, action: string, onSubmit: (text: string) => void, onInput?: (text: string, caretX: number | null) => void): { form: HTMLFormElement; input: HTMLTextAreaElement; go: HTMLButtonElement } {
-  const id = `field${++ids}`;
-  const input = h("textarea", { id, class: "input composer-input", rows: "1", placeholder: label, autocomplete: "off", spellcheck: "true" });
-  const go = h("button", { type: "submit", class: "btn is-primary" }, action);
-  // An empty field stays on the side of the interface, and the first letter decides after that.
-  const turn = (): void => { input.dir = input.value ? "auto" : ""; };
-  const submit = (): void => {
-    const text = input.value.trim();
-    if (text) onSubmit(text);
-    else input.focus();
-  };
-  const form = h("form", { class: "composer", submit: (e) => { e.preventDefault(); submit(); } }, h("label", { class: "sr-only", for: id }, label), input, go);
-  input.addEventListener("keydown", (e) => {
-    // Return sends, Shift-Return makes a new line, and Return inside an input method only picks a word.
-    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
-    e.preventDefault();
-    if (!e.repeat) submit();
-  });
-  input.addEventListener("input", () => {
-    turn();
-    input.style.height = "auto";
-    // The border, and one more, because the height is told without its fraction. A scroll bar would come for that.
-    input.style.height = `${input.scrollHeight + 4}px`;
-    const box = input.getBoundingClientRect();
-    const along = Math.min(box.width - 20, 12 + input.value.length * 8);
-    onInput?.(input.value, getComputedStyle(input).direction === "rtl" ? box.right - along : box.left + along);
-  });
-  return { form, input, go };
-}
-
-/** Puts words into a field as if somebody had typed them, with the caret behind them. */
-function fill(input: HTMLTextAreaElement, text: string): void {
-  input.value = text;
-  input.setSelectionRange(text.length, text.length);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-}
-
-const section = (name: View, ...children: Child[]): HTMLElement => h("section", { class: `view view-${name}` }, ...children);
+const section = (name: View, ...children: Parameters<typeof h>[2][]): HTMLElement => h("section", { class: `view view-${name}` }, ...children);
 
 /** What Tip waits for, each with its own way out. */
 function waits(panel: Panel): { element: HTMLElement; update(state: State): void } {
@@ -149,34 +102,17 @@ function waits(panel: Panel): { element: HTMLElement; update(state: State): void
   };
 }
 
-function listening(state: State, panel: Panel): Made {
+function listening(_: State, panel: Panel): Made {
   const words = h("p", { class: "heard" });
   const live = new VoiceText(words, { lines: 4, reducedMotion: panel.reduced() });
-  const talk = button(t("Speak instead"), "is-plain", () => { input.value = ""; panel.typed("", null); panel.send({ type: "start_listening" }); });
-  const { form, input, go } = field(t("Or type it here"), t("Do it"), (text) => panel.send({ type: "submit", text }), (text, x) => {
-    show(text.length > 0);
-    panel.typed(text, x);
-    panel.resized();
-  });
-  const end = stop(panel);
-  form.append(talk, end);
-  let resting = state.phase !== "listening";
-  const show = (typing: boolean): void => {
-    go.hidden = !typing;
-    talk.hidden = !(typing || resting);
-    words.classList.toggle("is-aside", typing);
-  };
-  show(false);
   live.onLines = () => panel.resized();
   const waiting = waits(panel);
-  const below = h("div", { class: "below" }, form, waiting.element);
   return {
-    element: section("listening", words, below), width: 520, spare: 110, focus: input, rides: below,
+    element: section("listening", words, waiting.element), width: 520, takesKeys: true, ends: [stop(panel)],
+    ask: () => ({ label: t("Or type it here"), hint: t("Or type it here"), action: t("Do it") }),
     update(next) {
-      resting = next.phase !== "listening";
-      live.setPlaceholder(resting ? t("What should I do?") : next.microphone ? t("I’m listening") : t("One moment"));
+      live.setPlaceholder(next.microphone ? t("I’m listening") : t("One moment"));
       live.setText(next.committed, next.tentative);
-      show(input.value.length > 0);
       waiting.update(next);
     },
     signal: (level, speaking) => live.setSignal({ level, speaking }),
@@ -184,47 +120,24 @@ function listening(state: State, panel: Panel): Made {
   };
 }
 
-/** In place of listening, for somebody who only types. The field has the keyboard from the start. */
-function writing(state: State, panel: Panel): Made {
-  const { form, input, go } = field(writingWords(state), t("Do it"), (text) => panel.send({ type: "submit", text }), (text, x) => {
-    show();
-    panel.typed(text, x);
-    panel.resized();
-  });
-  // The question stands above the field, in large letters, and stays there while they write.
-  const label = form.querySelector("label")!;
-  label.className = "asks";
-  input.placeholder = "";
-  input.setAttribute("aria-describedby", `${input.id}h`);
-  input.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowUp" || input.value || e.isComposing || e.shiftKey || e.metaKey || e.altKey || e.ctrlKey) return;
-    const last = panel.lastWords();
-    if (!last) return;
-    e.preventDefault();
-    fill(input, last);
-  });
-  const hint = h("p", { id: `${input.id}h`, class: "quiet" });
+/** The same without the microphone. The question stands above the field, in large letters, and stays there while they write. */
+function writing(_: State, panel: Panel): Made {
+  const title = h("h1", {});
+  const hint = h("p", { class: "quiet" });
   const end = button("", "is-stop", () => panel.send({ type: "stop" }));
   end.setAttribute("aria-keyshortcuts", "Escape");
   const on = button(t("Carry on"), "", () => panel.send({ type: "resume" }));
-  const row = h("div", { class: "row" }, hint, end, on, go);
-  form.append(row);
-  let amid = state.amid;
-  const show = (): void => {
-    const has = input.value.trim().length > 0;
-    go.hidden = !has;
-    on.hidden = !amid || has;
-    hint.textContent = has ? t("Return sends it") : panel.lastWords() ? t("↑ brings back your last words") : "";
-  };
   const waiting = waits(panel);
   return {
-    element: section("writing", form, waiting.element), width: 540, focus: input,
-    begin: (text) => fill(input, text),
+    element: section("writing", title, hint, waiting.element), width: 540, takesKeys: true, ends: [end, on],
+    ask: (state) => ({ label: writingWords(state), hint: "", action: t("Do it") }),
     update(next) {
-      amid = next.amid;
-      label.textContent = writingWords(next);
-      end.textContent = amid ? t("Stop") : t("Close");
-      show();
+      const has = panel.words() !== "";
+      title.textContent = writingWords(next);
+      end.textContent = next.amid ? t("Stop") : t("Close");
+      on.hidden = !next.amid || has;
+      hint.hidden = panel.asksMacos();
+      hint.textContent = has ? t("Return sends it") : panel.lastWords() ? t("↑ brings back your last words") : t("Type it, or turn on the microphone.");
       waiting.update(next);
     },
   };
@@ -236,8 +149,8 @@ function thinking(_: State, panel: Panel): Made {
   const title = h("h1", {});
   const heard = theirs();
   return {
-    element: section("thinking", title, h("p", { class: "quiet clamp" }, heard), h("div", { class: "row" }, stop(panel))),
-    width: 440,
+    element: section("thinking", title, h("p", { class: "quiet clamp" }, heard)),
+    width: 460, ends: [stop(panel)], ask: change,
     update(next) {
       title.textContent = thinkingWords(next);
       heard.textContent = next.said || (next.committed ? t("“{words}”", { words: next.committed }) : "");
@@ -252,8 +165,8 @@ function driving(_: State, panel: Panel): Made {
   const title = h("h1", { class: "now" }, mitt(), h("span", { class: "clamp" }, label));
   const before = h("p", { class: "quiet before" });
   return {
-    element: section("driving", title, h("div", { class: "row" }, before, stop(panel))),
-    width: 400,
+    element: section("driving", title, before),
+    width: 420, ends: [stop(panel)], ask: change,
     update(next) {
       label.textContent = next.doing ? plain(next.doing) : t("Getting ready");
       const last = next.steps.filter((s) => s.ok).at(-1);
@@ -269,7 +182,7 @@ function headsUp(state: State, panel: Panel): Made {
   let running: Animation | null = null;
   return {
     element: section("heads-up", h("h1", { class: "clamp" }, theirs(headsUpWords(notice))), h("div", { class: "row" }, h("div", { class: "rundown", "aria-hidden": "true" }, line), stop(panel))),
-    width: 440,
+    width: 460, ask: change,
     update() {
       // Started once it is on the page. With Reduce Motion it goes down in four steps.
       running ??= line.animate?.([{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], { duration: notice.seconds * 1000, fill: "forwards", easing: panel.reduced() ? "steps(4)" : "linear" }) ?? null;
@@ -339,48 +252,41 @@ function approval(state: State, panel: Panel): Made {
     h("div", { class: "answers" }, no, yes),
     lost,
   );
-  return { element, width: 460, focus: no, ledge: sheet, update: measure };
+  return { element, width: 460, focus: no, ledge: sheet, update: measure, ask: change };
 }
 
 function question(state: State, panel: Panel): Made {
   const asked = state.question!;
   const id = `ask${++ids}`;
-  const { form, input } = field(t("Your answer"), t("Answer"), (text) => panel.send({ type: "answer", id: asked.id, text }), () => panel.resized());
-  const say = button(t("Say it"), "is-plain", () => panel.send({ type: "start_listening" }));
   return {
-    element: h("section", { class: "view view-question", role: "dialog", "aria-labelledby": id },
-      h("h1", { id }, theirs(plain(asked.text))), form,
-      h("div", { class: "row" }, say, stop(panel))),
-    width: 500, focus: input,
-    update: () => void (say.hidden = panel.typesOnly()),
+    element: h("section", { class: "view view-question", role: "dialog", "aria-labelledby": id }, h("h1", { id }, theirs(plain(asked.text)))),
+    width: 500, takesKeys: true, ends: [stop(panel)],
+    ask: () => ({ label: t("Your answer"), hint: t("Your answer"), action: t("Answer") }),
   };
 }
 
 function yielded(_: State, panel: Panel): Made {
   const title = h("h1", {});
   const words = theirs();
-  const again = button("", "", () => panel.send({ type: "start_listening" }));
   const go = button("", "is-primary", () => panel.send({ type: "resume" }));
   return {
-    element: section("yielded", title, h("p", { class: "quiet" }, words), h("div", { class: "row" }, stop(panel), again, go)),
-    width: 440,
+    element: section("yielded", title, h("p", { class: "quiet" }, words)),
+    width: 520, ends: [stop(panel), go], ask: change,
     update(state) {
       const at = state.steps.find((s) => s.ok === null)?.label ?? state.doing;
-      const types = panel.typesOnly();
-      const reason = yieldedWords(state, types);
+      const isOff = panel.isOff();
+      const reason = yieldedWords(state, isOff);
       title.textContent = reason.title;
-      words.textContent = reason.text ?? (at ? t("Next up: {step}", { step: at }) : types ? t("Press “Carry on” when I may go on.") : t("Say the word and I’ll carry on."));
-      again.textContent = types ? t("Write to me") : t("Say it again");
-      again.hidden = !state.lost || state.handOff !== null;
+      words.textContent = reason.text ?? (at ? t("Next up: {step}", { step: at }) : isOff ? t("Press “Carry on” when I may go on.") : t("Say the word and I’ll carry on."));
       go.textContent = state.handOff ? t("I’ve done it") : t("Carry on");
     },
   };
 }
 
 /** The three reasons why nothing moves. */
-function yieldedWords(state: State, typesOnly: boolean): { title: string; text: string | null } {
+function yieldedWords(state: State, isOff: boolean): { title: string; text: string | null } {
   if (state.handOff) return { title: t("Your turn"), text: plain(state.handOff.reason) };
-  if (state.lost) return { title: typesOnly ? t("I’m waiting for you") : t("I missed that"), text: plain(state.lost) };
+  if (state.lost) return { title: isOff ? t("I’m waiting for you") : t("I missed that"), text: plain(state.lost) };
   return { title: t("You have the mouse"), text: null };
 }
 
@@ -392,9 +298,8 @@ function lesson(_: State, panel: Panel): Made {
     element: section("lesson", h("h1", { class: "now" }, mitt(), h("span", {}, title)), h("p", { class: "quiet" }, more),
       h("div", { class: "row" }, stop(panel),
         button(t("Next"), "", () => panel.send({ type: "resume" })),
-        // Their words decide, whether they say them or press them. Rust knows these in English.
-        button(t("Do it for me"), "", () => panel.send({ type: "submit", text: "Do it for me" })))),
-    width: 460,
+        button(t("Do it for me"), "", () => panel.send({ type: "do_it_for_me" })))),
+    width: 460, ask: change,
     update(state) {
       // Between two steps the last one stays as it was.
       if (state.phase !== "yielded" || !state.yourTurn) return;
@@ -418,7 +323,7 @@ function learning(_: State, panel: Panel): Made {
   return {
     element: section("learning", h("h1", {}, t("I’m watching")), h("p", { class: "quiet clamp" }, last),
       h("div", { class: "row" }, button(t("Forget it"), "", () => panel.send({ type: "stop" })), keep)),
-    width: 460,
+    width: 460, ask: () => ({ label: t("Tell me more about it"), hint: t("Tell me…"), action: t("Do it") }),
     update(state) {
       last.textContent = learningWords(state);
       keep.hidden = !state.learning?.steps;
@@ -440,8 +345,8 @@ function waiting(_: State, panel: Panel): Made {
     panel.dismiss();
   });
   return {
-    element: section("waiting", h("h1", {}, title), h("div", { class: "row" }, end)),
-    width: 440,
+    element: section("waiting", h("h1", {}, title)),
+    width: 520, ends: [end], ask: whatNext,
     update(state) {
       title.textContent = plain(state.armed ?? "");
       id = state.waits.findLast((w) => w.words === state.armed)?.id;
@@ -472,8 +377,8 @@ function done(state: State, panel: Panel): Made {
   let id: string | undefined;
   let kept = false;
   return {
-    element: section("done", h("h1", {}, theirs(plain(finished.summary))), ears, h("div", { class: "row" }, line, close), offer),
-    width: 460,
+    element: section("done", h("h1", {}, theirs(plain(finished.summary))), ears, line, offer),
+    width: 520, ends: [close], ask: whatNext,
     update(next) {
       ears.hidden = !next.microphone || next.forName;
       const words = result(finished, next.drawing);
@@ -497,7 +402,7 @@ function stuck(_: State, panel: Panel): Made {
   let help: HTMLButtonElement | null = null;
   return {
     element: section("stuck", h("h1", {}, title), h("p", { class: "fix" }, fix), row),
-    width: 500,
+    width: 500, ask: whatNext,
     update(state) {
       const words = stuckWords(state);
       title.textContent = words.title;
@@ -517,10 +422,10 @@ function stuck(_: State, panel: Panel): Made {
 export const VIEWS: Record<Exclude<View, "hidden">, (state: State, panel: Panel) => Made> = { listening, writing, thinking, driving, "heads-up": headsUp, approval, question, yielded, lesson, learning, waiting, done, stuck };
 
 /** What VoiceOver says when the panel changes, whether or not it has the focus. */
-export function announce(state: State, view: View, typesOnly = false): string {
+export function announce(state: State, view: View, isOff = false, hasListened = false): string {
   switch (view) {
-    // The field gets the focus, and VoiceOver reads its name.
-    case "writing": return "";
+    // The field has the focus, and VoiceOver reads its name. It does not say that the first letter has closed the microphone.
+    case "writing": return hasListened ? t("The microphone is off.") : "";
     case "listening": return state.phase === "listening" ? t("Listening") : "";
     case "thinking": return state.said || thinkingWords(state);
     case "driving": return state.doing;
@@ -531,7 +436,7 @@ export function announce(state: State, view: View, typesOnly = false): string {
     }
     case "question": return t("Tip has a question. {question}", { question: state.question!.text });
     case "yielded": {
-      const { title, text } = yieldedWords(state, typesOnly);
+      const { title, text } = yieldedWords(state, isOff);
       return `${title}. ${text ?? t("Tip let go.")}`;
     }
     case "lesson": return state.yourTurn ? t("Step {n}. {step}", { n: state.yourTurn.number, step: plain(state.yourTurn.text) }) : "";

@@ -51,8 +51,8 @@ pub trait Recognizer: Send {
     fn prepare(&mut self) -> Result<(), VoiceError>;
     /// Lets go of whatever holds much memory and can be loaded again in a moment. The next utterance does that by itself.
     fn rest(&mut self) {}
-    /// Gives back all the memory that [`prepare`](Self::prepare) took, for somebody who no longer speaks. What macOS holds
-    /// goes as well, and takes longer to come back.
+    /// Gives back all the memory that [`prepare`](Self::prepare) took, while the microphone is off. What macOS holds goes as
+    /// well, and takes longer to come back.
     fn let_go(&mut self) {
         self.rest();
     }

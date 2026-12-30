@@ -72,16 +72,23 @@ export type UiEvent =
 
 export type UiCommand =
   /**
-   * During work this is the person speaking up. While a question is open, what they say is the answer. If they only type,
-   * no microphone opens, and the work rests until they have written.
+   * During work this is the person speaking up. While a question is open, what they say is the answer. While the microphone
+   * is off none opens, and the work rests until they have written.
    */
   | { type: "start_listening" }
-  /** Closes the microphone. What was said until now counts, as if the person had let go of the key. If they only type, they have left the field. */
+  /** Closes the microphone. What was said until now counts, as if the person had let go of the key. While it is off, they have left the field. */
   | { type: "stop_listening" }
-  /** The person only types, and there are words in the field that were not sent, or no longer. */
-  | { type: "draft"; on: boolean }
+  /**
+   * The microphone button. Turned on, he listens at once, or macOS is asked for it. Turned off, the field stays. Whatever is
+   * typed and sent turns it off, too.
+   */
+  | { type: "microphone"; on: boolean }
+  /** What goes on in the field. While somebody is there and has written something, no microphone is open. */
+  | { type: "field"; has_keyboard: boolean; has_words: boolean }
   /** Typed words. They replace anything that is being said. */
   | { type: "submit"; text: string }
+  /** Tip shows how it is done, and the person would rather have him do it. */
+  | { type: "do_it_for_me" }
   | { type: "approve"; id: string }
   | { type: "decline"; id: string }
   | { type: "answer"; id: string; text: string }
@@ -91,8 +98,8 @@ export type UiCommand =
   /** The person has read the result or the problem. Changes nothing else. */
   | { type: "dismiss" }
   /**
-   * While on, listening only shows words as `practice` events, and nothing said becomes a request. If the person only types,
-   * the shortcut shows as a `practice` that listens and is over at once.
+   * While on, listening only shows words as `practice` events, and nothing said becomes a request. While the microphone is
+   * off, the shortcut shows as a `practice` that listens and is over at once.
    */
   | { type: "practice"; on: boolean }
   /** Gives up one of the things in the last `waits`. */
@@ -217,8 +224,8 @@ export interface Settings {
   shortcut: string;
   /** What woke Tip until something else on this Mac turned out to use it. Null once the person has picked one. */
   shortcut_before: string | null;
-  /** The person never speaks to Tip, and no microphone is ever opened. */
-  typing_only: boolean;
+  /** They typed what they asked for last, and have not pressed the microphone button since. No microphone is opened. */
+  microphone_off: boolean;
   /** Counts while they speak. The microphone stays open between requests, and the end of each one is detected. It closes after half a minute of silence. */
   hands_free: boolean;
   spoken_replies: boolean;

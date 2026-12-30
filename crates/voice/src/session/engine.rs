@@ -169,7 +169,7 @@ enum Expect {
 
 pub(super) struct Engine {
     pub(super) parts: Parts,
-    /// Gives leave to open the microphone, unless the person only types.
+    /// Gives leave to open the microphone, unless it is off.
     pub(super) hearing: Hearing,
     config: SessionConfig,
     events: EventSink,
@@ -273,7 +273,7 @@ impl Engine {
         self.parts.speaker.warm_up();
     }
 
-    /// Loads what understands speech, if anybody is going to speak.
+    /// Loads what understands speech, unless the microphone is off.
     pub fn prepare_to_hear(&mut self) {
         // `begin` reports the same problem when it matters.
         if self.hearing.is_on()
@@ -283,12 +283,11 @@ impl Engine {
         }
     }
 
-    /// The person only types from now on. Closes the microphone, drops what was half said, and gives back the memory.
+    /// The microphone is off from now on, and what was half said is dropped. What understands speech stays until
+    /// [`rest`](Self::rest): somebody who typed one request may speak the next.
     pub fn stop_hearing(&mut self, now: Instant) {
         self.wait_for_name(None);
         self.stop(now);
-        self.change_over();
-        self.parts.recognizer.let_go();
     }
 
     /// The only way to a microphone. `quietly` as in [`AudioInput::open_quietly`].
@@ -300,18 +299,24 @@ impl Engine {
         } else {
             input.open(leave)
         }?;
-        // It takes a moment, and the person may have chosen otherwise meanwhile.
-        if self.hearing.is_on() {
+        // It takes a moment, and the person may have begun to type meanwhile.
+        if self.hearing.may_open() {
             return Ok(format);
         }
         self.parts.input.close()?;
-        Err(VoiceError::TypingOnly)
+        Err(VoiceError::MicrophoneOff)
     }
 
-    /// Memory is wanted elsewhere. Nothing changes for somebody who is speaking.
+    /// Memory is wanted elsewhere. Nothing changes for somebody who is speaking. While the microphone is off everything
+    /// goes, also what takes longer to come back.
     pub fn rest(&mut self) {
-        if self.listening.is_none() && self.turns.is_empty() {
+        if self.listening.is_some() || !self.turns.is_empty() {
+            return;
+        }
+        if self.hearing.is_on() {
             self.parts.recognizer.rest();
+        } else {
+            self.parts.recognizer.let_go();
         }
     }
 
@@ -435,7 +440,7 @@ impl Engine {
     /// Call again after [`pace`](Self::pace).
     pub fn tick(&mut self, now: Instant) {
         let is_heard = self.listening.is_some() || self.name.as_ref().is_some_and(Name::is_waiting);
-        if is_heard && !self.hearing.is_on() {
+        if is_heard && !self.hearing.may_open() {
             self.stop_hearing(now);
         }
         if let Err(e) = self.parts.speaker.pump(now) {
@@ -906,8 +911,8 @@ impl Engine {
 
     /// Something broke. Never leave the microphone open behind an error.
     pub(super) fn fail(&mut self, error: &VoiceError) {
-        if *error == VoiceError::TypingOnly {
-            // That is what the person wants, and nothing went wrong.
+        if *error == VoiceError::MicrophoneOff {
+            // Nothing went wrong.
             self.turns.clear();
             self.close_mic();
             self.ending = Some(EndedReason::Stopped);

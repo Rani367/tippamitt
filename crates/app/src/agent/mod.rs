@@ -85,12 +85,13 @@ use std::{
 use tokio::{
     runtime::{self, Runtime},
     sync::{
+        Notify,
         mpsc::{UnboundedReceiver, unbounded_channel},
         watch,
     },
 };
 use voice::{EventSink, Hearing, VoiceError, VoiceSession};
-use writing::Writing;
+use writing::{Field, Writing};
 
 /// How long a result stays on screen. One that was not checked stays longer, because the person should look.
 const CHECKED_SHOWN: Duration = Duration::from_secs(8);
@@ -199,7 +200,8 @@ impl Desk {
     fn need(&self) -> Need {
         let phase = self.director.phase();
         let is_busy = self.director.in_task() || phase == Phase::Listening || self.is_lesson;
-        if is_busy || !self.talk.is_closed() || self.writing.is_open {
+        let writes = self.writing.is_open || self.writing.is_written_in();
+        if is_busy || !self.talk.is_closed() || writes {
             Need::Busy
         } else if phase == Phase::Resting {
             Need::Nothing
@@ -228,8 +230,12 @@ struct Core {
     settings: Mutex<Settings>,
     desk: Mutex<Desk>,
     voice: Mutex<Option<VoiceSession>>,
-    /// Gives leave to open the microphone. Off for somebody who only types.
+    /// Gives leave to open the microphone, unless it is off or somebody is typing.
     hearing: Hearing,
+    /// macOS lets us have the microphone.
+    access: AtomicBool,
+    /// Something was just asked of macOS, so its answer is worth a look.
+    look_again: Notify,
     /// The microphone is really open.
     mic: AtomicBool,
     /// Counts how often Tip was silenced.
@@ -359,6 +365,7 @@ impl Core {
                 }
                 if *phase == Phase::Resting {
                     desk.is_lesson = false;
+                    self.forget_field(desk);
                 }
             }
             // Always before the aim of the same step.
@@ -624,7 +631,7 @@ impl Core {
         let mut desk = lock(&self.desk);
         let desk = &mut *desk;
         match command {
-            UiCommand::StartListening if self.types_only() => {
+            UiCommand::StartListening if !self.hearing.may_open() => {
                 if desk.practice {
                     // The page says what the shortcut does, and that is all there is to it.
                     self.practised(desk, true, "", "", false);
@@ -633,8 +640,20 @@ impl Core {
                     self.begin_writing(desk);
                 }
             }
-            UiCommand::StopListening if self.types_only() => self.end_writing(desk),
-            UiCommand::Draft { on } => self.has_draft(desk, on),
+            UiCommand::StopListening if !self.hearing.may_open() => self.end_writing(desk),
+            UiCommand::Field {
+                has_keyboard,
+                has_words,
+            } => self.follow_field(
+                desk,
+                Field {
+                    has_keyboard,
+                    has_words,
+                },
+            ),
+            UiCommand::Microphone { on: true } => self.speak(desk),
+            // It came with the settings, and is closed by now.
+            UiCommand::Microphone { on: false } => {}
             UiCommand::StartListening => {
                 if !desk.practice {
                     // Loading takes a few seconds, about as long as a sentence.
@@ -652,21 +671,27 @@ impl Core {
             // The tour answers typed words by itself.
             UiCommand::Submit { .. } if desk.practice => {}
             UiCommand::Submit { text } => {
-                let writing = std::mem::take(&mut desk.writing);
-                self.typed_instead(desk);
+                self.leave_field(desk);
+                self.close_microphone(desk);
                 desk.by_voice = false;
-                if !desk.director.in_task() && !writing.amid_work {
+                if !desk.director.has_work() {
                     desk.retry = Retry::Ask(text.clone());
                 }
                 self.ask(desk, text);
             }
+            UiCommand::DoItForMe => {
+                self.pressed_instead(desk);
+                desk.by_voice = false;
+                // As if they had said it.
+                self.ask(desk, "Do it for me".into());
+            }
             UiCommand::Answer { .. } => {
-                desk.writing = Writing::default();
-                self.typed_instead(desk);
+                self.leave_field(desk);
+                self.close_microphone(desk);
                 self.harness.command(command);
             }
-            UiCommand::Resume if desk.director.in_task() || desk.writing.is_open => {
-                desk.writing = Writing::default();
+            UiCommand::Resume if desk.director.has_work() || desk.writing.is_open => {
+                self.leave_field(desk);
                 self.harness.command(command);
             }
             UiCommand::Resume => self.try_again(desk),
@@ -675,8 +700,7 @@ impl Core {
             UiCommand::Practice { on } => self.practise(desk, on),
             UiCommand::Run { routine, values } => {
                 self.run(desk, &routine, values)?;
-                // A sentence that was begun gives way, as it does to typed words.
-                self.typed_instead(desk);
+                self.pressed_instead(desk);
             }
             UiCommand::Approve { .. }
             | UiCommand::Decline { .. }
@@ -694,7 +718,7 @@ impl Core {
                 "I am busy. Try again when I have finished."
             )));
         }
-        desk.writing = Writing::default();
+        self.leave_field(desk);
         let routines = self.shelf.routines();
         let routine = routines
             .iter()
@@ -719,7 +743,7 @@ impl Core {
     fn try_again(self: &Arc<Self>, desk: &mut Desk) {
         match desk.retry.clone() {
             Retry::Nothing => self.put_away(desk),
-            Retry::Listen if self.types_only() => self.begin_writing(desk),
+            Retry::Listen if !self.hearing.may_open() => self.begin_writing(desk),
             Retry::Listen => {
                 self.brain.wake();
                 self.harness.command(UiCommand::StartListening);
@@ -747,11 +771,11 @@ impl Core {
         // First, because this raises the epoch here and now.
         self.harness.command(UiCommand::Stop);
         self.draw.draw(Vec::new());
-        let writing = std::mem::take(&mut desk.writing);
-        let is_working = desk.director.in_task() || writing.amid_work;
-        let has_listened = desk.director.phase() == Phase::Listening || !desk.talk.is_closed();
-        // Whoever only closes an empty field needs no answer to that.
-        let was_busy = is_working || (has_listened && !self.types_only());
+        let is_working = desk.director.has_work();
+        let is_there = desk.director.phase() == Phase::Listening || !desk.talk.is_closed();
+        // Whoever only closes the field needs no answer to that.
+        let was_busy = is_working || (is_there && self.hearing.may_open());
+        self.leave_field(desk);
         self.close_microphone(desk);
         // Also what was to be said in a moment.
         self.hushed.fetch_add(1, Ordering::SeqCst);
@@ -799,18 +823,19 @@ impl Core {
             let Ok(now) = tokio::task::spawn_blocking(move || mac.permissions()).await else {
                 return;
             };
-            let allowed = |s: PermissionState| {
-                matches!(s, PermissionState::Granted | PermissionState::SomeApps)
-            };
-            let can_hear = allowed(now.microphone) || self.types_only();
-            let complete = can_hear && allowed(now.screen) && allowed(now.control);
+            // Nobody waits for a microphone that is off.
+            let can_hear = allows(now.microphone) || lock(&self.settings).microphone_off;
+            let complete = can_hear && allows(now.screen) && allows(now.control);
+            let has_microphone = allows(now.microphone);
+            // The pages know it before he begins to listen.
             self.hub.permissions(now);
-            tokio::time::sleep(if complete {
+            self.follow_access(has_microphone);
+            let pause = if complete {
                 POLL_COMPLETE
             } else {
                 POLL_MISSING
-            })
-            .await;
+            };
+            let _ = tokio::time::timeout(pause, self.look_again.notified()).await;
         }
     }
 
@@ -835,7 +860,7 @@ impl Core {
 
     /// Asks macOS. Never for a microphone that nobody is going to use.
     fn request(&self, kind: PermissionKind) -> Result<(), Fault> {
-        if kind == PermissionKind::Microphone && self.types_only() {
+        if kind == PermissionKind::Microphone && lock(&self.settings).microphone_off {
             return Ok(());
         }
         self.mac.request(kind)
@@ -855,6 +880,10 @@ impl Core {
             tracing::warn!("the voice session did not end in time");
         }
     }
+}
+
+fn allows(state: PermissionState) -> bool {
+    matches!(state, PermissionState::Granted | PermissionState::SomeApps)
 }
 
 fn policy_rule(rule: AppRule) -> policy::AppRule {
@@ -946,7 +975,9 @@ impl Backend for Agent {
             config,
         );
 
-        let hearing = Hearing::new(!settings.typing_only);
+        // Nothing that understands speech is loaded or fetched before somebody can speak.
+        let access = allows(parts.mac.permissions().microphone);
+        let hearing = Hearing::new(!settings.microphone_off && access);
         let reader = harness.clone();
         brain.on_ready(move || reader.engine_has_started());
 
@@ -1010,6 +1041,8 @@ impl Backend for Agent {
             }),
             voice: Mutex::default(),
             hearing,
+            access: AtomicBool::new(access),
+            look_again: Notify::new(),
             mic: AtomicBool::new(false),
             hushed: AtomicU64::new(0),
             watch: Mutex::default(),
@@ -1107,9 +1140,7 @@ impl Backend for Agent {
         if before.spoken_replies && !settings.spoken_replies {
             core.with_voice(VoiceSession::hush);
         }
-        if before.typing_only != settings.typing_only {
-            core.follow_choice(settings.typing_only);
-        }
+        core.follow_microphone(&mut lock(&core.desk));
         if before.hands_free && !settings.hands_free {
             core.finish_listening(&mut lock(&core.desk));
         }
@@ -1133,6 +1164,10 @@ impl Backend for Agent {
                 per_app_control: false,
             },
         }
+    }
+
+    fn has_microphone(&self) -> bool {
+        self.core().is_ok_and(|core| core.has_microphone())
     }
 
     fn request_permission(&self, kind: PermissionKind) -> Result<(), Fault> {

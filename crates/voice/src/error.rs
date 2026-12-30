@@ -9,9 +9,9 @@ pub enum VoiceError {
         "Microphone access is off. Turn it on in System Settings, Privacy & Security, Microphone."
     )]
     MicrophoneDenied,
-    /// Nobody may open a microphone, because the person has chosen to type only.
-    #[error("The person only types, so no microphone is opened.")]
-    TypingOnly,
+    /// Nobody may open one now, see [`Hearing`](crate::Hearing).
+    #[error("The microphone is off, so none is opened.")]
+    MicrophoneOff,
     #[error("No microphone was found.")]
     NoMicrophone,
     #[error("The microphone disconnected.")]
@@ -51,8 +51,8 @@ impl VoiceError {
             Self::SpeechAccess => say!(
                 "I may not turn speech into words yet. In System Settings, under Privacy & Security and Speech Recognition, turn on Tippamitt."
             ),
-            Self::TypingOnly => {
-                say!("You chose to type only, so my microphone stays off. Type to me.")
+            Self::MicrophoneOff => {
+                say!("My microphone is off. Press its button, or type to me.")
             }
             Self::NoMicrophone => {
                 say!("I can’t find a microphone. Plug one in, or type to me.")
@@ -81,7 +81,7 @@ impl VoiceError {
         match self {
             Self::MicrophoneUndecided | Self::MicrophoneDenied => VoiceFailure::MicrophoneAccess,
             Self::SpeechAccess => VoiceFailure::SpeechAccess,
-            Self::TypingOnly
+            Self::MicrophoneOff
             | Self::NoMicrophone
             | Self::DeviceLost
             | Self::OpenFailed(_)

@@ -66,6 +66,8 @@
 .hello-form .field { flex: 1; position: relative; }
 .hello-form [role="alert"] { position: absolute; }
 .hello-form .input { min-height: 2.75rem; }
+.hello-form .mic { width: 2.75rem; height: 2.75rem; border: 1.5px solid var(--line); border-radius: var(--radius-control); background: var(--ground-high); }
+.hello-form .mic:hover { background: color-mix(in srgb, var(--text) 9%, var(--ground-high)); }
 
 .learn { display: grid; grid-template-columns: max-content minmax(10rem, 1fr); align-items: center; gap: var(--s4); max-width: 27.5rem; }
 .learn > div { display: contents; }
@@ -84,11 +86,6 @@
 /* Clear of the evening glow beside the trunk */
 .stop-5 .stop-text { max-width: 27rem; }
 .link.is-small { font-size: var(--size-ui); }
-
-/* Speaking or typing: as large as any button here, because neither is the usual one */
-.way { display: grid; gap: var(--s2); justify-items: start; margin-block: var(--s1); }
-.way legend { margin-bottom: var(--s2); font-size: var(--size-body); }
-.way .segmented label { min-height: 2.5rem; padding-inline: 1.125rem; font-size: var(--size-body); }
 
 /* What macOS wants a yes for: a list, and one line once there is a drawing below it */
 .wants { display: grid; gap: var(--s3); }

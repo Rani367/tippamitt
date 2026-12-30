@@ -52,7 +52,7 @@ fn primary(code: &str) -> &str {
 }
 
 /// The voice of this Mac. It hears the person's first language at once, and the second as soon as macOS has told which ones
-/// it knows. For somebody who only types nothing is loaded or fetched before they speak again.
+/// it knows. While the microphone is off nothing is loaded or fetched.
 pub fn voice(
     events: EventSink,
     hearing: Hearing,
@@ -117,7 +117,7 @@ fn listen(session: &Languages, languages: Vec<String>) -> Result<(), VoiceError>
     session.listen_for(languages)
 }
 
-/// Never at the person's expense, and not while they only type.
+/// Never at the person's expense, and not while the microphone is off.
 fn fetch(
     code: &str,
     hearing: &Hearing,

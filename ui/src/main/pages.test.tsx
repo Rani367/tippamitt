@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type AppEntry, bridge, type Memory, type Permissions, type Routine, type Settings, type UiCommand, type UiEvent } from "../shared/index.ts";
+import { type AppEntry, bridge, type Memory, type Permissions, type Routine, type UiCommand, type UiEvent } from "../shared/index.ts";
 import { putWords } from "../shared/words.ts";
 import Main from "./index.tsx";
 import { newest, put } from "./memory.tsx";
@@ -269,74 +269,65 @@ describe("the window", () => {
   });
 });
 
-describe("somebody who only types", () => {
-  const WORDS = /\blisten|\bsay\b|speak|\bhear\b(?! when)|asleep|microphone is/i;
-  const choose = async (typing_only: boolean): Promise<void> => {
-    await act(async () => void bridge.saveSettings({ typing_only }));
+describe("the microphone", () => {
+  const turn = async (microphone_off: boolean): Promise<void> => {
+    await act(async () => void bridge.saveSettings({ microphone_off }));
     await settle();
   };
-  afterEach(() => void bridge.saveSettings({ typing_only: false, hands_free: true }));
+  const allow = (microphone: Permissions["microphone"]): void => {
+    const now: Permissions = { microphone, screen: "granted", control: "granted", control_name: "Accessibility", per_app_control: false };
+    vi.spyOn(bridge, "permissions").mockImplementation(async () => now);
+    vi.spyOn(bridge, "onPermissions").mockImplementation((handler) => { handler(now); return () => {}; });
+  };
+  afterEach(() => void bridge.saveSettings({ microphone_off: false }));
 
-  it("chooses it first in Settings, and what is about speaking goes and comes back as it was", async () => {
-    void bridge.saveSettings({ hands_free: false });
-    await open("settings");
-    const talking = [...host.querySelectorAll(".group")].find((g) => g.querySelector("h2")!.textContent === "Talking to Tip")!;
-    expect(talking.querySelector("input")!.closest("fieldset")!.textContent).toContain("How you tell Tip things");
-    const ways = [...talking.querySelectorAll<HTMLInputElement>("input[type=radio]")];
-    await act(async () => ways[1]!.click());
-    await settle();
-    expect(talking.textContent).toContain("The microphone stays off.");
-    expect(talking.textContent).not.toContain("Keep listening");
-    expect(host.textContent).not.toContain("Tip understands");
-    // How he answers is another matter.
-    expect(talking.textContent).toContain("Tip’s voice");
-    await act(async () => ways[0]!.click());
-    await settle();
-    expect(talking.textContent).toContain("Keep listening");
-    expect(field("Keep listening").checked).toBe(false);
-  });
-
-  it("is never told to say something, and nobody misses the microphone", async () => {
-    vi.spyOn(bridge, "permissions").mockImplementation(async () => ({ microphone: "denied", screen: "granted", control: "granted", control_name: "Accessibility", per_app_control: false }));
-    vi.spyOn(bridge, "onPermissions").mockImplementation(() => () => {});
-    await choose(true);
-    for (const page of ["activity", "routines", "memory", "apps", "settings"]) {
-      await open(page);
-      // Their own words may say anything, and the choice has to name both ways.
-      expect(host.textContent!.replace(/You asked: [^”]*”/g, "").replace("I speak or type", ""), page).not.toMatch(WORDS);
-      expect(host.querySelector(".resident")!.textContent).toContain("Ready");
-      if (page === "settings") expect(host.textContent).not.toContain("macOS is holding Tip back");
+  it("is no choice in Settings, and what is about speaking is always there", async () => {
+    for (const off of [true, false]) {
+      await turn(off);
+      await open("settings");
+      const talking = [...host.querySelectorAll(".group")].find((g) => g.querySelector("h2")!.textContent === "Talking to Tip")!;
+      expect(talking.querySelector("input[type=radio]")).toBeNull();
+      expect(talking.textContent).toContain("Talk or type, whichever you like.");
+      expect(field("Keep listening").checked).toBe(true);
+      expect(host.textContent).toContain("Tip understands");
       end();
       end = () => {};
     }
-    await choose(false);
-    await open("settings");
-    expect(host.textContent).toContain("Tip can’t hear you");
   });
 
-  it("never finds him asleep, not even in the first moment", async () => {
-    await choose(true);
-    let known!: Settings;
-    const waiting: ((settings: Settings) => void)[] = [];
-    const off = bridge.onSettings((now) => { known = now; });
-    await settle();
-    off();
-    vi.spyOn(bridge, "settings").mockImplementation(() => new Promise((done) => void waiting.push(done)));
-    vi.spyOn(bridge, "onSettings").mockImplementation(() => () => {});
-    await open("memory");
-    expect(host.textContent).not.toContain("Asleep");
-    await act(async () => waiting.forEach((tell) => tell(known)));
-    expect(host.querySelector(".resident")!.textContent).toContain("Ready");
+  it("is never called a problem, on no page", async () => {
+    for (const state of ["denied", "unknown"] as const) {
+      allow(state);
+      for (const page of ["activity", "routines", "memory", "apps", "settings"]) {
+        await open(page);
+        expect(host.textContent, page).not.toMatch(/holding Tip back|can’t hear|needs your yes/);
+        end();
+        end = () => {};
+      }
+    }
   });
 
-  it("sees him reading while they write", async () => {
+  it("shows him reading while it is off, and listening once it is open", async () => {
     const handlers: ((event: UiEvent) => void)[] = [];
     const tell = (event: UiEvent): void => handlers.forEach((handler) => handler(event));
     vi.spyOn(bridge, "onEvent").mockImplementation((handler) => { handlers.push(handler); return () => {}; });
-    await choose(true);
+    const words = (): string => host.querySelector(".resident")!.textContent!;
+    await turn(true);
     await open("memory");
+    expect(words()).toContain("Asleep");
     await act(async () => tell({ type: "phase", phase: "listening", epoch: 2 }));
-    expect(host.querySelector(".resident")!.textContent).toContain("Reading along");
+    expect(words()).toContain("Reading along");
+    await turn(false);
+    await act(async () => tell({ type: "microphone", open: true }));
+    expect(words()).toContain("The microphone is on.");
+    end();
+    end = () => {};
+    // macOS keeps it from him, so he cannot be listening either.
+    allow("denied");
+    handlers.length = 0;
+    await open("memory");
+    await act(async () => tell({ type: "phase", phase: "listening", epoch: 3 }));
+    expect(words()).toContain("Reading along");
   });
 });
 

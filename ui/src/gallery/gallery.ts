@@ -177,14 +177,15 @@ const write = (words: string) => (companion: Companion): void => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
-/** For somebody who only types. */
+/** The microphone is off. */
 const WRITERS: Shown[] = [
-  ["Typing only", "listening", "move"],
-  ["Typing only, with words", "listening", "move", write("Tell Sam that Friday works")],
-  ["Typing only, several lines", "listening", "move", write("Write to Priya:\n\nThe March invoice is in the budget sheet now, next to Travel. Could you check that this is the amount you expected?\nThanks")],
-  ["Typing only, while Tip waits", "listening", "wait"],
-  ["Typing only, a question", "asking", "question"],
-  ["Typing only, they have the mouse", "yielded", "takeover"],
+  ["Microphone off", "listening", "move"],
+  ["Microphone off, with words", "listening", "move", write("Tell Sam that Friday works")],
+  ["Microphone off, several lines", "listening", "move", write("Write to Priya:\n\nThe March invoice is in the budget sheet now, next to Travel. Could you check that this is the amount you expected?\nThanks")],
+  ["Microphone off, while Tip waits", "listening", "wait"],
+  ["Microphone off, a question", "asking", "question", write("Thursday")],
+  ["Microphone off, they have the mouse", "yielded", "takeover"],
+  ["Microphone off, the next request below a result", "done", "move", write("And tell Sam about it")],
 ];
 
 type Shown = [string, Phase | "heads_up", TaskScene, ((companion: Companion) => void)?];
@@ -214,14 +215,14 @@ const COMPANIONS: Shown[] = [
 ];
 
 await section("companion", "The companion", "Every state on a light and a dark desktop, with a notch and once without.", (into) => {
-  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion) => void, typesOnly = false): void => {
-    const agent = new MockAgent(scene, 1, undefined, () => typesOnly);
+  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion) => void, off = false): void => {
+    const agent = new MockAgent(scene, 1, undefined, () => off);
     if (phase === "heads_up") agent.holdHeadsUp(scene);
     else agent.hold(phase, scene);
     const desk = el("div", `desk desk-${kind}`, el("div", "desk-bar"));
     if (notch) desk.append(el("div", "desk-notch"));
     into.querySelector(`.desks-${kind}`)!.append(captioned(desk, name));
-    const bridge: Bridge = { ...mockBridge, onEvent: (handler) => agent.events.on(handler), onSignal: (handler) => agent.signal.on(handler), onSettings: (handler) => mockBridge.onSettings((now) => handler({ ...now, typing_only: typesOnly })), send: async (command) => agent.handle(command) };
+    const bridge: Bridge = { ...mockBridge, onEvent: (handler) => agent.events.on(handler), onSignal: (handler) => agent.signal.on(handler), onSettings: (handler) => mockBridge.onSettings((now) => handler({ ...now, microphone_off: off })), send: async (command) => agent.handle(command) };
     const companion = new Companion(desk, bridge, { notch: notch ? { width: 185, height: 32 } : null, passive: true, reducedMotion: reduce });
     pending.push(() => {
       after?.(companion);
@@ -233,7 +234,8 @@ await section("companion", "The companion", "Every state on a light and a dark d
           animation.currentTime = 800;
         } else animation.finish();
       }
-      desk.style.height = `${Math.max(230, companion.element.querySelector<HTMLElement>(".view")!.offsetHeight + 90)}px`;
+      const [above, field] = [".view", ".bar"].map((part) => companion.element.querySelector<HTMLElement>(part)!.offsetHeight);
+      desk.style.height = `${Math.max(230, above! + field! + 90)}px`;
     });
   };
   const pending: (() => void)[] = [];

@@ -38,8 +38,8 @@ pub struct Settings {
     pub shortcut: String,
     /// What woke Tip until something else on this Mac turned out to use it. `None` once the person has picked one.
     pub shortcut_before: Option<String>,
-    /// The person never speaks to Tip, and no microphone is ever opened.
-    pub typing_only: bool,
+    /// The person typed what they asked for last, and has not pressed the microphone button since. No microphone is opened.
+    pub microphone_off: bool,
     /// Counts while they speak.
     pub hands_free: bool,
     pub spoken_replies: bool,
@@ -66,7 +66,7 @@ impl Default for Settings {
         Self {
             shortcut: shortcut::CANDIDATES[0].into(),
             shortcut_before: None,
-            typing_only: false,
+            microphone_off: false,
             hands_free: true,
             spoken_replies: false,
             sounds: true,
@@ -140,11 +140,18 @@ struct File {
     settings: Settings,
 }
 
+/// What was a choice between speaking and typing for one day is the state of the microphone now.
+const OLD_NAME: (&str, &str) = ("typing_only", "microphone_off");
+
 /// What a file says, with the defaults that changed since it was written. A choice that means nothing here, such as one
 /// from a newer version, costs that one choice and not all the others.
 fn up_to_date(mut file: Map<String, Value>) -> Settings {
     // Files from before editions have none.
     let edition = file.remove("edition").and_then(|e| e.as_u64()).unwrap_or(0);
+    let (old, new) = OLD_NAME;
+    if let Some(value) = file.remove(old) {
+        file.entry(new).or_insert(value);
+    }
     let mut settings = Settings::default();
     for (name, value) in file {
         match settings.with([(name.clone(), value)].into_iter().collect()) {
@@ -183,6 +190,17 @@ impl SettingsFile {
 
     pub fn get(&self) -> &Settings {
         &self.current
+    }
+
+    /// Holds from this moment, also where it cannot be written down: nobody may be heard because a disk is full.
+    pub fn turn_microphone(&mut self, off: bool) -> Result<(), Fault> {
+        let next = Settings {
+            microphone_off: off,
+            ..self.current.clone()
+        };
+        let saved = self.replace(next);
+        self.current.microphone_off = off;
+        saved
     }
 
     /// Changes memory only after the file is safely written.
@@ -356,7 +374,7 @@ mod tests {
             &Settings {
                 shortcut: "ctrl+opt+space".into(),
                 shortcut_before: None,
-                typing_only: false,
+                microphone_off: false,
                 hands_free: false,
                 spoken_replies: true,
                 sounds: false,
@@ -392,39 +410,44 @@ mod tests {
         assert!(!SettingsFile::open(dir.path()).get().hands_free);
     }
 
-    /// Nobody who speaks loses the microphone over an update, and nobody who types gets one.
+    /// Nobody who speaks loses the microphone over an update, and nobody who types is heard after one.
     #[test]
-    fn typing_only_is_never_a_default_and_never_forgotten() {
+    fn the_microphone_stays_as_it_was_over_an_update_and_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         for old in [
             r#"{ "hands_free": false }"#,
             r#"{ "edition": 2, "hands_free": true }"#,
             r#"{ "edition": 2, "typing_only": "sometimes" }"#,
+            r#"{ "edition": 2, "typing_only": false }"#,
+            r#"{ "edition": 2, "typing_only": true, "microphone_off": false }"#,
         ] {
             std::fs::write(&path, old).unwrap();
-            assert!(!SettingsFile::open(dir.path()).get().typing_only, "{old}");
+            let file = SettingsFile::open(dir.path());
+            assert!(!file.get().microphone_off, "{old}");
         }
+        // As the version of 30 December wrote it for somebody who had chosen to type.
+        let old = r#"{ "edition": 2, "typing_only": true, "hands_free": false }"#;
+        std::fs::write(&path, old).unwrap();
         let mut file = SettingsFile::open(dir.path());
-        let typing = Settings {
-            typing_only: true,
-            hands_free: false,
-            ..file.get().clone()
-        };
-        file.replace(typing.clone()).unwrap();
-        assert_eq!(SettingsFile::open(dir.path()).get(), &typing);
-        // A later version, with one setting more.
-        let text = std::fs::read_to_string(&path).unwrap();
-        let later = text.replacen('{', r#"{ "from_the_future": 3,"#, 1);
-        std::fs::write(&path, later).unwrap();
-        let mut file = SettingsFile::open(dir.path());
-        assert_eq!(file.get(), &typing);
-        let speaks = file.get().with(patch(json!({ "typing_only": false })));
-        file.replace(speaks.unwrap()).unwrap();
-        assert!(
-            !file.get().typing_only && !file.get().hands_free,
-            "as before"
-        );
+        assert!(file.get().microphone_off && !file.get().hands_free);
+        for off in [false, true] {
+            file.turn_microphone(off).unwrap();
+            file = SettingsFile::open(dir.path());
+            assert_eq!(file.get().microphone_off, off);
+            assert!(!file.get().hands_free, "the rest stays");
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("typing_only"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_full_disk_does_not_keep_the_microphone_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = SettingsFile::open(&dir.path().join("a"));
+        std::fs::write(dir.path().join("a"), "a file where the folder should be").unwrap();
+        assert!(file.turn_microphone(true).is_err());
+        assert!(file.get().microphone_off);
     }
 
     #[test]

@@ -13,8 +13,8 @@ describe("reduce", () => {
   });
 
   it("never hides an open approval behind the order of events", () => {
-    expect(viewOf(fold({ type: "approval_needed", approval: card }, { type: "phase", phase: "asking", epoch: 1 }), false)).toBe("approval");
-    expect(viewOf(fold({ type: "phase", phase: "asking", epoch: 1 }, { type: "approval_needed", approval: card }), false)).toBe("approval");
+    expect(viewOf(fold({ type: "approval_needed", approval: card }, { type: "phase", phase: "asking", epoch: 1 }))).toBe("approval");
+    expect(viewOf(fold({ type: "phase", phase: "asking", epoch: 1 }, { type: "approval_needed", approval: card }))).toBe("approval");
   });
 
   it("takes the approval away when the phase moves on, and only for the right id", () => {
@@ -27,10 +27,10 @@ describe("reduce", () => {
   it("drops a heads-up when anything else happens, and only for the right id", () => {
     const notice: UiEvent = { type: "heads_up", id: "h", verb: "Sending", target: "to Sam", app: "Mail", seconds: 2 };
     const open = fold({ type: "phase", phase: "driving", epoch: 1 }, notice);
-    expect(viewOf(open, false)).toBe("heads-up");
-    expect(viewOf(reduce(open, { type: "phase", phase: "driving", epoch: 1 }), false)).toBe("heads-up");
-    expect(viewOf(reduce(open, { type: "heads_up_over", id: "other", went_ahead: true }), false)).toBe("heads-up");
-    expect(viewOf(reduce(open, { type: "heads_up_over", id: "h", went_ahead: true }), false)).toBe("driving");
+    expect(viewOf(open)).toBe("heads-up");
+    expect(viewOf(reduce(open, { type: "phase", phase: "driving", epoch: 1 }))).toBe("heads-up");
+    expect(viewOf(reduce(open, { type: "heads_up_over", id: "other", went_ahead: true }))).toBe("heads-up");
+    expect(viewOf(reduce(open, { type: "heads_up_over", id: "h", went_ahead: true }))).toBe("driving");
     expect(reduce(open, { type: "phase", phase: "yielded", epoch: 2 }).headsUp).toBeNull();
     expect(reduce(open, { type: "phase", phase: "driving", epoch: 2 }).headsUp).toBeNull();
   });
@@ -45,8 +45,8 @@ describe("reduce", () => {
 
   it("waits for the words of a result before it shows one", () => {
     const early = fold({ type: "phase", phase: "done", epoch: 1 });
-    expect(viewOf(early, false)).toBeNull();
-    expect(viewOf(reduce(early, { type: "finished", summary: "Moved", verified: true, seconds: 3, steps: 1 }), false)).toBe("done");
+    expect(viewOf(early)).toBeNull();
+    expect(viewOf(reduce(early, { type: "finished", summary: "Moved", verified: true, seconds: 3, steps: 1 }))).toBe("done");
   });
 
   it("tells lost words from a takeover", () => {
@@ -60,7 +60,7 @@ describe("reduce", () => {
 
   it("shows what happened when Tip gives up without a named problem", () => {
     const state = fold({ type: "phase", phase: "stuck", epoch: 1 }, { type: "finished", summary: "I could not confirm it", verified: false, seconds: 3, steps: 1 });
-    expect(viewOf(state, false)).toBe("stuck");
+    expect(viewOf(state)).toBe("stuck");
     expect(stuckWords(state).title).toBe("I could not confirm it");
   });
 
@@ -79,10 +79,10 @@ describe("reduce", () => {
   it("shows a new wait for a moment, and a result wins over it", () => {
     const first = { id: "w1", words: "one" };
     const armed = fold({ type: "phase", phase: "thinking", epoch: 1 }, { type: "waits", items: [first] }, { type: "phase", phase: "done", epoch: 1 });
-    expect([viewOf(armed, false), armed.armed]).toEqual(["waiting", "one"]);
+    expect([viewOf(armed), armed.armed]).toEqual(["waiting", "one"]);
     expect(reduce(armed, { type: "waits", items: [] }).armed).toBe("one");
     expect(reduce(armed, { type: "phase", phase: "resting", epoch: 1 }).armed).toBeNull();
-    expect(viewOf(reduce(armed, { type: "finished", summary: "Done", verified: true, seconds: 1, steps: 1 }), false)).toBe("done");
+    expect(viewOf(reduce(armed, { type: "finished", summary: "Done", verified: true, seconds: 1, steps: 1 }))).toBe("done");
   });
 
   it("begins anew when what was waited for has come", () => {
@@ -93,30 +93,34 @@ describe("reduce", () => {
   it("keeps the last step of a lesson until the next one, and no longer than the lesson", () => {
     const step: UiEvent = { type: "your_turn", id: "t1", number: 1, text: "Click “Appearance”" };
     const lesson = fold({ type: "lesson", on: true }, { type: "phase", phase: "yielded", epoch: 1 }, step);
-    expect(viewOf(lesson, false)).toBe("lesson");
-    expect(viewOf(reduce(lesson, { type: "phase", phase: "thinking", epoch: 1 }), false)).toBe("lesson");
-    expect(viewOf(reduce(lesson, { type: "phase", phase: "driving", epoch: 1 }), false)).toBe("driving");
-    expect(viewOf(reduce(lesson, { type: "lesson", on: false }), false)).toBe("yielded");
-    expect(viewOf(reduce(lesson, { type: "hand_off", id: "h", reason: "Your password" }), false)).toBe("yielded");
+    expect(viewOf(lesson)).toBe("lesson");
+    expect(viewOf(reduce(lesson, { type: "phase", phase: "thinking", epoch: 1 }))).toBe("lesson");
+    expect(viewOf(reduce(lesson, { type: "phase", phase: "driving", epoch: 1 }))).toBe("driving");
+    expect(viewOf(reduce(lesson, { type: "lesson", on: false }))).toBe("yielded");
+    expect(viewOf(reduce(lesson, { type: "hand_off", id: "h", reason: "Your password" }))).toBe("yielded");
   });
 
   it("watches the person only while they have the Mac, and an offer goes with the result", () => {
     const learning = fold({ type: "phase", phase: "yielded", epoch: 1 }, { type: "learning", steps: 2, last: "Click “Export”" });
-    expect(viewOf(learning, false)).toBe("learning");
+    expect(viewOf(learning)).toBe("learning");
     expect(reduce(learning, { type: "phase", phase: "thinking", epoch: 1 }).learning).toBeNull();
     const offer = fold({ type: "phase", phase: "done", epoch: 1 }, { type: "offer", id: "o1", text: "Sam means Sam Okafor" });
     expect(offer.offer?.id).toBe("o1");
     expect(reduce(offer, { type: "phase", phase: "resting", epoch: 1 }).offer).toBeNull();
   });
 
-  it("keeps the panel open while someone is typing", () => {
-    expect(viewOf(START, true)).toBe("listening");
-    expect(viewOf(START, false)).toBe("hidden");
+  it("listens, or reads along while the microphone is off or somebody types, and goes when he does", () => {
+    const listens = fold({ type: "phase", phase: "listening", epoch: 1 });
+    expect([viewOf(listens), viewOf(listens, true), viewOf(START, true)]).toEqual(["listening", "writing", "hidden"]);
   });
 
-  it("has a field for somebody who only types, and it goes when he does", () => {
-    const writes = fold({ type: "phase", phase: "listening", epoch: 1 });
-    expect([viewOf(writes, false, true), viewOf(START, true, true)]).toEqual(["writing", "hidden"]);
+  it("still knows what only the person can do when they have said or written nothing", () => {
+    const listening: UiEvent = { type: "phase", phase: "listening", epoch: 2 };
+    const back: UiEvent = { type: "phase", phase: "yielded", epoch: 2 };
+    const handOff = fold({ type: "phase", phase: "yielded", epoch: 1 }, { type: "hand_off", id: "h", reason: "Your password" }, listening, back);
+    expect(handOff.handOff?.reason).toBe("Your password");
+    const done = fold({ type: "phase", phase: "yielded", epoch: 1 }, { type: "hand_off", id: "h", reason: "Your password" }, listening, { type: "phase", phase: "thinking", epoch: 2 }, back);
+    expect(done.handOff).toBeNull();
   });
 
   it("knows whether there is work that rests while they write", () => {

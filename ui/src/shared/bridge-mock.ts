@@ -12,13 +12,14 @@ import type { AppEntry, Approval, AskMe, Bridge, DownloadProgress, EngineStatus,
  *                   unsupported (an old Mac), small (too little memory), low_disk, engine_failed, empty
  *                   offline: the internet goes after a few seconds and comes back. broken_file: something arrives damaged
  *                   phone: the only internet is a phone's. reinstall: this copy of the app is damaged
+ *                   mute: macOS was told to keep the microphone from Tip. ask_microphone: it was never asked about it
  *                   deaf: the microphone hears nothing. moved: another app has the usual shortcut
  *                   broken: nothing can be read or saved. half_broken: only the settings can
  *                   slow: every answer takes three seconds
  *   ?phase=<phase>  holds one phase still, with the words of the scene. heads_up holds the moment before sending
  *   ?lang=he        the interface in another language, also an unfinished one. long: every text 40% longer
  *   ?notch=none     a display without a notch
- *   ?typing=1       somebody who only types
+ *   ?microphone=off  they typed what they asked for last
  *   ?ask=<rule>     never, surprises (default) or always, as in the settings
  *   ?speed=2        twice as fast
  *   ?onboarded=0|1  overrides the setting
@@ -208,11 +209,15 @@ export class MockAgent {
   #resume: (() => void) | null = null;
   #voice: ReturnType<typeof setInterval> | null = null;
   #practice = false;
+  /** The microphone was open when the first letter came. */
+  #paused = false;
   readonly #askMe: () => AskMe;
-  readonly #typesOnly: () => boolean;
+  readonly #isOff: () => boolean;
+  readonly #turn: (off: boolean) => void;
 
-  constructor(scene: TaskScene = "move", rate = 1, askMe: () => AskMe = () => "surprises", typesOnly: () => boolean = () => false) {
-    this.#typesOnly = typesOnly;
+  constructor(scene: TaskScene = "move", rate = 1, askMe: () => AskMe = () => "surprises", isOff: () => boolean = () => false, turn: (off: boolean) => void = () => {}) {
+    this.#isOff = isOff;
+    this.#turn = turn;
     this.#scene = scene;
     this.#speed = rate;
     this.#askMe = askMe;
@@ -227,7 +232,7 @@ export class MockAgent {
     const task = TASKS[scene];
     const asks = task.approval || task.question ? task : TASKS.reply;
     const now: UiEvent = { type: "phase", phase, epoch: ++this.#epoch };
-    const speaks = phase === "listening" && !this.#typesOnly();
+    const speaks = phase === "listening" && !this.#isOff();
     const mic: UiEvent = { type: "microphone", open: speaks };
     const said: UiEvent = { type: "transcript", committed: task.said, tentative: "", done: true };
     const words = task.said.split(" ");
@@ -236,7 +241,7 @@ export class MockAgent {
     const steps: UiEvent[] = task.steps.slice(0, middle + 1).map((label, index) => ({ type: "step", index, label, ok: index < middle ? true : null }));
     const by: Record<Phase, UiEvent[]> = {
       resting: [now],
-      listening: this.#typesOnly() ? [wait, now, mic] : [wait, now, mic, { type: "transcript", committed: words.slice(0, -2).join(" "), tentative: words.slice(-2).join(" "), done: false }],
+      listening: this.#isOff() ? [wait, now, mic] : [wait, now, mic, { type: "transcript", committed: words.slice(0, -2).join(" "), tentative: words.slice(-2).join(" "), done: false }],
       thinking: [said, now],
       driving: [said, now, ...steps, { type: "aim", label: task.steps[middle] ?? "", at: { x: 640, y: 400 }, frame: { x: 600, y: 384, w: 80, h: 32 }, to: null }],
       asking: [said, now, asks.approval ? { type: "approval_needed", approval: asks.approval } : { type: "question", id: "q-1", text: asks.question ?? "" }],
@@ -273,7 +278,7 @@ export class MockAgent {
 
   start(scene: TaskScene = this.#scene): void {
     this.#scene = scene;
-    if (this.#typesOnly()) {
+    if (this.#isOff()) {
       if (this.#practice) for (const listening of [true, false]) this.events.emit({ type: "practice", listening, committed: "", tentative: "", done: false });
       // Work rests until they have written.
       else void this.#play(async () => this.#phase("listening"));
@@ -373,7 +378,25 @@ export class MockAgent {
       case "start_listening":
         this.start();
         break;
+      case "microphone":
+        this.#turn(!command.on);
+        if (command.on) this.#listen();
+        else if (this.#hears()) this.#pause();
+        break;
+      case "field": {
+        const writes = command.has_keyboard && command.has_words;
+        const works = this.#now() === "thinking" || this.#now() === "driving";
+        if (writes && (works || this.#hears())) {
+          this.#paused = !works;
+          this.#pause();
+        } else if (!writes && this.#paused) this.#listen();
+        break;
+      }
+      case "do_it_for_me":
+        void this.#play((run) => this.#work(run, { ...TASKS[this.#scene], hands: undefined }));
+        break;
       case "submit": {
+        this.#turn(true);
         const task: Task = { ...TASKS[this.#scene], said: command.text, hands: undefined };
         this.#facts();
         void this.#play((run) => this.#work(run, task));
@@ -387,6 +410,7 @@ export class MockAgent {
         if (!this.#reply) this.stop();
         break;
       case "answer":
+        this.#turn(true);
         if (this.#reply) this.#reply(true);
         else this.stop();
         break;
@@ -405,7 +429,6 @@ export class MockAgent {
         break;
       }
       case "remember":
-      case "draft":
         break;
       case "run":
         void this.#play((run) => this.#work(run, { ...TASKS.move, said: command.routine }));
@@ -422,7 +445,28 @@ export class MockAgent {
     }
   }
 
+  #hears(): boolean {
+    return this.#state.some((e) => e.type === "microphone" && e.open);
+  }
+
+  /** The microphone closes, and Tip waits for what they write. A question or a result stays. */
+  #pause(): void {
+    const now = this.#now();
+    if (now === "asking" || now === "done" || now === "stuck") return this.#quiet();
+    void this.#play(async () => this.#phase("listening"));
+  }
+
+  /** Opens the microphone for the answer, or for whatever comes next. */
+  #listen(): void {
+    this.#paused = false;
+    if (this.#now() !== "asking") return this.start();
+    const reply = this.#reply;
+    this.#emit({ type: "microphone", open: true });
+    if (reply) setTimeout(() => { if (this.#reply === reply && this.#hears()) reply(true); }, 4000 / this.#speed);
+  }
+
   stop(): void {
+    this.#paused = false;
     if (this.#practice) this.#endPractice();
     this.#run++;
     this.#quiet();
@@ -604,11 +648,17 @@ export class MockAgent {
 const has = (scene: string): boolean => scenes.has(scene);
 const isTask = (name: string): name is TaskScene => name in TASKS;
 const task = [...scenes].find(isTask);
-export const mockAgent = new MockAgent(task ?? "move", speed, () => settings.ask_me, () => settings.typing_only);
+export const mockAgent = new MockAgent(task ?? "move", speed, () => settings.ask_me, () => settings.microphone_off || permissions.microphone !== "granted", (off) => {
+  if (settings.microphone_off === off) return;
+  settings = { ...settings, microphone_off: off };
+  settingsChanges.emit(settings);
+});
 
 const newOs = !has("old_macos");
 const granted = (kind: "microphone" | "screen" | "control"): PermissionState => {
   if (has("fresh") || has("downloading") || has("paused") || has("failed") || has("old_macos")) return "unknown";
+  if (has("mute")) return kind === "microphone" ? "denied" : "granted";
+  if (has("ask_microphone")) return kind === "microphone" ? "unknown" : "granted";
   if (has("denied")) return kind === "microphone" ? "granted" : "denied";
   if (kind === "control" && newOs && has("some_apps")) return "some_apps";
   return "granted";
@@ -682,9 +732,12 @@ let history: HistoryItem[] = has("empty") || fresh ? [] : [
 ];
 
 let settings: Settings = {
-  shortcut: has("moved") ? "opt+shift+space" : "ctrl+shift+space", shortcut_before: has("moved") ? "ctrl+shift+space" : null, typing_only: params.get("typing") === "1" ? true : false, hands_free: true, spoken_replies: false, sounds: true, music: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", text_size: "normal", language: null, wake_word: false, open_at_login: false, keep_history: true,
+  shortcut: has("moved") ? "opt+shift+space" : "ctrl+shift+space", shortcut_before: has("moved") ? "ctrl+shift+space" : null, microphone_off: params.get("microphone") === "off" ? true : false, hands_free: true, spoken_replies: false, sounds: true, music: true, ask_me: ASK_ME.find((a) => a === params.get("ask")) ?? "surprises", text_size: "normal", language: null, wake_word: false, open_at_login: false, keep_history: true,
   onboarding_step: 0, onboarded: params.has("onboarded") ? params.get("onboarded") === "1" : !fresh && !has("downloading") && !has("paused") && !has("denied") && !has("some_apps"), told_where: false,
 };
+
+/** Somebody has pressed the microphone button, and macOS does not let Tip have it yet. */
+let wantsMicrophone = false;
 
 let memory: Memory = has("empty") || fresh ? { instructions: "", notes: [] } : {
   instructions: "Keep mails short. Sign them with “Best, Robin”.",
@@ -773,17 +826,28 @@ export const mockBridge: Bridge = {
   onSettings: (handler) => settingsChanges.on(handler),
   onPage: (handler) => pageRequests.on(handler),
 
-  send: (command) => { mockAgent.handle(command); return nothing(); },
+  send: (command) => {
+    mockAgent.handle(command);
+    // macOS has the last word. He listens as soon as it says yes.
+    if (command.type === "microphone" && command.on && permissions.microphone !== "granted") {
+      wantsMicrophone = true;
+      void mockBridge.requestPermission("microphone");
+    }
+    if ((command.type === "field" && command.has_words) || command.type === "stop" || command.type === "stop_listening") wantsMicrophone = false;
+    return nothing();
+  },
 
   permissions: () => later(permissions),
   requestPermission: (kind) => {
-    if (kind === "microphone" && settings.typing_only) return nothing();
+    if (kind === "microphone" && settings.microphone_off) return nothing();
     // The person needs a moment in System Settings. A denied scene never gets there.
     if (!has("denied")) {
       setTimeout(() => {
         permissions = { ...permissions, [kind]: "granted" };
         if (kind === "control") apps = apps.map((a) => ({ ...a, allowed_by_macos: true }));
         permissionChanges.emit(permissions);
+        if (kind === "microphone" && wantsMicrophone) mockAgent.start();
+        wantsMicrophone &&= kind !== "microphone";
       }, 2600 / speed);
     }
     return nothing();

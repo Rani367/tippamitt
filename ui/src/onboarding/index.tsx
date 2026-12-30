@@ -18,7 +18,7 @@ import "./onboarding.css";
 // Helpers for looking at the page in a browser. Never part of the app.
 const asked = import.meta.env.DEV ? (await import("../main/dev.ts")).query.get("stop") : null;
 
-const names = (typesOnly: boolean): Record<StopName, string> => ({ start: t("Start"), settling: t("Settling in"), permissions: t("Your yes"), hello: typesOnly ? t("Hello") : t("Say hello"), try: t("Try it"), home: t("Home") });
+const names = (): Record<StopName, string> => ({ start: t("Start"), settling: t("Settling in"), permissions: t("Your yes"), hello: t("Say hello"), try: t("Try it"), home: t("Home") });
 const LAST = TOUR.length - 1;
 const at = (name: StopName): number => TOUR.indexOf(name);
 
@@ -33,10 +33,9 @@ export default function Onboarding({ onDone }: OnboardingProps) {
 }
 
 function Tree({ settings: first, notch, onDone }: { settings: Settings; notch: Notch | null; onDone: () => void }) {
-  // The choice between speaking and typing falls on the way, here or in the menu bar.
+  // The microphone may be turned on or off on the way.
   const [settings, setSettings] = useState(first);
   useEffect(() => bridge.onSettings(setSettings), []);
-  const typesOnly = settings.typing_only;
   const [stop, setStop] = useState(() => clampStop(asked === null ? settings.onboarding_step : Number(asked)));
   /** The stop the camera is leaving. Its words stay until they are out of sight. */
   const [from, setFrom] = useState<number | null>(null);
@@ -50,7 +49,7 @@ function Tree({ settings: first, notch, onDone }: { settings: Settings; notch: N
 
   // Every word is looked up while it is drawn, so a new language needs nothing but a new drawing.
   useSyncExternalStore(onTongue, tongue);
-  const called = names(typesOnly);
+  const called = names();
   // Before the climb, which tells where the tour begins.
   useLayoutEffect(playTour, []);
 
@@ -72,7 +71,8 @@ function Tree({ settings: first, notch, onDone }: { settings: Settings; notch: N
       return next;
     });
   }, []);
-  const choose = async (typing_only: boolean): Promise<void> => setSettings(await bridge.saveSettings({ typing_only }));
+  const isOff = settings.microphone_off || (permissions !== null && !allowed(permissions.microphone));
+  const type = async (): Promise<void> => setSettings(await bridge.saveSettings({ microphone_off: true }));
   /** Where the person came from when something that was left out led them back down. From there the way goes back up to it. */
   const [errand, setErrand] = useState<{ at: number; back: number } | null>(null);
   const run = (name: StopName): void => { setErrand({ at: at(name), back: stop }); go(at(name)); };
@@ -190,10 +190,10 @@ function Tree({ settings: first, notch, onDone }: { settings: Settings; notch: N
     switch (TOUR[index]!) {
       case "start": return <Foot onNext={() => onwards(index)} />;
       case "settling": return <SettlingIn settling={settling} onNext={() => onwards(index)} />;
-      case "permissions": return <PermissionStop climb={climb} permissions={permissions} typesOnly={typesOnly} onChoose={choose} current={current} onNext={() => onwards(index)} />;
-      case "hello": return climb && <Hello climb={climb} microphone={permissions ? allowed(permissions.microphone) : false} typesOnly={typesOnly} current={current} onNext={() => onwards(index)} />;
+      case "permissions": return <PermissionStop climb={climb} permissions={permissions} isOff={settings.microphone_off} onType={type} current={current} onNext={() => onwards(index)} />;
+      case "hello": return climb && <Hello climb={climb} microphone={permissions !== null && !isOff} current={current} onNext={() => onwards(index)} />;
       case "try": return climb && <><h1 tabIndex={-1}>{t("Try it with me")}</h1><Practice climb={climb} over={over} onNext={() => onwards(index)} /></>;
-      case "home": return <Home shortcut={settings.shortcut} before={settings.shortcut_before} handsFree={settings.hands_free} typesOnly={typesOnly} notch={notch !== null} settling={settling} keys={missing(permissions, typesOnly)} current={current} onGo={run} onFinish={() => void finish()} />;
+      case "home": return <Home shortcut={settings.shortcut} before={settings.shortcut_before} handsFree={settings.hands_free} isOff={isOff} notch={notch !== null} settling={settling} keys={missing(permissions)} current={current} onGo={run} onFinish={() => void finish()} />;
     }
   };
 

@@ -24,7 +24,7 @@ export function openHeadsUp(layer: HTMLElement, over: number, headsUp: HeadsUp, 
   const state = { ...START, phase: "driving" as const, headsUp };
   const made = VIEWS["heads-up"](state, {
     send: async () => stop(),
-    dismiss: () => {}, allow: () => {}, openSettings: () => {}, typed: () => {}, typesOnly: () => false, lastWords: () => "", resized: () => {}, reduced: () => still,
+    dismiss: () => {}, allow: () => {}, openSettings: () => {}, isOff: () => false, asksMacos: () => false, words: () => "", lastWords: () => "", resized: () => {}, reduced: () => still,
   });
   const width = made.width * rem;
   // Above the practice window, but never past the edge of ours.

@@ -627,8 +627,13 @@ mod tests {
         let commands = [
             UiCommand::StartListening,
             UiCommand::StopListening,
-            UiCommand::Draft { on: true },
+            UiCommand::Microphone { on: true },
+            UiCommand::Field {
+                has_keyboard: true,
+                has_words: true,
+            },
             UiCommand::Submit { text: s() },
+            UiCommand::DoItForMe,
             UiCommand::Approve { id: s() },
             UiCommand::Decline { id: s() },
             UiCommand::Answer { id: s(), text: s() },

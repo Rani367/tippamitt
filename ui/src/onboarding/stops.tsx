@@ -1,17 +1,18 @@
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { list } from "../main/format.ts";
 import { bridge, type PermissionKind, type Permissions } from "../shared/index.ts";
-import { Button, Segmented, TextField } from "../shared/controls/index.tsx";
+import { Button, TextField } from "../shared/controls/index.tsx";
 import { useKeepFocus } from "../shared/controls/keep-focus.ts";
 import { Keys } from "../shared/controls/shortcut.tsx";
 import { matches, spoken } from "../shared/controls/shortcut.ts";
+import { microphoneButton } from "../shared/microphone.ts";
 import { t } from "../shared/words.ts";
 import { VoiceText } from "../shared/voice-text.ts";
 import type { Climb } from "./climb.ts";
 import type { StopName } from "./moments.ts";
 import { Mitt } from "../shared/mitt.tsx";
 import { OverrideGuide, SwitchGuide } from "./guide.tsx";
-import { allowed, LATE_MS, needed, nextOf, paneOf, viewOf } from "./permission.ts";
+import { allowed, LATE_MS, nextOf, paneOf, viewOf, VITAL, wanted } from "./permission.ts";
 import { ACORNS, acornsOf, howFar, type Settle, type Settling } from "./settle.ts";
 
 export const Check = (): ReactNode => <svg className="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.6L6.4 12L13 4.6" /></svg>;
@@ -133,9 +134,10 @@ export function SettlingSign({ now, onGo }: { now: Settle; onGo: () => void }) {
 export interface PermissionsProps {
   climb: Climb | null;
   permissions: Permissions | null;
-  /** They never speak to Tip, so nobody asks about the microphone. */
-  typesOnly: boolean;
-  onChoose: (typesOnly: boolean) => Promise<void>;
+  /** The microphone is off, so nobody asks about it. */
+  isOff: boolean;
+  /** They would rather type. */
+  onType: () => Promise<void>;
   /** The stop in view. The others keep still. */
   current: boolean;
   onNext: () => void;
@@ -146,7 +148,7 @@ const HOLDS = { microphone: "microphone", screen: "screen", control: "key" } as 
 const BEAT_MS = 700;
 
 /** One button, three grants. Each is noticed as it arrives, and the next one is asked for by itself. */
-export function PermissionStop({ climb, permissions, typesOnly, onChoose, current, onNext }: PermissionsProps) {
+export function PermissionStop({ climb, permissions, isOff, onType, current, onNext }: PermissionsProps) {
   const [walking, setWalking] = useState(false);
   const [asked, setAsked] = useState<PermissionKind | null>(null);
   const [past, setPast] = useState<readonly PermissionKind[]>([]);
@@ -158,8 +160,8 @@ export function PermissionStop({ climb, permissions, typesOnly, onChoose, curren
   const row = useKeepFocus();
   const next = useRef(onNext);
   next.current = onNext;
-  const kinds = needed(typesOnly);
-  const kind = permissions && nextOf(permissions, past, typesOnly);
+  const kinds = wanted(isOff);
+  const kind = permissions && nextOf(permissions, past, isOff);
   const done = permissions !== null && kinds.every((k) => allowed(permissions[k]));
 
   const ask = async (what: PermissionKind): Promise<void> => {
@@ -225,12 +227,12 @@ export function PermissionStop({ climb, permissions, typesOnly, onChoose, curren
   };
   const guided = waiting && (kind === "control" || view === "late");
   const settings = (): void => { setFailed(false); void bridge.openPermissionSettings(kind!).catch(() => setFailed(true)); };
-  const choose = (way: "speak" | "type"): void => {
+  const type = (): void => {
     setFailed(false);
     setUnsaved(false);
     // With one thing less to ask for that may have been all. Nobody has pressed anything to go on, so it stays.
-    before.current = needed(way === "type").every((k) => allowed(permissions![k]));
-    void onChoose(way === "type").catch(() => setUnsaved(true));
+    if (!walking) before.current = VITAL.every((k) => allowed(permissions[k]));
+    void onType().catch(() => setUnsaved(true));
   };
   const start = (): void => {
     // A microphone that was turned down earlier stays off, unless it is all that is missing: macOS would not ask about it
@@ -242,7 +244,7 @@ export function PermissionStop({ climb, permissions, typesOnly, onChoose, curren
   };
   const reopen = (): void => { setFailed(false); void bridge.restart().catch(() => setFailed(true)); };
   const words = failed ? view === "late" && kind === "screen" ? t("That did not work. Quit me, and open me again.") : t("System Settings did not open. You find it in the Apple menu, at the top left of your screen.")
-    : !waiting ? walking && !done && kind === null ? t("No microphone? That’s fine. You can type to me, and turn it on later in Settings.") : ""
+    : !waiting ? walking && !done && kind === null ? t("No microphone? That’s fine. Type to me. If you change your mind, press its button in the field.") : ""
     : view === "late" ? late(kind)
     : kind === "control" ? whole ? "" : t("I notice by myself when it’s on.")
     : asks(kind);
@@ -250,17 +252,10 @@ export function PermissionStop({ climb, permissions, typesOnly, onChoose, curren
   return (
     <Words title={done ? t("Thank you") : t("I need your yes")}>
       {!guided && <p className="stop-text" role="status">{done ? t("That was all. I won’t ask again.")
-        : typesOnly ? whole ? t("Your Mac asks you about two things before I can help, and it uses strong words for the last one. You do this once, and you can take it back at any time.")
+        : isOff ? whole ? t("Your Mac asks you about two things before I can help, and it uses strong words for the last one. You do this once, and you can take it back at any time.")
           : t("Your Mac asks you about two things before I can help. You do this once, and you can take it back at any time.")
         : whole ? t("Your Mac asks you about three things before I can help, and it uses strong words for the last one. You do this once, and you can take it back at any time.")
         : t("Your Mac asks you about three things before I can help. You do this once, and you can take it back at any time.")}</p>}
-      {/* While macOS asks, a second question here would only be in the way. */}
-      {!walking && (
-        <div className="way">
-          <Segmented label={t("How would you like to tell me things?")} value={typesOnly ? "type" : "speak"} options={[{ value: "speak", label: t("I’ll speak") }, { value: "type", label: t("I’d rather type") }]} onChange={choose} />
-          <p className="stop-note" role="status">{unsaved ? t("That could not be saved. Try again.") : typesOnly ? t("My microphone stays off, and your Mac won’t even ask about it.") : t("You can type whenever you like, too.")}</p>
-        </div>
-      )}
       <ul className="wants" data-short={guided || undefined}>
         {kinds.map((k) => {
           const on = allowed(permissions[k]);
@@ -273,12 +268,13 @@ export function PermissionStop({ climb, permissions, typesOnly, onChoose, curren
         })}
       </ul>
       {guided && (kind === "control" && whole ? <OverrideGuide key={String(single)} whole={!single} onOpen={settings} /> : <SwitchGuide pane={pane} onOpen={settings} />)}
-      <p className="stop-note" role="status">{words}</p>
+      <p className="stop-note" role="status">{unsaved ? t("That could not be saved. Try again.") : words || (isOff && !walking ? t("Then we type. My microphone stays off until you press its button.") : "")}</p>
       <div className="stop-actions" ref={row}>
         {done || (walking && kind === null) ? <Onward onClick={onNext} />
           : guided ? <Button kind="primary" size="large" onClick={settings}>{t("Open System Settings")}</Button>
           : waiting ? <Button size="large" onClick={() => setWaited(LATE_MS)}>{t("I don’t see it")}</Button>
           : <Button kind="primary" size="large" aria-disabled={walking || undefined} onClick={() => { if (!walking) start(); }}>{allowed(permissions[kinds[0]!]) ? t("Carry on") : t("Let’s do it")}</Button>}
+        {!isOff && !allowed(permissions.microphone) && (!walking || kind === "microphone") && <button tabIndex={0} type="button" className="link is-small" onClick={type}>{t("I’d rather type")}</button>}
         {guided && kind === "control" && whole && <button tabIndex={0} type="button" className="link is-small" onClick={() => setSingle(!single)}>{single ? t("The whole Mac") : t("Only some apps")}</button>}
         {guided && kind === "screen" && <button tabIndex={0} type="button" className="link is-small" onClick={reopen}>{t("Open me again")}</button>}
       </div>
@@ -300,12 +296,24 @@ function late(kind: PermissionKind): string {
   }
 }
 
+/** The one at the notch, so that they know it later. */
+function MicrophoneButton({ onPress }: { onPress: () => void }) {
+  const place = useRef<HTMLSpanElement>(null);
+  const press = useRef(onPress);
+  press.current = onPress;
+  useEffect(() => {
+    const { element, show } = microphoneButton(() => press.current());
+    show(false);
+    place.current!.replaceChildren(element);
+  }, []);
+  return <span ref={place} />;
+}
+
 // ---- 4. Say hello ------------------------------------------------------------------------------
 
-export function Hello({ climb, microphone: allowsIt, typesOnly, current, onNext }: { climb: Climb; microphone: boolean; typesOnly: boolean; current: boolean; onNext: () => void }) {
-  const microphone = allowsIt && !typesOnly;
-  const types = useRef(typesOnly);
-  types.current = typesOnly;
+export function Hello({ climb, microphone, current, onNext }: { climb: Climb; microphone: boolean; current: boolean; onNext: () => void }) {
+  const hears = useRef(microphone);
+  hears.current = microphone;
   const [state, setState] = useState<"idle" | "listening" | "heard">("idle");
   /** The microphone is really open. */
   const [ears, setEars] = useState(false);
@@ -351,7 +359,7 @@ export function Hello({ climb, microphone: allowsIt, typesOnly, current, onNext 
         }
         if (event.type !== "practice") return;
         // The shortcut brings a field, and here it is.
-        if (types.current) {
+        if (!hears.current) {
           if (event.listening) field.current?.focus();
           return;
         }
@@ -396,19 +404,8 @@ export function Hello({ climb, microphone: allowsIt, typesOnly, current, onNext 
 
   // As everywhere, they can type at once.
   useEffect(() => {
-    if (current && typesOnly) field.current?.focus({ preventScroll: true });
-  }, [current, typesOnly]);
-
-  // They have chosen in the menu bar to type, in the middle of a sentence. The microphone is closed, and nothing was missed.
-  useEffect(() => {
-    if (!typesOnly) return;
-    setProblem(null);
-    if (!listening.current) return;
-    listening.current = false;
-    setState("idle");
-    voice.current?.setText("", "");
-    climb.act({ phase: "resting" });
-  }, [climb, typesOnly]);
+    if (current && !microphone) field.current?.focus({ preventScroll: true });
+  }, [current, microphone]);
 
   // Leaving this stop closes the microphone.
   useEffect(() => {
@@ -439,8 +436,13 @@ export function Hello({ climb, microphone: allowsIt, typesOnly, current, onNext 
     void bridge.send({ type: "stop" });
   };
 
-  const greeted = (text: string): void => {
+  /** The first letter closes the microphone, as it does at the notch. */
+  const write = (text: string): void => {
     if (listening.current) cancel();
+    setTyped(text);
+  };
+
+  const greeted = (text: string): void => {
     voice.current?.setText(text, "");
     setTyped("");
     setSaid(text);
@@ -455,8 +457,9 @@ export function Hello({ climb, microphone: allowsIt, typesOnly, current, onNext 
       if (text) greeted(text);
       else field.current?.focus();
     }}>
-      <TextField ref={field} label={microphone ? t("Or type it") : t("Type hello")} value={typed} autoComplete="off" onChange={setTyped} onFocus={(e) => { const box = e.currentTarget.getBoundingClientRect(); climb.tip.lookAt({ x: box.left + 60, y: box.top }); }} />
+      <TextField ref={field} label={microphone ? t("Or type it") : t("Type hello")} value={typed} autoComplete="off" onChange={write} onFocus={(e) => { const box = e.currentTarget.getBoundingClientRect(); climb.tip.lookAt({ x: box.left + 60, y: box.top }); }} />
       <Button type="submit" size="large">{t("Send")}</Button>
+      {!microphone && <MicrophoneButton onPress={() => void bridge.send({ type: "microphone", on: true }).catch(() => setProblem(t("The microphone did not start. Try it again, or type to me.")))} />}
     </form>
   );
   const heard = state === "heard";
@@ -467,12 +470,12 @@ export function Hello({ climb, microphone: allowsIt, typesOnly, current, onNext 
     </div>
   );
   return (
-    <Words title={typesOnly ? t("Write me a hello") : t("Say hello")}>
-      <p className="stop-text">{typesOnly ? t("Type it into the field, and press Return. That is how it works everywhere.") : microphone ? t("Press the button and say “Hello, Tip”. I stop listening by myself when you’re finished.") : t("Type hello to me. Typing works just as well, everywhere.")}</p>
+    <Words title={t("Say hello")}>
+      <p className="stop-text">{microphone ? t("Press the button and say “Hello, Tip”. I stop listening by myself when you’re finished.") : t("Type hello to me. Typing works just as well, everywhere.")}</p>
       <p ref={headline} className="hello" />
       {/* While the microphone is open nothing here is read aloud, or VoiceOver would talk into it. The answer repeats the words. */}
       <p className="stop-text hello-answer">
-        <span role="status">{state === "heard" ? <><span className="sr-only">{typesOnly ? t("You wrote: {words}.", { words: said }) : t("You said: {words}.", { words: said })} </span>{t("Hello to you, too.")}</> : state === "idle" ? problem : null}</span>
+        <span role="status">{state === "heard" ? <><span className="sr-only">{t("You said: {words}.", { words: said })} </span>{t("Hello to you, too.")}</> : state === "idle" ? problem : null}</span>
         {state === "listening" && <span aria-hidden="true">{quiet ? t("I can’t hear you yet. Come a little closer, or type to me.") : ears ? t("I’m listening") : t("One moment")}</span>}
       </p>
       {microphone ? <>{actions}{form}</> : <>{form}{actions}</>}
@@ -483,8 +486,8 @@ export function Hello({ climb, microphone: allowsIt, typesOnly, current, onNext 
 // ---- 6. Home -----------------------------------------------------------------------------------
 
 /** What still keeps Tip from working everywhere, in words. */
-export function missing(permissions: Permissions | null, typesOnly = false): string | null {
-  const off = permissions ? needed(typesOnly).filter((kind) => !allowed(permissions[kind])).map((kind) => ({ microphone: t("the microphone"), screen: t("the screen"), control: t("your apps") })[kind]) : [];
+export function missing(permissions: Permissions | null): string | null {
+  const off = permissions ? VITAL.filter((kind) => !allowed(permissions[kind])).map((kind) => ({ screen: t("the screen"), control: t("your apps") })[kind]) : [];
   return off.length > 0 ? t("I still need your yes for {things}.", { things: list(off) }) : null;
 }
 
@@ -494,7 +497,8 @@ export interface HomeProps {
   before: string | null;
   /** Tip notices by himself when the person has finished. Otherwise they press the shortcut again. */
   handsFree: boolean;
-  typesOnly: boolean;
+  /** The shortcut brings the field instead. */
+  isOff: boolean;
   notch: boolean;
   settling: Settling;
   keys: string | null;
@@ -506,7 +510,7 @@ export interface HomeProps {
 /** Two presses of Esc within this time stop everything, as `DOUBLE` in crates/app/src/talk.rs. */
 const DOUBLE_MS = 500;
 
-export function Home({ shortcut, before, handsFree, typesOnly, notch, settling: { now, begin }, keys, current, onGo, onFinish }: HomeProps) {
+export function Home({ shortcut, before, handsFree, isOff, notch, settling: { now, begin }, keys, current, onGo, onFinish }: HomeProps) {
   const [started, setStarted] = useState(false);
   const [escapes, setEscapes] = useState<0 | 1 | 2>(0);
   const row = useKeepFocus();
@@ -540,7 +544,7 @@ export function Home({ shortcut, before, handsFree, typesOnly, notch, settling: 
       <dl className="learn">
         <div>
           <dt><Keys shortcut={shortcut} lit={started} /></dt>
-          <dd role="status">{started ? <span className="stays"><Check />{typesOnly ? t("That’s it. Now you would type.") : t("That’s it. Now I would listen.")}</span> : typesOnly ? t("Brings me, in any app. Press, type “Open Photos”, and press Return.") : handsFree ? t("Wakes me, in any app. Press, and say “Open Photos”.") : t("Wakes me, in any app. Press, say “Open Photos”, and press again.")}</dd>
+          <dd role="status">{started ? <span className="stays"><Check />{isOff ? t("That’s it. Now you would type.") : t("That’s it. Now I would listen.")}</span> : isOff ? t("Brings me, in any app. Press, type “Open Photos”, and press Return.") : handsFree ? t("Wakes me, in any app. Press, and say “Open Photos”.") : t("Wakes me, in any app. Press, say “Open Photos”, and press again.")}</dd>
         </div>
         <div>
           <dt><Keys shortcut="Esc+Esc" lit={escapes === 2} /></dt>

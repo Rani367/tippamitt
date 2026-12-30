@@ -27,6 +27,29 @@
 .btn.is-large { min-height: 2.75rem; padding: 0.5rem 1.25rem; font-size: var(--size-body); }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; }
 
+/* The microphone. Filled while he listens, and otherwise an outline with a line through it. */
+.mic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--text);
+  cursor: default;
+  transition: background-color var(--fast), color var(--fast);
+}
+.mic:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.mic[data-on] { background: var(--primary); color: var(--on-primary); }
+.mic[data-on]:hover { background: var(--primary-hover); }
+.mic-icon { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mic[data-on] .mic-body { fill: currentColor; }
+.mic[data-on] :is(.mic-gap, .mic-slash) { display: none; }
+.mic-gap { stroke: var(--ground-high); stroke-width: 5; }
+
 .field { display: grid; gap: var(--s1); }
 .field-label { font-size: var(--size-ui); font-weight: 600; }
 .field-hint { color: var(--text-quiet); font-size: var(--size-ui); }

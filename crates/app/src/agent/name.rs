@@ -46,8 +46,9 @@ impl Waiting {
         is_ours
     }
 
-    fn should_wait(&self, practice: bool) -> bool {
-        self.wanted && !practice && self.answer == Some(Ok(()))
+    /// `is_busy`: the tour is open, or they are typing.
+    fn should_wait(&self, is_busy: bool) -> bool {
+        self.wanted && !is_busy && self.answer == Some(Ok(()))
     }
 }
 
@@ -91,7 +92,7 @@ fn others(users: &[String]) -> bool {
 }
 
 fn is_wanted(settings: &Settings, test: Option<&str>) -> bool {
-    !settings.typing_only && (test == Some("1") || (HAS_PASSED && settings.wake_word))
+    !settings.microphone_off && (test == Some("1") || (HAS_PASSED && settings.wake_word))
 }
 
 impl Core {
@@ -114,7 +115,10 @@ impl Core {
 
     /// Tells the voice session if anything has changed.
     pub(super) fn wait_or_not(self: &Arc<Self>, desk: &mut Desk) {
-        let wait = desk.talk.name.should_wait(desk.practice);
+        let wait = desk
+            .talk
+            .name
+            .should_wait(desk.practice || desk.writing.is_written_in());
         if desk.talk.name.told != wait {
             desk.talk.name.told = wait;
             self.with_voice(|voice| voice.wait_for_name(wait));
@@ -205,11 +209,11 @@ mod tests {
         assert!(!is_wanted(&Settings::default(), None));
         assert!(!is_wanted(&settings, Some("0")) || HAS_PASSED);
         assert!(is_wanted(&Settings::default(), Some("1")));
-        let types = Settings {
-            typing_only: true,
+        let off = Settings {
+            microphone_off: true,
             ..settings
         };
-        assert!(!is_wanted(&types, Some("1")), "no microphone, no name");
+        assert!(!is_wanted(&off, Some("1")), "no microphone, no name");
     }
 
     #[test]

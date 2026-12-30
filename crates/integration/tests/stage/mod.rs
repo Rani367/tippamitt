@@ -41,7 +41,8 @@ use tippamitt_shell::{
     backend::{Backend, Origin},
     hub::Hub,
     network::Network,
-    settings::Settings,
+    settings::{Settings, SettingsFile},
+    talk::turns_microphone_off,
     types::{
         DownloadProgress, Fault, ModelState, PermissionKind, PermissionState, Permissions, Trouble,
     },
@@ -72,6 +73,8 @@ pub struct System {
     pub allowed: Arc<Mutex<Vec<String>>>,
     /// What macOS was asked for.
     pub requested: Mutex<Vec<PermissionKind>>,
+    /// The pages of System Settings that were opened.
+    pub settings: Mutex<Vec<PermissionKind>>,
     /// Somebody watches a film.
     pub film: AtomicBool,
     watching: Arc<AtomicUsize>,
@@ -88,10 +91,10 @@ impl Drop for Watching {
 }
 
 impl System {
-    fn new() -> Self {
+    fn new(microphone: PermissionState) -> Self {
         Self {
             permissions: Mutex::new(Permissions {
-                microphone: PermissionState::Granted,
+                microphone,
                 screen: PermissionState::Granted,
                 control: PermissionState::Granted,
                 control_name: "System & App Protection Override".into(),
@@ -99,6 +102,7 @@ impl System {
             }),
             allowed: Arc::default(),
             requested: Mutex::default(),
+            settings: Mutex::default(),
             film: AtomicBool::new(false),
             watching: Arc::default(),
             awake: Arc::default(),
@@ -127,7 +131,8 @@ impl agent::Mac for System {
     fn can_control(&self, bundle_id: &str) -> bool {
         self.allowed.lock().unwrap().iter().any(|a| a == bundle_id)
     }
-    fn open_settings(&self, _: PermissionKind) -> bool {
+    fn open_settings(&self, kind: PermissionKind) -> bool {
+        self.settings.lock().unwrap().push(kind);
         true
     }
     fn icon(&self, _: &str) -> Option<String> {
@@ -376,18 +381,21 @@ fn serve(data: &[u8], seen: &Seen, slow: bool) -> Vec<Act> {
     acts
 }
 
-/// How long things take that nobody wants to wait for in a test.
+/// What most tests have no need to know about.
 #[derive(Clone, Copy)]
-struct Times {
+struct Start {
     /// Each step is shown for so long before it happens.
     shown: Duration,
     /// Nobody has needed Tip for so long when he gives his memory back.
     patience: Duration,
+    /// What macOS says about the microphone.
+    microphone: PermissionState,
 }
 
-const AT_ONCE: Times = Times {
+const USUAL: Start = Start {
     shown: Duration::ZERO,
     patience: Duration::from_secs(600),
+    microphone: PermissionState::Granted,
 };
 
 /// Where the voice session reports to, so that a test can send a word that was already on its way.
@@ -413,6 +421,8 @@ pub struct Stage {
     pub network: watch::Sender<Network>,
     /// How long the voice session takes to say that it has ended.
     pub late_end: Arc<Mutex<Duration>>,
+    /// As the shell keeps them.
+    settings: Mutex<SettingsFile>,
     hub_server: Fake,
     _model_server: Fake,
     dir: Arc<TempDir>,
@@ -434,8 +444,21 @@ impl Stage {
 
     /// Each step is shown for so long before it happens. Everywhere else in these tests it happens at once.
     pub fn slowly(shown: Duration, setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
-        let times = Times { shown, ..AT_ONCE };
-        Self::prepared(&serde_json::json!([]), setup, settings, times)
+        let start = Start { shown, ..USUAL };
+        Self::prepared(&serde_json::json!([]), setup, settings, start)
+    }
+
+    /// macOS says this about the microphone.
+    pub fn with_access(
+        microphone: PermissionState,
+        setup: impl FnOnce(&mut Mac),
+        settings: Settings,
+    ) -> Self {
+        let start = Start {
+            microphone,
+            ..USUAL
+        };
+        Self::prepared(&serde_json::json!([]), setup, settings, start)
     }
 
     /// Tip gives his memory back after so long.
@@ -445,11 +468,8 @@ impl Stage {
         setup: impl FnOnce(&mut Mac),
         settings: Settings,
     ) -> Self {
-        let times = Times {
-            patience,
-            ..AT_ONCE
-        };
-        Self::prepared(routines, setup, settings, times)
+        let start = Start { patience, ..USUAL };
+        Self::prepared(routines, setup, settings, start)
     }
 
     /// These were taught before.
@@ -458,14 +478,14 @@ impl Stage {
         setup: impl FnOnce(&mut Mac),
         settings: Settings,
     ) -> Self {
-        Self::prepared(routines, setup, settings, AT_ONCE)
+        Self::prepared(routines, setup, settings, USUAL)
     }
 
     fn prepared(
         routines: &serde_json::Value,
         setup: impl FnOnce(&mut Mac),
         settings: Settings,
-        times: Times,
+        start: Start,
     ) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
         let file = own_model(dir.path(), "mine");
@@ -475,25 +495,25 @@ impl Stage {
         fs::write(data(dir.path()).join("agent.json"), notes.to_string()).unwrap();
         let routines = serde_json::json!({ "routines": routines }).to_string();
         fs::write(data(dir.path()).join("routines.json"), routines).unwrap();
-        Self::open(dir, setup, settings, times, false)
+        Self::open(dir, setup, settings, start, false)
     }
 
     pub fn without_model(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
-        Self::open(dir, setup, settings, AT_ONCE, false)
+        Self::open(dir, setup, settings, USUAL, false)
     }
 
     /// The same with something to fetch that makes Tip hear better.
     pub fn with_better_ears(setup: impl FnOnce(&mut Mac), settings: Settings) -> Self {
         let dir = Arc::new(tempfile::tempdir().unwrap());
-        Self::open(dir, setup, settings, AT_ONCE, true)
+        Self::open(dir, setup, settings, USUAL, true)
     }
 
     fn open(
         dir: Arc<TempDir>,
         setup: impl FnOnce(&mut Mac),
         settings: Settings,
-        times: Times,
+        start: Start,
         with_ears: bool,
     ) -> Self {
         let live = Arc::new(Liveness::new());
@@ -517,7 +537,7 @@ impl Stage {
         });
         let engines = Arc::new(Garage::default());
         *engines.server.lock().unwrap() = Some(model_server.socket.clone());
-        let system = Arc::new(System::new());
+        let system = Arc::new(System::new(start.microphone));
         let loudspeaker = Loudspeaker::new(person.clone());
         let mut harness = harness::Config {
             pace: Pace {
@@ -546,8 +566,8 @@ impl Stage {
                     .clone()
             }),
             carry: Box::new(|_| {}),
-            shown: times.shown,
-            patience: times.patience,
+            shown: start.shown,
+            patience: start.patience,
             mac: system.clone(),
             voice: Box::new(move |events, hearing| {
                 *ears.lock().unwrap() = Some(events);
@@ -593,6 +613,8 @@ impl Stage {
         hub.on_download("test", 2, Box::new(move |d| tell.send(d.clone()).is_ok()));
         let (tell, permissions) = mpsc::unbounded_channel();
         hub.on_permissions("test", 3, Box::new(move |p| tell.send(p.clone()).is_ok()));
+        let mut file = SettingsFile::open(&kept(dir.path()));
+        file.replace(settings.clone()).unwrap();
         agent.start(hub, settings, &data(dir.path())).unwrap();
         Self {
             mac,
@@ -612,6 +634,7 @@ impl Stage {
             voice: heard,
             network,
             late_end,
+            settings: Mutex::new(file),
             hub_server,
             _model_server: model_server,
             dir,
@@ -626,16 +649,29 @@ impl Stage {
             |m| {
                 crate::rig::mac::note(m);
             },
-            Settings::default(),
-            AT_ONCE,
+            SettingsFile::open(&kept(self.dir.path())).get().clone(),
+            USUAL,
             false,
         )
     }
 
     // What the person does.
 
+    /// Like the shell, which first turns the microphone on or off if that is what it means.
     pub fn send(&self, command: UiCommand) {
+        if let Some(off) = turns_microphone_off(&command) {
+            self.turn_microphone(off);
+        }
         self.agent.send(command, Origin::Page).unwrap();
+    }
+    fn turn_microphone(&self, off: bool) {
+        let mut settings = self.settings.lock().unwrap();
+        settings.turn_microphone(off).unwrap();
+        self.agent.settings_changed(settings.get().clone());
+    }
+    /// Many of these people type their first request to save time, and speak later as if they had not.
+    pub fn speaks_from_now_on(&self) {
+        self.turn_microphone(false);
     }
     /// The talk key.
     pub fn press(&self) {
@@ -668,7 +704,16 @@ impl Stage {
             .await
             .unwrap()
     }
+    /// What happens in the field.
+    pub fn field(&self, has_keyboard: bool, has_words: bool) {
+        self.send(UiCommand::Field {
+            has_keyboard,
+            has_words,
+        });
+    }
     pub async fn settings(&self, settings: Settings) {
+        let kept = self.settings.lock().unwrap().replace(settings.clone());
+        kept.unwrap();
         self.with(move |b| b.settings_changed(settings)).await;
     }
 
@@ -826,6 +871,11 @@ impl Stage {
     pub fn files_left(&self) -> Vec<String> {
         files_below(&data(self.dir.path()))
     }
+}
+
+/// Where the shell of this pretended app keeps its settings.
+fn kept(dir: &Path) -> PathBuf {
+    dir.join("kept")
 }
 
 fn data(dir: &Path) -> PathBuf {

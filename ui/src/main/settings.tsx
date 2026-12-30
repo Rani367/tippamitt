@@ -1,11 +1,11 @@
 import { type ReactNode, useState } from "react";
-import { type AskMe, bridge, type PermissionKind, type Permissions, type Settings, type SpeechLanguage, type TextSize, type Tongue } from "../shared/index.ts";
+import { type AskMe, bridge, type Permissions, type Settings, type SpeechLanguage, type TextSize, type Tongue } from "../shared/index.ts";
 import { Button, Dialog, type Option, Segmented, Select, Switch } from "../shared/controls/index.tsx";
 import { ShortcutField } from "../shared/controls/shortcut.tsx";
 import { spoken } from "../shared/controls/shortcut.ts";
 import { forced } from "../shared/tongue.ts";
 import { locale, OFFERED, t, TONGUES } from "../shared/words.ts";
-import { allowed, needed, paneOf } from "../onboarding/permission.ts";
+import { allowed, paneOf, VITAL } from "../onboarding/permission.ts";
 import { sentence, type SettingsHandle, useLoaded, usePermissions } from "./data.ts";
 import { list } from "./format.ts";
 import { Failed, Heading, Mark, Waiting } from "./parts.tsx";
@@ -19,9 +19,6 @@ function askWords(ask: AskMe): string {
     case "always": return t("Tip asks before sending, buying, deleting for good or installing.");
   }
 }
-
-type Way = "speak" | "type";
-const ways = (): Option<Way>[] => [{ value: "speak", label: t("I speak or type") }, { value: "type", label: t("I only type") }];
 
 const sizes = (): Option<TextSize>[] => [{ value: "normal", label: t("Normal") }, { value: "large", label: t("Large") }, { value: "larger", label: t("Larger") }];
 
@@ -71,7 +68,7 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
       await bridge.clearHistory();
     }));
   };
-  const missing = permissions ? needed(s.typing_only).filter((kind) => !allowed(permissions[kind])) : [];
+  const missing = permissions ? VITAL.filter((kind) => !allowed(permissions[kind])) : [];
 
   return (
     <>
@@ -79,23 +76,20 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
       {error && <p className="problem" role="alert">{error}</p>}
       {permissions && missing.length > 0 && <Group title={t("macOS is holding Tip back")}><Missing kinds={missing} permissions={permissions} onError={setError} /></Group>}
       <Group title={t("Talking to Tip")}>
-        <div className="pace">
-          <Segmented label={t("How you tell Tip things")} value={s.typing_only ? "type" : "speak"} options={ways()} onChange={(way) => void change({ typing_only: way === "type" })()} />
-          <p className="field-hint" role="status">{s.typing_only ? t("The microphone stays off. Press the shortcut, type, and press Return.") : t("Press the shortcut, and just talk. A field to type in is there, too.")}</p>
-        </div>
+        <p className="field-hint">{t("Talk or type, whichever you like. When you type, the microphone turns off until you press its button in the field.")}</p>
         <ShortcutField label={t("Shortcut")} hint={s.shortcut_before ? t("Wakes Tip in any app. Something else on this Mac uses {keys}, so Tip took this one.", { keys: spoken(s.shortcut_before) }) : t("Wakes Tip in any app.")} value={s.shortcut} onChange={(shortcut) => save({ shortcut })} />
-        {!s.typing_only && <Switch label={t("Keep listening")} hint={t("Press the shortcut once and just talk. The microphone closes when Tip leaves, or after half a minute of silence. Turned off, you press again when you’re done. Holding the shortcut while you talk always works.")} checked={s.hands_free} onChange={flip("hands_free")} />}
+        <Switch label={t("Keep listening")} hint={t("Press the shortcut once and just talk. The microphone closes when Tip leaves, or after half a minute of silence. Turned off, you press again when you’re done. You can also hold the shortcut while you talk.")} checked={s.hands_free} onChange={flip("hands_free")} />
         <Switch label={t("Tip’s voice")} hint={t("Tip answers out loud, too.")} checked={s.spoken_replies} onChange={flip("spoken_replies")} />
-        <Switch label={t("Sounds")} hint={s.typing_only ? t("You hear when Tip needs you, finishes or stops.") : t("You hear when Tip listens, needs you, finishes or stops.")} checked={s.sounds} onChange={flip("sounds")} />
+        <Switch label={t("Sounds")} hint={t("You hear when Tip listens, needs you, finishes or stops.")} checked={s.sounds} onChange={flip("sounds")} />
         <Switch label={t("Music")} hint={t("It plays while Tip shows you around.")} checked={s.music} onChange={flip("music")} />
       </Group>
-      {(!s.typing_only || offered().length > 1) && <Group title={t("Languages")}>
-        {!s.typing_only && <Heard languages={languages} />}
+      <Group title={t("Languages")}>
+        <Heard languages={languages} />
         {offered().length > 1 && (
           <Select label={t("Tippamitt in")} value={s.language ?? "mac"} options={[{ value: "mac", label: t("Same as macOS") }, ...offered().map((code) => ({ value: code, label: TONGUES[code] }))]}
             onChange={(code) => void change({ language: code === "mac" ? null : code })()} />
         )}
-      </Group>}
+      </Group>
       <Group title={t("While Tip works")}>
         <div className="pace">
           <Segmented label={t("Ask me")} value={s.ask_me} options={asks()} onChange={(ask_me) => void change({ ask_me })()} />
@@ -144,9 +138,11 @@ function Heard({ languages }: { languages: readonly SpeechLanguage[] | null }) {
   );
 }
 
-function Missing({ kinds, permissions, onError }: { kinds: readonly PermissionKind[]; permissions: Permissions; onError: (words: string) => void }) {
-  const what: Record<PermissionKind, string> = { microphone: t("Tip can’t hear you"), screen: t("Tip can’t see the screen"), control: t("Tip can’t use your Mac") };
-  const open = (kind: PermissionKind): void => void bridge.openPermissionSettings(kind).catch(() => onError(t("System Settings did not open. Open it yourself and go to Privacy & Security.")));
+type Vital = (typeof VITAL)[number];
+
+function Missing({ kinds, permissions, onError }: { kinds: readonly Vital[]; permissions: Permissions; onError: (words: string) => void }) {
+  const what: Record<Vital, string> = { screen: t("Tip can’t see the screen"), control: t("Tip can’t use your Mac") };
+  const open = (kind: Vital): void => void bridge.openPermissionSettings(kind).catch(() => onError(t("System Settings did not open. Open it yourself and go to Privacy & Security.")));
   const reopen = (): void => void bridge.restart().catch(() => onError(t("That did not work. Quit Tippamitt, and open it again.")));
   return (
     <ul className="missing">

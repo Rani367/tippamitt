@@ -1,8 +1,10 @@
-import type { Bridge, Notch, Settings, Signal, UiEvent } from "../shared/bridge.ts";
+import { allowed } from "../onboarding/permission.ts";
+import type { Bridge, Notch, Permissions, Settings, Signal, UiCommand, UiEvent } from "../shared/bridge.ts";
 import acornUrl from "../shared/tip/stills/acorn.webp?url";
 import { openStage } from "../shared/tip/figure.ts";
 import { Tip, type TipPhase } from "../shared/tip/index.ts";
 import { t } from "../shared/words.ts";
+import { Composer } from "./composer.ts";
 import { arch, Hollow, type Size } from "./hollow.ts";
 import { BOX, LEANS, Perch } from "./perch.ts";
 import { BETWEEN_STEPS_MS, reduce, START, type State, type View, viewOf } from "./state.ts";
@@ -24,7 +26,7 @@ const FONTS = ['640 24px "Anybody Variable"', '400 16px "Atkinson Hyperlegible N
 /** These need everything that Tip can hold or cast in here. */
 const REHEARSED: TipPhase[] = ["thinking", "driving", "asking"];
 
-/** Who only types leaves the field without a word. How long after the last key he goes home by himself. */
+/** Whoever types leaves the field without a word. How long after the last key he goes home by himself. */
 const LEAVES = {
   /** They are in another app, and the field is empty. */
   elsewhere: 1_000,
@@ -34,12 +36,24 @@ const LEAVES = {
 };
 /** Letters that are typed so shortly before the field is there are meant for it. */
 const EARLY_MS = 1_000;
+/** Whoever deletes everything often only begins anew. After this time without a letter all is as it was before the first one. */
+const ERASED = { listening: 600, working: 3_000 };
 
 const clamp = (n: number): number => Math.min(1, Math.max(0, n));
 
 const POSE: Record<View, TipPhase> = {
   hidden: "resting", listening: "listening", writing: "reading", thinking: "thinking", driving: "driving", "heads-up": "ready", approval: "asking", question: "asking", yielded: "yielded", lesson: "driving", learning: "yielded", waiting: "ready", done: "done", stuck: "stuck",
 };
+
+/** Whether somebody is at the field, and whether there are words in it. */
+interface Field { keyboard: boolean; words: boolean }
+const isWritten = ({ keyboard, words }: Field): boolean => keyboard && words;
+
+/** With these he goes on by himself. */
+const GOES_ON: ReadonlySet<UiCommand["type"]> = new Set(["resume", "approve", "decline", "do_it_for_me"]);
+
+/** Whatever Tip shows here is over, so he has time for the next request. */
+const READS: ReadonlySet<View> = new Set(["done", "stuck", "waiting"]);
 
 /** Tip is out on the desktop, and the acorn keeps his place. */
 const isOut = (view: View): boolean => view === "driving" || view === "lesson";
@@ -68,12 +82,12 @@ export class Companion {
   readonly #polite: HTMLDivElement;
   readonly #urgent: HTMLDivElement;
   readonly #tip: Tip;
+  readonly #composer: Composer;
   readonly #off: (() => void)[] = [];
   readonly #abort = new AbortController();
   #state: State = START;
   #view: View = "hidden";
   #made: Made | null = null;
-  #typing = false;
   #dismissed = false;
   #reported: Size = { w: 0, h: 0 };
   /** What Tip is going to do once he leans out. */
@@ -81,18 +95,27 @@ export class Companion {
   #fading: Animation | null = null;
   #queued = false;
   #askId = "";
-  #typesOnly = false;
-  /** What stands in the field of somebody who only types. */
-  #draft = "";
+  /** The person has typed what they asked for last. */
+  #turnedOff = false;
+  #permissions: Permissions | null = null;
+  /** They have pressed the microphone button, and macOS has the last word. */
+  #wantsMicrophone = false;
+  /** What Rust knows about the field. */
+  #field: Field = { keyboard: false, words: false };
+  #telling = 0;
+  /** He listened until the first letter came, or the button was pressed. */
+  #hasListened = false;
+  #reads = false;
   #last = "";
   /** The field has done its work, even if the next one is wanted before anything was drawn. */
   #isOver = false;
-  #early = { text: "", at: -Infinity };
+  /** When the last letter came while there was no field yet. */
+  #early = -Infinity;
   /** Their keys arrive here, as far as anybody has said. */
-  #hasKeyboard = true;
+  #hasKeyboard = false;
   #leaving = 0;
-  /** How high the hollow is going to be. */
-  #height = 0;
+  /** How high the field is, with what stands around it. */
+  #bar = 0;
   #between = 0;
   #finished: State["finished"] = null;
 
@@ -124,6 +147,22 @@ export class Companion {
     this.#urgent = pick('[role="alert"]');
     root.append(this.element);
 
+    this.#composer = new Composer({
+      typed: (caretX, byHand) => {
+        this.#hasKeyboard ||= byHand;
+        const box = this.element.getBoundingClientRect();
+        this.#tip.lookAt(caretX === null ? null : { x: caretX, y: box.top + this.#hollow.size.h - 20 });
+        this.#follow();
+        this.#leaveLater();
+        this.#made?.update?.(this.#state);
+        this.#layout();
+      },
+      send: (text) => this.#send(text),
+      lastWords: () => this.#last,
+      press: (on) => this.#press(on),
+    });
+    this.#stage.append(this.#composer.element);
+
     const scale = rem();
     const size = TIP * scale;
     this.#tip = new Tip(this.#sprout, { size, reducedMotion: options.reducedMotion });
@@ -134,13 +173,9 @@ export class Companion {
     this.#hollow.onMove = ({ w, h }, outline) => {
       // Words are only ever seen inside the hollow, also while it is smaller than they are.
       this.#room.style.clipPath = `path("${outline}")`;
-      // A new line of speech makes room at once, and the hollow takes a moment to follow. What is below
-      // the words rides down with the lip, so that it never sticks out of the hollow.
-      const rides = this.#made?.rides;
-      if (rides) {
-        const behind = Math.max(-44 * scale, Math.min(0, h - this.#height));
-        rides.style.transform = behind < -0.5 ? `translateY(${behind.toFixed(1)}px)` : "";
-      }
+      // The field rides on the lip, so that it is in the same place whatever Tip does, and glides there when the hollow
+      // takes a moment to make room.
+      this.#composer.element.style.transform = `translate(-50%, ${(h - this.#notch.height - this.#bar).toFixed(2)}px)`;
       const left = -w / 2 + 4;
       this.#seatTip({ w, h }, left, Math.min(h, this.#perch.y) - size + 1, size);
       this.#acorn.style.transform = `translate(${(left + 34 * scale).toFixed(2)}px, ${(h - 42 * scale).toFixed(2)}px)`;
@@ -151,15 +186,17 @@ export class Companion {
     };
     this.#hollow.close(true);
 
-    this.#off.push(bridge.onEvent(this.#receive), bridge.onSignal(this.#hear), bridge.onSettings(this.#choose));
+    this.#off.push(bridge.onEvent(this.#receive), bridge.onSignal(this.#hear), bridge.onSettings(this.#choose), bridge.onPermissions(this.#allow));
     const { signal } = this.#abort;
     if (!this.#passive) {
       document.addEventListener("keydown", this.#key, { signal });
       for (const [type, has] of [["focus", true], ["blur", false]] as const) {
         addEventListener(type, () => {
           this.#hasKeyboard = has;
+          this.#follow();
           this.#leaveLater();
         }, { signal });
+        this.#composer.input.addEventListener(type, () => this.#follow(), { signal });
       }
     }
     // Nobody sees the page now, so a movement that has not ended may as well have.
@@ -208,6 +245,7 @@ export class Companion {
     this.#abort.abort();
     clearTimeout(this.#between);
     clearTimeout(this.#leaving);
+    clearTimeout(this.#telling);
     this.#made?.destroy?.();
     this.#hollow.destroy();
     this.#tip.destroy();
@@ -216,14 +254,10 @@ export class Companion {
 
   readonly #panel: Panel = {
     send: (command) => {
-      if (command.type === "submit" || command.type === "stop") this.#typing = false;
-      // It is on its way, and nobody has to be told that the field is empty now.
-      if (command.type === "submit" && this.#view === "writing") [this.#last, this.#draft] = [command.text, ""];
+      if (GOES_ON.has(command.type)) this.#dropWords();
       const sent = this.#bridge.send(command);
       // A card keeps its question open when the answer is lost. Everything else says so in its own panel.
       if (command.type !== "approve" && command.type !== "decline") sent.catch(this.#lost);
-      // With nothing running, Rust has nothing to answer: the panel closes by itself.
-      if (command.type === "stop" && this.#state.phase === "resting") this.#draw();
       return sent;
     },
     dismiss: () => {
@@ -234,37 +268,110 @@ export class Companion {
     },
     allow: (bundleId) => void this.#bridge.allowApp(bundleId).catch(this.#lost),
     openSettings: (kind) => void this.#bridge.openPermissionSettings(kind).catch(this.#lost),
-    typed: (text, caretX) => {
-      this.#typing = text.length > 0;
-      if (this.#view === "writing") this.#write(text);
-      const box = this.element.getBoundingClientRect();
-      this.#tip.lookAt(caretX === null ? null : { x: caretX, y: box.top + this.#hollow.size.h - 20 });
-    },
-    typesOnly: () => this.#typesOnly,
+    isOff: () => this.#isOff,
+    asksMacos: () => this.#wantsMicrophone,
+    words: () => this.#composer.text,
     lastWords: () => this.#last,
     resized: () => this.#layout(),
     reduced: () => this.#reduced(),
   };
 
-  #choose = ({ typing_only }: Settings): void => {
-    if (typing_only === this.#typesOnly) return;
-    this.#typesOnly = typing_only;
+  /** No microphone opens before somebody presses its button. macOS may not let us have it, and that is no problem of theirs. */
+  get #isOff(): boolean {
+    return this.#turnedOff || (this.#permissions !== null && !allowed(this.#permissions.microphone));
+  }
+
+  /** Somebody is typing, or did a moment ago. */
+  get #isWritten(): boolean {
+    return isWritten(this.#field);
+  }
+
+  #choose = ({ microphone_off }: Settings): void => {
+    if (microphone_off === this.#turnedOff) return;
+    this.#turnedOff = microphone_off;
     this.#draw();
   };
 
-  /** Rust has to know whether there are words that were not sent: a task does not go on after them. */
-  #write(text: string): void {
-    const had = this.#draft.trim() !== "", has = text.trim() !== "";
-    this.#draft = text;
-    if (had !== has) this.#panel.send({ type: "draft", on: has }).catch(() => {});
+  #allow = (permissions: Permissions): void => {
+    const before = this.#permissions?.microphone;
+    this.#permissions = permissions;
+    // They have answered, one way or the other.
+    if (before !== undefined && before !== permissions.microphone) this.#wantsMicrophone = false;
+    this.#draw();
+  };
+
+  /** The microphone button. */
+  #press(on: boolean): void {
+    // Rust says the same in a moment.
+    this.#turnedOff = !on;
+    this.#hasListened = !on;
+    if (on) {
+      // They would rather say it. The arrow up brings it back.
+      this.#putAside();
+      this.#wantsMicrophone = this.#permissions !== null && !allowed(this.#permissions.microphone);
+    } else this.#composer.input.focus({ preventScroll: true });
+    this.#panel.send({ type: "microphone", on }).catch(() => {});
     this.#leaveLater();
+    this.#draw();
+  }
+
+  #send(text: string): void {
+    this.#last = text;
+    // Only the button of the microphone turns it on again. Rust says the same in a moment.
+    this.#turnedOff = true;
+    const { question } = this.#state;
+    // It is on its way, and nobody has to be told that the field is empty now.
+    this.#field = { keyboard: this.#field.keyboard, words: false };
+    this.#composer.fill("");
+    void this.#panel.send(question ? { type: "answer", id: question.id, text } : { type: "submit", text }).catch(() => {});
+    this.#draw();
+  }
+
+  /** Nobody has to write it again. */
+  #putAside(): void {
+    if (this.#composer.text) this.#last = this.#composer.text;
+    this.#field = { keyboard: this.#field.keyboard, words: false };
+    this.#composer.fill("");
+  }
+
+  /** They let Tip go on without what they have written, and he may need the keyboard. */
+  #dropWords(): void {
+    const { keyboard, words } = this.#field;
+    if (this.#composer.text) this.#last = this.#composer.text;
+    this.#composer.fill("");
+    if (words) this.#tell({ keyboard, words: false });
+  }
+
+  /**
+   * Tells Rust what goes on in the field. The first letter closes the microphone at once. That the letters are gone, or
+   * whoever wrote them, is told a moment later, because they may only begin anew or come right back.
+   */
+  #follow(): void {
+    if (this.#view === "hidden") return;
+    const now: Field = { keyboard: this.#passive || (this.#hasKeyboard && this.#composer.isFocused), words: this.#composer.text !== "" };
+    clearTimeout(this.#telling);
+    if (now.keyboard === this.#field.keyboard && now.words === this.#field.words) return;
+    if (!this.#isWritten || isWritten(now)) return this.#tell(now);
+    const after = !now.keyboard ? LEAVES.elsewhere : this.#hasListened ? ERASED.listening : ERASED.working;
+    this.#telling = window.setTimeout(() => this.#tell(now), after);
+  }
+
+  #tell(now: Field): void {
+    clearTimeout(this.#telling);
+    const wrote = this.#isWritten;
+    this.#field = now;
+    if (!wrote && this.#isWritten) this.#hasListened = this.#composer.isHearing;
+    this.#panel.send({ type: "field", has_keyboard: now.keyboard, has_words: now.words }).catch(() => {});
+    if (wrote !== this.#isWritten) this.#draw();
   }
 
   /** Nobody stands at the field any more, and an open one keeps everything else waiting. */
   #leaveLater(): void {
     clearTimeout(this.#leaving);
     if (this.#view !== "writing" || this.#passive) return;
-    const after = this.#draft.trim() ? LEAVES.draft : this.#hasKeyboard ? LEAVES.empty : LEAVES.elsewhere;
+    // Whoever is with macOS because of the microphone comes back.
+    const isHere = this.#hasKeyboard || this.#wantsMicrophone;
+    const after = this.#composer.text ? LEAVES.draft : isHere ? LEAVES.empty : LEAVES.elsewhere;
     this.#leaving = window.setTimeout(() => void this.#panel.send({ type: "stop_listening" }).catch(() => {}), after);
   }
 
@@ -275,6 +382,8 @@ export class Companion {
     this.#pauseBetweenSteps();
     if (event.type === "phase" && event.phase !== before.phase) this.#dismissed = false;
     if (event.type === "phase" && event.phase !== "listening") this.#isOver = this.#view === "writing";
+    // Rust has forgotten the field, even if the next one is wanted before anything was drawn.
+    if (event.type === "phase" && event.phase === "resting" && this.#view !== "hidden") this.#putAside();
     if (this.#queued) return;
     this.#queued = true;
     queueMicrotask(() => {
@@ -309,7 +418,7 @@ export class Companion {
 
   #draw(): void {
     const state = this.#state;
-    const view = this.#dismissed ? "hidden" : viewOf(state, this.#typing, this.#typesOnly);
+    const view = this.#dismissed ? "hidden" : viewOf(state, this.#isOff || this.#isWritten);
     if (view === null) return;
     // A second question, approval or heads-up is a new card, even when one is already open.
     const ask = view === "approval" ? state.approval!.id : view === "question" ? state.question!.id : view === "heads-up" ? state.headsUp!.id : "";
@@ -320,24 +429,51 @@ export class Companion {
     this.#finished = state.finished;
     if (fresh) this.#show(view);
     this.#made?.update?.(state);
-    if (fresh && view === "writing") {
-      if (performance.now() - this.#early.at < EARLY_MS) this.#made?.begin?.(this.#early.text);
-      this.#early = { text: "", at: -Infinity };
+    const made = this.#made;
+    if (made) {
+      this.#composer.show(made.ask(state), made.ends ?? []);
+      // About to open counts as well: whoever is asked to wait for a moment is about to be heard.
+      this.#composer.hears(view === "listening" || (state.microphone && !state.forName));
+      this.#composer.say(this.#wantsMicrophone ? this.#wayToMicrophone() : "");
     }
+    this.#readAlong(view);
     this.#announce(view);
     this.#layout();
-    if (fresh && !this.#passive) this.#made?.focus?.focus({ preventScroll: true });
+    if (!fresh || !made || this.#passive) return;
+    // Whoever is typing goes on, whatever comes.
+    if (made.takesKeys || this.#isWritten) this.#composer.input.focus({ preventScroll: true });
+    else made.focus?.focus({ preventScroll: true });
+    this.#follow();
+  }
+
+  /** Below a result he reads what they write next. */
+  #readAlong(view: View): void {
+    const reads = this.#isWritten && READS.has(view);
+    if (reads === this.#reads) return;
+    this.#reads = reads;
+    if (READS.has(view)) this.#next = reads ? "reading" : "resting";
+    this.#hollow.wake();
+  }
+
+  /** The one thing that stands between them and the microphone. */
+  #wayToMicrophone(): string {
+    return this.#permissions?.microphone === "denied"
+      ? t("Turn on Tippamitt there, under “{pane}”, and I’ll listen.", { pane: t("Microphone") })
+      : t("Your Mac is asking you now, in a small window. Say yes there, and I’ll listen.");
   }
 
   #show(view: View): void {
     const from = this.#view;
-    if (from === "writing") {
-      // Sent away with words in the field. Nobody has to write them again.
-      if (this.#draft.trim()) this.#last = this.#draft.trim();
-      this.#draft = "";
-      this.#typing = false;
-    }
+    if (view !== "writing") this.#hasListened = false;
+    if (view === "hidden") {
+      // Sent away with words in the field.
+      this.#putAside();
+      this.#composer.hide();
+      this.#wantsMicrophone = false;
+      if (this.#field.keyboard) this.#tell({ keyboard: false, words: false });
+    } else if (from === "hidden" && performance.now() - this.#early >= EARLY_MS) this.#composer.fill("");
     this.#view = view;
+    // The shortcut has brought the field, and the keyboard with it.
     if (view === "writing") this.#hasKeyboard = true;
     this.#leaveLater();
     this.element.dataset.view = view;
@@ -351,8 +487,10 @@ export class Companion {
     }
     if (this.#made) {
       this.#made.element.style.width = `${this.#made.width * rem()}px`;
-      this.#stage.append(this.#made.element);
+      this.#stage.prepend(this.#made.element);
       this.#enter(this.#made.element, from === "hidden");
+      this.#composer.element.style.width = this.#made.element.style.width;
+      if (from === "hidden") this.#enter(this.#composer.element, true);
     }
 
     this.#tip.lookAt(null);
@@ -411,8 +549,9 @@ export class Companion {
     if (!made) return this.#close(still);
     const w = made.width * rem();
     this.#perch.ledge = made.ledge ? this.#notch.height + made.ledge.offsetTop + 3 : null;
-    const h = this.#notch.height + made.element.offsetHeight;
-    this.#height = h;
+    this.#bar = this.#composer.element.offsetHeight;
+    this.element.style.setProperty("--bar", `${this.#bar}px`);
+    const h = this.#notch.height + made.element.offsetHeight + this.#bar;
     this.#report({ w, h });
     if (still && (this.#fading || this.#hollow.isClosed)) this.#fade(1);
     this.#hollow.to({ w, h }, still);
@@ -446,23 +585,35 @@ export class Companion {
 
   #announce(view: View): void {
     const urgent = view === "approval" || view === "question" || view === "heads-up";
-    const words = announce(this.#state, view, this.#typesOnly);
+    const words = announce(this.#state, view, this.#isOff, this.#hasListened);
     const [say, hush] = urgent ? [this.#urgent, this.#polite] : [this.#polite, this.#urgent];
     if (say.textContent !== words) say.textContent = words;
     if (hush.textContent) hush.textContent = "";
   }
 
-  /** A letter that no field and no button takes. If the shortcut was pressed just now, it is meant for the field to come. */
-  #isEarly(e: KeyboardEvent): boolean {
+  /** A letter that no field and no button takes. There is only one place that it can be meant for. */
+  #isForField(e: KeyboardEvent): boolean {
     const { target } = e;
-    if (e.key.length !== 1 || e.metaKey || e.ctrlKey || target instanceof HTMLTextAreaElement) return false;
+    if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.isComposing || target === this.#composer.input) return false;
     return !(e.key === " " && target instanceof HTMLButtonElement);
   }
 
+  /** Also before the field is there, if the shortcut was pressed just now. */
+  #typeBeside(letter: string): void {
+    if (this.#view !== "hidden") this.#composer.input.focus({ preventScroll: true });
+    else {
+      if (performance.now() - this.#early >= EARLY_MS) this.#composer.fill("");
+      this.#early = performance.now();
+    }
+    this.#composer.type(letter);
+  }
+
   #key = (e: KeyboardEvent): void => {
-    if (this.#typesOnly && this.#isEarly(e)) {
-      const now = performance.now();
-      this.#early = { text: (now - this.#early.at < EARLY_MS ? this.#early.text : "") + e.key, at: now };
+    // Whatever macOS has said, their keys do arrive.
+    this.#hasKeyboard = true;
+    if (this.#isForField(e)) {
+      e.preventDefault();
+      this.#typeBeside(e.key);
     }
     if (e.key !== "Escape" || e.isComposing) return;
     e.preventDefault();

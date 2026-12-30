@@ -28,7 +28,8 @@ pub enum Origin {
 }
 
 /// Rules for every method except [`send`](Backend::send) and [`settings_changed`](Backend::settings_changed): it is
-/// called on a worker thread and may block. No method is ever called on the main thread. A [`Fault`] is read by the
+/// called on a worker thread and may block. No method but [`has_microphone`](Backend::has_microphone) is ever called on the
+/// main thread. A [`Fault`] is read by the
 /// person, so it says what happened and what to do next.
 pub trait Backend: Send + Sync + 'static {
     /// Called once, before anything else. Keep `hub` and publish to it from any thread:
@@ -44,7 +45,8 @@ pub trait Backend: Send + Sync + 'static {
     /// a `Stop` would have to wait in the queue. `StartListening` during work is the person speaking up.
     fn send(&self, command: UiCommand, from: Origin) -> Result<(), Fault>;
 
-    /// Called on the same queue as [`send`](Backend::send), after the new settings are on disk.
+    /// Called on the same queue as [`send`](Backend::send), after the new settings are on disk. Before a command that turns
+    /// the microphone on or off, which holds even if it could not be written down.
     fn settings_changed(&self, settings: Settings);
 
     /// Somebody has opened Tippamitt or is writing to Tip, and probably wants him soon. Called on the same queue as
@@ -62,6 +64,8 @@ pub trait Backend: Send + Sync + 'static {
     fn moment(&self, _moment: Moment) {}
 
     fn permissions(&self) -> Permissions;
+    /// Whether macOS lets us have the microphone, as far as is known. Returns at once, and may be called from any thread.
+    fn has_microphone(&self) -> bool;
     /// May show the macOS prompt. Return as soon as it was asked for, and publish the answer when it comes.
     fn request_permission(&self, kind: PermissionKind) -> Result<(), Fault>;
     fn open_permission_settings(&self, kind: PermissionKind) -> Result<(), Fault>;

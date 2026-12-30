@@ -110,7 +110,7 @@ pub struct Setup {
     pub network: watch::Receiver<Network>,
     /// The person speaks nothing else to Tip.
     pub hears_only_english: fn() -> bool,
-    /// Off for somebody who only types.
+    /// Whether the microphone is on.
     pub hearing: Hearing,
     pub voice_changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -284,8 +284,7 @@ impl Library {
             && (!is_ears(&voice.id) || (self.hearing.is_on() && (self.hears_only_english)()))
     }
 
-    /// The person has chosen to type only, and what makes Tip hear better rests where it is. Or they speak again, and it
-    /// goes on.
+    /// The microphone is off, and what makes Tip hear better rests where it is. Or it is on again, and that goes on.
     pub fn follow_hearing(&self) {
         if self.hearing.is_on() {
             return self.fetch_better_ears();

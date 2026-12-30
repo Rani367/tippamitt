@@ -1,14 +1,24 @@
 //! What the shortcut and Esc mean. Hold to talk for as long as you hold, or tap once to start and once more to send.
-//! While Tip is asking, a tap moves the keyboard to the card instead, so an approval can be given without a mouse. For
-//! somebody who only types, each press is one: he comes with a field that has the keyboard, or leaves.
+//! While Tip is asking, a tap moves the keyboard to the card instead, so an approval can be given without a mouse. While the
+//! microphone is off, holding means nothing, and each press is one: he comes with a field that has the keyboard, or leaves.
 
-use contract::ui::{Phase, UiEvent};
+use contract::ui::{Phase, UiCommand, UiEvent};
 use std::time::{Duration, Instant};
 
 /// Held at least this long, a press is "push to talk". Shorter, it is a tap.
 pub const HOLD: Duration = Duration::from_millis(350);
 /// Two presses of Esc within this time stop everything.
 pub const DOUBLE: Duration = Duration::from_millis(500);
+
+/// Whether this turns the microphone off, or on. Whatever the person types and sends turns it off, and only its button
+/// turns it on.
+pub fn turns_microphone_off(command: &UiCommand) -> Option<bool> {
+    match command {
+        UiCommand::Submit { .. } | UiCommand::Answer { .. } => Some(true),
+        UiCommand::Microphone { on } => Some(!on),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -35,7 +45,7 @@ enum Press {
     Ends,
     /// Tip is asking. Not decided yet.
     Waiting(u64),
-    /// From somebody who types. Everything has happened on the way down.
+    /// The microphone is off. Everything has happened on the way down.
     Written,
 }
 
@@ -67,6 +77,11 @@ impl Talk {
         self.phase == Phase::Resting && !self.open && self.press.is_none()
     }
 
+    /// He is about to listen, and what went on before may still be under way.
+    pub fn is_awaited(&self) -> bool {
+        self.open && self.phase != Phase::Listening
+    }
+
     /// Practice has no phases. Tells whether the microphone is open for it.
     pub fn practice(&mut self, listening: bool) {
         self.open = listening;
@@ -91,7 +106,8 @@ impl Talk {
         Some(Act::Listen(self.count))
     }
 
-    /// The same key for somebody who only types. `has_keyboard`: what they type arrives in the field now.
+    /// The same key while the microphone is off, or while they are typing. `has_keyboard`: what they type arrives in the
+    /// field now.
     pub fn press_to_write(&mut self, has_keyboard: bool) -> Option<Act> {
         if self.press.is_some() {
             return None; // Key repeat.
@@ -160,21 +176,27 @@ pub struct Stance {
     drawing: bool,
     /// The step that the person is about to do is a press of Esc.
     is_their_escape: bool,
-    types_only: bool,
+    /// The microphone is really open.
+    hears: bool,
+    /// It was, at some time since he began to listen. It closes before the last words are worked out.
+    has_heard: bool,
 }
 
 impl Stance {
-    pub fn types_only(&mut self, on: bool) {
-        self.types_only = on;
-    }
-
     /// False for events that change nothing here.
     pub fn follow(&mut self, event: &UiEvent) -> bool {
         match event {
             UiEvent::Phase { phase, .. } => {
+                if self.phase != *phase {
+                    self.has_heard = self.hears;
+                }
                 self.phase = *phase;
                 self.lesson &= *phase != Phase::Resting;
                 self.is_their_escape &= *phase == Phase::Yielded;
+            }
+            UiEvent::Microphone { open } => {
+                self.hears = *open;
+                self.has_heard |= open;
             }
             UiEvent::Lesson { on } => self.lesson = *on,
             UiEvent::Drawing { on } => self.drawing = *on,
@@ -184,12 +206,12 @@ impl Stance {
         true
     }
 
-    /// `None` when Esc belongs to the other apps, which is most of the time.
-    pub fn escape(&self) -> Option<Escaping> {
+    /// `None` when Esc belongs to the other apps, which is most of the time. `writes`: he waits for something typed.
+    pub fn escape(&self, writes: bool) -> Option<Escaping> {
         match self.phase {
             // Nothing moves while they write, and the page knows better what Esc means there: in an input method it takes
             // back a word.
-            Phase::Listening if self.types_only => None,
+            Phase::Listening if writes || !self.has_heard => None,
             Phase::Listening | Phase::Thinking | Phase::Driving if self.lesson => {
                 Some(Escaping::Once)
             }
@@ -198,6 +220,11 @@ impl Stance {
             Phase::Yielded | Phase::Asking => None,
             Phase::Resting | Phase::Done | Phase::Stuck => self.drawing.then_some(Escaping::Clear),
         }
+    }
+
+    /// He listens, so whoever would rather type just begins to.
+    pub fn hears(&self) -> bool {
+        self.hears
     }
 
     /// The person is about to do a step of a lesson themselves, in another app.
@@ -363,11 +390,15 @@ mod tests {
     }
 
     #[test]
-    fn whoever_types_presses_once_to_begin_and_once_to_leave() {
+    fn without_a_microphone_one_press_begins_and_one_leaves() {
         let (mut talk, t) = (Talk::default(), Instant::now());
         assert_eq!(talk.press_to_write(false), Some(Act::Write));
         assert_eq!(talk.press_to_write(false), None, "key repeat");
-        assert_eq!(talk.still_held(0, t + HOLD), None, "holding means nothing");
+        assert_eq!(
+            talk.still_held(0, t + HOLD),
+            None,
+            "only the button of the microphone brings it back"
+        );
         assert_eq!(talk.release(t + ms(2_000)), None);
         talk.phase(Phase::Listening);
         assert!(!talk.is_idle());
@@ -403,6 +434,50 @@ mod tests {
     }
 
     #[test]
+    fn typing_turns_the_microphone_off_and_only_its_button_turns_it_on() {
+        let text = || "Open Notes".to_owned();
+        let turned = |command| turns_microphone_off(&command);
+        assert_eq!(turned(UiCommand::Submit { text: text() }), Some(true));
+        let answer = UiCommand::Answer {
+            id: "q".into(),
+            text: text(),
+        };
+        assert_eq!(turned(answer), Some(true));
+        assert_eq!(turned(UiCommand::Microphone { on: true }), Some(false));
+        assert_eq!(turned(UiCommand::Microphone { on: false }), Some(true));
+        for other in [
+            UiCommand::StartListening,
+            UiCommand::StopListening,
+            UiCommand::DoItForMe,
+            UiCommand::Stop,
+            UiCommand::Resume,
+            UiCommand::Field {
+                has_keyboard: true,
+                has_words: true,
+            },
+        ] {
+            assert_eq!(turned(other.clone()), None, "{other:?}");
+        }
+    }
+
+    /// Whatever was going on before may take the keyboard away once more.
+    #[test]
+    fn the_field_is_awaited_until_he_listens() {
+        let (mut talk, t) = (Talk::default(), Instant::now());
+        assert!(!talk.is_awaited());
+        talk.press(t);
+        assert_eq!(talk.release(t + ms(80)), Some(Act::Focus));
+        talk.phase(Phase::Driving);
+        assert!(talk.is_awaited());
+        talk.phase(Phase::Listening);
+        assert!(!talk.is_awaited());
+        talk.phase(Phase::Asking);
+        talk.press(t);
+        assert_eq!(talk.release(t + ms(80)), Some(Act::Focus));
+        assert!(!talk.is_awaited(), "a question is there already");
+    }
+
+    #[test]
     fn esc_needs_two_presses_close_together() {
         let (mut esc, t) = (Escape::default(), Instant::now());
         assert!(!esc.press(t));
@@ -435,6 +510,8 @@ mod tests {
     }
     const LESSON: UiEvent = UiEvent::Lesson { on: true };
     const DRAWN: UiEvent = UiEvent::Drawing { on: true };
+    const HEARS: UiEvent = UiEvent::Microphone { open: true };
+    const SILENT: UiEvent = UiEvent::Microphone { open: false };
 
     #[test]
     fn esc_is_left_alone_when_tip_is_not_working() {
@@ -445,11 +522,15 @@ mod tests {
             Phase::Done,
             Phase::Stuck,
         ] {
-            assert_eq!(stance(&[phase(quiet)]).escape(), None);
+            assert_eq!(stance(&[phase(quiet)]).escape(false), None);
         }
         for busy in [Phase::Listening, Phase::Thinking, Phase::Driving] {
-            for drawn in [&[phase(busy)][..], &[DRAWN, phase(busy)]] {
-                assert_eq!(stance(drawn).escape(), Some(Escaping::Twice), "{busy:?}");
+            for drawn in [&[HEARS, phase(busy)][..], &[DRAWN, HEARS, phase(busy)]] {
+                assert_eq!(
+                    stance(drawn).escape(false),
+                    Some(Escaping::Twice),
+                    "{busy:?}"
+                );
             }
         }
     }
@@ -457,32 +538,44 @@ mod tests {
     #[test]
     fn esc_belongs_to_the_field_while_somebody_writes() {
         let mut stance = stance(&[phase(Phase::Listening)]);
-        stance.types_only(true);
-        assert_eq!(stance.escape(), None);
+        assert_eq!(stance.escape(false), None, "not open yet");
         stance.follow(&phase(Phase::Driving));
-        assert_eq!(stance.escape(), Some(Escaping::Twice));
-        stance.types_only(false);
+        assert_eq!(stance.escape(true), Some(Escaping::Twice));
         stance.follow(&phase(Phase::Listening));
-        assert_eq!(stance.escape(), Some(Escaping::Twice));
+        stance.follow(&HEARS);
+        assert_eq!(stance.escape(false), Some(Escaping::Twice));
+        // The first letter closes the microphone.
+        stance.follow(&SILENT);
+        assert_eq!(stance.escape(true), None);
+    }
+
+    /// They have let go of the key, and what they said is still being worked out.
+    #[test]
+    fn esc_stops_him_until_the_last_words_are_known() {
+        let mut stance = stance(&[phase(Phase::Listening), HEARS, SILENT]);
+        assert_eq!(stance.escape(false), Some(Escaping::Twice));
+        stance.follow(&phase(Phase::Thinking));
+        stance.follow(&phase(Phase::Listening));
+        assert_eq!(stance.escape(false), None, "that was another time");
     }
 
     #[test]
     fn one_press_ends_a_lesson_but_not_when_it_is_the_step() {
         for busy in [Phase::Thinking, Phase::Driving, Phase::Yielded] {
             let stance = stance(&[LESSON, phase(busy)]);
-            assert_eq!(stance.escape(), Some(Escaping::Once), "{busy:?}");
+            assert_eq!(stance.escape(false), Some(Escaping::Once), "{busy:?}");
         }
         let mut stance = stance(&[LESSON, phase(Phase::Yielded), turn("Press ⎋")]);
-        assert_eq!(stance.escape(), None);
+        assert_eq!(stance.escape(false), None);
         assert!(stance.is_their_turn());
         // The next step is another one, also without a turn of the model in between.
         stance.follow(&turn("Click “Escape room”"));
-        assert_eq!(stance.escape(), Some(Escaping::Once));
+        assert_eq!(stance.escape(false), Some(Escaping::Once));
         stance.follow(&turn("Press Esc"));
         stance.follow(&phase(Phase::Thinking));
-        assert_eq!(stance.escape(), Some(Escaping::Once));
+        assert_eq!(stance.escape(false), Some(Escaping::Once));
         stance.follow(&UiEvent::Lesson { on: false });
-        assert_eq!(stance.escape(), Some(Escaping::Twice));
+        assert_eq!(stance.escape(false), Some(Escaping::Twice));
     }
 
     #[test]
@@ -490,19 +583,19 @@ mod tests {
         let mut stance = stance(&[LESSON, phase(Phase::Yielded), phase(Phase::Resting)]);
         stance.follow(&phase(Phase::Yielded));
         assert!(!stance.is_their_turn());
-        assert_eq!(stance.escape(), None);
+        assert_eq!(stance.escape(false), None);
     }
 
     #[test]
     fn with_nothing_else_going_on_esc_only_wipes_off_the_drawing() {
         for quiet in [Phase::Resting, Phase::Done, Phase::Stuck] {
             let mut stance = stance(&[phase(quiet), DRAWN]);
-            assert_eq!(stance.escape(), Some(Escaping::Clear), "{quiet:?}");
+            assert_eq!(stance.escape(false), Some(Escaping::Clear), "{quiet:?}");
             stance.follow(&UiEvent::Drawing { on: false });
-            assert_eq!(stance.escape(), None);
+            assert_eq!(stance.escape(false), None);
         }
         for theirs in [Phase::Asking, Phase::Yielded] {
-            assert_eq!(stance(&[DRAWN, phase(theirs)]).escape(), None);
+            assert_eq!(stance(&[DRAWN, phase(theirs)]).escape(false), None);
         }
     }
 
@@ -510,6 +603,6 @@ mod tests {
     fn waiting_takes_no_key_from_anybody() {
         let mut stance = Stance::default();
         assert!(!stance.follow(&UiEvent::Waits { items: vec![] }));
-        assert_eq!(stance.escape(), None);
+        assert_eq!(stance.escape(false), None);
     }
 }

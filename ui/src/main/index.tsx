@@ -9,6 +9,7 @@ import type { TipPhase } from "../shared/tip/index.ts";
 import { TipView } from "../shared/tip/react.tsx";
 import { Activity } from "./activity.tsx";
 import { Apps } from "./apps.tsx";
+import { allowed } from "../onboarding/permission.ts";
 import { useSettle } from "../onboarding/settle.ts";
 import { About } from "./about.tsx";
 import { useAgent, useEngine, usePermissions, useSettings } from "./data.ts";
@@ -64,8 +65,7 @@ export default function Main({ onRestart }: MainProps) {
             ))}
           </ul>
         </nav>
-        {/* Not before it is known whether somebody only types, or he would be asleep for them and wake up each time. */}
-        {(settings.settings || settings.failed) && <Resident agent={agent} shortcut={shortcut} typesOnly={settings.settings?.typing_only ?? false} />}
+        <Resident agent={agent} shortcut={shortcut} turnedOff={settings.settings?.microphone_off ?? false} />
       </aside>
       <main ref={content} className="page" key={page} tabIndex={-1}>
         <div className="page-column">
@@ -88,9 +88,9 @@ async function turnOn(kind: PermissionKind, isNew: boolean): Promise<void> {
 }
 
 /** What Tip is doing, in two short lines. */
-function status(agent: State, shortcut: string, typesOnly: boolean): [string, string] {
+function status(agent: State, shortcut: string, isOff: boolean): [string, string] {
   switch (agent.phase) {
-    case "listening": if (typesOnly) return [t("Reading along"), t("Write at the top of the screen.")];
+    case "listening": if (isOff) return [t("Reading along"), t("Write at the top of the screen.")];
       return [t("Listening"), agent.microphone ? t("The microphone is on.") : t("One moment")];
     case "thinking": return [t("Thinking"), t("Working out the next step.")];
     case "driving": return [t("Out working"), t("Press Esc twice to stop.")];
@@ -104,7 +104,6 @@ function status(agent: State, shortcut: string, typesOnly: boolean): [string, st
     case "resting": {
       const waits = agent.waits.at(-1);
       if (waits) return [t("On the lookout"), waits.words];
-      if (typesOnly) return [t("Ready"), shortcut ? t("Press {keys}, and type.", { keys: spoken(shortcut) }) : t("Tip is there when you need him.")];
       if (agent.microphone) return [t("Awake"), t("The microphone is on.")];
       return [t("Asleep"), shortcut ? t("Press {keys} to wake Tip.", { keys: spoken(shortcut) }) : t("The microphone is off.")];
     }
@@ -112,14 +111,14 @@ function status(agent: State, shortcut: string, typesOnly: boolean): [string, st
 }
 
 /**
- * Tip at the foot of the sidebar. Asleep only when the microphone is truly off. For somebody who only types it always is,
- * so that would say nothing, and he sits there ready.
+ * Tip at the foot of the sidebar. Asleep only when the microphone is truly off.
  */
-function Resident({ agent, shortcut, typesOnly }: { agent: State; shortcut: string; typesOnly: boolean }) {
+function Resident({ agent, shortcut, turnedOff }: { agent: State; shortcut: string; turnedOff: boolean }) {
   const settle = useSettle(), engine = useEngine(), permissions = usePermissions();
   const { phase } = agent;
   const resting = phase === "resting";
-  const asleep = resting && !typesOnly && !agent.microphone && agent.waits.length === 0;
+  const isOff = turnedOff || (permissions !== null && !allowed(permissions.microphone));
+  const asleep = resting && !agent.microphone && agent.waits.length === 0;
   const slept = useRef(asleep);
   useEffect(() => {
     // Only once he curls up, and not for whoever opens the window while he sleeps.
@@ -129,7 +128,7 @@ function Resident({ agent, shortcut, typesOnly }: { agent: State; shortcut: stri
     const timer = setTimeout(() => { if (!document.hidden) void bridge.moment({ type: "asleep" }).catch(() => {}); }, 1000);
     return () => clearTimeout(timer);
   }, [asleep]);
-  const pose: TipPhase = asleep ? "asleep" : typesOnly && phase === "listening" ? "reading" : phase === "done" && !agent.finished?.verified ? "resting" : phase;
+  const pose: TipPhase = asleep ? "asleep" : isOff && phase === "listening" ? "reading" : phase === "done" && !agent.finished?.verified ? "resting" : phase;
   // What Tip lacks only shows while there is nothing else to say.
   const needs = resting && !agent.microphone ? (locked(permissions) ?? settling(settle.now, engine)) : null;
   const help = ({ does }: NonNullable<Settling["action"]>): void => {
@@ -137,7 +136,7 @@ function Resident({ agent, shortcut, typesOnly }: { agent: State; shortcut: stri
     else if (does === "control" || does === "screen" || does === "microphone") void turnOn(does, permissions?.[does] === "unknown").catch(() => {});
     else settle[does]();
   };
-  const [title, words] = needs ? [needs.title, needs.words] : status(agent, shortcut, typesOnly);
+  const [title, words] = needs ? [needs.title, needs.words] : status(agent, shortcut, isOff);
   return (
     <div className="resident">
       {/* While Tip is out on the desktop its place stays empty. */}

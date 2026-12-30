@@ -178,7 +178,7 @@ impl Waiting {
 }
 
 impl Engine {
-    /// `None` stops waiting for good. Nobody is waited for who only types.
+    /// `None` stops waiting for good. Nobody is waited for while the microphone is off.
     pub fn wait_for_name(&mut self, check: Option<Box<dyn NameCheck>>) {
         let check = check.filter(|_| self.hearing.is_on());
         match (&self.name, check) {

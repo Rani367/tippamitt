@@ -46,8 +46,10 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] Understands **more languages** than English.
   - Shown: quick commands and what was asked for in ten languages, and Hebrew and English by turns. Open: Hebrew speech was never recognised yet, and no native speaker has read the Hebrew pages, so they are not offered.
 
-- [ ] **Works without a microphone**, for whoever would rather type.
-  - Shown on a pretend Mac: no way in opens the microphone, also not a question, a wait, a lesson, a routine or the tour. Choosing it in the middle of a sentence or a task closes it, and nothing comes of half a sentence. Shown in a browser: the field, Return, several lines, the tour and the settings, light, dark, with larger text and in Hebrew. Input methods only with pretended keys. Open: all of it in the app on a real Mac, a real input method, above all that the first letters land in the field, that the keyboard goes back afterwards, that the field notices when they look elsewhere, that the orange dot of macOS stays away, how much memory comes free, and VoiceOver.
+- [ ] **Can always be typed to**, and stops listening when somebody does, until they press the microphone button.
+  - Shown on a pretend Mac, with a microphone that counts how often it is opened: the first letter closes it and half a sentence leads to nothing, also in the middle of a task, a question or a result. Without the letters it opens again. After something was sent it stays closed for the next request, a question, a wait, a lesson, a routine, the shortcut, holding it, and a restart. The button in every state, also where macOS has not been asked or has said no. The recogniser stays until the app rests. An older settings file is understood.
+  - Shown in a browser with a pretended Tip: the field and the button in every state, with larger text and in Hebrew, the tour and the settings. Input methods and VoiceOver only with pretended keys and by the names of the parts.
+  - Open: all of it in the app on a real Mac. Above all that the first letter lands in the field while he listens, that the microphone closes fast enough and the orange dot of macOS goes, that the button works at once, that the keyboard goes back afterwards, that the field notices when they look elsewhere, what macOS shows after the button was pressed for the first time, a real input method, and VoiceOver by ear.
 
 ## 5. It is beautiful
 - [ ] The tour is one 3D world with live Tip in it. No flat leftovers beside 3D ones.

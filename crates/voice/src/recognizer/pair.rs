@@ -590,7 +590,7 @@ mod tests {
         assert_eq!(
             rests.load(Ordering::Relaxed),
             4,
-            "also for somebody who only types"
+            "and everything goes while the microphone is off"
         );
     }
 

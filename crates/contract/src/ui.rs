@@ -233,20 +233,28 @@ pub enum UiEvent {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiCommand {
-    /// Open the microphone. During work this is the person speaking up, and while a question is open it is their answer. If
-    /// they only type, no microphone is opened, and the work rests until they have written.
+    /// The person is about to say something: open the microphone. During work this is them speaking up, and while a question
+    /// is open it is their answer. While the microphone is off, none is opened, and the work rests until they have written.
     StartListening,
-    /// Close the microphone. What was said until now counts, as if the person had let go of the key. If they only type, they
+    /// Close the microphone. What was said until now counts, as if the person had let go of the key. While it is off, they
     /// have left the field.
     StopListening,
-    /// The person only types, and there are words in the field that were not sent, or no longer.
-    Draft {
+    /// The microphone button. Turned on, it opens at once. Turned off, the field stays. It is also turned off by whatever
+    /// the person types and sends, and by nothing else.
+    Microphone {
         on: bool,
+    },
+    /// What goes on in the field. For as long as somebody is there and has written something, no microphone is open.
+    Field {
+        has_keyboard: bool,
+        has_words: bool,
     },
     /// Typed words. They replace anything that is being said.
     Submit {
         text: String,
     },
+    /// Tip shows how it is done, and the person would rather have him do it.
+    DoItForMe,
     Approve {
         id: String,
     },
@@ -262,8 +270,8 @@ pub enum UiCommand {
     Stop,
     /// The person has read the result or the problem. Changes nothing else.
     Dismiss,
-    /// While on, listening only shows the words as `UiEvent::Practice`, and nothing said becomes a request. If the person
-    /// only types, the shortcut shows as a `Practice` that listens and is over at once.
+    /// While on, listening only shows the words as `UiEvent::Practice`, and nothing said becomes a request. While the
+    /// microphone is off, the shortcut shows as a `Practice` that listens and is over at once.
     Practice {
         on: bool,
     },

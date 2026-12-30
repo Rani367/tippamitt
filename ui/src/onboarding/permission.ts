@@ -22,12 +22,15 @@ export function viewOf(state: PermissionState, asked: boolean, waited: number): 
 /** One button walks through them in this order. */
 export const KINDS: readonly PermissionKind[] = ["microphone", "screen", "control"];
 
-/** What Tip needs. Nobody has to allow a microphone that is never opened. */
-export const needed = (typesOnly: boolean): readonly PermissionKind[] => (typesOnly ? KINDS.filter((kind) => kind !== "microphone") : KINDS);
+/** What he cannot do without. Whoever keeps the microphone from him types, and its button asks for it when they want it. */
+export const VITAL = ["screen", "control"] as const satisfies readonly PermissionKind[];
+
+/** What the walk asks for. While the microphone is off nobody is asked about it. */
+export const wanted = (isOff: boolean): readonly PermissionKind[] => (isOff ? VITAL : KINDS);
 
 /** The one the walk is at: the first that is not on and was not turned down. Null when there is nothing left to do. */
-export const nextOf = (permissions: Permissions, past: readonly PermissionKind[], typesOnly = false): PermissionKind | null =>
-  needed(typesOnly).find((kind) => !allowed(permissions[kind]) && !past.includes(kind)) ?? null;
+export const nextOf = (permissions: Permissions, past: readonly PermissionKind[], isOff = false): PermissionKind | null =>
+  wanted(isOff).find((kind) => !allowed(permissions[kind]) && !past.includes(kind)) ?? null;
 
 /** The name of the page in System Settings. */
 export function paneOf(kind: PermissionKind, permissions: Permissions): string {

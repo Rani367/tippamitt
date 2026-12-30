@@ -8,8 +8,8 @@ use crate::{
 use contract::voice::{EndedReason, VoiceFailure};
 use std::sync::Mutex;
 
+mod off;
 mod own;
-mod typing;
 
 /// Everything the fakes share with a test.
 #[derive(Default)]

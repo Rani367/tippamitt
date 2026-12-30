@@ -1,4 +1,4 @@
-//! For somebody who only types no microphone is opened, whatever is asked for.
+//! While the microphone is off none is opened, whatever is asked for.
 
 use super::*;
 
@@ -11,7 +11,7 @@ fn nothing_opens_the_microphone_and_nobody_calls_that_a_failure() {
     let mut rig = Rig::new(&["open", "notes"]);
     switch(&mut rig, false);
     rig.engine.warm_up();
-    assert!(!rig.get(|w| w.is_loaded), "nobody is going to speak");
+    assert!(!rig.get(|w| w.is_loaded), "nobody has ever spoken");
     for mode in [Mode::PushToTalk, Mode::HandsFree] {
         rig.start(mode);
         rig.speak(300);
@@ -45,7 +45,6 @@ fn an_open_microphone_closes_at_once_and_half_a_sentence_leads_to_nothing() {
         switch(&mut rig, false);
         rig.speak(10);
         assert!(!rig.is_open(), "with the next look, {mode:?}");
-        assert!(!rig.get(|w| w.is_loaded));
         rig.speak(1_000);
         let events = rig.take_events();
         let ended = VoiceEvent::Ended {
@@ -83,7 +82,44 @@ fn a_sentence_that_is_still_being_worked_out_is_dropped_as_well() {
     assert_eq!(rig.take_events(), [ended]);
 }
 
-/// Opening takes a moment, in which the person may choose otherwise.
+/// Somebody types one request and speaks the next, so what understands them stays for as long as the rest of the app.
+#[test]
+fn the_recogniser_stays_until_the_app_rests() {
+    let mut rig = Rig::new(&["open", "notes"]);
+    rig.engine.warm_up();
+    rig.start(Mode::HandsFree);
+    rig.speak(300);
+    switch(&mut rig, false);
+    rig.engine.stop_hearing(rig.now);
+    rig.quiet(5_000);
+    assert!(rig.get(|w| w.is_loaded), "a typed request");
+    rig.engine.rest();
+    assert!(!rig.get(|w| w.is_loaded), "nobody has needed him");
+    switch(&mut rig, true);
+    rig.engine.prepare_to_hear();
+    assert!(rig.get(|w| w.is_loaded));
+    rig.engine.rest();
+    assert!(rig.get(|w| w.is_loaded && w.rests == 1), "what macOS holds");
+}
+
+/// The first letter closes it, and without letters it may open again.
+#[test]
+fn typing_closes_it_for_as_long_as_it_lasts() {
+    let mut rig = Rig::new(&["delete", "all"]);
+    rig.start(Mode::HandsFree);
+    rig.speak(500);
+    rig.engine.hearing.pause(true);
+    rig.speak(10);
+    assert!(!rig.is_open());
+    rig.start(Mode::HandsFree);
+    rig.quiet(100);
+    assert_eq!(rig.get(|w| w.opens), 1);
+    rig.engine.hearing.pause(false);
+    rig.start(Mode::HandsFree);
+    assert!(rig.is_open());
+}
+
+/// Opening takes a moment, in which the person may begin to type.
 #[test]
 fn a_microphone_that_was_just_opening_does_not_stay() {
     struct Slow(FakeInput, Hearing);
@@ -119,7 +155,7 @@ fn a_microphone_that_was_just_opening_does_not_stay() {
 }
 
 #[test]
-fn whoever_speaks_again_is_heard_again() {
+fn once_it_is_on_again_everything_works_as_before() {
     let mut rig = Rig::new(&["open", "notes"]);
     switch(&mut rig, false);
     rig.start(Mode::HandsFree);

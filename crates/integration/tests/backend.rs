@@ -2,6 +2,7 @@
 //! microphone, the loudspeaker and the engine are pretended.
 
 mod rig;
+#[allow(dead_code)]
 mod stage;
 
 use contract::{
@@ -22,6 +23,7 @@ use tippamitt_shell::{
     settings::Settings,
     types::{AppRule, EngineState, ModelState, PermissionState},
 };
+use voice::VoiceError;
 
 fn submit(text: &str) -> UiCommand {
     UiCommand::Submit { text: text.into() }
@@ -60,6 +62,7 @@ fn work_on(stage: Stage) -> Stage {
     });
     stage.always(|all| steps(&[click(&r(all, "Next"))]));
     stage.send(submit("go through the list"));
+    stage.speaks_from_now_on();
     stage
 }
 
@@ -187,7 +190,7 @@ async fn short_sounds_play_into_an_open_microphone_and_never_over_a_person() {
         }
     });
     wait(700).await;
-    stage.send(submit("tell me about the other one"));
+    stage.send(UiCommand::Resume);
     stage
         .until("the question", |e| matches!(e, UiEvent::Question { .. }))
         .await;
@@ -353,9 +356,9 @@ async fn a_question_is_heard_although_the_microphone_was_just_closing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refused_microphone_is_explained_and_can_be_tried_again() {
+async fn a_missing_microphone_is_explained_and_can_be_tried_again() {
     let mut stage = Stage::new(note, held());
-    stage.person.lock().unwrap().refused = true;
+    stage.person.lock().unwrap().fault = Some(VoiceError::NoMicrophone);
     stage.press();
     let events = stage
         .until("the reason", |e| matches!(e, UiEvent::Problem { .. }))
@@ -364,7 +367,7 @@ async fn a_refused_microphone_is_explained_and_can_be_tried_again() {
     assert!(matches!(
         events.last(),
         Some(UiEvent::Problem {
-            permission: Some(Permission::Microphone),
+            permission: None,
             ..
         })
     ));
@@ -372,7 +375,7 @@ async fn a_refused_microphone_is_explained_and_can_be_tried_again() {
     wait(300).await;
     assert_eq!(stage.phase(), Phase::Stuck, "it stays until it is read");
 
-    stage.person.lock().unwrap().refused = false;
+    stage.person.lock().unwrap().fault = None;
     stage.send(UiCommand::Resume);
     stage.recording(true).await;
 }
@@ -1560,6 +1563,7 @@ async fn a_tip_that_nobody_needs_holds_no_memory_and_is_back_with_the_first_pres
     let state = stage.with(|b| b.engine().state).await;
     assert_eq!(state, EngineState::Stopped, "which is no failure");
 
+    stage.speaks_from_now_on();
     let before = stage.read_ahead();
     stage.press();
     stage.recording(true).await;

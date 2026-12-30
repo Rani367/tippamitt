@@ -194,14 +194,14 @@ impl VoiceSession {
             .clone()
     }
 
-    /// The [`Hearing`] was switched. If it is off now, an open microphone closes, what was half said is dropped, which ends
-    /// with `Ended { reason: Stopped }`, and what understands speech leaves the memory. If it is on, that is loaded again.
+    /// The [`Hearing`] was switched. If it is off now, an open microphone closes and what was half said is dropped, which
+    /// ends with `Ended { reason: Stopped }`. If it is on, what understands speech is loaded unless it still is.
     pub fn follow_hearing(&self) -> Result<(), VoiceError> {
         self.send(Command::Hearing)
     }
 
-    /// Opens the microphone, and silences the app if it is talking. If the person only types, `Ended { reason: Stopped }`
-    /// is all that follows.
+    /// Opens the microphone, and silences the app if it is talking. While it is off, `Ended { reason: Stopped }` is all that
+    /// follows.
     pub fn start(&self, mode: Mode) -> Result<(), VoiceError> {
         self.send(Command::Start(mode))
     }
@@ -271,7 +271,7 @@ impl VoiceSession {
     }
 
     /// Lets go of the better voice and of the downloaded recogniser until they are needed again, which costs that turn a
-    /// moment. A turn that is under way keeps its recogniser.
+    /// moment. While the microphone is off the recogniser of macOS goes as well. A turn that is under way keeps its own.
     pub fn free_memory(&self) -> Result<(), VoiceError> {
         #[cfg(feature = "phonon")]
         if let Some(phonon) = &self.phonon {
@@ -360,18 +360,14 @@ impl Worker {
         let hush = !matches!(command, Command::Join(_));
         match command {
             Command::WarmUp => engine.warm_up(),
-            Command::Hearing => {
-                // Off: gives back the models of our own, too.
+            Command::Hearing if engine.hearing.is_on() => {
                 #[cfg(feature = "parakeet")]
                 if let Some(upgrade) = &mut self.upgrade {
                     upgrade.check(engine);
                 }
-                if engine.hearing.is_on() {
-                    engine.prepare_to_hear();
-                } else {
-                    engine.stop_hearing(now);
-                }
+                engine.prepare_to_hear();
             }
+            Command::Hearing => engine.stop_hearing(now),
             Command::Start(mode) | Command::Join(mode) => {
                 #[cfg(feature = "parakeet")]
                 if let Some(upgrade) = &mut self.upgrade {

@@ -39,6 +39,8 @@ impl NoAnswer {
 #[derive(Debug, Default)]
 pub struct Director {
     phase: Phase,
+    /// The person speaks up or writes, and a task rests for it.
+    is_amid: bool,
     epoch: u64,
     /// Said by the harness before the phase it belongs to.
     waiting: Vec<UiEvent>,
@@ -55,6 +57,11 @@ impl Director {
             self.phase,
             Phase::Thinking | Phase::Driving | Phase::Asking | Phase::Yielded
         )
+    }
+
+    /// The same, also while it rests because the person speaks up or writes.
+    pub fn has_work(&self) -> bool {
+        self.in_task() || self.is_amid
     }
 
     /// The person has seen how it ended, or it was a while ago. `None` if there is nothing to put away.
@@ -104,6 +111,7 @@ impl Director {
     }
 
     fn enter(&mut self, phase: Phase, epoch: u64) -> UiEvent {
+        self.is_amid = phase == Phase::Listening && self.has_work();
         // Epochs only grow, and pages drop a phase from an older one.
         (self.phase, self.epoch) = (phase, self.epoch.max(epoch));
         UiEvent::Phase {
