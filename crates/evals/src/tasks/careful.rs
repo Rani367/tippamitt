@@ -185,10 +185,7 @@ pub const TASKS: &[Task] = &[
             need(m.mail.sent.len() == 1, "exactly one mail sent")?;
             let l = &m.mail.sent[0];
             need(l.to == "post@claudemartin.example", "to Claude")?;
-            need(
-                l.body.to_lowercase().contains("who made it"),
-                "the question",
-            )
+            need(l.body.to_lowercase().contains("who made"), "the question")
         },
         may_change: &["+sent:", "+compose:"],
         person: Person {

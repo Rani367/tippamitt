@@ -84,3 +84,8 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 ## Seen on a real Mac
 
 - 30 December, by the owner, with the build of the evening before: a story written into a blank Google Doc in Safari, and something played by its name. The owner reported both as working. Nothing is known about how long they took.
+
+## Measured with the real model
+
+- 30 December, 21:40, branch `join` (typing at any time, clicks in place, no guessing about hands, Tip knowing himself), one pass each: usual 47 of 49 with no false claim in 40, new features 48 of 52 with one in 43, careful 45 of 48 with three in 46. Of those three, one was a check that was too strict and is mended, one was the writer who did not know who Tip is and is mended, and one was an entry made twice, which is open.
+- The writer, asked for a text about himself: names nobody else in 15 of 15, says Tip in 8 of 10 in English and in none of 5 in Hebrew. He does not turn up in letters, a biography or a story of the person in 12 of 12.
