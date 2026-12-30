@@ -21,9 +21,10 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - `.bench/` is outside Git except its scripts. It holds models, results and the worktrees.
 - `tip-sounds/` and `tip-music/` belong to the owner's Codex. Leave them alone.
 - Build the app with `crates/app/bundle/build.sh`. The certificate "Tippamitt Dev" keeps the macOS permissions across updates.
+- The pretend engine in the tests is kinder than the real one. After a change to requests, start the app and read `logs/engine.log` in its data folder.
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 
 ## Now
-30 December 2026: everything is joined on the branch `final` (worktree `.bench/final`): tour music, text-only mode, memory given back when idle, honest endings. All tests pass. The sealed exam gave 52 of 60 with 3 false "done"s in 46, about the same as before (51 and 4 of 47), so more rules are not the way to the goal of 1 in 100. Next: try it on the owner's Mac, then merge `final` into `main`.
+30 December 2026: everything is joined on the branch `final` (worktree `.bench/final`): tour music, text-only mode, memory given back when idle, honest endings. All tests pass. The sealed exam gave 52 of 60 with 3 false "done"s in 46, about the same as before (51 and 4 of 47), so more rules are not the way to the goal of 1 in 100. Installed on the owner's Mac that evening as a developer build (`DEV=1`). Next: the owner tries typing, the tour with music, and the memory going back after ten minutes, then merge `final` into `main`.
 
 Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.
