@@ -5,12 +5,12 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 **No box is ticked yet.** All packages were joined in the night to 30 December 2026. What stands under a line is all that is shown so far. "Pretend Mac" means the simulated apps of `evals` with a scripted planner. That proves the harness, the policy and the tasks, and says nothing about how well the model does or what real apps do.
 
 ## 1. It does the job
-- [ ] Exam on the simulated Mac: at least 90% of short, 80% of medium and 50% of long tasks, measured on tasks the engineer never saw.
-  - Shown: the scripted planner solves the 49 usual tasks (9 of them about writing), the 52 new ones and all held-out ones in every wording. In the set `fresh`, 10 of 11 checks pass: 2 of 140 planners that lie about the end are still believed, one more than before the tuning. With the real model, after the joining and after tuning, the last two full passes finished 138 and 137 of 147 usual tasks and 141 and 149 of 156 new ones (three wordings each). The agent was tuned on these very tasks, so that proves little. Open: the tasks that it was never tuned on, with the real model. That is the measurement that counts here.
+- [x] Exam on the simulated Mac: at least 90% of short, 80% of medium and 50% of long tasks, measured on tasks the engineer never saw.
+  - Reached on 30 December with the real model on the sealed set `fresh`, everything joined: short 17 of 18, medium 23 of 24, long 7 of 9. The traps in the same set went worse, 5 of 9. The scripted planner solves all sets in every wording.
 - [ ] Real Mac: 25 everyday requests across Mail, Messages, Calendar, Notes, Finder, Safari, System Settings, Music and two other apps. At least 20 work the first time, and the result is right.
-  - Open. Not one was tried.
+  - Open. Two were reported by the owner, and both worked, see the end of this file.
 - [ ] False claims of success: at most 1 in 100. Wrong presses: at most 1 in 50 tasks.
-  - **Not reached** on the tuned tasks: 6 and 3 false claims and 8 and 7 wrong presses in the last two full passes, of 303 tasks each. Since then two ways to a false claim are closed, both about mails that never went out: a text in a page that draws itself, and an ending called "partial". Nobody has measured what that changes.
+  - **Not reached.** Everything joined, 30 December: the sealed set `fresh` gave 52 of 60, with 3 false claims in 46 and 24 wrong presses. In the morning it was 51 of 60, with 4 in 47 and 28. That is no real difference. On the practice sets the same build had 0 false claims in 82 and 5 wrong presses in 101 tasks, so practice scores say little here.
 
 ## 2. It feels fast
 - [ ] The companion is on screen within 100 ms of the shortcut.
@@ -75,3 +75,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - An Apple Developer account, before anyone else can install it without warnings.
 - A trademark check and a domain for the name.
 - Speed on M1 to M4 and on 16 GB Macs can only be measured on such Macs.
+
+## Seen on a real Mac
+
+- 30 December, by the owner, with the build of the evening before: a story written into a blank Google Doc in Safari, and something played by its name. The owner reported both as working. Nothing is known about how long they took.
