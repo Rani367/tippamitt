@@ -213,6 +213,13 @@ impl Script {
     fn respond(&self, seen: &Seen) -> Vec<Act> {
         let body: serde_json::Value = serde_json::from_slice(&seen.body).unwrap();
         let messages = body["messages"].as_array().unwrap();
+        // As Splash does it.
+        if !messages.iter().any(|m| m["role"] == "user") {
+            let why = r#"{"error":{"message":"messages must include a user message"}}"#;
+            let head = "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json";
+            let answer = format!("{head}\r\ncontent-length: {}\r\n\r\n{why}", why.len());
+            return vec![Act::Send(answer.into_bytes())];
+        }
         // With a picture beside it, the text is one of several parts.
         let parts = |m: &serde_json::Value| -> Vec<String> {
             let all = m["content"].as_array().into_iter().flatten();

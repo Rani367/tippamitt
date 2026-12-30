@@ -792,6 +792,9 @@ impl Planner for FakeModel {
     ) -> BoxFuture<'a, Result<Reply, ModelError>> {
         Box::pin(async move {
             let mut guard = Cancelled(&self.cancelled, false);
+            if !request.messages.iter().any(|m| m.speaker == Speaker::User) {
+                return Err(ModelError::Rejected("nobody has said anything".into()));
+            }
             if request.prefill_only {
                 self.prefills.fetch_add(1, SeqCst);
                 guard.1 = true;

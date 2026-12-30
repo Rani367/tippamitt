@@ -336,11 +336,21 @@ impl Context {
 
     /// Warm the engine's cache with everything known so far, while the person is still talking.
     pub fn prefill(&mut self) -> Request {
-        Request {
+        let mut request = Request {
             prefill_only: true,
             max_tokens: 1,
             ..self.request()
+        };
+        // Before the first task there is only the fixed part, and engines refuse a conversation in which nobody has said
+        // anything. What they keep of it reaches up to this message, whatever it says.
+        if !request.messages.iter().any(|m| m.speaker == Speaker::User) {
+            request.messages.push(Message {
+                speaker: Speaker::User,
+                text: ".".into(),
+                image_png: None,
+            });
         }
+        request
     }
 }
 
@@ -372,7 +382,7 @@ mod tests {
     fn requests_only_ever_append() {
         let mut c = context();
         c.screen("SCREEN s1\nr1 button \"Go\"\n".into());
-        let mut previous = texts(&c.prefill());
+        let mut previous = texts(&c.request());
         for step in 0..6 {
             match step % 3 {
                 0 => c.task("do it", "Monday", Asked::default()),
@@ -387,6 +397,16 @@ mod tests {
             assert!(next.len() > previous.len());
             previous = next;
         }
+    }
+
+    #[test]
+    fn what_is_read_ahead_always_has_words_of_a_person_and_leaves_none_behind() {
+        let mut c = context();
+        let ahead = texts(&c.prefill());
+        assert_eq!(ahead[1..], [(Speaker::User, ".".to_owned())]);
+        assert_eq!(texts(&c.request()), ahead[..1]);
+        c.task("do it", "Monday", Asked::default());
+        assert_eq!(texts(&c.prefill()), texts(&c.request()));
     }
 
     #[test]

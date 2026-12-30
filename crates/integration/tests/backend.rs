@@ -1577,6 +1577,15 @@ async fn a_tip_that_nobody_needs_holds_no_memory_and_is_back_with_the_first_pres
     assert_eq!((stage.engines.started(), stage.engines.most()), (2, 1));
 }
 
+/// The real engine refused this for a day, because nobody had said anything yet, and the first answer was slow.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fixed_part_is_read_right_after_the_very_first_start() {
+    let stage = Stage::new(note, held());
+    stage.with(|b| b.get_ready()).await;
+    stage.when("the prompt", |s| s.read_ahead() == 1).await;
+    assert_eq!(stage.asked(), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn words_that_are_finished_first_are_kept_and_the_work_begins_by_itself() {
     let mut stage = resting(note, held());
