@@ -86,10 +86,10 @@ const MAX_REMEMBERED: usize = 40;
 const MOST_HOPS: u32 = 3;
 const FINDER: &str = "com.apple.finder";
 
-/// What one turn did. Written into the conversation even if the turn was cut short.
 /// Told about a step that was held up by a protected field or a locked screen.
 const CLEARED: &str = "something protected was in the way, and the person has dealt with it. Do it now if it is still needed";
 
+/// What one turn did. Written into the conversation even if the turn was cut short.
 #[derive(Default)]
 pub(super) struct Log {
     reader: TurnReader,
@@ -3154,7 +3154,8 @@ impl Session {
                 log.push(true, "done accepted".into());
                 let is_question =
                     self.task.witness.only_looked() && asks_to_know(&self.task.words.join(". "));
-                let is_answered = !is_question || is_read_from(&summary, &self.task.record.checks);
+                let is_answered =
+                    !is_question || is_read_from(&summary, &self.task.record.checks, &request);
                 if !is_answered && self.task.mistakes.insert("no answer".into()) {
                     log.lines.pop();
                     log.ok -= 1;
@@ -3196,7 +3197,8 @@ impl Session {
                 policy::asks_to_create,
                 policy::asks_to_reach_others,
             ];
-            !does.iter().any(|asks| asks(&words)) && !asks_to_move(&words) && !asks_to_set(&words)
+            let sets = asks_to_set(&words) && !asks_to_know(&words);
+            !does.iter().any(|asks| asks(&words)) && !asks_to_move(&words) && !sets
         };
         self.task.refused_done = if did_more && !is_to_look {
             1
@@ -3324,7 +3326,7 @@ impl Session {
         let Some(checks) = read.ok().filter(|checks| !checks.is_empty()) else {
             return Ok(None);
         };
-        if is_read_from(answer, &checks) {
+        if is_read_from(answer, &checks, &words) {
             log.push(true, "done accepted".into());
             self.keep_checks(checks);
             return Ok(Some(End::Finished(Outcome::Done {

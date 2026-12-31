@@ -619,6 +619,69 @@ pub fn asks_to_search(words: &str) -> bool {
     )
 }
 
+/// Where a part of a sentence ends.
+const ENDS: [char; 8] = [',', '.', ';', '?', '!', '،', '。', '？'];
+
+/// Said before a question, or as a part of it.
+const TELL: &[&str] = &[
+    "tell me",
+    "let me know",
+    "sag mir",
+    "dime",
+    "dis moi",
+    "dimmi",
+    "diz me",
+    "do you know",
+    "can you see",
+    "i want to know",
+    "and",
+    "so",
+    "hey",
+    "tip",
+    "ok",
+    "please",
+];
+
+fn without_lead(normal: &str) -> &str {
+    let mut rest = normal;
+    while let Some(next) = TELL
+        .iter()
+        .find_map(|t| rest.strip_prefix(t)?.strip_prefix(' '))
+    {
+        rest = next;
+    }
+    rest
+}
+
+/// Whether a question wants a name, a day or a place, and not a yes or a no. Then the answer has to say more than the
+/// question did.
+pub fn asks_which(words: &str) -> bool {
+    /// Without the German "was", which is an English word as well.
+    const WHICH: &str = "what whats which who whos whose where when welche welcher welches wer wann wo que cual cuales quien \
+donde cuando quel quelle quels quelles qui ou quand quale quali chi dove quando qual quais quem onde \
+מה מתי איפה מי איזה איזו ما ماذا متى أين اين من";
+    const WITHIN: &[&str] = &[
+        "何時",
+        "いつ",
+        "どこ",
+        "誰",
+        "何です",
+        "何が",
+        "什么",
+        "什麼",
+        "哪",
+        "谁",
+        "几点",
+        "幾點",
+    ];
+    let begins = |clause: &str| {
+        let normal = normalise(clause);
+        let first = without_lead(&normal).split(' ').next().unwrap_or_default();
+        WHICH.split_whitespace().any(|w| w == first)
+    };
+    words.split(ENDS).any(begins) || WITHIN.iter().any(|w| words.contains(w))
+}
+
 /// Whether somebody only wants to be told something, as in "what is my first meeting tomorrow?" Then the answer is all
 /// there is to do, and what was on screen all along can be the proof of it.
 pub fn asks_to_know(words: &str) -> bool {
@@ -636,25 +699,6 @@ quante qual quais quem onde ha";
         "when did",
         "when was",
         "when will",
-    ];
-    /// Said before the question, or as a part of it.
-    const TELL: &[&str] = &[
-        "tell me",
-        "let me know",
-        "sag mir",
-        "dime",
-        "dis moi",
-        "dimmi",
-        "diz me",
-        "do you know",
-        "can you see",
-        "i want to know",
-        "and",
-        "so",
-        "hey",
-        "tip",
-        "ok",
-        "please",
     ];
     /// In scripts that join words or put the question last.
     const WITHIN: &[&str] = &[
@@ -720,21 +764,13 @@ quante qual quais quem onde ha";
     ];
     if policy::asks_for_a_change(words)
         || policy::asks_to_reach_others(words)
-        || asks_to_set(words)
         || asks_to_move(words)
-        || asks_to_select(words)
     {
         return false;
     }
     let begins = |clause: &str| {
         let normal = normalise(clause);
-        let mut rest = normal.as_str();
-        while let Some(next) = TELL
-            .iter()
-            .find_map(|t| rest.strip_prefix(t)?.strip_prefix(' '))
-        {
-            rest = next;
-        }
+        let rest = without_lead(&normal);
         let mut each = rest.split(' ');
         let first = each.next().unwrap_or_default();
         // "Do you know", and not "do just what I said".
@@ -760,18 +796,64 @@ quante qual quais quem onde ha";
     const OPENS: &str = "open show go switch bring launch start play offne oeffne zeig abre abra muestra ouvre \
 montre apri mostra";
     const SOFTLY: &str = "just please then can could would you and so now";
+    const IF: &str = "if wenn falls si se";
+    let is_soft = |w: &str| SOFTLY.split(' ').any(|s| s == w);
     let is_order = |clause: &str| {
         let normal = normalise(clause);
-        let first = normal
-            .split(' ')
-            .find(|w| !SOFTLY.split(' ').any(|s| s == *w));
+        let first = normal.split(' ').find(|w| !is_soft(w));
         first.is_some_and(|f| OPENS.split(' ').any(|o| o == f))
     };
-    if words.split([',', '.', ';']).any(is_order) {
+    if words.split(ENDS).any(is_order) {
         return false;
     }
-    words.split([',', '.', ';', '،', '。']).any(begins)
-        || WITHIN.iter().chain(TELL_WITHIN).any(|w| words.contains(w))
+    /// These ask how something is done, or for it to be done.
+    const WAYS: &[&str] = &[
+        "how do",
+        "how can",
+        "how could",
+        "how to",
+        "how would",
+        "how should",
+        "wie",
+        "is it possible to",
+        "is there a way to",
+        "are you able to",
+        "do you mind",
+    ];
+    const THEN: &[&str] = &[
+        " and ", " then ", " und ", " dann ", " y ", " luego ", " et ", " puis ", " e ", " poi ",
+    ];
+    let sets = |text: &str| asks_to_set(text) || asks_to_select(text);
+    // "Mark" and "activities" are no orders in a question. What follows it can be one, as in "and select it".
+    let is_wish = |clause: &str| {
+        if !sets(clause) {
+            return false;
+        }
+        let normal = normalise(clause);
+        let rest = without_lead(&normal);
+        let is_way = WAYS.iter().any(|w| rest.starts_with(&format!("{w} ")));
+        if is_way || clause.contains(joins_words) || !begins(clause) {
+            return true;
+        }
+        let mut parts = vec![clause];
+        for then in THEN {
+            parts = parts.iter().flat_map(|p| p.split(then)).collect();
+        }
+        let begins_with_it = |part: &&str| {
+            let first = part.split_whitespace().find(|w| !is_soft(&normalise(w)));
+            // "And if not, turn it on" has its order further on.
+            if first.is_some_and(|w| IF.split(' ').any(|i| i == normalise(w))) {
+                return sets(part);
+            }
+            // Somebody who is called Mark is written with a capital letter.
+            first.is_some_and(|w| !w.starts_with(char::is_uppercase) && sets(w))
+        };
+        parts[1..].iter().any(begins_with_it)
+    };
+    if words.split(ENDS).any(is_wish) {
+        return false;
+    }
+    words.split(ENDS).any(begins) || WITHIN.iter().chain(TELL_WITHIN).any(|w| words.contains(w))
 }
 
 /// Whether somebody wants a text that has to be made up, and that is longer than a line or two. "Write a title for this
@@ -1769,6 +1851,14 @@ mod tests {
             "אה, מתי מתחיל לי מחר, מה הפגישה הראשונה",
             "明日の最初の予定は何ですか",
             "كم سعر الغلاية؟",
+            "what is Anderson's number?",
+            "what activities are on Saturday?",
+            "what has changed in the budget?",
+            "when is my meeting with Mark?",
+            "when is my meeting with Anna and Mark tomorrow",
+            "when is the marketing meeting",
+            "who always comes late",
+            "when do I pick up the kids",
         ] {
             assert!(asks_to_know(words), "{words}");
         }
@@ -1784,8 +1874,33 @@ mod tests {
             "move the haircut to Friday",
             "make a note",
             "que el jueves me va bien, dile a Dana",
+            "which one is the cheapest and select it",
+            "which one is the cheapest, then please mark it",
+            "welcher ist der günstigste und wähle ihn aus",
+            "is Bluetooth on? Turn it on",
+            "is Bluetooth on and if not turn it on",
+            "how do I turn on Bluetooth",
+            "is it possible to switch off the light",
+            "is there a way to turn on dark mode",
+            "Mark, select all of it",
         ] {
             assert!(!asks_to_know(words), "{words}");
+        }
+        for words in [
+            "what day is it",
+            "tell me who wrote",
+            "wann ist der Termin",
+            "מתי הפגישה",
+        ] {
+            assert!(asks_which(words), "{words}");
+        }
+        for words in [
+            "is it on Friday?",
+            "did Sam reply",
+            "how much is it",
+            "was he there",
+        ] {
+            assert!(!asks_which(words), "{words}");
         }
     }
 

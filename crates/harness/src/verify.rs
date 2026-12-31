@@ -4,7 +4,9 @@
 //! window, or what was there before anything was done.
 
 use crate::ask::{AskError, ask};
-use crate::days::{is_on, meant, says_when, today, wrong_day};
+use crate::days::{
+    dates, is_on, meant, names_a_day, names_another_weekday, says_when, today, wrong_day,
+};
 use crate::made::begins_with;
 use crate::routine::{cut, fill};
 use crate::snapshot::{
@@ -17,8 +19,9 @@ use crate::times::{
 use crate::witness::{Fact, Found, Told, Witness, facts, letters};
 use crate::words::{
     amounts, asks_to_know, asks_to_look, asks_to_move, asks_to_search, asks_to_select, asks_to_set,
-    exact, given_names, how_many, is_unread, longer_than_said, replaces, same, telling,
+    asks_which, exact, given_names, how_many, is_unread, longer_than_said, replaces, same, telling,
 };
+use chrono::{Datelike, Days, NaiveDate, Weekday};
 use contract::{Planner, Ref, Snapshot, keep};
 use policy::{
     asks_for_a_change, asks_to_create, asks_to_reach_others, asks_to_remove, boasts_of_sending,
@@ -221,10 +224,10 @@ If the window does not show it, leave seen empty. Answer on one line, such as {\
         .filter(|line| !line.is_empty())
         .collect();
     let check = Check {
-        need: found.place,
+        need: found.place.clone(),
         met: true,
         seen,
-        places: Vec::new(),
+        places: vec![found.place],
     };
     Ok(vec![check]
         .into_iter()
@@ -477,9 +480,11 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
     if claim.witness.only_searched() && !asks_to_search(&request) {
         weak.push("that it was opened (it was only searched for)".into());
     }
-    let is_change = asks_for_a_change(&request) || asks_to_set(&request);
+    // "What has changed?" sets nothing.
+    let is_to_set = asks_to_set(&request) && !asks_to_know(&request);
+    let is_change = asks_for_a_change(&request) || is_to_set;
     // A setting that nobody touched is only right if it can be seen to be as they want it.
-    let is_unset = || asks_to_set(&request) && as_wanted(&screen, claim.words).next().is_none();
+    let is_unset = || is_to_set && as_wanted(&screen, claim.words).next().is_none();
     if weak.is_empty() && is_change && only_came_into_view {
         weak.push("the change (what is shown for it only came into view)".into());
     }
@@ -679,10 +684,40 @@ pub fn judge(checks: &[Check], claim: &Claim<'_>) -> Proof {
     }
 }
 
-/// Whether an answer says what stands in the lines that it was read from: at least a word or a number of them, no number
-/// that is not there, and not the opposite of what a switch shows.
-pub fn is_read_from(answer: &str, checks: &[Check]) -> bool {
-    let lines = checks.iter().flat_map(|c| &c.seen);
+/// The days of the week that a text speaks of, also by a date or as "tomorrow".
+fn weekdays(text: &str) -> HashSet<Weekday> {
+    let today = today();
+    let mut out = weekday_names(text);
+    out.extend(meant(text, today).map(|(_, day)| day.weekday()));
+    out.extend(dates(text).concat().iter().map(NaiveDate::weekday));
+    if names_a_day(text) {
+        // "30 December", without a year.
+        const YEAR: u64 = 366;
+        let from = today - Days::new(YEAR / 4);
+        let mut all = (0..YEAR).map(|n| from + Days::new(n));
+        out.extend(all.find(|day| is_on(text, *day)).map(|day| day.weekday()));
+    }
+    out
+}
+
+/// Only those that it calls by their names.
+fn weekday_names(text: &str) -> HashSet<Weekday> {
+    let week: Vec<NaiveDate> = (0..7).map(|n| today() + Days::new(n)).collect();
+    let pieces = text.split_whitespace().chain([text]);
+    let named = pieces.filter_map(|piece| {
+        let mut own = week.iter().filter(|d| !names_another_weekday(piece, **d));
+        let day = own.next()?;
+        // All of them are left if none is named, and none if there are several.
+        own.next().is_none().then(|| day.weekday())
+    });
+    named.collect()
+}
+
+/// Whether an answer says what stands in the lines that it was read from, and in the places where these stand: at least a
+/// word, a day or a number of them, no number or day that is not there, and not the opposite of what a switch shows. The
+/// words of the question prove nothing if it asks for a name or a day.
+pub fn is_read_from(answer: &str, checks: &[Check], question: &str) -> bool {
+    let lines = checks.iter().flat_map(|c| c.seen.iter().chain(&c.places));
     let lines: String = lines.map(|l| format!("{} ", clean(l))).collect();
     let words = |text: &str| -> HashSet<String> {
         let normal = normalise(text);
@@ -700,6 +735,16 @@ pub fn is_read_from(answer: &str, checks: &[Check]) -> bool {
     let said = words(answer);
     let says = |list: &str| list.split_whitespace().any(|w| said.contains(w));
     let shows = |state: &str| lines.split_whitespace().any(|w| w == state);
+    let days = weekday_names(answer);
+    let known: HashSet<Weekday> = checks
+        .iter()
+        .flat_map(|c| c.seen.iter().chain(&c.places))
+        .flat_map(|l| weekdays(l))
+        .collect();
+    let asked = weekdays(question);
+    if !days.iter().all(|d| known.contains(d) || asked.contains(d)) {
+        return false;
+    }
     let is_opposite = match (shows("checked"), shows("unchecked")) {
         (true, false) => says(OFF) && !says(ON),
         (false, true) => says(ON) && !says(OFF),
@@ -708,13 +753,25 @@ pub fn is_read_from(answer: &str, checks: &[Check]) -> bool {
     if is_opposite {
         return false;
     }
-    let mut numbers = said.iter().filter(is_number).peekable();
-    let has_numbers = numbers.peek().is_some();
-    numbers.all(|n| there.contains(&plain(n)))
-        && (has_numbers
-            || telling(answer)
-                .iter()
-                .any(|w| is_among(w, &telling(&lines))))
+    let numbers: Vec<&String> = said.iter().filter(is_number).collect();
+    if !numbers.iter().all(|n| there.contains(&plain(n))) {
+        return false;
+    }
+    let mut own = telling(answer);
+    let in_question = words(question);
+    let is_which = asks_which(question);
+    if is_which {
+        let of_question = telling(question);
+        let is_new = |w: &String| !is_among(w, &of_question);
+        if own.iter().any(is_new) {
+            own.retain(is_new);
+        }
+    }
+    let is_told = |n: &&&String| !is_which || !in_question.contains(**n);
+    let there = telling(&lines);
+    numbers.iter().any(|n| is_told(&n))
+        || days.iter().any(|d| known.contains(d) && !asked.contains(d))
+        || own.iter().any(|w| is_among(w, &there))
 }
 
 /// Several things with a number of each went to the same place, as "2 mugs" and "3 towels" into a basket, and the counter
@@ -2173,6 +2230,8 @@ mod tests {
             "what's my first meeting tomorrow?",
             "מה הפגישה הראשונה מחר?",
             "wann ist mein erster Termin",
+            "what has changed in the budget?",
+            "when is the budget review with Mark?",
         ] {
             assert_eq!(
                 Story::new(words, day()).claims(&first),
@@ -2196,20 +2255,66 @@ mod tests {
             seen: vec![seen.into()],
             places: Vec::new(),
         };
+        let first_one = "what's my first meeting tomorrow?";
         let line = [check("button \"Budget review, 09:00 to 10:00\"")];
         for answer in [
             "Your first meeting is Budget review at 9 am",
             "הפגישה הראשונה מחר היא Budget review בשעה 09:00",
         ] {
-            assert!(is_read_from(answer, &line), "{answer}");
+            assert!(is_read_from(answer, &line, first_one), "{answer}");
         }
         for answer in ["Your first meeting is at 8 am", "You have nothing tomorrow"] {
-            assert!(!is_read_from(answer, &line), "{answer}");
+            assert!(!is_read_from(answer, &line, first_one), "{answer}");
         }
-        assert!(is_read_from("Dinner is at 7 pm", &[check("Dinner, 19:00")]));
+        let dinner = [check("Dinner, 19:00")];
+        assert!(is_read_from("Dinner is at 7 pm", &dinner, "when is dinner"));
         let off = [check("switch \"Bluetooth\" unchecked")];
-        assert!(is_read_from("Bluetooth is off", &off));
-        assert!(!is_read_from("Bluetooth is on", &off));
+        assert!(is_read_from("Bluetooth is off", &off, "is Bluetooth on?"));
+        assert!(!is_read_from("Bluetooth is on", &off, "is Bluetooth on?"));
+    }
+
+    #[test]
+    fn an_answer_that_only_repeats_the_question_was_read_nowhere() {
+        let says = |answer: &str, question: &str, place: &str, seen: &str| {
+            let check = Check {
+                need: place.into(),
+                met: true,
+                seen: vec![seen.into()],
+                places: vec![place.into()],
+            };
+            is_read_from(answer, &[check], question)
+        };
+        let review = "button \"Budget review, 09:00 to 10:00\"";
+        let day = |answer: &str, place: &str| {
+            says(answer, "What day is the budget review?", place, review)
+        };
+        assert!(day("The budget review is on Thursday", "Thursday"));
+        assert!(!day("The budget review is on Friday", "Thursday"));
+        assert!(!day("The budget review is on Friday", ""));
+        assert!(day("La reunión es el jueves", "Thursday"));
+        let date = today() + Days::new(9);
+        let written = date.format("%-d %B").to_string();
+        assert!(day(&format!("It is on {}", date.format("%A")), &written));
+        let next = (date + Days::new(1)).format("%A");
+        assert!(!day(&format!("It is on {next}"), &written));
+
+        let who = |answer: &str| {
+            says(
+                answer,
+                "who sent the invoice",
+                "Inbox",
+                "row \"Invoice from Dana\"",
+            )
+        };
+        assert!(who("Dana sent the invoice"));
+        assert!(!who("Sam sent the invoice"));
+        let yes = says(
+            "Yes, Sam replied",
+            "did Sam reply?",
+            "Messages",
+            "row \"Sam: Thursday works for me\"",
+        );
+        assert!(yes, "there is nothing more to say");
     }
 
     #[test]

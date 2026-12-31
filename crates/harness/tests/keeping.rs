@@ -1018,7 +1018,7 @@ async fn what_was_forgotten_never_reaches_the_model_again() {
         let all = v.all.to_lowercase();
         let is_there = |w: &&str| all.contains(*w);
         let known = ["halva", "marzipan", "no longer true"];
-        assert!(!known.iter().any(|w| is_there(&w)), "{}", v.all);
+        assert!(!known.iter().any(is_there), "{}", v.all);
         steps(&[op("ask", "question", "Which one?")])
     });
     home.say("fill in the nougat report");
