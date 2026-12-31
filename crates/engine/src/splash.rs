@@ -43,8 +43,10 @@ pub fn launch(
             (MAX_IMAGE_TOKENS * 32 * 32).to_string(),
         )
         .pair("--max-concurrent-requests", "2")
-        // The disk cache would write state derived from screenshots and typed text.
-        .pair("--max-cache-disk", "0")
+        // On a full Mac this is the only place where the conversation survives between two steps. The files have no name
+        // and are gone with the process, however it ends. The second number spares the disk.
+        .pair("--max-cache-disk", "4G")
+        .pair("--max-cache-disk-writes", "100G")
         .pair("--idle-release", seconds(idle_release))
         .pair("--shutdown-timeout", "0")
         .flag("--allow-idle-sleep");
@@ -96,7 +98,7 @@ mod tests {
             assert!(args.contains(&format!("--max-memory {}", splash.max_memory)));
             assert!(args.contains(&format!("--max-context {}", splash.context_tokens)));
             assert_eq!(args, format!("{fast} {}", splash.flags.steady.join(" ")));
-            assert!(args.contains("--max-cache-disk 0") && args.contains("--host unix:"));
+            assert!(args.contains("--max-cache-disk 4G") && args.contains("--host unix:"));
         }
     }
 }

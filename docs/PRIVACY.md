@@ -29,7 +29,11 @@ All of it is in one folder: `~/Library/Application Support/app.tippamitt.mac`.
 | **What Tip runs on** | His model and speech parts |
 | **A technical log** | What the engine that runs the model reports about itself, without your words |
 
-Recordings of your voice and pictures of your screen are not kept. Neither is the text he read there. Beside this folder macOS keeps a few small files for Tippamitt, as it does for every app.
+Recordings of your voice and pictures of your screen are not kept. Neither is the text he read there.
+
+While Tip thinks, his model parks its place in the conversation on your disk, up to 4 GB, so that he does not have to read everything again when memory is short. These files have no name that another program could open, never leave your Mac, and are gone as soon as he rests or quits.
+
+Beside this folder macOS keeps a few small files for Tippamitt, as it does for every app.
 
 - **"Forget everything"** in the settings deletes your notes, your routines and the activity.
 - **"Remove Tippamitt"** deletes the whole folder and those small files, takes back what you allowed, and moves the app to the Trash.
