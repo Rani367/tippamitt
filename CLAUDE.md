@@ -14,12 +14,17 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Nobody is told that something works on a real Mac until it was seen there. Tests here use a simulated one.
 - For an update, quit Tippamitt yourself, without asking: only if it has been idle for a while (`logs/engine.log`), with `kill -TERM` on `Contents/MacOS/tippamitt`, and start it again afterwards.
 - No AI attribution or session links in commits or anywhere else.
+- **No branches, only `main`.** Commit straight to `main` and push it. Nothing else, here or on GitHub. Whoever needs a copy of their own takes a detached one (`git worktree add --detach FOLDER main`), brings the commits over with `git cherry-pick`, and removes it the same day.
+- The design has to be Tip's own world and never a template: "the design is too basic and generic" was about a flat window with a sidebar.
 
 ## Traps
 - One model at a time: it needs about 20 GB. Start test models only through `.bench/arm.sh`, which also refuses while the app runs. Its process is `tippamitt`, in lower case.
 - `evals --tasks fresh` is the sealed exam: never read its tasks or failures, never tune on it. `heldout` was opened on 30 December 2026 and is for practice now.
 - Limit tuning with the real model to two hours. Longer runs only taught it the exam.
-- `.bench/` is outside Git except its scripts. It holds models, results and the worktrees.
+- `.bench/` is outside Git except its scripts. It holds models and results.
+- `cargo test` runs its programs one after the other and takes 13 minutes. `.bench/quick-tests.sh` runs all of them side by side.
+- A step that waits longer than a second for its first word has lost its place in the engine's memory: compare `cached` in `logs/engine.log`. `.bench/cache.sh` measures it.
+- In a hidden browser pane no pictures are drawn. Open the pages with `?frames=timer`.
 - `tip-sounds/` and `tip-music/` belong to the owner's Codex. Leave them alone.
 - Build the app with `crates/app/bundle/build.sh`. The certificate "Tippamitt Dev" keeps the macOS permissions across updates.
 - The pretend engine in the tests is kinder than the real one. After a change to requests, start the app and read `logs/engine.log` in its data folder.
