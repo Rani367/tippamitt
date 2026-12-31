@@ -142,7 +142,8 @@ impl Control {
         self.workers.post(app, open, job)
     }
 
-    /// Read something on the app's own thread.
+    /// Read something on the app's own thread. `job` stops by itself when the time is up. A single request may still be
+    /// out then, so the wait is a little longer, and what was read until then is not lost.
     pub(crate) fn on_app<T: Send + 'static>(
         &self,
         app: &AppInfo,
@@ -377,15 +378,13 @@ impl Perceive for Control {
     }
 
     fn snapshot(&self, time: Duration) -> Result<Snapshot, ControlError> {
-        let deadline = Instant::now() + time;
         let app = self.reachable(self.frontmost()?)?;
         // Holds for an app without a window as well, whose shortcuts and menus work.
         *lock(&self.judged) = Some(app.pid);
         // The walk leaves a little time for the reads around it.
-        let walk_until = deadline - time.mul_f32(0.15);
-        let look = self
-            .call(&app, time, move |s| s.look(walk_until))?
-            .or_hung(&app.name)?;
+        let look = self.on_app(&app, time, move |s, deadline| {
+            s.look(deadline - time.mul_f32(0.15))
+        })?;
         Ok(self.numbered(app, look))
     }
 
@@ -767,6 +766,23 @@ mod tests {
             looks: Box::new(looks),
         };
         assert!(!spot_target(Ref(1), &described).confirmed_name);
+    }
+
+    #[test]
+    fn a_read_that_needs_a_little_longer_than_its_time_still_counts() {
+        let control = Control::with_keys(KeyMap::default(), Arc::default());
+        let me = AppInfo {
+            bundle_id: "test".into(),
+            name: "Test".into(),
+            pid: control.own_pid,
+        };
+        let time = Duration::from_millis(150);
+        // A single request may be out for this long after the walk has reached its limit.
+        let read = control.on_app(&me, time, move |_, until| {
+            std::thread::sleep(until + Duration::from_millis(100) - Instant::now());
+            Ok("what was read")
+        });
+        assert_eq!(read, Ok("what was read"));
     }
 }
 

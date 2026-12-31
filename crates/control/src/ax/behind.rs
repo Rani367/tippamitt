@@ -13,17 +13,15 @@ pub(crate) fn snapshot_of(
     window: WindowRef,
     time: Duration,
 ) -> Result<Snapshot, ControlError> {
-    let deadline = Instant::now() + time;
     let id = control.windows.lookup(window)?;
     let gone = || ControlError::NotFound {
         what: format!("window {window}"),
     };
     let app = control.reachable(apps::info(id.process.pid).ok_or_else(gone)?)?;
     // As for the window in front, a little time stays for the reads around it.
-    let walk_until = deadline - time.mul_f32(0.15);
-    let look = control
-        .call(&app, time, move |s| s.look_at(id.id, walk_until))?
-        .or_hung(&app.name)?;
+    let look = control.on_app(&app, time, move |s, deadline| {
+        s.look_at(id.id, deadline - time.mul_f32(0.15))
+    })?;
     Ok(control.numbered(app, look))
 }
 
