@@ -605,7 +605,11 @@ mod tests {
         for profile in Catalogue::built_in().unwrap().profiles {
             let flags = &profile.splash.flags;
             // Where memory is short, the state of the conversation is rounded, or it is lost between two steps.
-            let state = if profile.tier == 24 { " --state-format bf16" } else { "" };
+            let state = if profile.tier == Tier::Gb24 {
+                " --state-format bf16"
+            } else {
+                ""
+            };
             assert_eq!(
                 flags.of(Mode::Steady).join(" "),
                 format!("--verify-rows all --activations bf16 --cached-states exact{state}")
