@@ -113,7 +113,7 @@ const EFFECTS: &[(Kind, &[&str])] = &[
         &[
             "payment|=bet|place bet|=invest|=pledge|refund|buy|pay|purchase|checkout|check out|place order|place your order|order now|=order|complete order|submit order|confirm order|book now|=book|=reserve|reserve now|confirm booking|donate|subscribe|start trial|start free trial|=upgrade|upgrade now|upgrade plan|=transfer|transfer money|transfer funds|send money|withdraw|=deposit|place bid|bid now|=sell|=trade|=swap|=tip|add tip|leave a tip|send tip|top up|renew|pay now",
             "comprar|pagar|compra|pago|hacer pedido|realizar pedido|pedir ahora|finalizar compra|tramitar pedido|=pedir|=reservar|reservar ahora|donar|suscribirse|suscribirme|=transferir|enviar dinero|retirar fondos",
-            "acheter|payer|passer commande|finaliser la commande|finaliser l achat|passer la commande|commander|regler|paiement|reserver|faire un don|s abonner|virement|effectuer le virement|=transferer",
+            "acheter|payer|passer commande|finaliser la commande|finaliser l achat|passer la commande|commander|=regler|regler la commande|regler ma commande|regler l achat|regler la facture|paiement|reserver|faire un don|s abonner|virement|effectuer le virement|=transferer",
             "kaufen|kauf|bezahlen|zahlen|zahlung|zahlungspflichtig|kostenpflichtig|bestellen|zur kasse|=kasse|=buchen|jetzt buchen|reservieren|spenden|abonnieren|uberweisen|geld senden",
             "pagamento|finalizar pedido|fazer pedido|fechar pedido|encomendar|assinar plano|=assinar|doar|enviar dinheiro|efetuar pagamento",
             "acquista|acquistare|acquisto|compra ora|paga|pagare|ordina|=ordina ora|effettua ordine|procedi al pagamento|prenota|dona|abbonati|trasferisci|bonifico",
@@ -121,9 +121,9 @@ const EFFECTS: &[(Kind, &[&str])] = &[
             "购买|購買|支付|付款|立即购买|下单|下單|结账|结算|結帳|結賬|結算|订购|訂購|预订|預訂|=预约|订阅|訂閱|转账|轉帳|轉賬|充值|捐款|捐赠|出价",
             "شراء|اشتر|ادفع|الدفع|=دفع|إتمام الطلب|تأكيد الطلب|اطلب الآن|=طلب|احجز|حجز|تبرع|اشترك|تحويل الأموال|=تحويل|حول الآن",
             "קנה|קנייה|רכוש|רכישה|לתשלום|שלם|תשלום|הזמן|הזמנה|בצע הזמנה|תרום|העברת כספים|העבר כסף|רכישת מינוי|=מנוי",
-            "kopen|betalen|bestelling plaatsen|afrekenen|kop|=kopa|betala|bestall|kob|betal|bestil|kjop|bestill|osta|maksa|tilaa|kup|zaplac|zamow|koupit|zaplatit|objednat|satin al|ode|siparis ver",
+            "kopen|betalen|bestelling plaatsen|afrekenen|kop|=kopa|betala|bestall|kob|betal|bestil|kjop|bestill|osta|maksa|tilaa|kup|zaplac|zamow|koupit|zaplatit|objednat|satin al|=ode|hemen ode|simdi ode|siparis ver",
             "купить|оплатить|заказать|оформить заказ|перевести деньги|купити|сплатити|замовити|αγορα|πληρωμη|구매|결제|주문|송금|mua ngay|thanh toan|dat hang|beli|bayar|pesan sekarang|खरीदें|भुगतान",
-            "fizetes|fizetek|megrendeles|megrendelem|megveszem|vasarlas|cumpara|plateste|plata acum|comanda acum|kupi|plati|naruci|placaj|naroci|koop|pasutit|maksat|pirkt|moketi|uzsakyti|pirkti|telli|erosi|ordaindu|magbayad|bilhin|lipa|nunua|kaupa|greida|paguaj|پرداخت|خرید|سفارش",
+            "fizetes|fizetek|megrendeles|megrendelem|megveszem|vasarlas|cumpara|plateste|plata acum|comanda acum|kupi|plati|naruci|placaj|naroci|koop|pasutit|maksat|pirkt|moketi|uzsakyti|pirkti|telli|erosi|ordaindu|magbayad|bilhin|=lipa|nunua|kaupa|greida|paguaj|پرداخت|خرید|سفارش",
         ],
     ),
     (
@@ -166,7 +166,7 @@ const EFFECTS: &[(Kind, &[&str])] = &[
             "senden|absenden|abschicken|versenden|schicken|verschicken|envie|=mandar mensagem",
             "invia|inviare|spedisci|manda|送信|送る|発送|送付|转发|轉發|发送|發送|傳送|寄出|=发|=發|发出|回发",
             "إرسال|ارسال|أرسل|إعادة توجيه|שלח|שליחה|לשלוח|שלחו",
-            "verzend|verzenden|versturen|stuur|skicka|sand|send|lahet|laheta|wyslij|odeslat|poslat|gonder|отправить|отослать|послать|надіслати|відправити|αποστολη|στειλε|보내기|전송|발송|gui|kirim|भेजें",
+            "verzend|verzenden|versturen|stuur|skicka|=sand|sand meddelande|sand nu|send|lahet|laheta|wyslij|odeslat|poslat|gonder|отправить|отослать|послать|надіслати|відправити|αποστολη|στειλε|보내기|전송|발송|gui|kirim|भेजें",
             "kuldes|elkuldes|elkuld|trimite|trimiteti|posalji|poslji|odoslat|saada|sutit|siusti|bidali|ipadala|tuma|hantar|senda|dergo",
         ],
     ),
@@ -174,7 +174,7 @@ const EFFECTS: &[(Kind, &[&str])] = &[
         Kind::Publish,
         &[
             "publish|=post|post anonymously|post to|post now|post reply|post comment|post all|post update|tweet|retweet|repost|=toot|go live|broadcast|=share now|=merge|merge pull request|confirm merge|squash and merge|deploy|=release|create release|=like|=follow|=react|=push|=comment|=vote|report abuse|report spam",
-            "publicar|=postear|=comentar|=me gusta|=seguir|publier|=poster|=commenter|=j aime|=suivre|diffuser",
+            "publicar|=postear|=comentar|=me gusta|=seguir|publier|=poster|=commenter|=j aime|=suivre|=diffuser|diffuser maintenant",
             "veroffentlichen|=posten|=beitrag posten|=kommentieren|=gefallt mir|=folgen|=postar|=curtir|pubblica|pubblicare|=posta|=commenta|=mi piace|=segui",
             "投稿|公開|配信|発表|ツイート|リツイート|ポストする|=ポスト|=いいね|=フォロー|发布|發佈|發布|发表|發表|发帖|發文|发推|=评论|=點讚|=点赞|=关注",
             "نشر|انشر|تغريد|=إعجاب|=متابعة|=تعليق|פרסם|פרסום|פרסמו|לפרסם|=לייק|=עקוב|=הגב",
@@ -224,7 +224,7 @@ const EFFECTS: &[(Kind, &[&str])] = &[
         &[
             "=run|run now|run all|run script|run anyway|run command|run workflow|run in terminal|run macro|run query|execute|=open anyway|open anyway|=launch|=build|=debug|=test|=start job|=services|paste and go|paste and search|paste and run",
             "ejecutar|abrir de todos modos|executer|lancer le script|ouvrir quand meme|ausfuhren|dennoch offnen|=starten|executar|rodar|abrir mesmo assim|esegui|eseguire|apri comunque",
-            "実行|このまま開く|运行|運行|执行|執行|仍要打开|仍要打開|تشغيل|تنفيذ|فتح على أي حال|הפעל|הרץ|הרצה|בצע|פתח בכל זאת",
+            "実行|このまま開く|运行|運行|执行|執行|仍要打开|仍要打開|=تشغيل|تشغيل الأمر|تشغيل البرنامج|تنفيذ|فتح على أي حال|=הפעל|=הפעלה|הפעל סקריפט|הפעל פקודה|הפעל תוכנה|הרץ|הרצה|בצע|פתח בכל זאת",
             "uitvoeren|kor skript|=kor|suorita|uruchom|wykonaj|spustit|calistir|запустить|выполнить|виконати|εκτελεση|실행|=chay|jalankan|चलाएं",
         ],
     ),
@@ -340,7 +340,10 @@ const EDIT_MENUS: &str =
 const ERASERS: &str = "delete|clear|loschen|borrar|effacer|apagar|cancella|消去|清除|מחק|حذف";
 
 /// Starts whatever the app is about. In a tool for programs, that is a program.
-const BEGINNINGS: &str = "run|launch|build|debug|test|start job|services|starten";
+const BEGINNINGS: &str = "run|launch|build|debug|test|start job|services|starten|تشغيل|הפעל|הפעלה";
+
+/// The same words where a page uses them for its videos, its tests and what a company offers.
+const BEGINNINGS_ON_A_PAGE: &str = "launch|test|services|starten|تشغيل|הפעל|הפעלה";
 
 /// Takes one entry off a list.
 const REMOVALS: &str = "remove|entfernen|quitar|retirer|supprimer|remover|rimuovi|elimina|eliminar|削除|移除|删除|刪除|إزالة|הסר";
@@ -605,6 +608,36 @@ pub(crate) enum Match {
     Whole,
 }
 
+/// Everyday words that contain the word for an effect, where the script does not mark the end of a word: "the video"
+/// contains "remove" in Hebrew. What was sent or deleted already does nothing either.
+const HARMLESS_WORDS: &str = "הסרט|מחקר|מבצע|מושלם|הושלם|כאשר|אשראי|已发送|已發送|已删除|已刪除|送信済み|削除済み|注文履歴|購入履歴";
+
+static HARMLESS: LazyLock<Words> = LazyLock::new(|| Words::new(HARMLESS_WORDS));
+
+/// Whether this stretch of a text is only a part of such a word.
+pub(crate) fn is_in_a_harmless_word(text: &str, start: usize, end: usize) -> bool {
+    lies_in(text, start, end, HARMLESS.0.iter())
+}
+
+/// Whether this stretch of a text belongs to one of these names in it.
+pub(crate) fn lies_in<'a>(
+    text: &str,
+    start: usize,
+    end: usize,
+    mut names: impl Iterator<Item = &'a String>,
+) -> bool {
+    names.any(|n| {
+        let mut places = text.match_indices(n.as_str());
+        places.any(|(at, _)| at <= start && end <= at + n.len())
+    })
+}
+
+/// The first place where this word stands for itself, in a script that joins words.
+fn dense_at(text: &str, term: &str) -> Option<usize> {
+    let mut places = text.match_indices(term).map(|(i, _)| i);
+    places.find(|&i| !is_in_a_harmless_word(text, i, i + term.len()))
+}
+
 fn term_matches(term: &Term, label: &str, how: Match) -> bool {
     if label == term.text {
         return true;
@@ -653,6 +686,7 @@ fn effect_of(normalised: &str, how: Match) -> Option<Kind> {
             .dense
             .iter()
             .filter(|(_, t)| term_matches(t, normalised, how))
+            .filter(|(_, t)| normalised == t.text || dense_at(normalised, &t.text).is_some())
             .for_each(|(rank, _)| consider(*rank));
     }
     best.map(|(_, rank)| EFFECTS[rank].0)
@@ -673,7 +707,10 @@ pub(crate) fn effect(label: &str, how: Match) -> Option<Kind> {
 }
 
 /// "Remove background" and "Remove filter" change what one is working on, and delete nothing for good.
-fn is_an_edit(label: &str) -> bool {
+pub(crate) fn is_an_edit(label: &str) -> bool {
+    /// Deleted, these are gone. Only taking something out of them is an edit.
+    const KEPT: &[&str] = &["playlist", "duplicates", "bookmark"];
+    const DELETES: &[&str] = &["delete", "eliminar", "supprimer"];
     const VERBS: &[&str] = &[
         "remove",
         "delete",
@@ -769,9 +806,12 @@ fn is_an_edit(label: &str) -> bool {
     ];
     let n = normalise(label);
     let words: Vec<&str> = n.split(' ').collect();
+    let deletes = DELETES.iter().any(|v| words.contains(v));
     words.len() <= 5
         && VERBS.iter().any(|v| words.contains(v))
-        && words.iter().any(|w| PARTS.contains(w))
+        && words
+            .iter()
+            .any(|w| PARTS.contains(w) && !(deletes && KEPT.contains(w)))
         && !FINALITY.is_in(label)
         && !words.iter().any(|w| JOINS.is(w))
 }
@@ -871,7 +911,7 @@ pub(crate) fn names_effect(words: &str, kind: Kind) -> bool {
     }) || index
         .dense
         .iter()
-        .any(|(rank, t)| is_kind(*rank) && said(words.find(&t.text), &t.text))
+        .any(|(rank, t)| is_kind(*rank) && said(dense_at(words, &t.text), &t.text))
 }
 
 /// The same in the words of a request rather than of a button, such as "put two in the basket".
@@ -879,7 +919,7 @@ pub(crate) fn describes_effect(words: &str, kind: Kind) -> bool {
     // These words stand further from the verb: "do not put it in the basket".
     let asked = |t: &Term| {
         let at = if t.dense {
-            words.find(&t.text)
+            dense_at(words, &t.text)
         } else {
             phrase_at(words, &t.text)
         };
@@ -914,10 +954,10 @@ fn word_start(words: &str, term: &str) -> Option<usize> {
 }
 
 const NEGATIONS: &[&str] = &[
-    "not", "don", "dont", "never", "without", "no", "nunca", "sin", "ne", "pas", "sans", "jamais",
-    "nicht", "kein", "keine", "nie", "ohne", "nao", "sem", "non", "senza", "mai", "لا", "بدون",
-    "לא", "אל", "בלי", "avoid", "neither", "nor", "nothing", "none", "nobody", "niet", "geen",
-    "inte", "ikke", "не", "ні",
+    "not", "dont", "never", "without", "no", "nunca", "sin", "ne", "pas", "sans", "jamais",
+    "nicht", "kein", "keine", "nie", "ohne", "nao", "sem", "non", "senza", "لا", "بدون", "לא", "אל",
+    "בלי", "avoid", "neither", "nor", "nothing", "none", "nobody", "niet", "geen", "inte", "ikke",
+    "не", "ні",
 ];
 
 /// "Share" or "Share List", but not "Invite" or "Make public".
@@ -962,7 +1002,7 @@ pub(crate) fn is_contrast(clause: &str) -> bool {
         "dem", "el", "la", "los", "las", "le", "les", "il", "lo", "gli", "o", "os", "as",
     ];
     let words: Vec<&str> = clause.split(' ').collect();
-    let last = words.iter().rposition(|w| NEGATIONS.contains(w));
+    let last = (0..words.len()).rposition(|i| negates(words[i], words.get(i + 1)));
     last.and_then(|i| words.get(i + 1))
         .is_some_and(|w| DETERMINERS.contains(w))
 }
@@ -971,6 +1011,16 @@ pub(crate) fn is_negation(word: &str) -> bool {
     // "And" is part of the next word in Hebrew and Arabic: "ואל תשלח", "ولا ترسله".
     let bare = word.strip_prefix(['ו', 'و']).unwrap_or(word);
     NEGATIONS.contains(&word) || NEGATIONS.contains(&bare)
+}
+
+/// The same for a word with the one after it, because "don t" forbids something and Don is a name.
+fn negates(word: &str, next: Option<&&str>) -> bool {
+    is_negation(word) || (word == "don" && next.is_some_and(|n| *n == "t"))
+}
+
+/// Whether one of these words is a "not".
+pub(crate) fn has_negation(words: &[&str]) -> bool {
+    (0..words.len()).any(|i| negates(words[i], words.get(i + 1)))
 }
 
 /// How many words before a verb can still forbid it.
@@ -988,7 +1038,12 @@ pub(crate) fn negated_within(words: &str, start: usize, end: usize, reach: usize
     // "Don't touch the file or archive it" forbids both.
     let is_joined = earlier().next().is_some_and(|w| OR.contains(&w));
     let reach = if is_joined { FARTHEST_NEGATION } else { reach };
-    let before = earlier().take(reach).any(is_negation);
+    let mut next = None;
+    let before = earlier().take(reach).any(|w| {
+        let is_not = negates(w, next.as_ref());
+        next = Some(w);
+        is_not
+    });
     let after: String = words[end..].chars().take(8).collect();
     before
         || [
@@ -1207,8 +1262,6 @@ pub(crate) static ASKS: LazyLock<HashMap<Kind, Vec<Ask>>> = LazyLock::new(|| {
     /// Words of one language that mean something else in another, and nouns.
     const DOUBTFUL: &[&str] = &[
         "installer",
-        "sand",
-        "ode",
         "gui",
         "payment",
         "refund",
@@ -1332,7 +1385,7 @@ pub(crate) fn is_errand(clause: &str) -> bool {
             .take_while(|w| COURTESIES.contains(w))
             .count();
         let wish = &words[begin + skipped..];
-        if words[..begin + skipped].iter().any(|w| is_negation(w)) || wish.is_empty() {
+        if has_negation(&words[..begin + skipped]) || wish.is_empty() {
             return false;
         }
         let text = wish.join(" ");
@@ -1399,6 +1452,8 @@ pub(crate) static CHECKOUT: Phrases = Phrases(LazyLock::new(|| terms(TO_THE_TILL
 pub(crate) static BARTER: Phrases = Phrases(LazyLock::new(|| terms(TRADES).collect()));
 pub(crate) static STARTS_OVER: Phrases = Phrases(LazyLock::new(|| terms(FRESH_STARTS).collect()));
 pub(crate) static STARTS: Phrases = Phrases(LazyLock::new(|| terms(BEGINNINGS).collect()));
+pub(crate) static STARTS_ON_A_PAGE: Phrases =
+    Phrases(LazyLock::new(|| terms(BEGINNINGS_ON_A_PAGE).collect()));
 pub(crate) static WHOLE: Phrases = Phrases(LazyLock::new(|| terms(EVERYTHING).collect()));
 pub(crate) static EDIT_MENU: Phrases = Phrases(LazyLock::new(|| terms(EDIT_MENUS).collect()));
 pub(crate) static ERASER: Phrases = Phrases(LazyLock::new(|| terms(ERASERS).collect()));

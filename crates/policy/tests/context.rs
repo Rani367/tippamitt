@@ -150,6 +150,11 @@ fn a_link_only_opens_a_page() {
         ("Call us", "tel:+15550102030"),
         ("Help", "x-help://topic"),
         ("Menu", "javascript:void(0)"),
+        ("Services", "https://firm.example/services"),
+        ("Register", "https://firm.example/register"),
+        ("Install", "https://firm.example/install"),
+        ("Share", "https://firm.example/share"),
+        ("Upload", "https://firm.example/upload"),
     ] {
         let l = link(1, name, url);
         for app in [safari(), mail()] {

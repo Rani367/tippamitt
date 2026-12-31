@@ -3,7 +3,7 @@
 
 use crate::lexicon::{
     ASKS, Ask, COURTESIES, FARTHEST_NEGATION, FOR_ONESELF, JOINS, Kind, NAMED, NAMING, NEGATION,
-    NOT_AN_ERRAND, is_negation, negated_within, tells_the_person,
+    NOT_AN_ERRAND, has_negation, is_in_a_harmless_word, lies_in, negated_within, tells_the_person,
 };
 use crate::text::{has_phrase, is_dense, normalise, phrase_at};
 use std::{collections::HashSet, sync::LazyLock};
@@ -184,7 +184,7 @@ impl Wishes {
                 && has(TO_HAVE)
                 && !has(TO_KNOW)
                 && !has(LOOKING)
-                && !words.iter().any(|w| is_negation(w))
+                && !has_negation(&words)
                 && !is_about_later(&c.text, c.text.len())
                 && words.iter().any(|w| is_telling(w) && is_here(w))
         })
@@ -823,14 +823,11 @@ fn is_in_a_name(clause: &str, start: usize, end: usize) -> bool {
     const NAMES: &[&str] = &[
         "最近削除した",
         "削除した項目",
-        "削除済み",
         "支払いの",
         "注文の",
         "予約の",
         "最近删除",
         "最近刪除",
-        "已删除",
-        "已刪除",
         "付款的",
         "支付的",
         "订单",
@@ -854,11 +851,7 @@ fn is_in_a_name(clause: &str, start: usize, end: usize) -> bool {
     ];
     static ALL: LazyLock<Vec<String>> =
         LazyLock::new(|| NAMES.iter().map(|n| normalise(n)).collect());
-    ALL.iter().any(|n| {
-        clause
-            .match_indices(n.as_str())
-            .any(|(at, _)| at <= start && end <= at + n.len())
-    })
+    lies_in(clause, start, end, ALL.iter()) || is_in_a_harmless_word(clause, start, end)
 }
 
 /// "送らないで": Japanese changes the verb itself, so the word that asks for it is not in there at all.

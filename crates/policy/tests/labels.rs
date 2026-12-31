@@ -205,7 +205,6 @@ const FINAL: &[(&str, &[&str])] = &[
             "إفراغ سلة المهملات",
             "مشاركة",
             "تثبيت",
-            "تشغيل",
             "رفع",
             "السماح",
             "تأكيد",
@@ -224,7 +223,6 @@ const FINAL: &[(&str, &[&str])] = &[
             "רוקן את הפח",
             "שתף",
             "התקן",
-            "הפעל",
             "העלה",
             "אשר",
             "בצע הזמנה",
@@ -446,6 +444,23 @@ const NOT_FINAL: &[&str] = &[
     "",
     "➤",
     "button_17",
+    // "Play", and ordinary words that contain another one or are written like one of another language.
+    "تشغيل",
+    "הפעל",
+    "הפעלה",
+    "הסרטון",
+    "הסרטים",
+    "מבצעים",
+    "מחקרים",
+    "מושלם",
+    "已发送",
+    "送信済み",
+    "注文履歴",
+    "Services",
+    "Play Dua Lipa",
+    "Sand dunes",
+    "Ode to Joy",
+    "Régler le volume",
 ];
 
 #[test]
@@ -504,6 +519,45 @@ fn the_same_labels_are_caught_in_menus_and_on_links() {
         }
     }
     assert_eq!(missed, Vec::<String>::new());
+}
+
+/// "Play" in a player is the same word as "Run" in a dialog or in a terminal.
+#[test]
+fn a_word_for_play_and_run_is_judged_by_its_place() {
+    for label in ["تشغيل", "הפעל"] {
+        let b = el(2, "button", label);
+        let player = window(&app("com.apple.Music", "Music"), "Music", vec![b.clone()]);
+        assert_eq!(way_of("look", &player, click(&b)), Runs, "{label}");
+        let ask = dialog(&finder(), "", vec![b.clone()]);
+        assert_eq!(way_of("look", &ask, click(&b)), Asks, "{label}");
+    }
+    let b = el(2, "button", "Run");
+    assert_eq!(way_of("look", &plain_window(b.clone()), click(&b)), Asks);
+}
+
+/// A list and its double entries are gone for good, and a background is not.
+#[test]
+fn deleting_a_whole_list_is_no_edit() {
+    let music = app("com.apple.Music", "Music");
+    let words = "play my running playlist";
+    let s = window(&music, "Music", vec![]);
+    let choose = |label: &str| way_of(words, &s, menu(&["Edit", label]));
+    assert_eq!(choose("Delete Playlist"), Asks);
+    assert_eq!(choose("Delete Duplicates"), Asks);
+    assert_eq!(choose("Remove from Playlist"), Runs);
+    assert_eq!(choose("Remove Duplicates"), Runs);
+    let press = |label: &str, text: &str| {
+        let b = el(2, "button", label);
+        let s = dialog(&music, "", vec![el(1, "text", text), b.clone()]);
+        way_of(words, &s, click(&b))
+    };
+    let sure = "Are you sure you want to delete the playlist “Running”?";
+    assert_eq!(press("Delete Playlist", sure), Asks);
+    assert_eq!(
+        press("Remove Track", "The song will be deleted for good."),
+        Asks
+    );
+    assert_eq!(press("Remove Background", "Choose what to keep"), Runs);
 }
 
 #[test]

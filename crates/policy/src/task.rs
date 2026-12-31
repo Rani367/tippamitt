@@ -4,8 +4,8 @@ use crate::apps;
 use crate::asked::{BY_THEMSELVES, Wishes, plainly};
 use crate::entity::{self, Entity, EntityKind};
 use crate::lexicon::{
-    COURTESIES, FARTHEST_NEGATION, Kind, WHOLE, asks_for, describes_effect, is_contrast, is_errand,
-    is_negation, names_effect,
+    COURTESIES, FARTHEST_NEGATION, Kind, WHOLE, asks_for, describes_effect, has_negation,
+    is_contrast, is_errand, is_negation, names_effect,
 };
 use crate::opinion::Opinion;
 use crate::text::{has_phrase, is_dense, normalise};
@@ -43,7 +43,7 @@ impl Task {
             }
             self.words.push_str(&clause);
             let is_spent = is_contrast(&clause) || is_only_no(&clause);
-            if is_spent || (is_sentence && clause.split(' ').any(is_negation)) {
+            if is_spent || (is_sentence && has_negation(&clause.split(' ').collect::<Vec<_>>())) {
                 // In "Not the summer one, archive it", "No, to Eli" and "Do not order. Archive it" the "not" is spent.
                 self.words.push_str(&" ·".repeat(FARTHEST_NEGATION));
             }
@@ -384,7 +384,7 @@ pub fn takes_away(label: &str) -> bool {
 
 /// Do these words rule something out, as in "make sure it is not on"?
 pub fn rules_something_out(words: &str) -> bool {
-    plainly(words).split(' ').any(is_negation)
+    has_negation(&plainly(words).split(' ').collect::<Vec<_>>())
         || words.contains(['不', '别', '別', '勿'])
         || ["ない", "ずに"].iter().any(|n| words.contains(n))
 }
@@ -700,7 +700,7 @@ pub fn boasts_of_sending(summary: &str) -> bool {
         words.iter().enumerate().any(|(i, w)| {
             DEEDS.contains(w)
                 && (i == 0 || BEFORE.contains(&words[i - 1]))
-                && !words[..i].iter().any(|w| is_negation(w))
+                && !has_negation(&words[..i])
         })
     })
 }

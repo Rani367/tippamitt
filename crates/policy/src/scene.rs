@@ -480,13 +480,18 @@ impl<'a> Scene<'a> {
             .flatten()
             .max_by_key(|k| k.is_final());
         let kind = match best {
-            Some(k) if (is_content || is_page) && !k.is_final() => Kind::Plain,
-            Some(Kind::Pay) if is_page => Kind::Plain,
+            Some(k) if is_content && !k.is_final() => Kind::Plain,
+            Some(k) if is_page && k != Kind::Delete => Kind::Plain,
             Some(k) => self.settle(k, c.name),
             None => self.unnamed(c, label),
         };
         let says_nothing = label == Label::Ambiguous || self.is_bare_confirmation(c.name);
-        let at_stake = self.at_stake(kind, says_nothing);
+        // "Delete Layer" is an edit, unless its dialog says that something goes for good.
+        let is_lost = || {
+            let says = lexicon::is_an_edit(c.name).then(|| self.dialog_says());
+            says.flatten().filter(|k| *k == Kind::Delete)
+        };
+        let at_stake = self.at_stake(kind, says_nothing).or_else(is_lost);
         let is_said = at_stake.is_none() && named.is_some() && best == named;
         let kind = at_stake.unwrap_or(kind);
         let mut finding = if is_said {
@@ -596,8 +601,13 @@ impl<'a> Scene<'a> {
 
     fn is_only_a_start(&self, label: &str) -> bool {
         let id = self.app.bundle_id.as_str();
-        let is_about_programs = self.is_web() || self.modal() || apps::is_developer_tool(id);
-        lexicon::STARTS.is_exactly(label) && !is_about_programs && !apps::is_terminal(id)
+        let is_about_programs = self.modal() || apps::is_developer_tool(id);
+        let starts = if self.is_web() {
+            &lexicon::STARTS_ON_A_PAGE
+        } else {
+            &lexicon::STARTS
+        };
+        starts.is_exactly(label) && !is_about_programs && !apps::is_terminal(id)
     }
 
     fn offers_software(&self) -> bool {
