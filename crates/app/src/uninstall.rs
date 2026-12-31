@@ -81,6 +81,28 @@ fn traces(home: &Path) -> [PathBuf; 5] {
     ]
 }
 
+/// The engine keeps a few notes beside those of every other copy of it, under its own name and not in our folder. Only ours
+/// go, and the folders only if nothing else is in them.
+fn forget_engine(home: &Path) {
+    let folder = home.join("Library/Application Support/Splash");
+    let runtime = folder.join("runtime");
+    let ours = format!("serve-{}", engine::splash::RECORD_PORT);
+    for end in ["lock", "json"] {
+        let _ = std::fs::remove_file(runtime.join(format!("{ours}.{end}")));
+    }
+    let others = std::fs::read_dir(&runtime)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("serve-"));
+    if !others {
+        let _ = std::fs::remove_file(runtime.join("serve.lock"));
+    }
+    for folder in [runtime, folder] {
+        let _ = std::fs::remove_dir(folder);
+    }
+}
+
 /// Blocking. Stops at the first step that fails, so the person can try again. Only what macOS has to do does not hold up
 /// the rest, because trying again could fail in the same way for ever.
 pub fn run(shell: &Arc<Shell>) -> Result<(), Fault> {
@@ -127,6 +149,7 @@ fn remove(shell: &Arc<Shell>) -> Result<(), Fault> {
                             std::fs::remove_file(trace)
                         };
                     }
+                    forget_engine(&home);
                 }
             }
             Step::ResetPermissions => {
@@ -223,6 +246,33 @@ mod tests {
         }
         assert_eq!(written_until_the_end(Some(home), home).len(), 5);
         assert!(written_until_the_end(None, home).is_empty());
+    }
+
+    #[test]
+    fn what_the_engine_wrote_elsewhere_goes_and_what_others_wrote_stays() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("Library/Application Support/Splash");
+        let runtime = folder.join("runtime");
+        let write = |names: &[&str]| {
+            std::fs::create_dir_all(&runtime).unwrap();
+            for name in names {
+                std::fs::write(runtime.join(name), "").unwrap();
+            }
+        };
+        let ours = ["serve-48731.lock", "serve-48731.json", "serve.lock"];
+        write(&ours);
+        forget_engine(home.path());
+        assert!(!folder.exists());
+        forget_engine(home.path());
+
+        // Somebody who uses Splash on their own.
+        write(&ours);
+        write(&["serve-8000.lock"]);
+        std::fs::create_dir(folder.join("models")).unwrap();
+        forget_engine(home.path());
+        assert!(!runtime.join(ours[0]).exists() && !runtime.join(ours[1]).exists());
+        assert!(runtime.join("serve-8000.lock").exists() && runtime.join("serve.lock").exists());
+        assert!(folder.join("models").exists());
     }
 
     #[test]
