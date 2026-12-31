@@ -82,7 +82,8 @@ extern "C" fn see_out() {
         unsafe extern "C" {
             safe fn _exit(status: i32) -> !;
         }
-        // Going on would end in the abort.
+        // Going on would end in the abort. macOS does not tell a handler which status the app is ending with, so a longer
+        // computation turns every status into this one.
         _exit(0);
     }
 }
