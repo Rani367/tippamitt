@@ -147,11 +147,15 @@ export interface PermissionsProps {
 const HOLDS = { microphone: "microphone", screen: "screen", control: "key" } as const;
 /** How long a new tick is seen before the next question comes. */
 const BEAT_MS = 700;
+/** Time to read that he does without the microphone. */
+const READ_MS = 4000;
 
 /** One button, three grants. Each is noticed as it arrives, and the next one is asked for by itself. */
 export function PermissionStop({ climb, permissions, isOff, onType, current, onNext }: PermissionsProps) {
   const [walking, setWalking] = useState(false);
   const [asked, setAsked] = useState<PermissionKind | null>(null);
+  /** macOS had not been told no before, so a no is an answer to its question. */
+  const [prompted, setPrompted] = useState(false);
   const [past, setPast] = useState<readonly PermissionKind[]>([]);
   const [waited, setWaited] = useState(0);
   const [single, setSingle] = useState(false);
@@ -164,9 +168,12 @@ export function PermissionStop({ climb, permissions, isOff, onType, current, onN
   const kinds = wanted(isOff);
   const kind = permissions && nextOf(permissions, past, isOff);
   const done = permissions !== null && kinds.every((k) => allowed(permissions[k]));
+  /** Everything is on, or was turned down on this walk. */
+  const finished = done || (walking && permissions !== null && kind === null);
 
   const ask = async (what: PermissionKind): Promise<void> => {
     setAsked(what);
+    setPrompted(permissions![what] !== "denied");
     setWaited(0);
     setFailed(false);
     try {
@@ -187,7 +194,7 @@ export function PermissionStop({ climb, permissions, isOff, onType, current, onN
   }, [walking, current, kind, asked]);
 
   // Turning down the microphone is an answer, too: typing works just as well. The walk goes on.
-  const muted = walking && asked === "microphone" && permissions?.microphone === "denied";
+  const muted = walking && asked === "microphone" && prompted && permissions?.microphone === "denied";
   useEffect(() => {
     if (muted) setPast((old) => [...old, "microphone"]);
   }, [muted]);
@@ -201,24 +208,24 @@ export function PermissionStop({ climb, permissions, isOff, onType, current, onN
 
   // What Tip holds up is what macOS is asking about.
   useEffect(() => {
-    if (climb && current) climb.act(done ? { phase: "done" } : { phase: "resting", holds: HOLDS[walking && kind ? kind : "control"] });
-  }, [climb, current, done, walking, kind]);
+    if (climb && current) climb.act(finished ? { phase: "done" } : { phase: "resting", holds: HOLDS[walking && kind ? kind : "control"] });
+  }, [climb, current, finished, walking, kind]);
 
-  // The last grant moves on by itself. When everything was on before, there is something to read first.
+  // The last answer moves on by itself. When everything was on before, there is something to read first.
   useEffect(() => {
     if (!permissions || !current) return;
     before.current ??= done;
-    if (!done || before.current) return;
+    if (!finished || before.current) return;
     // System Settings is still in front. With single apps the person may not be finished there.
     if (walking && permissions.control === "granted") void bridge.showMainWindow().catch(() => {});
-    const timer = setTimeout(() => next.current(), 1600);
+    const timer = setTimeout(() => next.current(), done ? 1600 : READ_MS);
     return () => clearTimeout(timer);
-  }, [permissions, done, current, walking]);
+  }, [permissions, done, finished, current, walking]);
 
   if (!permissions) return <Words title={t("I need your yes")}><p className="stop-text" role="status">{t("One moment")}</p></Words>;
 
   // Where macOS does not ask by itself, System Settings is open already, and there is no small window to look for.
-  const view = kind ? viewOf(permissions[kind], waiting, permissions[kind] === "denied" ? LATE_MS : waited) : "on";
+  const view = kind ? viewOf(permissions[kind], waiting, permissions[kind] === "denied" && !prompted ? LATE_MS : waited) : "on";
   const pane = kind ? t(paneOf(kind, permissions)) : "";
   const whole = permissions.per_app_control;
   const names: Record<PermissionKind, [string, string]> = {
@@ -245,14 +252,14 @@ export function PermissionStop({ climb, permissions, isOff, onType, current, onN
   };
   const reopen = (): void => { setFailed(false); void bridge.restart().catch(() => setFailed(true)); };
   const words = failed ? view === "late" && kind === "screen" ? t("That did not work. Quit me, and open me again.") : t("System Settings did not open. You find it in the Apple menu, at the top left of your screen.")
-    : !waiting ? walking && !done && kind === null ? t("No microphone? That’s fine. Type to me. If you change your mind, press its button in the field.") : ""
+    : !waiting ? finished && !done ? t("No microphone? That’s fine. Type to me. If you change your mind, press its button in the field.") : ""
     : view === "late" ? late(kind)
     : kind === "control" ? whole ? "" : t("I notice by myself when it’s on.")
     : asks(kind);
 
   return (
-    <Words title={done ? t("Thank you") : t("I need your yes")}>
-      {!guided && <p className="stop-text" role="status">{done ? t("That was all. I won’t ask again.")
+    <Words title={finished ? t("Thank you") : t("I need your yes")}>
+      {!guided && <p className="stop-text" role="status">{finished ? t("That was all. I won’t ask again.")
         : isOff ? whole ? t("Your Mac asks you about two things before I can help, and it uses strong words for the last one. You do this once, and you can take it back at any time.")
           : t("Your Mac asks you about two things before I can help. You do this once, and you can take it back at any time.")
         : whole ? t("Your Mac asks you about three things before I can help, and it uses strong words for the last one. You do this once, and you can take it back at any time.")
@@ -271,7 +278,7 @@ export function PermissionStop({ climb, permissions, isOff, onType, current, onN
       {guided && (kind === "control" && whole ? <OverrideGuide key={String(single)} whole={!single} onOpen={settings} /> : <SwitchGuide pane={pane} onOpen={settings} />)}
       <p className="stop-note" role="status">{unsaved ? t("That could not be saved. Try again.") : words || (isOff && !walking ? t("Then we type. My microphone stays off until you press its button.") : "")}</p>
       <div className="stop-actions" ref={row}>
-        {done || (walking && kind === null) ? <Onward onClick={onNext} />
+        {finished ? <Onward onClick={onNext} />
           : guided ? <Button kind="primary" size="large" onClick={settings}>{t("Open System Settings")}</Button>
           : waiting ? <Button size="large" onClick={() => setWaited(LATE_MS)}>{t("I don’t see it")}</Button>
           : <Button kind="primary" size="large" aria-disabled={walking || undefined} onClick={() => { if (!walking) start(); }}>{allowed(permissions[kinds[0]!]) ? t("Carry on") : t("Let’s do it")}</Button>}

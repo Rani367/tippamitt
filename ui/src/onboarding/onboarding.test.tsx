@@ -47,6 +47,7 @@ describe("permissions", () => {
       opened = [];
       vi.spyOn(bridge, "requestPermission").mockImplementation(async (kind) => void asked.push(kind));
       vi.spyOn(bridge, "openPermissionSettings").mockImplementation(async (kind) => void opened.push(kind));
+      vi.spyOn(bridge, "showMainWindow");
     });
     afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
     const show = (first: Permissions, off = false) => {
@@ -90,12 +91,33 @@ describe("permissions", () => {
       end();
     });
     it("goes on without the microphone when the person turns it down", async () => {
-      const { draw, press, wait, end } = show(none);
+      const { host, next, draw, press, wait, end } = show(none);
       press("Let’s do it");
       await wait(1000);
       draw({ ...none, microphone: "denied" });
       await wait(1000);
       expect(asked).toEqual(["microphone", "screen"]);
+      vi.mocked(bridge.showMainWindow).mockClear();
+      draw({ ...all, microphone: "denied" });
+      await wait(100);
+      expect(host.querySelector("h1")!.textContent).toBe("Thank you");
+      expect(host.textContent).toContain("No microphone? That’s fine.");
+      expect(bridge.showMainWindow).toHaveBeenCalledTimes(1);
+      await wait(5000);
+      expect(next).toHaveBeenCalledTimes(1);
+      end();
+    });
+    it("speaks of the small window of macOS until it is taking long", async () => {
+      const { host, draw, press, wait, end } = show({ ...none, microphone: "granted" });
+      press("Carry on");
+      await wait(100);
+      // From the question on macOS counts as asked, and that looks like a no.
+      draw({ ...none, microphone: "granted", screen: "denied" });
+      await wait(1000);
+      expect(host.textContent).toContain("Your Mac is asking you now, in a small window.");
+      expect(host.textContent).not.toContain("Open me again");
+      await wait(LATE_MS);
+      expect(host.textContent).toContain("Open me again");
       end();
     });
     it("never puts a second prompt on top of the first when the microphone was off before", async () => {
@@ -107,18 +129,23 @@ describe("permissions", () => {
       end();
     });
     it("goes to the microphone when nothing else is missing", async () => {
-      const { press, wait, end } = show({ ...all, microphone: "denied" });
+      const { host, next, press, wait, end } = show({ ...all, microphone: "denied" });
       press("Let’s do it");
       await wait(1000);
       expect(opened).toEqual(["microphone"]);
+      expect(host.textContent).toContain("When it’s on, we go on.");
+      await wait(5000);
+      expect(host.textContent).not.toContain("No microphone?");
+      expect(next).not.toHaveBeenCalled();
       end();
     });
     it("takes the way through System Settings where macOS would not ask again", async () => {
-      const { press, wait, end } = show({ ...all, screen: "denied" });
+      const { host, press, wait, end } = show({ ...all, screen: "denied" });
       press("Carry on");
       await wait(1000);
       expect(asked).toEqual([]);
       expect(opened).toEqual(["screen"]);
+      expect(host.textContent).toContain("Open me again");
       end();
     });
     it("stays when everything was on before", async () => {
