@@ -24,6 +24,7 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Build the app with `crates/app/bundle/build.sh`. The certificate "Tippamitt Dev" keeps the macOS permissions across updates.
 - The pretend engine in the tests is kinder than the real one. After a change to requests, start the app and read `logs/engine.log` in its data folder.
 - A test on a pretend Mac proves nothing about AppKit or about what macOS counts as input. Two faults the owner met came from that: every click was shown upside down, and Tip took his own clicks for the owner's.
+- When something works in a test and not for the owner, compare the moments in `log show --predicate 'process == "tippamitt"'` with what they did. "Only in full screen" was really "only if one clicks slowly".
 - When the owner says "he stops for no reason", read the times in `logs/engine.log` first. Rows of `Cancelled` a second or two apart mean that something keeps interrupting him. Two guesses went wrong before anybody looked.
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 

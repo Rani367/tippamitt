@@ -971,8 +971,8 @@ export const mockBridge: Bridge = {
   openStorage: nothing,
   restart: async () => location.reload(),
   finishOnboarding: () => { settings = { ...settings, onboarded: true }; settingsChanges.emit(settings); return nothing(); },
-  prepareFlight: () => ask({ to: "shell", call: "prepare" }),
   // A browser alone has nothing outside of the window.
+  prepareFlight: async () => { if (desktop) await ask({ to: "shell", call: "prepare" }); else flightNews.emit({ type: "over" }); },
   fly: (leap) => new Promise((resolve) => {
     if (!desktop) return resolve(null);
     answer = resolve;

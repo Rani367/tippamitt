@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLIGHT, OFF, OVER, type Start, type Way } from "../flight/flight.ts";
 import { bridge, type FlightNews } from "../shared/index.ts";
 import { PARAMS } from "../shared/tip/pose.ts";
-import { goHome, type Tree } from "./home.ts";
+import { goHome, inSight, type Tree } from "./home.ts";
 import { type Moment, onMoment } from "./moments.ts";
 
 const dark = { at: [0, -1, 0], colour: [0, 0, 0] } as const, none = PARAMS.map(() => 0);
@@ -93,5 +93,34 @@ describe("Tip leaves the tour", () => {
       stop();
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe("a window that counts as hidden", () => {
+  let hidden = true;
+  beforeEach(() => { vi.useFakeTimers(); hidden = true; vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  const asks = (): (() => boolean) => { let goes = false; void inSight(new AbortController().signal).then(() => { goes = true; }); return () => goes; };
+
+  it("gets a moment to be seen again, and no more", async () => {
+    const back = asks();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(back()).toBe(false);
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(back()).toBe(true);
+    hidden = true;
+    const never = asks();
+    await vi.advanceTimersByTimeAsync(390);
+    expect(never()).toBe(false);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(never()).toBe(true);
+  });
+  it("is not waited for when it is seen", async () => {
+    hidden = false;
+    const goes = asks();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(goes()).toBe(true);
   });
 });

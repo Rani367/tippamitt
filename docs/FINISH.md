@@ -100,6 +100,8 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - 30 December, seen in the engine's log on the owner's Mac: ten minutes after the last request, to the second, the model was let go and its memory was free (22:40:02 and 22:50:03).
 - 30 December, 22:39, the same log: about ten requests cancelled in 13 seconds while something from YouTube was open. Tip took what he heard for the person. Mended on 31 December, and not yet seen on a real Mac.
 
+- 31 December: the flight home, played on the owner's Mac in real windows with a pretended Tip behind them. In the usual window and at 860 x 600 he crosses the display for the full four seconds, also for somebody who clicks at once. Before, a quick click left him without a layer in every try. The owner has seen the flight in full screen.
+
 ## Measured with the real model
 
 - 30 December, 21:40, branch `join` (typing at any time, clicks in place, no guessing about hands, Tip knowing himself), one pass each: usual 47 of 49 with no false claim in 40, new features 48 of 52 with one in 43, careful 45 of 48 with three in 46. Of those three, one was a check that was too strict and is mended, one was the writer who did not know who Tip is and is mended, and one was an entry made twice, which is open.

@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bridge, type DownloadProgress, type Hardware, type Model, type PermissionKind, type Permissions, type UiEvent } from "../shared/index.ts";
+import { bridge, type DownloadProgress, type FlightNews, type Hardware, type Model, type PermissionKind, type Permissions, type UiEvent } from "../shared/index.ts";
 import { type Act, clampStop, Climb } from "./climb.ts";
 import Onboarding from "./index.tsx";
 import { type Moment, onMoment, tell } from "./moments.ts";
@@ -637,18 +637,27 @@ describe("the end of the tour", () => {
   let root: Root, host: HTMLElement;
   const log: string[] = [];
   const note = (what: string) => async (): Promise<void> => void log.push(what);
-  const open = async (step = 5): Promise<void> => {
+  const listeners = new Set<(news: FlightNews) => void>();
+  /** As on the owner's Mac. */
+  const readyAfter = 500;
+  /** `hurry`: how long after the window has opened somebody presses, in milliseconds. */
+  const open = async (step = 5, hurry = 2_000): Promise<void> => {
     void bridge.saveSettings({ onboarding_step: step });
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
     await act(async () => root.render(<Onboarding onLeave={() => log.push("app loads")} onHome={() => log.push("app is ready")} onDone={() => log.push("app opens")} />));
-    await act(async () => void await vi.advanceTimersByTimeAsync(100));
+    // The tree comes first, and whatever waits for it begins after that.
+    await act(async () => void await vi.advanceTimersByTimeAsync(20));
+    await act(async () => void await vi.advanceTimersByTimeAsync(hurry));
   };
   const press = (words: string): Promise<void> => act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent === words)!.click(); await vi.advanceTimersByTimeAsync(5); });
   beforeEach(() => {
     vi.useFakeTimers();
     log.length = 0;
-    for (const [name, what] of [["prepareFlight", "layer made"], ["endFlight", "layer gone"], ["welcome", "waves"], ["finishOnboarding", "saved"]] as const) vi.spyOn(bridge, name).mockImplementation(note(what));
+    listeners.clear();
+    vi.spyOn(bridge, "onFlight").mockImplementation((handler) => { listeners.add(handler); return () => void listeners.delete(handler); });
+    vi.spyOn(bridge, "prepareFlight").mockImplementation(async () => { log.push("layer made"); setTimeout(() => { for (const listener of listeners) listener({ type: "ready" }); }, readyAfter); });
+    for (const [name, what] of [["endFlight", "layer gone"], ["welcome", "waves"], ["finishOnboarding", "saved"]] as const) vi.spyOn(bridge, name).mockImplementation(note(what));
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -697,19 +706,51 @@ describe("the end of the tour", () => {
     await act(async () => { dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await vi.advanceTimersByTimeAsync(5); });
     expect(log.slice(-3)).toEqual(["app is ready", "app opens", "waves"]);
   });
-  it("takes the layer away with the tour, however somebody has left it", async () => {
+  it("takes the layer away with the tour, and only then", async () => {
     await open();
+    expect(log).toEqual(["layer made"]);
+    await press("Back");
+    await act(async () => void await vi.advanceTimersByTimeAsync(4_000));
     expect(log).toEqual(["layer made"]);
     act(() => root.unmount());
     expect(log).toEqual(["layer made", "layer gone"]);
+    expect(listeners.size).toBe(0);
     root = createRoot(host);
+  });
+  // The owner clicked a quarter of a second after the last stop. There was no layer yet, and he vanished at the edge of the window.
+  it("waits for his layer when somebody is quicker than it", async () => {
+    const leave = vi.spyOn(Climb.prototype, "leave").mockResolvedValue(150);
+    await open(5, 20);
+    expect(log).toEqual([]);
+    await press("Finish");
+    expect(log).toContain("layer made");
+    await act(async () => void await vi.advanceTimersByTimeAsync(readyAfter - 50));
+    expect(leave).not.toHaveBeenCalled();
+    await act(async () => void await vi.advanceTimersByTimeAsync(60));
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+  it("does not wait for ever, nor for a layer that cannot be had", async () => {
+    const leave = vi.spyOn(Climb.prototype, "leave").mockResolvedValue(150);
+    vi.mocked(bridge.prepareFlight).mockResolvedValue();
+    await open(5, 20);
+    await press("Finish");
+    await act(async () => void await vi.advanceTimersByTimeAsync(1_900));
+    expect(leave).not.toHaveBeenCalled();
+    await act(async () => void await vi.advanceTimersByTimeAsync(150));
+    expect(leave).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.mocked(bridge.prepareFlight).mockRejectedValue("no");
+    await open(5, 20);
+    await press("Finish");
+    expect(leave).toHaveBeenCalledTimes(2);
+  });
+  it("has another layer if the first one has gone during the tour", async () => {
     await open();
-    log.length = 0;
-    await press("Back");
-    expect(log).not.toContain("layer gone");
-    await act(async () => void await vi.advanceTimersByTimeAsync(4_000));
-    await press("Back");
-    expect(log).toContain("layer gone");
+    for (const listener of [...listeners]) listener({ type: "over" });
+    vi.spyOn(Climb.prototype, "leave").mockResolvedValue(150);
+    await press("Finish");
+    expect(log.filter((what) => what === "layer made")).toHaveLength(2);
   });
   it("keeps nothing from the menu that somebody presses once he is home", async () => {
     vi.spyOn(Climb.prototype, "leave").mockResolvedValue(150);
@@ -720,10 +761,12 @@ describe("the end of the tour", () => {
     expect(close.defaultPrevented).toBe(false);
     expect(log).toContain("app opens");
   });
-  it("has no layer below the last stops, and none with Reduce Motion", async () => {
-    await open(3);
-    expect(log).not.toContain("layer made");
+  it("has his layer from the first stop on, and none with Reduce Motion", async () => {
+    await open(0);
+    expect(log).toContain("layer made");
     act(() => root.unmount());
+    log.length = 0;
+    root = createRoot(host);
     const real = window.matchMedia.bind(window);
     vi.spyOn(window, "matchMedia").mockImplementation((query) => (query.includes("reduced-motion") ? Object.assign(new EventTarget(), { matches: true, media: query }) as unknown as MediaQueryList : real(query)));
     await open();

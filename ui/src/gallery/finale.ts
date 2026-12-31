@@ -116,7 +116,7 @@ channel.onmessage = ({ data }: MessageEvent<DesktopNews>) => {
     case "welcome": tell({ to: "windows", welcome: "I’m home. Press Control Shift Space whenever you need me" }); break;
     case "is":
       if (data.state === "ready") isReady = !query.has("late");
-      else tell({ to: "windows", news: { type: data.state } });
+      if (data.state !== "ready" || isReady) tell({ to: "windows", news: { type: data.state } });
       if (data.state === "over") end();
       break;
     case "fly": {

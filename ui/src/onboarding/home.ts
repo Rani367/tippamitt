@@ -33,6 +33,46 @@ export interface Tree {
   leaps(skip: AbortSignal): Promise<void>;
 }
 
+/** How long he waits in his tree for a layer that is not ready yet, in milliseconds. Whoever hurries through the tour clicks a quarter of a second after the last stop, and a layer takes about half a second. */
+const PATIENT = 2000;
+
+/** How long a window that somebody has just clicked in may count as hidden, in milliseconds. macOS says so for a moment after a change of spaces. */
+const BLINK = 400;
+
+/** Until the window is seen again, but not for long. */
+export const inSight = (skip: AbortSignal): Promise<void> => new Promise((resolve) => {
+  if (!document.hidden) return resolve();
+  const seen = (): void => { if (!document.hidden) done(); };
+  const done = (): void => { document.removeEventListener("visibilitychange", seen); resolve(); };
+  document.addEventListener("visibilitychange", seen);
+  void pause(BLINK, skip).then(done);
+});
+
+/** The layer on which he leaves the window. It is made at the beginning of the tour, long before anybody can want it. */
+export class Wings {
+  #ready: Promise<void> | null = null;
+  #off = (): void => {};
+
+  /** Resolves when there is a layer that can show him, or when there will be none. Asks for one only if there is none already. */
+  get ready(): Promise<void> {
+    return (this.#ready ??= new Promise((resolve) => {
+      const none = (): void => { this.#off(); this.#ready = null; resolve(); };
+      this.#off = bridge.onFlight(({ type }) => { if (type === "over") none(); else if (type === "ready") resolve(); });
+      bridge.prepareFlight().catch(none);
+    }));
+  }
+
+  /** Until he can fly, but not for ever. */
+  wait(skip: AbortSignal): Promise<void> { return Promise.race([this.ready, pause(PATIENT, skip)]); }
+
+  /** The tour is over, and nobody needs it any more. */
+  fold(): void {
+    this.#off();
+    this.#ready = null;
+    void bridge.endFlight().catch(() => {});
+  }
+}
+
 /** Waits, or until somebody would rather not. */
 export const pause = (ms: number, skip: AbortSignal): Promise<void> => new Promise((resolve) => {
   if (skip.aborted || ms <= 0) return resolve();

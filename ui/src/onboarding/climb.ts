@@ -6,7 +6,7 @@ import { type Drawer, MARGIN } from "../shared/tip/figure.ts";
 import { TOSSED } from "../shared/tip/gestures.ts";
 import { type Partly, type PlayOptions, type Prop, Tip, type TipPhase } from "../shared/tip/index.ts";
 import { Springs } from "../shared/tip/spring.ts";
-import { goHome, pause } from "./home.ts";
+import { goHome, inSight, pause } from "./home.ts";
 import { tell, TOUR } from "./moments.ts";
 import { STANCES } from "./stances.ts";
 import { Travel } from "./travel.ts";
@@ -268,6 +268,7 @@ export class Climb {
 
   /** He goes home, see `goHome`. Where there is no flight he fades out of his tree. */
   async leave(skip: AbortSignal): Promise<number> {
+    await inSight(skip);
     if (this.still || document.hidden || !this.#shown) {
       this.show(false);
       await pause(GOES, skip);

@@ -257,8 +257,8 @@ export interface Signal { level: number; speaking: boolean; bands: Float32Array 
 
 /** Tip sets off for the notch. `began`: when he was called, in Unix milliseconds, so that every window has him at the same place. */
 export interface Leap { began: number; start: Start }
-/** What becomes of the flight. The layer hears of `off`, and of `cut` when somebody would rather have him home at once. The tour hears of the others: he can be seen on the display now, and he is home. */
-export type FlightNews = { type: "off"; leap: Leap; way: Way } | { type: "cut" } | { type: "seen" } | { type: "over" };
+/** What becomes of the flight. The layer hears of `off`, and of `cut` when somebody would rather have him home at once. The tour hears of the others: the layer can show him at any moment, he can be seen on the display now, and he is home or the layer is gone. */
+export type FlightNews = { type: "off"; leap: Leap; way: Way } | { type: "cut" } | { type: "ready" } | { type: "seen" } | { type: "over" };
 
 /** Size of the physical notch in points, or null when the display has none. */
 export interface Notch { width: number; height: number }

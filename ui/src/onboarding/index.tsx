@@ -7,7 +7,7 @@ import { Button } from "../shared/controls/index.tsx";
 import { Mitt } from "../shared/mitt.tsx";
 import { onTongue, t, tongue } from "../shared/words.ts";
 import { Climb, clampStop } from "./climb.ts";
-import { pause, WAVES } from "./home.ts";
+import { pause, WAVES, Wings } from "./home.ts";
 import { type StopName, tell, TOUR } from "./moments.ts";
 import { allowed } from "./permission.ts";
 import { Practice } from "./practice.tsx";
@@ -21,6 +21,8 @@ const asked = import.meta.env.DEV ? (await import("../main/dev.ts")).query.get("
 
 const names = (): Record<StopName, string> => ({ start: t("Start"), settling: t("Settling in"), permissions: t("Your yes"), hello: t("Say hello"), try: t("Try it"), home: t("Home") });
 const LAST = TOUR.length - 1;
+/** The first picture and his hello come first, and then the layer for his flight, in milliseconds. */
+const WINGS = 1500;
 const at = (name: StopName): number => TOUR.indexOf(name);
 
 export default function Onboarding({ onLeave, onHome, onDone }: OnboardingProps) {
@@ -143,15 +145,15 @@ function Tree({ settings: first, notch, onLeave, onHome, onDone }: OnboardingPro
     return () => void bridge.send({ type: "practice", on: false }).catch(() => {});
   }, [practising]);
 
-  // The layer on which he leaves the window is made while nothing moves, and is gone when somebody goes back down, and with
-  // the tour, however he has left it.
-  const isNear = from === null && stop >= at("try");
+  // The layer on which he leaves the window is made once he has said hello, and goes with the tour, however he has left it.
+  // Made at the last stops, it came too late for everybody who hurries, and he vanished at the edge of the window.
+  const [wings] = useState(() => new Wings());
   useEffect(() => {
-    if (!climb || climb.still || !isNear) return;
-    void bridge.prepareFlight().catch(() => {});
-  }, [climb, isNear]);
-  const mayFly = stop >= at("try");
-  useEffect(() => (mayFly ? () => void bridge.endFlight().catch(() => {}) : undefined), [mayFly]);
+    if (!climb || climb.still) return;
+    const timer = setTimeout(() => void wings.ready, WINGS);
+    return () => clearTimeout(timer);
+  }, [climb, wings]);
+  useEffect(() => () => wings.fold(), [wings]);
 
   const skip = useRef<AbortController | null>(null);
   /** He is in the notch, and nothing goes on here any more. */
@@ -169,6 +171,7 @@ function Tree({ settings: first, notch, onLeave, onHome, onDone }: OnboardingPro
     }
     setLeaving(true);
     onLeave();
+    if (climb && !climb.still) await wings.wait(signal);
     const left = (await climb?.leave(signal)) ?? 0;
     isHome.current = true;
     onHome();

@@ -1,5 +1,5 @@
 //! The layer on which Tip flies home at the end of the tour: a clear window over the whole display that takes no clicks.
-//! It is made at the last stops, and it goes with the flight, with the tour, and at the latest after [`LONGEST`].
+//! It is made at the beginning of the tour, and it goes with the flight, with the tour, and at the latest after [`LONGEST`].
 //! Everything here runs on the main thread. What it shows is in `ui/src/flight`.
 
 use crate::{
@@ -42,7 +42,8 @@ pub enum News {
     },
     /// For the layer. He fades out where he is.
     Cut,
-    /// For the tour.
+    /// For the tour, like all that follow. The layer can show him at any moment.
+    Ready,
     Seen,
     Over,
 }
@@ -85,6 +86,9 @@ pub fn manage(app: &AppHandle) {
 /// Makes the layer, out of sight. Does nothing if there is one.
 pub fn prepare(app: &AppHandle) {
     if app.get_webview_window(LABEL).is_some() {
+        if layer(app).is_ready {
+            app.state::<Arc<Shell>>().hub.flight(&News::Ready);
+        }
         return;
     }
     {
@@ -95,6 +99,7 @@ pub fn prepare(app: &AppHandle) {
     if let Err(e) = build(app) {
         tracing::warn!("Tip leaves the tour without a flight: {e}");
         end(app);
+        app.state::<Arc<Shell>>().hub.flight(&News::Over);
     }
 }
 
@@ -219,7 +224,10 @@ pub fn make_way(app: &AppHandle) {
 pub fn follow(app: &AppHandle, state: State) {
     let hub = &app.state::<Arc<Shell>>().hub;
     match state {
-        State::Ready => layer(app).is_ready = true,
+        State::Ready => {
+            layer(app).is_ready = true;
+            hub.flight(&News::Ready);
+        }
         State::Seen => hub.flight(&News::Seen),
         State::Over => {
             end(app);
@@ -301,6 +309,7 @@ mod tests {
         let news = |news: &News| serde_json::to_value(news).unwrap();
         for (ours, kind) in [
             (News::Cut, "cut"),
+            (News::Ready, "ready"),
             (News::Seen, "seen"),
             (News::Over, "over"),
         ] {
