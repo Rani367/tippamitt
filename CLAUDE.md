@@ -24,9 +24,10 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Build the app with `crates/app/bundle/build.sh`. The certificate "Tippamitt Dev" keeps the macOS permissions across updates.
 - The pretend engine in the tests is kinder than the real one. After a change to requests, start the app and read `logs/engine.log` in its data folder.
 - A test on a pretend Mac proves nothing about AppKit or about what macOS counts as input. Two faults the owner met came from that: every click was shown upside down, and Tip took his own clicks for the owner's.
+- When the owner says "he stops for no reason", read the times in `logs/engine.log` first. Rows of `Cancelled` a second or two apart mean that something keeps interrupting him. Two guesses went wrong before anybody looked.
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 
 ## Now
-30 December 2026, 22:35: branch `final` (worktree `.bench/final`) is installed on the owner's Mac as a developer build (`DEV=1`): tour music, a real climb in the tour, typing at any time (typing turns the microphone off, its button turns it on), a slim panel, memory given back when idle, clicks shown in the right place, no guessing whose hands are on the Mac, and Tip knowing who he is. All tests pass. Next: hear what the owner finds, then merge `final` into `main`. Known weak points: about 1 in 15 "done"s on unseen tasks is wrong, and now and then he makes an entry twice.
+31 December 2026, 06:50: branch `final` (worktree `.bench/final`) is installed on the owner's Mac as a developer build (`DEV=1`). New since the evening: Tip flies home into the notch at the end of the tour, and only words meant for him interrupt him (a film no longer does; while the Mac plays aloud his microphone is closed). All tests pass. Next: hear what the owner finds, then merge `final` into `main`. Known weak points: about 1 in 15 "done"s on unseen tasks is wrong, now and then he makes an entry twice, and a spoken "stop" is often missed beside loud talk.
 
 Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.

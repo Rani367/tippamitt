@@ -97,7 +97,11 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 
 - 30 December, by the owner, with the build of the evening before: a story written into a blank Google Doc in Safari, and something played by its name. The owner reported both as working. Nothing is known about how long they took.
 
+- 30 December, seen in the engine's log on the owner's Mac: ten minutes after the last request, to the second, the model was let go and its memory was free (22:40:02 and 22:50:03).
+- 30 December, 22:39, the same log: about ten requests cancelled in 13 seconds while something from YouTube was open. Tip took what he heard for the person. Mended on 31 December, and not yet seen on a real Mac.
+
 ## Measured with the real model
 
 - 30 December, 21:40, branch `join` (typing at any time, clicks in place, no guessing about hands, Tip knowing himself), one pass each: usual 47 of 49 with no false claim in 40, new features 48 of 52 with one in 43, careful 45 of 48 with three in 46. Of those three, one was a check that was too strict and is mended, one was the writer who did not know who Tip is and is mended, and one was an entry made twice, which is open.
 - The writer, asked for a text about himself: names nobody else in 15 of 15, says Tip in 8 of 10 in English and in none of 5 in Hebrew. He does not turn up in letters, a biography or a story of the person in 12 of 12.
+- 31 December, 06:50, one pass each with everything joined: usual 47 of 49, new features 50 of 52, careful 16 of 16, with 2 false claims in 98.
