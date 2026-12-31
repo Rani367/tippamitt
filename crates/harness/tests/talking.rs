@@ -216,3 +216,61 @@ async fn a_page_of_another_assistant_does_not_change_who_he_is() {
     let (summary, _) = rig.finished().await;
     assert!(summary.starts_with("I’m Tip"), "{summary}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_greeting_is_answered_at_once_and_warmly() {
+    let mut told = Vec::new();
+    for words in ["Hello", "hey Tip!", "Good morning, Tip."] {
+        let mut rig = rig(note);
+        rig.say(words);
+        let (summary, verified) = rig.finished().await;
+        assert!(
+            verified && summary.ends_with(['?', '.']),
+            "{words}: {summary}"
+        );
+        assert_eq!((rig.model.turn_count(), rig.mac.inputs()), (0, 0));
+        told.push(summary);
+    }
+    assert!(told[0] != told[1] && told[1] != told[2], "{told:?}");
+}
+
+/// What the owner was told when he said hello, and what others may be told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_is_no_answer_and_the_model_is_asked_once_for_the_words() {
+    const REPORT: &str = "Greeted the user as Tip, the flying squirrel helper.";
+    for (then, wanted) in [
+        ("Nice to meet you, too!", "Nice to meet you, too!"),
+        (REPORT, "I could not find the right words. Ask me again."),
+    ] {
+        let mut rig = rig(note);
+        rig.turn(|_| answer("complete", REPORT));
+        rig.turn(move |v| {
+            assert!(
+                v.last.contains("Put the words themselves there"),
+                "{}",
+                v.last
+            );
+            answer("complete", then)
+        });
+        rig.say("nice to meet you");
+        let (summary, _) = rig.finished().await;
+        assert_eq!(summary, wanted);
+        assert_eq!(rig.model.turn_count(), 2);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_ending_speaks_about_the_person() {
+    let mut rig = rig(note);
+    rig.turn(|v| {
+        steps(&[
+            typing(&v.r("Note"), "milk"),
+            done("The user's note says milk"),
+        ])
+    });
+    rig.turn(|_| steps(&[done("The user's note says milk")]));
+    rig.verify(&[("milk in the note", true, "milk")]);
+    rig.say("write milk into the note");
+    let (summary, verified) = rig.finished().await;
+    assert!(verified && summary == "Your note says milk", "{summary}");
+}

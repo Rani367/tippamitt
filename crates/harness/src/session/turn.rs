@@ -20,6 +20,7 @@ use crate::effects::{
     way_out, ways_on,
 };
 use crate::effects::{only_shows, row_around, search_field};
+use crate::ending::{is_a_report, to_them};
 use crate::fastpath::{Command, gives_up, spoken_address, spoken_url};
 use crate::forms::{in_its_form, in_the_right_year, is_same, moment, order};
 use crate::grammar::{
@@ -1099,7 +1100,7 @@ impl Session {
     /// What the model has him say, fit to be read and heard. He never introduces himself as anybody else, and what others
     /// say about themselves stays as it is.
     fn in_his_name(&self, text: &str) -> String {
-        let text = clean(text);
+        let text = to_them(&clean(text), &self.task.words.join(". "));
         let language = self.task.language.as_deref().unwrap_or_default();
         let asked = self.task.words.last().and_then(|w| asks_who_he_is(w));
         if let Some(right) = asked.and_then(|names| instead(&text, names, language)) {
@@ -2980,6 +2981,10 @@ impl Session {
         log: &mut Log,
     ) -> Result<End, Interrupt> {
         let summary = self.in_his_name(evidence);
+        // Everything that ends a task comes by here, and it is read out as it stands.
+        if let Some(end) = self.wants_the_words(evidence, log) {
+            return Ok(end);
+        }
         if self.is_only_said(&summary) {
             log.push(true, "done accepted".into());
             return Ok(End::Finished(match status {
@@ -3225,6 +3230,26 @@ impl Session {
                 },
             }
         }))
+    }
+
+    /// The model tells what he has said to them, and not the words. It is asked for those once.
+    fn wants_the_words(&mut self, evidence: &str, log: &mut Log) -> Option<End> {
+        let request = self.task.words.join(". ");
+        let has_acted = self.task.witness.acted();
+        if !is_a_report(&clean(evidence), &request, has_acted) {
+            return None;
+        }
+        if self.task.mistakes.insert("a report".into()) {
+            log.moved = true;
+            log.push(false, "done not run: evidence is read out to the person word for word, and this only tells about them or about what you said. Put the words themselves there, spoken to them: for a greeting the greeting, for a question the answer, for a joke the joke, and otherwise what is different now. Never write “the user”".into());
+            return Some(End::Batch);
+        }
+        // Of something that was done, the report is said to them. Where words were all they wanted, there are none.
+        (!has_acted).then(|| {
+            End::Finished(Outcome::Stuck {
+                summary: say!("I could not find the right words. Ask me again."),
+            })
+        })
     }
 
     /// Whether this says that something went out, or the request wants it to, and nothing did.

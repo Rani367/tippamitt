@@ -898,5 +898,12 @@
   "I think with an open model that runs on this Mac. “About Tippamitt” names it.": "אני חושב בעזרת מודל פתוח שפועל על ה-Mac הזה. השם שלו מופיע תחת \"אודות Tippamitt\".",
   "I’m Tip, and my app is called Tippamitt. I think with an open model that others have made. It runs on this Mac, and “About Tippamitt” names it.": "אני טיפ, והיישום שלי נקרא Tippamitt. אני חושב בעזרת מודל פתוח שאחרים יצרו. הוא פועל על ה-Mac הזה, והשם שלו מופיע תחת \"אודות Tippamitt\".",
   "No. My microphone only opens when you call me or when I ask you something, and it closes when I leave or you stay quiet. I never keep recordings. What you asked for is listed under “Activity”, unless you switch that off.": "לא. המיקרופון שלי נפתח רק כשקוראים לי או כשאני שואל משהו, ונסגר כשאני הולך או כשיש שקט. אני אף פעם לא שומר הקלטות. מה שביקשתם מופיע תחת \"פעילות\", אלא אם תכבו את זה.",
-  "I can use your Mac for you: open apps, write mails and notes, find files and change settings. Just tell me what you need.": "אני יכול להשתמש ב-Mac בשבילכם: לפתוח יישומים, לכתוב מיילים ופתקים, למצוא קבצים ולשנות הגדרות. פשוט אמרו לי מה אתם צריכים."
+  "I can use your Mac for you: open apps, write mails and notes, find files and change settings. Just tell me what you need.": "אני יכול להשתמש ב-Mac בשבילכם: לפתוח יישומים, לכתוב מיילים ופתקים, למצוא קבצים ולשנות הגדרות. פשוט אמרו לי מה אתם צריכים.",
+  "Hello! What can I do for you?": "שלום! מה אני יכול לעשות בשבילכם?",
+  "Hi! Good to hear from you. What shall we do?": "היי! טוב לשמוע אתכם. מה נעשה?",
+  "Hey there! What do you need?": "הי! מה אתם צריכים?",
+  "Hello, hello! I’m all ears.": "שלום שלום! אני כולי אוזן.",
+  "Hello! I’m still at it.": "שלום! אני עדיין על זה.",
+  "I could not find the right words. Ask me again.": "לא מצאתי את המילים הנכונות. שאלו אותי שוב.",
+  "I’m not listening while this plays.": "אני לא מקשיב בזמן שזה מתנגן."
 }

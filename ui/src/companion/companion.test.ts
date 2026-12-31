@@ -431,6 +431,32 @@ describe("other states", () => {
     expect(hint()).toBe("What’s next?");
   });
 
+  it("says that a film keeps it closed, also while he works", async () => {
+    const agent = open("done", "move");
+    await flush();
+    agent.events.emit({ type: "playing", on: true });
+    await flush();
+    expect(companion.element.querySelector("textarea")!.placeholder).toBe("I’m not listening while this plays.");
+    companion.destroy();
+    for (const phase of ["thinking", "driving"] as const) {
+      const agent = open(phase, "move");
+      const sign = (): HTMLElement => companion.element.querySelector<HTMLElement>(".now .mic-sign")!;
+      await flush();
+      expect(sign().hidden).toBe(true);
+      agent.events.emit({ type: "microphone", open: true });
+      await flush();
+      expect([sign().hidden, sign().hasAttribute("data-on"), sign().getAttribute("aria-label")]).toEqual([false, true, "I’m still listening."]);
+      agent.events.emit({ type: "microphone", open: false });
+      agent.events.emit({ type: "playing", on: true });
+      await flush();
+      expect([sign().hidden, sign().hasAttribute("data-on"), sign().getAttribute("aria-label")]).toEqual([false, false, "I’m not listening while this plays."]);
+      agent.events.emit({ type: "playing", on: false });
+      await flush();
+      expect(sign().hidden).toBe(true);
+      if (phase === "thinking") companion.destroy();
+    }
+  });
+
   it("shows nothing at rest and asks for the size of the notch", async () => {
     open("resting", "move");
     await flush();

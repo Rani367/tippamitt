@@ -3,6 +3,7 @@
 
 mod act;
 mod drawn;
+mod ear;
 mod hear;
 mod input;
 mod keep;
@@ -15,6 +16,7 @@ mod waits;
 mod write;
 
 use crate::context::{Asked, Context};
+use crate::ending::to_them;
 use crate::fastpath::{self, Command, Control, Match, same_words};
 use crate::grammar::takes_text;
 use crate::journal::{Entry, Event, Journal};
@@ -30,6 +32,7 @@ use contract::{
     ui::{AskMe, Permission, Phase, UiCommand, UiEvent},
     voice::{VoiceEvent, VoiceFailure},
 };
+use ear::{Awaits, Door, Ear};
 use hear::Hearing;
 use input::{Inbound, Interrupt, Next};
 use keep::{Keeping, Record};
@@ -67,6 +70,9 @@ pub struct Pace {
     /// After a sound that may be speech, how long to wait for more of it before carrying on. Also how long the
     /// microphone may take to open.
     pub silence: Duration,
+    /// Somebody has said something to him in a room where it never gets quiet, so nobody can hear when they have finished.
+    /// Once nothing for him has followed for this long, he goes by what he has, and in any case after twice that time.
+    pub remark: Duration,
     /// After the microphone closes, how long to wait for the final words. Must be longer than speech recognition may
     /// take, or the task stops although they were on their way.
     pub final_words: Duration,
@@ -114,6 +120,7 @@ impl Default for Pace {
             quiet: ms(2_500),
             launch: ms(8_000),
             silence: ms(8_000),
+            remark: ms(3_000),
             final_words: ms(7_000),
             heads_up: ms(2_000),
             typing_pause: ms(1_500),
@@ -180,6 +187,7 @@ pub struct Handle {
     inbox: UnboundedSender<Inbound>,
     journal: Arc<Mutex<Journal>>,
     world: World,
+    door: Door,
 }
 
 impl Handle {
@@ -193,6 +201,12 @@ impl Handle {
 
     pub fn voice(&self, event: VoiceEvent) {
         self.send(Inbound::Voice(event));
+    }
+
+    /// Nothing is being done, nobody has called, and the microphone is open for the next request. Whether these words may be
+    /// one, or belong to others who have been talking in the room, or to the "stop" before.
+    pub fn may_begin_with(&self, words: &str) -> bool {
+        self.door.request_in(words).is_some()
     }
 
     pub fn set_rule(&self, bundle_id: &str, rule: AppRule) {
@@ -240,14 +254,16 @@ pub fn spawn(world: World, config: Config) -> (Handle, UnboundedReceiver<UiEvent
     let (inbox, inputs) = unbounded_channel();
     let (events, out) = unbounded_channel();
     let journal = Arc::<Mutex<Journal>>::default();
+    // Weak, because the session ends with the last handle.
+    let own = (inbox.downgrade(), inputs);
+    let session = Session::new(world.clone(), config, own, events, journal.clone());
     let handle = Handle {
         inbox,
-        journal: journal.clone(),
-        world: world.clone(),
+        journal,
+        world,
+        door: session.ear.door.clone(),
     };
-    // Weak, because the session ends with the last handle.
-    let own = handle.inbox.downgrade();
-    tokio::spawn(Session::new(world, config, (own, inputs), events, journal).run());
+    tokio::spawn(session.run());
     (handle, out)
 }
 
@@ -425,6 +441,8 @@ struct Session {
     writing: Option<Writing>,
     /// The person speaking up during a task.
     hearing: Hearing,
+    /// Whether what the microphone hears is for him.
+    ear: Ear,
     /// The app in front when the person began their request.
     origin: Option<AppInfo>,
     /// Cleans up after an interrupted action. The next action waits for it.
@@ -505,6 +523,7 @@ impl Session {
             pictured: None,
             writing: None,
             hearing: Hearing::default(),
+            ear: Ear::default(),
             origin: None,
             draining: None,
             partial: Partial::default(),
@@ -523,7 +542,10 @@ impl Session {
         self.phase(Phase::Resting);
         while let Some(next) = self.next().await {
             let words = match next {
-                Next::Input(input) => self.idle(input).await,
+                Next::Input(input) => match self.sift(input, Awaits::Request) {
+                    Some(input) => self.idle(input).await,
+                    None => None,
+                },
                 Next::Due => self.attend().await,
             };
             if let Some(words) = words {
@@ -667,7 +689,6 @@ impl Session {
             Inbound::Voice(VoiceEvent::Language { code }) => self.language = Some(code),
             Inbound::Voice(
                 VoiceEvent::Mic { .. }
-                | VoiceEvent::BargeIn
                 | VoiceEvent::NameWatch { .. }
                 | VoiceEvent::Called
                 | VoiceEvent::Talking { .. },
@@ -793,6 +814,9 @@ impl Session {
     /// The answer to a question about Tip himself. `None` if these words are anything else.
     fn about_himself(&self, words: &str) -> Option<String> {
         self.routed(words, |route| match route {
+            Route::Myself(asked) if asked.is_hello() && !self.task.is_new() => {
+                Some(asked.hello_at_work())
+            }
             Route::Myself(asked) => Some(asked.answer()),
             _ => None,
         })
@@ -832,6 +856,7 @@ impl Session {
         self.task.words.push(words.clone());
         self.task.language.clone_from(&self.language);
         self.hearing = Hearing::default();
+        self.ear.begins_work();
         self.waits.release();
         let is_lesson = self.routed(&words, |route| matches!(route, Route::Lesson));
         let wanted = if is_lesson {
@@ -998,6 +1023,7 @@ impl Session {
                 return;
             }
         };
+        let summary = to_them(&summary, &self.task.words.join(". "));
         self.note(
             Event::Finished,
             &format!("{summary} (verified: {verified}, {steps} steps)"),
@@ -1230,6 +1256,11 @@ fn gate_for(config: &Config) -> Gate {
 }
 
 impl Task {
+    /// Nothing was thought or done for it yet.
+    fn is_new(&self) -> bool {
+        self.turns == 0 && self.steps == 0 && self.words.len() < 2
+    }
+
     /// The same task after it has waited, which was no work.
     fn taken_up(self, worked: Duration) -> Self {
         let now = Instant::now();

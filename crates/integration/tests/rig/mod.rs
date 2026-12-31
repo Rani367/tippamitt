@@ -53,6 +53,12 @@ pub struct Person {
     pub names: Vec<String>,
     /// What the app said out loud.
     pub told: Vec<String>,
+    /// What the app says goes on until it is silenced. Otherwise it is over at once.
+    pub listens_on: bool,
+    /// It is saying something.
+    pub is_told: bool,
+    /// They have just put on headphones, or taken them off.
+    pub changes_microphone: bool,
 }
 
 pub type Shared = Arc<Mutex<Person>>;
@@ -98,7 +104,7 @@ impl AudioInput for Microphone {
         Ok(())
     }
     fn moved(&mut self) -> bool {
-        false
+        std::mem::take(&mut self.person.lock().unwrap().changes_microphone)
     }
     fn close(&mut self) -> Result<(), VoiceError> {
         self.person.lock().unwrap().recording = false;
@@ -181,12 +187,16 @@ struct Mute(Shared);
 impl Speaker for Mute {
     fn warm_up(&mut self) {}
     fn say(&mut self, text: &str) -> Result<(), VoiceError> {
-        self.0.lock().unwrap().told.push(text.into());
+        let mut person = self.0.lock().unwrap();
+        person.told.push(text.into());
+        person.is_told = person.listens_on;
         Ok(())
     }
-    fn fade_out(&mut self, _: Duration) {}
+    fn fade_out(&mut self, _: Duration) {
+        self.0.lock().unwrap().is_told = false;
+    }
     fn talking(&self) -> bool {
-        false
+        self.0.lock().unwrap().is_told
     }
     fn pump(&mut self, _: Instant) -> Result<(), VoiceError> {
         Ok(())

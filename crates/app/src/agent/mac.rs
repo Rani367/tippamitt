@@ -5,6 +5,7 @@ use super::{
     notes::{Kept, Notes},
 };
 use crate::types::{Fault, PermissionKind, PermissionState, Permissions};
+use crate::uninstall::BUNDLE_ID;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use control::{
     Control,
@@ -48,6 +49,8 @@ pub trait Mac: Send + Sync {
     fn prepare(&self) {}
     /// Some app keeps the display on, as for a film or a talk.
     fn keeps_display_awake(&self) -> bool;
+    /// Another app plays something that the microphone can hear.
+    fn plays_aloud(&self) -> bool;
     /// Keeps the display on and the Mac unlocked for as long as the answer is held. Tip can do nothing on a dark one.
     fn stay_awake(&self) -> Option<Watch>;
 }
@@ -202,6 +205,10 @@ impl Mac for System {
 
     fn keeps_display_awake(&self) -> bool {
         display_assertions() > 0
+    }
+
+    fn plays_aloud(&self) -> bool {
+        voice::others_play_aloud(BUNDLE_ID)
     }
 
     fn stay_awake(&self) -> Option<Watch> {

@@ -872,6 +872,7 @@ pub fn rig_with(setup: impl FnOnce(&mut Mac), tune: impl FnOnce(&mut Config)) ->
             quiet: ms(100),
             launch: ms(100),
             silence: ms(150),
+            remark: ms(100),
             final_words: ms(400),
             heads_up: ms(80),
             typing_pause: ms(30),
@@ -961,6 +962,10 @@ impl Rig {
                 tentative: String::new(),
             }
         });
+    }
+    /// They stop speaking for a moment after these words.
+    pub fn pause(&self, words: &str) {
+        self.handle.voice(VoiceEvent::Paused { text: words.into() });
     }
     pub async fn until<T>(&mut self, what: &str, mut pick: impl FnMut(&UiEvent) -> Option<T>) -> T {
         loop {

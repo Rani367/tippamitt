@@ -3,6 +3,7 @@
 
 use super::{
     Session,
+    ear::Awaits,
     input::{Decision, Interrupt},
 };
 use crate::days::today;
@@ -24,7 +25,10 @@ use contract::{
     ui::{Phase, UiEvent},
 };
 use policy::{Context as Facts, HeadsUp, Note, Permit, Unfit, Until, Verdict, normalise, shorten};
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::time::sleep;
 
 /// Marks that the model has been told once that the request is meant for later.
@@ -502,6 +506,7 @@ impl Session {
         expected: Option<WindowRef>,
     ) -> Result<Ran, Interrupt> {
         self.drain().await?;
+        self.hear_before_acting().await?;
         for _ in 0..MAX_CARDS {
             let (input, screen) = match self.aim(plan).await? {
                 Ok(found) => found,
@@ -632,15 +637,26 @@ impl Session {
             app: h.app,
             seconds: time.as_secs_f32(),
         });
-        let began = Instant::now();
-        let objection = self.during(sleep(time)).await.err();
-        self.task.waited += began.elapsed();
-        if let Some(objection) = objection {
+        if let Some(objection) = self.count_down(time).await {
             self.gate.decline(&id);
             self.end_heads_up(id, false);
             return Err(objection);
         }
         self.act_as_told(&id, plan, app).await
+    }
+
+    /// Waits this long for them to object. What somebody is just saying may still become a "no".
+    pub(super) async fn count_down(&mut self, time: Duration) -> Option<Interrupt> {
+        let began = Instant::now();
+        let objection = self
+            .during_which(Awaits::Objection, sleep(time))
+            .await
+            .err();
+        self.task.waited += began.elapsed();
+        match objection {
+            None => self.hear_before_acting().await.err(),
+            objection => objection,
+        }
     }
 
     fn end_heads_up(&self, id: String, went_ahead: bool) {

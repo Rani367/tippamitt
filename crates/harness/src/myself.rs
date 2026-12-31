@@ -9,10 +9,16 @@ pub(crate) use guard::set_right;
 
 use crate::fastpath::plain;
 use contract::{say, words::spoken_in};
-use said::{AFTER, BEFORE, BEINGS, FAMILIES, JOINED, JOINERS, OTHERS, SMALL, SPEECHES, Speech};
+use said::{
+    AFTER, BEFORE, BEINGS, FAMILIES, HELLOS, HIMSELF, JOINED, JOINERS, OTHERS, SMALL, SPEECHES,
+    Speech,
+};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum About {
+    /// Nobody asks anything. They say hello.
+    Hello,
     Who,
     /// Whether he is some other assistant.
     Other,
@@ -31,6 +37,7 @@ impl About {
     /// stored, and the words of a request are, unless "Keep activity" is off.
     fn answer(self) -> String {
         match self {
+            Self::Hello => greeting(),
             Self::Who => say!(
                 "I’m Tip, a little flying squirrel. I live in the notch, and I do things on this Mac for you."
             ),
@@ -60,6 +67,17 @@ impl About {
     }
 }
 
+/// Somebody who says hello twice does not hear the same twice.
+fn greeting() -> String {
+    static GREETED: AtomicUsize = AtomicUsize::new(0);
+    match GREETED.fetch_add(1, Ordering::Relaxed) % 4 {
+        0 => say!("Hello! What can I do for you?"),
+        1 => say!("Hi! Good to hear from you. What shall we do?"),
+        2 => say!("Hey there! What do you need?"),
+        _ => say!("Hello, hello! I’m all ears."),
+    }
+}
+
 /// One or more questions about Tip, and nothing else.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Asked {
@@ -69,6 +87,16 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
+    /// Somebody only says hello.
+    pub fn is_hello(&self) -> bool {
+        self.about == [About::Hello]
+    }
+
+    /// The same while he works.
+    pub fn hello_at_work(&self) -> String {
+        spoken_in(self.language, || say!("Hello! I’m still at it."))
+    }
+
     pub fn answer(&self) -> String {
         let has = |a: About| self.about.contains(&a);
         // Some answers have others in them.
@@ -110,6 +138,12 @@ pub(crate) fn read(words: &str) -> Option<Asked> {
     if words.chars().count() > LONGEST || is_about_them {
         return None;
     }
+    if let Some(language) = says_hello(words) {
+        return Some(Asked {
+            about: vec![About::Hello],
+            language,
+        });
+    }
     // In some languages there is a comma in the middle of a question.
     let whole = read_part(&folded(words)).filter(|found| !found.is_empty());
     let mut found: Vec<Found> = whole.unwrap_or_default();
@@ -131,6 +165,29 @@ pub(crate) fn read(words: &str) -> Option<Asked> {
         }
     }
     Some(Asked { about, language })
+}
+
+/// The language in which somebody says hello, and nothing else.
+fn says_hello(words: &str) -> Option<&'static str> {
+    let whole = clauses(words).collect::<Vec<_>>().join(" ");
+    let mut rest = whole.as_str();
+    let mut language = None;
+    while !rest.is_empty() {
+        let after = |phrase: &str| {
+            let after = rest.strip_prefix(phrase)?;
+            let ends = after.is_empty() || after.starts_with(' ') || after.starts_with(is_dense);
+            ends.then(|| after.trim_start())
+        };
+        let hellos = HELLOS
+            .iter()
+            .flat_map(|(code, all)| all.split('|').map(|p| (Some(*code), p)));
+        let all = hellos.chain(HIMSELF.split('|').map(|p| (None, p)));
+        let found = all.filter_map(|(code, phrase)| Some((code, after(phrase)?)));
+        let (code, next) = found.min_by_key(|(_, after)| after.len())?;
+        language = language.or(code);
+        rest = next;
+    }
+    language
 }
 
 /// The parts of a sentence, as they are compared, without empty ones.
@@ -358,6 +415,54 @@ mod tests {
     }
 
     #[test]
+    fn a_greeting_is_answered_in_its_language_and_not_always_the_same() {
+        for (words, language) in [
+            ("Hello", "en"),
+            ("hi!", "en"),
+            ("Hey Tip", "en"),
+            ("hey, Tip!", "en"),
+            ("Hi there, Tip.", "en"),
+            ("Good morning, Tip", "en"),
+            ("Shalom", "en"),
+            ("hello hello", "en"),
+            ("¡Hola!", "es"),
+            ("Buenos días, Tip", "es"),
+            ("Bonjour", "fr"),
+            ("Guten Morgen, Tip!", "de"),
+            ("Grüß dich", "de"),
+            ("Olá", "pt"),
+            ("Ciao Tip", "it"),
+            ("こんにちは、ティップ", "ja"),
+            ("你好！", "zh"),
+            ("مرحبا", "ar"),
+            ("שלום", "he"),
+            ("היי טיפ!", "he"),
+            ("בוקר טוב", "he"),
+        ] {
+            let asked = read(words).unwrap_or_else(|| panic!("{words}"));
+            assert!(asked.is_hello() && asked.language == language, "{words}");
+        }
+        let hello = read("hello").unwrap();
+        assert_ne!(hello.answer(), hello.answer());
+        assert!(read("שלום").unwrap().answer().contains(['ש', 'ה']));
+        for words in [
+            "Tip",
+            "hello world",
+            "hello, open Notes",
+            "write hello in the note",
+            "say hi to Dana",
+            "hey Siri",
+            "there",
+            "again",
+            "good",
+            "hi, who are you",
+        ] {
+            assert!(!read(words).is_some_and(|a| a.is_hello()), "{words}");
+        }
+        assert_eq!(about("Hello, who are you?"), Some(vec![About::Who]));
+    }
+
+    #[test]
     fn nothing_else_is_taken_for_one() {
         for words in [
             "ask Claude who made it",
@@ -432,6 +537,10 @@ mod tests {
             assert!(tongue || s.code == "en", "{}", s.code);
         }
         assert_eq!(SPEECHES.len(), crate::tongues::TONGUES.len() + 1);
+        for phrase in HELLOS.iter().flat_map(|(_, all)| all.split('|')) {
+            assert_eq!(folded(phrase), phrase);
+            assert!(!seen.contains_key(phrase), "{phrase}");
+        }
         for word in [OTHERS, FAMILIES, BEINGS, SMALL]
             .concat()
             .split_whitespace()

@@ -14,6 +14,35 @@ pub struct Speech {
     pub made: &'static str,
 }
 
+/// How people say hello.
+pub const HELLOS: &[(&str, &str)] = &[
+    (
+        "en",
+        "hello|hi|hey|heya|hiya|howdy|greetings|good morning|good afternoon|good evening|good day|morning|shalom",
+    ),
+    ("es", "hola|buenas|buenos dias|buenas tardes|buen dia"),
+    ("fr", "bonjour|salut|coucou|bonsoir"),
+    (
+        "de",
+        "hallo|servus|moin|guten morgen|guten tag|guten abend|gruss dich|grussdich|gruezi",
+    ),
+    ("pt", "ola|oi|bom dia|boa tarde"),
+    (
+        "it",
+        "ciao|salve|buongiorno|buon giorno|buonasera|buona sera",
+    ),
+    (
+        "ja",
+        "こんにちは|こんばんは|おはよう|おはようございます|もしもし|やあ|ハロー",
+    ),
+    ("zh", "你好|您好|嗨|嘿|哈喽|哈囉|早上好|下午好|晚上好|早安"),
+    ("ar", "مرحبا|اهلا|أهلا|السلام عليكم|صباح الخير|مساء الخير"),
+    ("he", "שלום|היי|הי|אהלן|בוקר טוב|ערב טוב|צהריים טובים"),
+];
+/// What stands beside it.
+pub const HIMSELF: &str =
+    "tip|tippamitt|there|again|my friend|buddy|to you|and|noch mal|טיפ|לך|ティップ|تيب|بك|وسهلا";
+
 pub const SPEECHES: &[Speech] = &[
     Speech {
         code: "en",

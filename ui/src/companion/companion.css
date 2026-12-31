@@ -199,6 +199,11 @@
 .companion[data-flat] .view:is(.view-thinking, .view-driving) { padding-top: 0.4375rem; }
 .companion[data-flat][data-folded] .view:is(.view-thinking, .view-driving) { padding-bottom: 0.4375rem; }
 .view .now { font: 600 var(--size-ui) / 1.25rem var(--font-text); letter-spacing: 0; text-wrap: wrap; }
+/* Whether he listens meanwhile */
+.now .mic-sign { display: inline-block; margin-inline-end: 0.3125rem; vertical-align: -0.1875rem; color: var(--text-quiet); }
+.now .mic-sign[hidden] { display: none; }
+.now .mic-icon { display: block; width: 1rem; height: 1rem; }
+.now .mic-gap { stroke: #000; }
 /* Beside it hang Tip's feet, also when it is empty. */
 .view-thinking .more { min-height: 1lh; }
 .companion[data-flat]:not([data-folded]) .view-thinking { min-height: 4.75rem; }

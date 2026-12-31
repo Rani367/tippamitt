@@ -24,8 +24,6 @@ pub enum VoiceEvent {
     Final {
         text: String,
     },
-    /// Speech was detected while the app was talking.
-    BargeIn,
     Failed {
         kind: VoiceFailure,
         message: String,

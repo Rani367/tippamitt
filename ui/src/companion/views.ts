@@ -1,9 +1,10 @@
 import type { PermissionKind, UiCommand } from "../shared/bridge.ts";
+import { microphoneSign } from "../shared/microphone.ts";
 import { VoiceText } from "../shared/voice-text.ts";
 import { t } from "../shared/words.ts";
 import { type Ask, change, next as whatNext } from "./composer.ts";
 import { h } from "./elements.ts";
-import { ARMING_MS, headsUpWords, plain, result, type State, stuckWords, type View, wordsFor } from "./state.ts";
+import { ARMING_MS, earOf, headsUpWords, plain, result, type State, stuckWords, type View, wordsFor } from "./state.ts";
 
 /** Handles a view needs from the panel around it. */
 export interface Panel {
@@ -99,6 +100,18 @@ export const EXIT_GAP = 6;
 
 let ids = 0;
 
+/** Whether he listens while he works: a small microphone in front of what he is doing. */
+function ear(): { element: HTMLElement; update(state: State): void } {
+  const sign = microphoneSign();
+  return {
+    element: sign.element,
+    update(state) {
+      const now = earOf(state);
+      sign.show(now && now === "open", now === "open" ? t("I’m still listening.") : t("I’m not listening while this plays."));
+    },
+  };
+}
+
 const section = (name: View, ...children: Parameters<typeof h>[2][]): HTMLElement => h("section", { class: `view view-${name}` }, ...children);
 
 /** What Tip waits for, each with its own way out. */
@@ -175,13 +188,15 @@ function writing(_: State, panel: Panel): Made {
 const writingWords = (state: State): string => (state.amid ? t("What should I change?") : t("What should I do?"));
 
 function thinking(_: State, panel: Panel): Made {
-  const title = h("h1", { class: "now" });
+  const title = h("span", {});
+  const listens = ear();
   const heard = theirs();
   const more = h("p", { class: "quiet clamp more" }, heard);
   return {
-    element: section("thinking", title, more), ledge: more,
+    element: section("thinking", h("h1", { class: "now" }, listens.element, title), more), ledge: more,
     width: STRIP, tip: SMALL, folds: true, isStrip: true, exit: () => stop(panel), ask: change,
     update(next) {
+      listens.update(next);
       title.textContent = thinkingWords(next);
       heard.textContent = next.said || (next.committed ? t("“{words}”", { words: next.committed }) : "");
     },
@@ -191,12 +206,14 @@ function thinking(_: State, panel: Panel): Made {
 const thinkingWords = (state: State): string => (state.lesson ? t("Finding the next step") : t("Working it out"));
 
 function driving(_: State, panel: Panel): Made {
+  const listens = ear();
   const label = theirs();
   const before = h("p", { class: "quiet before more" });
   return {
-    element: section("driving", h("h1", { class: "now" }, label), before), ledge: before,
+    element: section("driving", h("h1", { class: "now" }, listens.element, label), before), ledge: before,
     width: STRIP, tip: SMALL, folds: true, isStrip: true, exit: () => stop(panel), ask: change,
     update(next) {
+      listens.update(next);
       label.textContent = next.doing ? plain(next.doing) : t("Getting ready");
       const last = next.steps.filter((s) => s.ok).at(-1);
       before.replaceChildren(...(last ? [icon("check"), h("span", { class: "sr-only" }, t("Done: ")), h("span", {}, theirs(last.label))] : next.said ? [theirs(next.said)] : []));
@@ -283,7 +300,7 @@ function question(state: State, panel: Panel): Made {
   return {
     element: h("section", { class: "view view-question", role: "dialog", "aria-labelledby": id }, h("h1", { id }, theirs(plain(asked.text)))),
     width: 420, tip: 84, takesKeys: true, exit: () => stop(panel),
-    ask: () => ({ label: t("Your answer"), hint: t("Your answer"), action: t("Answer") }),
+    ask: (next) => ({ label: t("Your answer"), hint: next.playing ? t("I’m not listening while this plays.") : t("Your answer"), action: t("Answer") }),
   };
 }
 
@@ -406,7 +423,7 @@ function done(state: State, panel: Panel): Made {
     // Beside something to read he is no higher than the field, so that the words above him have the whole width.
     width: 420, tip: isLong ? SMALL : NEAR, exit: () => close(panel),
     // Nobody should be heard without knowing it, and the next request needs no key.
-    ask: (next) => ({ ...whatNext(), hint: next.microphone && !next.forName ? t("I’m still listening.") : t("What’s next?") }),
+    ask: (next) => ({ ...whatNext(), hint: doneHint(next) }),
     update(next) {
       const { word, detail } = result(finished, next.drawing);
       facts.textContent = word;
@@ -421,6 +438,8 @@ function done(state: State, panel: Panel): Made {
     },
   };
 }
+
+const doneHint = (state: State): string => ({ open: t("I’m still listening."), shut: t("I’m not listening while this plays."), none: t("What’s next?") })[earOf(state) ?? "none"];
 
 function stuck(_: State, panel: Panel): Made {
   const title = theirs();

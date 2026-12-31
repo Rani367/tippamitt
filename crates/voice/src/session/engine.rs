@@ -1,6 +1,7 @@
 //! The session state machine. It has no thread and no clock of its own, so tests can drive it.
 
-use super::front::{Echo, FrontEnd, Heard, Way};
+use super::front::{Echo, FrontEnd, Heard, Way, power};
+use super::near::Near;
 use super::own::{Own, OwnSounds, Sounding};
 use super::waiting::Name;
 use super::{EventSink, Part, TICK};
@@ -32,8 +33,8 @@ pub struct SessionConfig {
     pub pre_roll: Duration,
     /// Speech needed to start a turn.
     pub onset: Duration,
-    /// Speech needed to interrupt the app while it talks. `None` turns interrupting by voice off;
-    /// `start` always interrupts.
+    /// Speech needed to start a turn while the app talks, so that it does not hear itself. `None` turns speaking over it
+    /// off; `start` always silences it.
     pub barge_in: Option<Duration>,
     pub fade: Duration,
     pub endpoint: EndpointConfig,
@@ -76,6 +77,10 @@ const ECHO_TAIL: Duration = Duration::from_millis(350);
 const OWN_SOUND_LIMIT: Duration = Duration::from_secs(2);
 /// Time to notice that somebody has been speaking all along.
 const SETTLE: Duration = Duration::from_millis(300);
+/// Speech is at least this likely.
+const HEARD: f32 = 0.5;
+/// The same as [`SessionConfig::pre_roll`] where others talk all the time.
+const SHORT_PRE_ROLL: Duration = Duration::from_millis(300);
 /// How long our own words are remembered, to tell them from the person's.
 const OWN_WORDS: Duration = Duration::from_secs(30);
 
@@ -115,6 +120,9 @@ pub(super) struct Listening {
     mode: Mode,
     /// The name opened the microphone, and no word has followed yet.
     pub is_called: bool,
+    /// The person has pressed something or called him, and what is being said is for him. Afterwards the microphone is open
+    /// for whatever is said in the room.
+    pub asked: bool,
     front: FrontEnd,
     gate: Hysteresis,
     endpoint: Endpoint,
@@ -144,8 +152,10 @@ pub(super) struct Listening {
 
 struct Turn {
     utterance: Box<dyn Utterance>,
-    /// It began while the app was talking, so it may be the app itself.
+    /// The app was talking meanwhile, so it may be the app itself.
     over_voice: bool,
+    /// See [`Listening::asked`].
+    asked: bool,
     heard: Transcript,
     /// What was reported last, such as `he-IL`.
     language: Option<String>,
@@ -191,6 +201,8 @@ pub(super) struct Engine {
     pub(super) sounding: Option<Sounding>,
     /// What the last microphone knew about the room.
     pub(super) way: Way,
+    /// Who of those in the room the person is.
+    near: Near,
     /// What we said lately.
     told: VecDeque<(Instant, String)>,
     /// Why listening is over. Reported once nothing is recorded or owed any more.
@@ -224,6 +236,7 @@ impl Engine {
             own: None,
             sounding: None,
             way: Way::default(),
+            near: Near::default(),
             told: VecDeque::new(),
             ending: None,
             raw: Vec::new(),
@@ -339,6 +352,10 @@ impl Engine {
             .as_ref()
             .is_some_and(|l| l.mode == mode && l.release.is_none())
         {
+            if hush {
+                self.hush();
+                self.is_asked();
+            }
             return;
         }
         // A turn that was finished still gets its text, even while its tail is being recorded.
@@ -351,7 +368,7 @@ impl Engine {
             self.hush();
         }
         self.ending = None;
-        let opened = self.open(mode, now).and_then(|()| match mode {
+        let opened = self.open(mode, hush, now).and_then(|()| match mode {
             Mode::PushToTalk => self.begin_turn(&[]),
             Mode::HandsFree => Ok(()),
         });
@@ -359,6 +376,31 @@ impl Engine {
             self.fail(&e);
             self.settle(now);
         }
+    }
+
+    /// The person has pressed something while the microphone was open, and what they say from here on is for him. What others
+    /// were just saying is dropped.
+    fn is_asked(&mut self) {
+        let Some(listening) = &mut self.listening else {
+            return;
+        };
+        listening.asked = true;
+        let Some(turn) = self.turns.back_mut().filter(|t| t.finished.is_none()) else {
+            return;
+        };
+        if turn.asked || !self.near.is_among_others() {
+            turn.asked = true;
+            return;
+        }
+        listening.endpoint = Endpoint::new(self.config.endpoint.clone());
+        (listening.paused, listening.paused_on) = (false, None);
+        if !turn.heard.is_empty() && self.turns.len() == 1 {
+            self.emit(VoiceEvent::Partial {
+                committed: String::new(),
+                tentative: String::new(),
+            });
+        }
+        self.drop_open_turn();
     }
 
     /// Hands-free listening becomes push-to-talk without losing a word.
@@ -370,7 +412,10 @@ impl Engine {
             return;
         }
         let in_turn = listening.endpoint.in_turn();
-        listening.mode = Mode::PushToTalk;
+        (listening.mode, listening.asked) = (Mode::PushToTalk, true);
+        if let Some(turn) = self.turns.back_mut().filter(|t| t.finished.is_none()) {
+            turn.asked = true;
+        }
         (listening.started, listening.heard_speech) = (now, in_turn);
         let opening: Vec<f32> = listening.pre_roll.drain(..).collect();
         if !in_turn && let Err(e) = self.begin_turn(&opening) {
@@ -414,12 +459,13 @@ impl Engine {
 
     /// `language` such as `he-IL`, or `None` for the person's first one.
     pub fn say(&mut self, text: &str, language: Option<&str>) {
-        if self
-            .turns
-            .back()
-            .is_some_and(|turn| turn.finished.is_none())
-        {
-            return;
+        // Others may talk all the time, and he does not wait for them.
+        let open = self.turns.back_mut().filter(|t| t.finished.is_none());
+        if let Some(turn) = open {
+            if turn.asked {
+                return;
+            }
+            turn.over_voice = true;
         }
         if let Some(name) = &mut self.name {
             name.will_say(text);
@@ -583,7 +629,6 @@ impl Engine {
 
     /// `clean` tells whether somebody speaks, and `frame` is what they said.
     fn frame(&mut self, clean: &[f32], frame: &[f32], now: Instant) -> Result<(), VoiceError> {
-        let talking = self.parts.speaker.talking();
         let echo = self.echo();
         let Some(listening) = &mut self.listening else {
             return Ok(());
@@ -607,9 +652,16 @@ impl Engine {
             listening.unsure_until = Some(now + SETTLE);
         }
         listening.unsure_until.take_if(|at| now >= *at);
+        let loud = power(frame);
+        if !listening.asked && !self.near.may_be_them(loud, probability >= HEARD) {
+            probability = 0.0;
+        }
         let speaking = listening.gate.update(probability, frames(onset));
         if speaking {
             listening.last_speech = now;
+            if listening.asked && echo == Echo::None {
+                self.near.learn(loud);
+            }
         }
         if listening.mode == Mode::PushToTalk {
             listening.heard_speech |= speaking;
@@ -636,19 +688,23 @@ impl Engine {
             .advance(speaking, duration(frame.len()), finished)
         {
             Decision::Started => {
+                // The person speaks up among others, whose last words are not theirs.
+                if !listening.asked && self.near.is_among_others() {
+                    let extra = listening
+                        .pre_roll
+                        .len()
+                        .saturating_sub(samples(SHORT_PRE_ROLL));
+                    listening.pre_roll.drain(..extra);
+                }
                 let mut opening: Vec<f32> = listening.pre_roll.drain(..).collect();
                 opening.extend_from_slice(frame);
-                if talking {
-                    self.parts.speaker.fade_out(self.config.fade);
-                    self.emit(VoiceEvent::BargeIn);
-                }
                 self.begin_turn(&opening)?;
                 if let Some(turn) = self.turns.back_mut() {
                     turn.over_voice = echo == Echo::Voice;
                 }
             }
             // The rest would become a turn of its own, and neither half says what the person meant.
-            Decision::Ended(EndReason::TooLong) if speaking => {
+            Decision::Ended(EndReason::TooLong) if speaking && listening.asked => {
                 self.give_up(VoiceFailure::TooLong, &told::too_long())
             }
             Decision::Ended(reason) => {
@@ -684,6 +740,7 @@ impl Engine {
         self.turns.push_back(Turn {
             utterance,
             over_voice: false,
+            asked: self.listening.as_ref().is_some_and(|l| l.asked),
             heard: Transcript::default(),
             language: None,
             finished: None,
@@ -746,7 +803,14 @@ impl Engine {
         if let Some(listening) = &mut self.listening {
             (listening.paused, listening.paused_on) = (false, None);
         }
+        self.near.learnt();
         if let Some(turn) = self.turns.back_mut().filter(|t| t.finished.is_none()) {
+            // After a cough they still have something to say.
+            if let Some(listening) = &mut self.listening
+                && !turn.heard.is_empty()
+            {
+                listening.asked = false;
+            }
             turn.utterance.finish();
             turn.finished = Some(now);
             turn.expect = expect;
@@ -812,7 +876,7 @@ impl Engine {
         self.give_up(VoiceFailure::WordsLost, &told::lost_words());
         if carry_on {
             self.ending = None;
-            if let Err(e) = self.open(Mode::HandsFree, now) {
+            if let Err(e) = self.open(Mode::HandsFree, false, now) {
                 self.fail(&e);
             }
         }
@@ -827,7 +891,9 @@ impl Engine {
         if now.duration_since(old.opened) < REOPEN_GAP {
             return self.fail(&VoiceError::DeviceLost);
         }
-        if let Err(e) = self.open(old.mode, now) {
+        // Nobody knows how loud they are at the next one.
+        self.near = Near::default();
+        if let Err(e) = self.open(old.mode, old.asked, now) {
             return self.fail(&e);
         }
         if let Some(listening) = &mut self.listening {
@@ -838,7 +904,7 @@ impl Engine {
         }
     }
 
-    fn open(&mut self, mode: Mode, now: Instant) -> Result<(), VoiceError> {
+    fn open(&mut self, mode: Mode, asked: bool, now: Instant) -> Result<(), VoiceError> {
         let format = self.open_input(false)?;
         if let Some(own) = &mut self.own {
             own.forget();
@@ -847,7 +913,10 @@ impl Engine {
         // The microphone is live from here on, whatever happens next.
         self.show_mic();
         let front = FrontEnd::new(format, std::mem::take(&mut self.way))?;
-        self.listening = Some(self.listening(mode, front, now));
+        self.listening = Some(Listening {
+            asked,
+            ..self.listening(mode, front, now)
+        });
         Ok(())
     }
 
@@ -855,6 +924,7 @@ impl Engine {
         Listening {
             mode,
             is_called: false,
+            asked: false,
             front,
             gate: Hysteresis::default(),
             endpoint: Endpoint::new(self.config.endpoint.clone()),
@@ -1016,8 +1086,15 @@ impl Engine {
                 }
                 Some(Update::Done(text)) if turn.finished.is_some() => {
                     let (expect, had_text) = (turn.expect, !turn.heard.is_empty());
-                    self.turns.pop_front();
                     let text = text.trim();
+                    // Some requests are written down only once they are over.
+                    if let Some(listening) = &mut self.listening
+                        && turn.asked
+                        && !text.is_empty()
+                    {
+                        listening.asked = false;
+                    }
+                    self.turns.pop_front();
                     match expect {
                         Expect::Noise => {
                             self.tell_failure(VoiceFailure::NothingHeard, &told::nothing_heard())

@@ -34,6 +34,8 @@ export interface State {
   microphone: boolean;
   /** Only for Tip's name. Nobody is listened to beyond that. */
   forName: boolean;
+  /** The microphone is closed for as long as the Mac plays something aloud. */
+  playing: boolean;
   waits: Wait[];
   /** The words of the newest wait, while they are shown. */
   armed: string | null;
@@ -46,7 +48,7 @@ export interface State {
 
 export const START: State = {
   phase: "resting", epoch: 0, committed: "", tentative: "", doing: "", said: "", steps: [],
-  headsUp: null, approval: null, question: null, finished: null, waves: false, problem: null, blocked: null, handOff: null, lost: "", amid: false, microphone: false, forName: false,
+  headsUp: null, approval: null, question: null, finished: null, waves: false, problem: null, blocked: null, handOff: null, lost: "", amid: false, microphone: false, forName: false, playing: false,
   waits: [], armed: null, drawing: false, lesson: false, yourTurn: null, learning: null, offer: null,
 };
 
@@ -61,8 +63,8 @@ export function reduce(state: State, event: UiEvent): State {
       const next = { ...state, phase: event.phase, epoch: event.epoch };
       const fresh = event.phase !== state.phase || event.epoch !== state.epoch;
       // Facts of their own, whatever Tip is doing.
-      const { microphone, forName, waits, drawing } = state;
-      const facts = { microphone, forName, waits, drawing };
+      const { microphone, forName, playing, waits, drawing } = state;
+      const facts = { microphone, forName, playing, waits, drawing };
       const amid = WORK.has(state.phase);
       if (event.phase === "resting") return { ...START, epoch: event.epoch, ...facts };
       if (event.phase === "listening" && fresh) {
@@ -134,6 +136,8 @@ export function reduce(state: State, event: UiEvent): State {
       return { ...state, offer: { id: event.id, text: event.text } };
     case "happened":
       return { ...state, committed: event.request, tentative: "", steps: [], finished: null, armed: null };
+    case "playing":
+      return { ...state, playing: event.on };
     case "name_watch":
       return { ...state, forName: event.on };
     // Shown in the main window.
@@ -167,6 +171,10 @@ export function viewOf(state: State, reads = false): View | null {
     case "stuck": return state.problem || state.blocked || state.finished ? "stuck" : null;
   }
 }
+
+/** Whether he listens, for whoever looks at the notch. Nothing if they type anyway. */
+export type Ear = "open" | "shut" | null;
+export const earOf = (state: State): Ear => (state.microphone && !state.forName ? "open" : state.playing ? "shut" : null);
 
 const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
 

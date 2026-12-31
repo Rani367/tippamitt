@@ -4,13 +4,17 @@
 use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
     AudioObjectPropertyAddress, AudioObjectPropertyScope, AudioObjectPropertySelector,
-    kAudioDevicePropertyDeviceUID, kAudioDevicePropertyStreams, kAudioDevicePropertyTransportType,
+    kAudioDevicePropertyDataSource, kAudioDevicePropertyDeviceUID, kAudioDevicePropertyMute,
+    kAudioDevicePropertyStreams, kAudioDevicePropertyTransportType,
     kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
     kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeUSB,
-    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices,
-    kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput, kAudioObjectSystemObject,
+    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioHardwarePropertyDevices, kAudioHardwarePropertyProcessObjectList,
+    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
+    kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
     kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningInput,
+    kAudioProcessPropertyIsRunningOutput, kAudioStreamPropertyTerminalType,
+    kAudioStreamTerminalTypeHeadphones,
 };
 use objc2_core_foundation::{CFRetained, CFString};
 use std::ffi::c_void;
@@ -72,12 +76,16 @@ unsafe fn read(
 }
 
 fn number(object: AudioObjectID, selector: AudioObjectPropertySelector) -> Option<u32> {
+    number_of(object, address(selector, kAudioObjectPropertyScopeGlobal))
+}
+
+fn number_of(object: AudioObjectID, at: AudioObjectPropertyAddress) -> Option<u32> {
     let mut value = 0_u32;
     // SAFETY: room for one number, which is what these properties hold.
     let read = unsafe {
         read(
             object,
-            address(selector, kAudioObjectPropertyScopeGlobal),
+            at,
             NonNull::from(&mut value).cast(),
             size_of::<u32>() as u32,
         )
@@ -86,15 +94,18 @@ fn number(object: AudioObjectID, selector: AudioObjectPropertySelector) -> Optio
 }
 
 fn objects(selector: AudioObjectPropertySelector) -> Vec<AudioObjectID> {
-    let at = address(selector, kAudioObjectPropertyScopeGlobal);
+    objects_of(SYSTEM, address(selector, kAudioObjectPropertyScopeGlobal))
+}
+
+fn objects_of(object: AudioObjectID, at: AudioObjectPropertyAddress) -> Vec<AudioObjectID> {
     let one = size_of::<AudioObjectID>();
-    let Some(bytes) = size(SYSTEM, at) else {
+    let Some(bytes) = size(object, at) else {
         return Vec::new();
     };
     let mut all: Vec<AudioObjectID> = vec![0; bytes as usize / one];
     let room = (all.len() * one) as u32;
     // SAFETY: the list has that much room, and any bytes are valid numbers.
-    let read = unsafe { read(SYSTEM, at, NonNull::from(all.as_mut_slice()).cast(), room) };
+    let read = unsafe { read(object, at, NonNull::from(all.as_mut_slice()).cast(), room) };
     // It may have become shorter in between.
     all.truncate(read.unwrap_or(0) as usize / one);
     all
@@ -181,6 +192,39 @@ pub fn microphone_users() -> Vec<String> {
         .collect()
 }
 
+/// Whether another app than `own` plays something that the microphone can hear: a film, music, or somebody in a call. Not
+/// with headphones, and not while the sound is off. An app that only keeps a loudspeaker open counts as well, because
+/// nobody but the app knows.
+pub fn others_play_aloud(own: &str) -> bool {
+    let speaker = number(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|id| *id != 0);
+    speaker.is_some_and(is_in_the_room)
+        && objects(kAudioHardwarePropertyProcessObjectList)
+            .into_iter()
+            .filter(|p| number(*p, kAudioProcessPropertyIsRunningOutput).is_some_and(|n| n != 0))
+            .filter_map(|p| text(p, kAudioProcessPropertyBundleID))
+            .any(|id| !id.is_empty() && id != own)
+}
+
+fn is_in_the_room(device: AudioObjectID) -> bool {
+    let of = |selector| address(selector, kAudioObjectPropertyScopeOutput);
+    let is_muted = number_of(device, of(kAudioDevicePropertyMute)).is_some_and(|n| n != 0);
+    let source = number_of(device, of(kAudioDevicePropertyDataSource));
+    let streams = objects_of(device, of(kAudioDevicePropertyStreams));
+    let ends = streams
+        .iter()
+        .filter_map(|s| number(*s, kAudioStreamPropertyTerminalType));
+    !is_muted && !are_on_the_ears(source, ends)
+}
+
+/// In doubt it is a loudspeaker. Some Bluetooth headphones do not say what they are.
+fn are_on_the_ears(source: Option<u32>, mut ends: impl Iterator<Item = u32>) -> bool {
+    const PLUGGED_IN: u32 = u32::from_be_bytes(*b"hdpn");
+    /// As USB numbers them: headphones, one with a display, and headsets.
+    const USB: [u32; 4] = [0x0302, 0x0303, 0x0402, 0x0404];
+    source == Some(PLUGGED_IN)
+        || ends.any(|end| end == kAudioStreamTerminalTypeHeadphones || USB.contains(&end))
+}
+
 /// The screen is locked or asleep.
 pub fn is_locked() -> bool {
     sky_is_locked()
@@ -214,9 +258,20 @@ mod tests {
     }
 
     #[test]
+    fn a_film_on_headphones_does_not_reach_the_microphone() {
+        let four = |c: &[u8; 4]| u32::from_be_bytes(*c);
+        let ears = |source, ends: &[u32]| are_on_the_ears(source, ends.iter().copied());
+        assert!(!ears(Some(four(b"ispk")), &[0x0301]), "the Mac’s own");
+        assert!(!ears(None, &[four(b"spkr")]) && !ears(None, &[]));
+        assert!(ears(Some(four(b"hdpn")), &[0x0301]), "in the socket");
+        assert!(ears(None, &[four(b"hdph")]) && ears(None, &[0x0402]));
+    }
+
+    #[test]
     fn asking_core_audio_opens_nothing() {
         let before = microphone_users();
         let _ = (has_quiet_microphone(), is_locked(), saves_power());
+        let _ = others_play_aloud("");
         assert!(before.iter().all(|id| !id.is_empty()));
         assert_eq!(number(0xFFFF_FFFF, kAudioDevicePropertyTransportType), None);
         assert_eq!(text(0xFFFF_FFFF, kAudioDevicePropertyDeviceUID), None);

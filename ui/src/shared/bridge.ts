@@ -70,6 +70,8 @@ export type UiEvent =
   | { type: "learning"; steps: number; last: string }
   /** Something worth remembering, in the person's own words. It goes when the result goes. */
   | { type: "offer"; id: string; text: string }
+  /** The microphone would be open, and stays closed because the Mac plays something aloud. It opens afterwards, or when somebody presses for it. A fact of its own. */
+  | { type: "playing"; on: boolean }
   /** The microphone is open for Tip's name and nothing else. A fact of its own. */
   | { type: "name_watch"; on: boolean; off: NameOff | null };
 

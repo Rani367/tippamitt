@@ -76,6 +76,8 @@ pub struct System {
     pub settings: Mutex<Vec<PermissionKind>>,
     /// Somebody watches a film.
     pub film: AtomicBool,
+    /// Another app plays it aloud.
+    pub sound: AtomicBool,
     /// How many wishes there are that the display stays on.
     awake: Arc<AtomicUsize>,
 }
@@ -102,6 +104,7 @@ impl System {
             requested: Mutex::default(),
             settings: Mutex::default(),
             film: AtomicBool::new(false),
+            sound: AtomicBool::new(false),
             awake: Arc::default(),
         }
     }
@@ -144,6 +147,9 @@ impl agent::Mac for System {
     }
     fn keeps_display_awake(&self) -> bool {
         self.film.load(SeqCst)
+    }
+    fn plays_aloud(&self) -> bool {
+        self.sound.load(SeqCst)
     }
     fn stay_awake(&self) -> Option<Watch> {
         self.awake.fetch_add(1, SeqCst);
@@ -714,6 +720,9 @@ impl Stage {
     }
     pub fn always(&self, f: impl Fn(&str) -> String + Send + 'static) {
         *self.script.always.lock().unwrap() = Some(Box::new(f));
+    }
+    pub fn journal(&self) -> String {
+        self.agent.journal()
     }
     pub fn asked(&self) -> usize {
         self.script.asked.lock().unwrap().len()

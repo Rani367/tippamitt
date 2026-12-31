@@ -3,6 +3,7 @@
 use super::{
     Outcome, Session,
     act::{Ran, aim_at, as_shown, label, name_shown},
+    ear::Awaits,
     hear::Hearing,
     input::{Inbound, Interrupt},
     turn::{End, Log},
@@ -485,6 +486,9 @@ impl Session {
             tokio::select! {
                 biased;
                 input = self.inputs.recv() => {
+                    let Some(input) = self.receive(input, Awaits::Nothing) else {
+                        continue;
+                    };
                     if let Some(theirs) = self.hear_in_lesson(input, &turn)? {
                         return Ok(theirs);
                     }
@@ -502,6 +506,11 @@ impl Session {
                     continue;
                 }
                 _ = tick.tick() => {}
+            }
+            match self.check_ear() {
+                // "Wait" is what a lesson does anyway.
+                Err(Interrupt::Held) => self.renew()?,
+                heard => heard?,
             }
             // They are supposed to have their hands on the Mac, so only a stop counts.
             if let Err(e) = self.world.guard.check(self.epoch)

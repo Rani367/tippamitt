@@ -93,7 +93,7 @@ impl Way {
     }
 }
 
-fn power(block: &[f32]) -> f32 {
+pub(super) fn power(block: &[f32]) -> f32 {
     block.iter().map(|s| s * s).sum::<f32>() / block.len() as f32
 }
 

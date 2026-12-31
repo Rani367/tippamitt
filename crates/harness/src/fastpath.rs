@@ -69,6 +69,16 @@ const STOP: &[&str] = &[
     "stop it",
     "stop that",
     "stop now",
+    "stop it now",
+    "stop doing that",
+    "stop doing this",
+    "stop what youre doing",
+    "stop everything",
+    "stop the task",
+    "stop working",
+    "stop typing",
+    "stop clicking",
+    "stop scrolling",
     "cancel",
     "cancel that",
     "cancel it",
@@ -161,8 +171,12 @@ const PAUSE: &[&str] = &[
     "wait",
     "wait a second",
     "wait a moment",
+    "wait a minute",
+    "wait a sec",
     "hold on",
+    "hold on a second",
     "hang on",
+    "hang on a second",
     "pause",
     "espera",
     "un momento",
@@ -302,14 +316,16 @@ pub(crate) fn plain(s: &str) -> String {
 /// "Stop", "wait" and "continue" on their own, in any state.
 pub fn control(words: &str) -> Option<Control> {
     let w = plain(words);
-    let w = bare(&w);
-    // "Stop stop stop" is still a stop.
-    let first = w.split(' ').next().unwrap_or_default();
-    let w = if w.split(' ').all(|t| t == first) {
-        first
-    } else {
-        w
-    };
+    let mut w = bare(&w);
+    // "Stop stop stop" is still a stop, and so is "no no, stop it, stop it".
+    while let Some(rest) = w.strip_prefix("no ") {
+        w = rest;
+    }
+    let all: Vec<&str> = w.split(' ').collect();
+    let is_row =
+        |of: &usize| all.len().is_multiple_of(*of) && all.chunks(*of).all(|c| c == &all[..*of]);
+    let once = (1..=all.len()).find(is_row).map(|of| all[..of].join(" "));
+    let w = once.as_deref().unwrap_or(w);
     if STOP.contains(&w) {
         Some(Control::Stop)
     } else if PAUSE.contains(&w) {

@@ -17,6 +17,7 @@ mod dev;
 mod director;
 #[cfg(feature = "parakeet")]
 mod ears;
+mod film;
 mod library;
 mod mac;
 mod memory;
@@ -63,6 +64,7 @@ use control::{Board, Control, Liveness, Placed};
 use cues::{Cues, Do, Told};
 use director::Director;
 use engine::{Catalogue, Downloader, download::DownloadError};
+use film::Film;
 use harness::World;
 use library::Library;
 use memory::MemoryWatch;
@@ -168,6 +170,7 @@ pub struct Agent {
 struct Desk {
     director: Director,
     talk: Talk,
+    film: Film,
     writing: Writing,
     /// The tour is open: words are shown and lead to nothing.
     practice: bool,
@@ -371,6 +374,11 @@ impl Core {
                 }
                 if matches!(phase, Phase::Resting | Phase::Listening) {
                     self.forget_what_came(desk);
+                }
+                if *phase == Phase::Listening {
+                    // Only now is it known that somebody speaks to him, and not just anybody in the room.
+                    self.hushed.fetch_add(1, Ordering::SeqCst);
+                    self.with_voice(VoiceSession::hush);
                 }
                 if *phase == Phase::Resting {
                     desk.is_lesson = false;
@@ -1014,6 +1022,7 @@ impl Backend for Agent {
             desk: Mutex::new(Desk {
                 director: Director::default(),
                 talk: Talk::default(),
+                film: Film::default(),
                 writing: Writing::default(),
                 practice: false,
                 retry: Retry::Nothing,

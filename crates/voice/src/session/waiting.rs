@@ -294,7 +294,7 @@ impl Engine {
             sound: rest.clone(),
             clean: rest,
         };
-        listening.is_called = true;
+        (listening.is_called, listening.asked) = (true, true);
         self.listening = Some(listening);
         if let Err(e) = self.digest(now) {
             self.fail(&e);

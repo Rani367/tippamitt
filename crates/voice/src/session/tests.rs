@@ -807,7 +807,7 @@ fn a_noise_without_words_says_nothing() {
 }
 
 #[test]
-fn speaking_over_the_app_fades_it_and_starts_a_turn() {
+fn speaking_over_the_app_starts_a_turn_and_leaves_it_to_others_to_silence_it() {
     let mut rig = Rig::new(&["wait", "stop"]);
     rig.start(Mode::HandsFree);
     rig.quiet(300);
@@ -815,19 +815,18 @@ fn speaking_over_the_app_fades_it_and_starts_a_turn() {
     rig.quiet(500);
     rig.speak(120);
     rig.quiet(300);
-    assert!(
-        rig.get(|w| w.talking && w.fades.is_empty()),
-        "a cough must not interrupt"
-    );
+    assert_eq!(rig.get(|w| w.utterances), 0, "a cough is no turn");
 
     rig.take_events();
     rig.speak(500);
+    // It may be a television. What the words mean is not for this crate to say.
+    assert!(rig.get(|w| w.talking && w.fades.is_empty()));
+    rig.engine.hush();
     assert_eq!(rig.get(|w| w.fades.clone()), [Duration::from_millis(30)]);
     rig.engine.say("Talking over the person.", None);
     assert_eq!(rig.get(|w| w.said.len()), 1);
     rig.quiet(1_000);
     let events = rig.take_events();
-    assert_eq!(events[0], VoiceEvent::BargeIn);
     assert_eq!(
         events.last(),
         Some(&last("wait stop")),
@@ -864,10 +863,7 @@ fn the_apps_own_voice_is_not_an_interruption() {
         rig.set(|w| w.echo = block);
         rig.step(heard);
     }
-    assert!(
-        rig.get(|w| w.fades.is_empty()),
-        "the app interrupted itself"
-    );
+    assert_eq!(rig.get(|w| w.utterances), 0, "the app heard itself");
     // The person can still be heard over it.
     for _ in 0..80 {
         let block: Vec<f32> = (0..STEP).map(|_| 0.05 * noise()).collect();
@@ -882,7 +878,82 @@ fn the_apps_own_voice_is_not_an_interruption() {
         rig.set(|w| w.echo = block);
         rig.step(heard);
     }
-    assert_eq!(rig.get(|w| w.fades.len()), 1);
+    assert_eq!(rig.get(|w| w.utterances), 1);
+}
+
+/// A television next door, once the person has said something.
+#[test]
+fn others_who_talk_all_the_time_are_left_out_and_the_person_is_not() {
+    let mut rig = Rig::new(&["one", "two", "three"]);
+    rig.start(Mode::HandsFree);
+    rig.speak(700);
+    rig.quiet(2_000);
+    assert_eq!(rig.get(|w| w.utterances), 1);
+    let far = |rig: &mut Rig, times: usize| {
+        for _ in 0..times {
+            let sound: Vec<f32> = voice(rig.phase).iter().map(|s| 0.25 * s).collect();
+            rig.phase += STEP;
+            rig.step(sound);
+        }
+    };
+    far(&mut rig, 1_200);
+    let before = rig.get(|w| w.utterances);
+    assert_eq!(before, 2, "for the first seconds nobody can tell");
+    rig.take_events();
+    rig.set(|w| w.fed.clear());
+    rig.speak(300);
+    far(&mut rig, 150);
+    assert_eq!(rig.get(|w| w.utterances), before + 1);
+    let events = rig.take_events();
+    assert!(
+        matches!(events.last(), Some(VoiceEvent::Final { .. })),
+        "their pause is a pause although the others go on: {events:?}"
+    );
+    let fed = rig.get(|w| w.fed.len());
+    assert!(fed < RATE as usize * 2, "little of the others: {fed}");
+}
+
+/// A second person at the other end of the room, who presses the shortcut on the keyboard.
+#[test]
+fn whoever_presses_is_heard_from_anywhere_although_the_microphone_was_open() {
+    let mut rig = Rig::new(&["one", "two", "three", "four"]);
+    rig.start(Mode::HandsFree);
+    rig.speak(700);
+    rig.quiet(2_000);
+    let far = |rig: &mut Rig, times: usize| {
+        for _ in 0..times {
+            let sound: Vec<f32> = voice(rig.phase).iter().map(|s| 0.25 * s).collect();
+            rig.phase += STEP;
+            rig.step(sound);
+        }
+    };
+    far(&mut rig, 1_200);
+    rig.quiet(2_000);
+    let before = rig.get(|w| w.utterances);
+    far(&mut rig, 100);
+    assert_eq!(rig.get(|w| w.utterances), before, "somebody else");
+    rig.quiet(1_000);
+    rig.start(Mode::HandsFree);
+    far(&mut rig, 100);
+    rig.quiet(2_000);
+    assert_eq!(rig.get(|w| w.utterances), before + 1);
+}
+
+/// Nobody has asked for it, so nobody has to say it again.
+#[test]
+fn endless_talk_in_the_room_is_no_request_that_was_too_long() {
+    let mut config = SessionConfig::default();
+    config.endpoint.longest = Duration::from_secs(4);
+    let mut rig = Rig::with(&["on", "and", "on"], config);
+    rig.engine.join(Mode::HandsFree, rig.now);
+    rig.speak(10_000);
+    assert!(rig.is_open());
+    let events = rig.take_events();
+    assert!(!events.iter().any(is_failure), "{events:?}");
+    assert!(rig.get(|w| w.utterances) >= 2);
+    // He does not wait for the end of it either.
+    rig.engine.say("Sending to Sam.", None);
+    assert_eq!(rig.get(|w| w.said.len()), 1);
 }
 
 #[test]
@@ -1688,7 +1759,8 @@ fn the_apps_own_words_are_not_a_request() {
             .any(|e| matches!(e, VoiceEvent::Final { .. } | VoiceEvent::Paused { .. })),
         "{events:?}"
     );
-    // The same words from the person, once it is quiet, are theirs.
+    // The same words from the person, once he has finished, are theirs.
+    rig.set(|w| w.talking = false);
     rig.quiet(1_000);
     rig.speak(1_100);
     rig.quiet(1_500);

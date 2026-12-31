@@ -2,6 +2,7 @@
 
 mod engine;
 mod front;
+mod near;
 mod own;
 #[cfg(test)]
 mod tests;

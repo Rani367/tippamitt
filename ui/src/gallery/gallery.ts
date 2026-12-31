@@ -188,13 +188,18 @@ const WRITERS: Shown[] = [
 ];
 
 /** The last one: the pointer rests on it. */
-type Shown = [string, Phase | "heads_up", TaskScene, ((companion: Companion) => void)?, boolean?];
+type Shown = [string, Phase | "heads_up", TaskScene, ((companion: Companion, agent: MockAgent) => void)?, boolean?];
+/** The microphone is open, or stays closed for a film. */
+const hears = (open: boolean) => (_: Companion, agent: MockAgent): void => agent.events.emit(open ? { type: "microphone", open } : { type: "playing", on: true });
 const COMPANIONS: Shown[] = [
   ["Listening", "listening", "move"],
   ["Listening, a long request", "listening", "long"],
   ["Typing instead", "listening", "reply", write("Tell Sam that Friday works")],
   ["Thinking", "thinking", "move"],
   ["Driving", "driving", "move"],
+  ["Driving, while he listens", "driving", "move", hears(true)],
+  ["Driving, while a film plays", "driving", "move", hears(false)],
+  ["Thinking, while a film plays", "thinking", "move", hears(false)],
   ["Driving, pointed at", "driving", "move", undefined, true],
   ["A heads-up", "heads_up", "reply"],
   ["A longer one", "heads_up", "long"],
@@ -205,6 +210,8 @@ const COMPANIONS: Shown[] = [
   ["A question", "asking", "question"],
   ["Paused", "yielded", "held"],
   ["Done and checked", "done", "move"],
+  ["Done, while a film plays", "done", "move", hears(false)],
+  ["A question, while a film plays", "asking", "question", hears(false)],
   ["Done, not checked", "done", "reply"],
   ["A long answer", "done", "answer"],
   ["Stuck, with a fix", "stuck", "stuck"],
@@ -217,7 +224,7 @@ const COMPANIONS: Shown[] = [
 ];
 
 await section("companion", "The companion", "Every state on a light and a dark desktop, with a notch and once without.", (into) => {
-  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion) => void, off = false, isPointedAt = false): void => {
+  const make = (kind: "light" | "dark", name: string, phase: Phase | "heads_up", scene: TaskScene, notch = true, after?: (companion: Companion, agent: MockAgent) => void, off = false, isPointedAt = false): void => {
     const agent = new MockAgent(scene, 1, undefined, () => off);
     if (phase === "heads_up") agent.holdHeadsUp(scene);
     else agent.hold(phase, scene);
@@ -230,7 +237,7 @@ await section("companion", "The companion", "Every state on a light and a dark d
     // It rests there for as long as it takes to grow.
     if (isPointedAt) setTimeout(() => point(true), 1000);
     pending.push(() => {
-      after?.(companion);
+      after?.(companion, agent);
       clock.advance(1500);
       for (const animation of desk.getAnimations({ subtree: true })) {
         // A line that runs down is shown on its way.

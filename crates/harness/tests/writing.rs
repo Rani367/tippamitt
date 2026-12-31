@@ -380,7 +380,7 @@ async fn a_story_goes_on_after_the_person_said_something() {
         ])
     });
     rig.handle.voice(contract::voice::VoiceEvent::Final {
-        text: "oh that is nice".into(),
+        text: "Oh, Tip, that is nice.".into(),
     });
     rig.finished().await;
     let page = page(&rig);

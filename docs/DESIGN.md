@@ -89,7 +89,9 @@ Main window, 1080 x 720, left aligned:
 
 ## Listening
 
-Hands-free is on by default. One press of the shortcut opens the microphone. It stays open for the next request, and closes when Tip leaves the screen, after half a minute of silence, or when somebody types. While it is open, Tip is on screen and the result says "I’m still listening." With "Keep listening" turned off, a second press ends the request. Whoever holds the shortcut is listened to for as long as they hold it, whatever the setting and however long they pause, unless the microphone is off. Tip's name opens the microphone just like the shortcut.
+Hands-free is on by default. One press of the shortcut opens the microphone. It stays open for the next request, and closes when Tip leaves the screen, after half a minute of silence, or when somebody types. While it is open, Tip is on screen and the result says "I’m still listening." While he works, a small microphone stands in front of what he is doing for as long as it is open, and words count only if they are for him: "stop", "wait", his name, or what he should do differently. Where others are talking as well he is stricter, and his name in front makes anything count. With "Keep listening" turned off, a second press ends the request. Whoever holds the shortcut is listened to for as long as they hold it, whatever the setting and however long they pause, unless the microphone is off. Tip's name opens the microphone just like the shortcut.
+
+**While the Mac plays something aloud, he does not listen by himself.** A film would talk to him all the time. The small microphone has a line through it then, and the field below a question or a result says "I’m not listening while this plays." The shortcut and the button open it as ever, Escape twice and "Stop" stop him, and afterwards it opens by itself. With headphones nothing changes.
 
 ## The field and the microphone
 

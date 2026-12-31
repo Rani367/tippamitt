@@ -360,9 +360,10 @@ fn a_session_uses_each_model_while_its_file_is_there() {
     wait_for(&german, &[Stage::Activity, Stage::Turn]);
 }
 
-/// They take up a gigabyte, and nobody is going to speak.
+/// They take up a gigabyte, so none is loaded for somebody who only types. Whoever types one request may speak the next, and
+/// the button has to work at once, so what is loaded stays until Tip rests.
 #[test]
-fn a_session_lets_go_of_every_model_while_the_person_only_types() {
+fn a_session_loads_no_model_while_the_person_only_types_and_keeps_what_it_has() {
     let Some(real) = models() else { return };
     let folder = Folder::new("typing", &real);
     let hearing = Hearing::new(false);
@@ -383,12 +384,8 @@ fn a_session_lets_go_of_every_model_while_the_person_only_types() {
     turn(true);
     wait_for(&session, &Stage::ALL);
     turn(false);
-    wait_for(&session, &[]);
-    // Off again before anything was loaded.
-    turn(true);
-    turn(false);
-    std::thread::sleep(Duration::from_secs(3));
-    assert_eq!(session.downloaded_stages(), []);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(session.downloaded_stages(), Stage::ALL);
     let left = std::fs::read_dir(&folder.root).unwrap().count();
     assert_eq!(left, 3, "loading leaves nothing behind");
 }

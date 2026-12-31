@@ -168,7 +168,7 @@ impl Core {
         self.brain.wake();
         desk.writing.wants_microphone = false;
         let speaks_up = desk.talk.is_beginning();
-        desk.writing.before = desk.talk.manner();
+        desk.writing.before = desk.talk.manner().or(desk.film.before());
         self.pause(desk);
         if !desk.talk.is_closed() {
             self.close_microphone(desk);

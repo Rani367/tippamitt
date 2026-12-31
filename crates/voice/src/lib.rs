@@ -27,7 +27,9 @@ mod vad;
 mod wake;
 
 pub use capture::{AudioInput, InputFormat, Microphone};
-pub use devices::{has_quiet_microphone, is_locked, microphone_users, saves_power};
+pub use devices::{
+    has_quiet_microphone, is_locked, microphone_users, others_play_aloud, saves_power,
+};
 pub use endpoint::{Decision, EndReason, Endpoint, EndpointConfig, TextTurn, TurnModel};
 pub use error::VoiceError;
 pub use hearing::{Hearing, Leave};

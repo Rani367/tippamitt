@@ -224,6 +224,11 @@ pub enum UiEvent {
         id: String,
         text: String,
     },
+    /// The microphone would be open, and stays closed because the Mac plays something aloud. It opens afterwards, or when
+    /// somebody presses for it. A fact of its own.
+    Playing {
+        on: bool,
+    },
     /// The microphone is open for Tip's name and nothing else. `off` says why not, when it was asked to be. A fact of its
     /// own.
     NameWatch {

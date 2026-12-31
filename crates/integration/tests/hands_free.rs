@@ -10,6 +10,7 @@ use rig::{
     speak, wait,
 };
 use stage::{Stage, r};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use tippamitt_shell::settings::Settings;
 
 fn is_phase(wanted: Phase) -> impl Fn(&UiEvent) -> bool {
@@ -149,4 +150,185 @@ On the last night of October there were twelve, and the twelfth one was counting
     assert!(!events.iter().any(|e| matches!(e, UiEvent::Question { .. })));
     // The next request needs no key.
     assert!(stage.person.lock().unwrap().recording);
+}
+
+// ---- While the Mac plays something ----
+
+/// A task that goes on and on, asked for by voice.
+async fn at_work() -> Stage {
+    let mut stage = Stage::new(
+        |m| _ = m.open("Notes", "List", vec![el("button", "Page 1")]),
+        Settings::default(),
+    );
+    // Every page leads to the next one, so he gets on and never has a reason to ask.
+    let page = AtomicUsize::new(1);
+    stage.mac.on(move |_, m| {
+        m.window().elements[0].name = format!("Page {}", page.fetch_add(1, SeqCst) + 1);
+        None
+    });
+    stage.always(|all| {
+        let shows = |l: &&str| {
+            let l = l.trim_start_matches(['+', '~', ' ']);
+            l.starts_with('r') && l.contains(" button \"Page ")
+        };
+        let line = all.lines().rev().find(shows).unwrap();
+        let page = line.split('"').nth(1).unwrap();
+        steps(&[format!(
+            r#"{{"op":"click","on":"{page}","r":"{}"}}"#,
+            r(all, page)
+        )])
+    });
+    stage.press();
+    stage.recording(true).await;
+    speak(&stage.person, "go through the list").await;
+    stage.until("work", is_phase(Phase::Driving)).await;
+    stage
+}
+
+fn plays(stage: &Stage, on: bool) {
+    stage.system.sound.store(on, SeqCst);
+}
+
+/// It plays, and somebody in it says this. No recogniser has the first words of a film sooner.
+async fn film_says(stage: &Stage, words: &'static str) {
+    plays(stage, true);
+    wait(400).await;
+    speak(&stage.person, words).await;
+}
+
+fn is_playing(wanted: bool) -> impl Fn(&UiEvent) -> bool {
+    move |e| matches!(e, UiEvent::Playing { on } if *on == wanted)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_film_closes_the_microphone_while_he_works_and_he_goes_on() {
+    let mut stage = at_work().await;
+    // A message comes in, which is no film.
+    plays(&stage, true);
+    wait(200).await;
+    plays(&stage, false);
+    wait(700).await;
+    assert!(stage.person.lock().unwrap().recording);
+
+    film_says(&stage, "stop").await;
+    let events = stage.until("a closed microphone", is_playing(true)).await;
+    assert!(!events.iter().any(is_phase(Phase::Listening)));
+    stage.recording(false).await;
+    speak(&stage.person, "no the other one").await;
+    assert!(stage.landed(300).await > 0, "his work goes on");
+    assert!(!stage.person.lock().unwrap().recording);
+
+    // Whoever presses for it is heard as ever.
+    stage.press();
+    stage.recording(true).await;
+    speak(&stage.person, "stop").await;
+    stage.until("the end", is_phase(Phase::Resting)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_the_film_he_listens_again() {
+    let mut stage = at_work().await;
+    plays(&stage, true);
+    stage.until("a closed microphone", is_playing(true)).await;
+    plays(&stage, false);
+    stage.until("the end of the film", is_playing(false)).await;
+    stage.recording(true).await;
+    speak(&stage.person, "stop").await;
+    stage.until("the end", is_phase(Phase::Resting)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_film_begins_no_task_and_answers_no_question() {
+    let mut stage = Stage::new(note, Settings::default());
+    stage.turn(|_| steps(&[op("ask", "question", "Which note?")]));
+    stage.press();
+    stage.recording(true).await;
+    // He opens the video himself, so it plays before he has a question.
+    speak(&stage.person, "write that down").await;
+    plays(&stage, true);
+    stage.until("a question", is_phase(Phase::Asking)).await;
+    film_says(&stage, "the second one").await;
+    wait(1_500).await;
+    assert_eq!(stage.phase(), Phase::Asking, "the film has said that");
+    assert_eq!(stage.asked(), 1);
+    stage.recording(false).await;
+    // An answer after a press is one.
+    stage.turn(|all| {
+        assert!(all.contains("The first one"), "{all}");
+        steps(&[op("ask", "question", "And then?")])
+    });
+    stage.send(UiCommand::Microphone { on: true });
+    stage.recording(true).await;
+    speak(&stage.person, "the first one").await;
+    stage.when("the answer", |s| s.asked() == 2).await;
+
+    let mut stage = Stage::new(note, Settings::default());
+    stage.mac.on(|_, _| {
+        Some(Ok(Effect::Confirmed {
+            detail: "Notes is open".into(),
+        }))
+    });
+    stage.press();
+    stage.recording(true).await;
+    speak(&stage.person, "open notes").await;
+    stage.until("the end", is_end).await;
+    film_says(&stage, "open notes please").await;
+    wait(1_500).await;
+    assert_eq!(stage.phase(), Phase::Done);
+    assert_eq!(stage.mac.inputs(), 1);
+}
+
+/// Tip reads something out, and somebody in the room coughs, talks to somebody else, and then to him.
+#[tokio::test(flavor = "multi_thread")]
+async fn he_falls_silent_for_words_that_are_for_him_and_for_nothing_else() {
+    let mut stage = at_work().await;
+    {
+        let mut person = stage.person.lock().unwrap();
+        (person.listens_on, person.is_told) = (true, true);
+    }
+    speak(&stage.person, "").await;
+    assert!(stage.person.lock().unwrap().is_told, "a cough");
+    speak(&stage.person, "she left the house at nine").await;
+    assert!(stage.person.lock().unwrap().is_told, "{}", stage.journal());
+    speak(&stage.person, "no the other one").await;
+    stage
+        .until("him listening", is_phase(Phase::Listening))
+        .await;
+    stage
+        .when("silence", |s| !s.person.lock().unwrap().is_told)
+        .await;
+}
+
+/// The microphone closes and opens again by itself, and nobody has called him.
+#[tokio::test(flavor = "multi_thread")]
+async fn putting_on_headphones_does_not_stop_his_work() {
+    let mut stage = at_work().await;
+    // Longer than a microphone has to work before it may be changed.
+    wait(1_500).await;
+    let opened = stage.person.lock().unwrap().opened;
+    stage.person.lock().unwrap().changes_microphone = true;
+    stage
+        .when("another microphone", |s| {
+            s.person.lock().unwrap().opened > opened
+        })
+        .await;
+    assert!(stage.landed(400).await > 0, "{}", stage.journal());
+    assert!(!stage.journal().contains("began to speak"));
+    assert!(stage.person.lock().unwrap().recording);
+    speak(&stage.person, "stop").await;
+    stage.until("the end", is_phase(Phase::Resting)).await;
+}
+
+/// They press, and need a while to find the words. The microphone was open anyway.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_press_on_an_open_microphone_waits_for_as_long_as_one_that_opens_it() {
+    let mut stage = at_work().await;
+    stage.press();
+    stage
+        .until("him listening", is_phase(Phase::Listening))
+        .await;
+    wait(9_000).await;
+    assert_eq!(stage.phase(), Phase::Listening, "{}", stage.journal());
+    speak(&stage.person, "stop").await;
+    stage.until("the end", is_phase(Phase::Resting)).await;
 }

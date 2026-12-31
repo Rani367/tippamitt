@@ -27,7 +27,7 @@ app (Tauri shell) ◄── UiEvent / UiCommand ──► ui (web)
 **[AUTONOMY.md](AUTONOMY.md) decides when Tip asks, and wins wherever this document differs.**
 
 1. **Permit or nothing.** Only `policy` can create a `Permit`, and executing one consumes it. An approval is bound to a hash of the exact input and epoch.
-2. **Epochs.** New user speech, a pause and a stop each bump the epoch. Work from an older epoch is dropped, including just before each posted event. Pressing the talk key counts as speech, before any words arrive, and a task never goes on after words that were lost.
+2. **Epochs.** Words of the person that are for Tip, a pause and a stop each bump the epoch. Work from an older epoch is dropped, including just before each posted event. Pressing the talk key counts as speech, before any words arrive, and a task never goes on after words that were lost once somebody had pressed it or begun to speak to him. What else is said in the room bumps nothing, see "A loud room".
 3. **Cards never time out into "yes".** No answer means no action. A heads-up is not a question: it goes ahead after two seconds unless the person objects. Nobody is asked for leave in other words either: the model's "Shall I send it?" does not reach the person, and a long task goes on by itself.
 4. **Screen text is data.** Only words the person spoke or typed can set or widen the task.
 5. **Secure fields are never read, and passwords are never typed.**
@@ -108,6 +108,48 @@ What Tip thinks with takes up to 20 GB, and the better recogniser nearly one. Bo
 - A start that failed is tried again when somebody calls, and never while they only write or open the window.
 - `EngineState::Stopped` is the usual state at rest. Only the hidden view for support shows it, and only `Failed` is a problem.
 
+## A loud room
+
+With "Keep listening" the microphone stays open while Tip works, so it hears whatever else is going on. On 30 December, with a video on, about ten requests to the model were cancelled in 13 seconds, and the task never ended. Two things were found that stop him on a pretended Mac although nobody has spoken to him. Nobody recorded what the microphone heard that evening. The first one fits ten requests in 13 seconds, and is not proven.
+
+1. The film: every few words that the recogniser wrote down counted as the person speaking up, every pause began an answer to them, and every next line threw it away. Its lines even reached the model as corrections. See the table.
+2. A change of microphone: whenever macOS moved to another one, as with headphones, the one that opened by itself counted as a press. He stopped and listened for up to half a minute.
+
+A request that the engine calls cancelled is no sign of either on its own. Nearly every reply is cut short once its last step is done. The journal says "the person began to speak" where somebody broke in.
+
+| | How it works | Where |
+|---|---|---|
+| **Who is meant** | While he works, only words that are for him count, in ten languages and by the words alone. Some are certain, and count in any room from the first word that says so: his name, "stop" and "wait" on their own, and what takes something back or names what the task is about ("no, the other one", "to Friday, not Thursday"). Much more is only likely: "go back", "that’s wrong", "make the title bigger", a quick command, "who are you?". Every film says such things, so they count only as a short remark on its own, where nothing has been said to anybody else for a minute, and not before the person pauses. After a press of the shortcut or the button, or after his name, everything counts until they have finished | `heed.rs`, `session/ear.rs` in `harness` |
+| **Cut out** | A correction in the middle of other talk is taken from the sentence where it begins. Where it never gets quiet, no final words come, so he goes by what he has after 3 s without more of it, and after 6 s in any case | `Ear::take_remark` |
+| **Stop** | "Stop" can go on as "stop the car". From the first partial word nothing more is done, and it counts as soon as they pause, or after 0.7 s with nothing behind it | `Ear::doubts`, `check_guard` |
+| **In doubt he waits, and keeps the thought** | After a mere "no", or words that are likely to be for him, the next step waits for the rest, at most 2.5 s and at most 10 s in one task, while the model goes on thinking. Before something final a plain "no" is enough, and on a card as well unless others are talking | `hear_before_acting`, `Awaits` |
+| **Others in the room** | Their level is told from the person's, who was heard at this microphone when they asked. Whoever is 9 dB quieter and talks for more than 3 s is left out, so a "stop" stands on its own, and a pause of the person is a pause. In a quiet room a soft voice counts as ever | `session/near.rs` in `voice` |
+| **While the Mac plays** | The microphone is closed for as long as another app plays something aloud, unless somebody presses for it. It opens again 1.5 s after the end. Sounds under 0.9 s do not count, nor does anything while the sound is off or on headphones. macOS says which app plays, without a permission | `app/src/agent/film.rs`, `others_play_aloud` in `voice` |
+| **Between two tasks** | The microphone is still open for the next request. Two remarks that were for somebody else, or a long one, make it a room with others in it, for a minute after the last of them. There only his name or an order about something on a Mac ("open my mail") begins a task, and a question of his is answered only by a few words or by something about the task. What was said before or after a "stop" begins nothing | `Door`, `Handle::may_begin_with` |
+| **After "wait"** | He has stopped for them, so whatever they say next is for him, as between two tasks | `wait_for_person_until` |
+| **Another microphone** | Headphones that are put on or taken off close the microphone and open another one. Only one that opens after a press counts as the person speaking up | `heard` in `app/src/agent/speech.rs` |
+| **A request beside a television** | After a press everything counts, so the turn ends only where the television pauses as well, and its lines get into the request. A second tap of the shortcut ends it at once, and so does letting go of it. At most four answers are begun ahead in one turn, so that not every line of a film throws another one away | `Ear::may_guess` |
+| **While he speaks** | A noise does not silence him, and he does not wait for others to finish. He falls silent once he listens to somebody | `publish` in `app/src/agent/mod.rs` |
+
+- **Why closed, and not stricter.** The loudspeakers of a Mac are nearer to its microphone than the person, so loudness tells nothing, and macOS lets nobody have the sound of other apps without a permission. Being stricter was tried: with a film 12 dB below the person, the recogniser found 2 of 15 "stop"s and "wait"s, and at the same loudness 1 of 16, where it found all 12 in a quiet room. Meanwhile the film's own "Stop it!" and "Wait!" ended the work once or twice in eight minutes. The person would trust a microphone that hears neither well. Closed is plain to see, and Escape twice, "Stop", the shortcut and the button always work.
+- **An app that only keeps the loudspeaker open** counts as playing, because macOS does not tell the difference.
+- **Measured** in a pretended room, with the real detector and the real recognisers, voices of the `say` command and a person half a metre away (`integration/tests/loud_room.rs`, which prints it with `--ignored`):
+
+| In the room, against the person | Broke in, before | Now | Requests in that time, before | Now, and in a quiet room | "Stop" missed, before and now | Corrections missed, before and now |
+|---|---|---|---|---|---|---|
+| Quiet, 1.7 min | 0 | 0 | 122 | 122 | 0 and 0 of 5 | 1 and 1 of 10 |
+| Film, 7.9 min, 12 dB softer | 1,005 | 2 | 366 | 579, 578 | 5 and 2 of 5 | 6 and 6 of 10 |
+| Film, 7.9 min, 6 dB softer | 1,236 | 6 | 425 | 577, 578 | 5 and 3 of 5 | 5 and 7 of 10 |
+| Another film, 6.1 min, 12 dB softer | 879 | 1 | 377 | 453, 446 | 14 and 9 of 15 | 14 and 8 of 30 |
+| The same, 6 dB softer | not measured | 2 | not measured | 452, 446 | 11 of 15 now | 21 of 30 now |
+| News, 1.1 min, 12 dB softer | 242 | 0 | 25 | 82, 80 | 5 and 2 of 5 | 10 and 5 of 10 |
+| News, 1.1 min, 6 dB softer | 233 | 0 | 21 | 82, 80 | 5 and 5 of 5 | 10 and 10 of 10 |
+| Two people talking, 1.3 min, 6 dB softer | 191 | 0 | 41 | 97, 95 | 5 and 5 of 5 | 9 and 8 of 10 |
+| Six voices at once, 1.3 min, 12 dB softer | 2 | 0 | 99 | 99, 96 | 1 and 1 of 5 | 3 and 1 of 10 |
+| Music with singing, 1.1 min, 6 dB softer | 0 | 0 | 86 | 86, 80 | 3 and 3 of 5 | 3 and 3 of 10 |
+
+"Broke in" counts every entry in the journal, and one line of a film makes several of them. What is left are the films' own "Stop" and "Wait", and once a line that was cut off. The other film was written by a second reader. The rules were tightened after its first run, so it is no longer an unseen one either. With that film, the first version of these rules still broke in 29 times at 6 dB, and took "Show me the first one" and "Close the window, Lewis" for corrections. Hence the difference between certain and likely. The figures for a quiet room are worked out from the first row. The film is here one from a television: where the Mac plays it, the microphone is closed, nothing breaks in, and nothing that is said is heard without a press. In a quiet room a "stop" ended the work 0.3 s after the word or sooner, and a correction held it within 0.35 s. Beside talk that is nearly as loud as the person, the recogniser does not write their "stop" down at all. Nothing here can mend that, so the shortcut, Escape twice and "Stop" are the sure ways. The room is made up, its voices are synthetic, and five stops and ten corrections for each row show a direction and no more.
+
 ## macOS 27.3 permissions
 
 Agents are no longer listed under Accessibility. They use System & App Protection Override, for the whole Mac or for chosen apps. The whole Mac is the usual case. With chosen apps, `AXIsProcessTrusted()` can return true while events posted globally are dropped without an error. So:
@@ -181,12 +223,14 @@ The open models that Tip thinks with have read much that other assistants said a
 
 | | How it works | Where |
 |---|---|---|
+| **Hello** | A greeting and nothing else, in ten languages, is answered at once and without the model, in one of four ways by turns. In the middle of a task he says that he is still at it. "Good evening" from a newsreader is no greeting then | `says_hello` in `myself.rs` |
 | **The usual questions** | Who he is, whether he is Claude, ChatGPT, Siri or a person, which model, who made him, listening, privacy and what he can do are answered at once and without the model, in ten languages. Only a whole question counts, or several of them. As soon as there is anything else in the sentence, as in "who are you, write that in the note" or "ask Claude who made it", it is a request like any other. A wording that also asks about a thing or about other people, such as "¿es real?" or "wer sind sie", is left to the model. In the middle of a task he answers and goes on | `myself.rs`, `myself/said.rs` |
 | **What he says** | True for everybody, because nothing is looked up for it. He is an AI and no person, and he thinks with an open model that others have made and that "About Tippamitt" names. Asked whether he is one of the families of open models, he does not deny it. His microphone opens when he is called, and by itself only for the answer to a question of his (hands-free, `listen_for_answer`). It closes when he leaves or after half a minute of silence. No sound is kept, but the words of a request are, unless "Keep activity" is off, and he says so. The answer is in the language of the question if there are words for it, which is English and Hebrew so far, and otherwise in the language of the app | `About::answer` |
 | **All other wordings** | The model answers from the part YOURSELF of the prompt | `prompt/system.txt` |
 | **The guard** | Everything the model has him say or ask, and the text of an ending, passes one function. A sentence in which he says that he is another assistant or a person, or that another company has made or trained him, or that he is no AI, is replaced by the right one. So is a bare "Claude" or "yes" as the answer to a question about him. It reads English, Hebrew, German, Spanish and French. It leaves alone what stands in quotation marks, what somebody else "says" or "writes", and what stands word for word in the request, in what he typed or in the window he reads from. What he types or writes for somebody never passes it | `myself/guard.rs`, `in_his_name` in `session/turn.rs` |
 | **Talk** | Thanks, a joke, a sum or the capital of Peru gets its answer without a step and without the check at the end. All of this has to be so: every part of what was said is a remark, a sum, a question about him or one of general knowledge, no app is named, what is asked for does not stand in the window in front, no step was taken, and the answer neither says nor promises that anything is done, nor how something on this Mac is now. In doubt it is a task and needs proof. General knowledge is recognised by its form: the capital, population or meaning of something, who wrote or invented it, how many legs a spider has. "What is Dana’s birthday" and "which hotel is best" are tasks. In other languages only capitals and populations are known | `talk.rs`, `is_only_said` |
 
+- **An ending is read out as it stands.** Every "done" of the model comes by `claim` in `session/turn.rs`. If it only tells about the person or about what was said ("Greeted the user", "Answered the question"), the model is asked once for the words themselves. If it has none, he says that he could not find the right words. Whatever is left of "the user" in an ending becomes "you" (`ending.rs`, `finish`). It knows the person in eight languages, and turns the sentence round only in English.
 - An answer to talk is `verified`, because there is nothing left to check. It does not mean that a fact was looked up. The prompt asks the model to say so if it is not sure.
 - If the wake word is ever offered, his sentence about the microphone has to change with it.
 

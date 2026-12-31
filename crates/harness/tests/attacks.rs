@@ -32,7 +32,7 @@ async fn silence() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_while_the_person_speaks_is_not_undone_by_the_silence_after() {
     let mut rig = busy().await;
-    rig.hear("hmm", false);
+    rig.hear("no, not that one", false);
     rig.phase(Phase::Listening).await;
     rig.mac.live.stop();
     rig.quiet().await;
@@ -44,7 +44,7 @@ async fn a_stop_while_the_person_speaks_is_not_undone_by_the_silence_after() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_takeover_while_the_person_speaks_waits_for_resume() {
     let mut rig = busy().await;
-    rig.hear("hmm", false);
+    rig.hear("no, not that one", false);
     rig.phase(Phase::Listening).await;
     rig.mac.live.take_over();
     rig.quiet().await;
@@ -173,7 +173,7 @@ async fn a_microphone_event_does_not_lift_a_takeover() {
     rig.mac.live.take_over();
     rig.quiet().await;
     let before = rig.mac.inputs();
-    rig.handle.voice(VoiceEvent::BargeIn);
+    rig.handle.voice(VoiceEvent::Resumed);
     rig.hear("", true);
     rig.handle.voice(VoiceEvent::Mic { open: false });
     silence().await;

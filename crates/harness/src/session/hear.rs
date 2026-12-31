@@ -1,7 +1,8 @@
-//! What happens when the person speaks up during a task. Everything stops at once, before any words are known, and the
-//! old request goes on only if it is certain that nothing was said.
+//! What happens when the person speaks up during a task. Whoever presses something is heard out before any words are known.
+//! Otherwise it takes words that are for him, see [`super::ear`]. Then everything stops at once, and the old request goes on
+//! only if it is certain that nothing was said.
 
-use super::{Session, input::Inbound, input::Interrupt};
+use super::{Session, ear::Awaits, input::Inbound, input::Interrupt};
 use crate::fastpath::{Control, control};
 use contract::{
     ui::{Phase, UiCommand, UiEvent},
@@ -45,7 +46,7 @@ impl Hearing {
                 self.said = !(committed.trim().is_empty() && tentative.trim().is_empty());
             }
             Inbound::Voice(VoiceEvent::Paused { text }) => self.said |= !text.trim().is_empty(),
-            Inbound::Voice(VoiceEvent::Resumed | VoiceEvent::BargeIn) => {}
+            Inbound::Voice(VoiceEvent::Resumed) => {}
             _ => return false,
         }
         true
@@ -76,8 +77,12 @@ impl Session {
     pub(super) async fn hear_out(&mut self) -> Result<(), Interrupt> {
         self.phase(Phase::Listening);
         let began = Instant::now();
+        if let Some(words) = self.ear.before_the_pause() {
+            self.think_ahead_of_correction(&words);
+        }
         let result = self.listen().await;
         self.hearing = Hearing::default();
+        self.ear.is_heard_out();
         self.task.waited += began.elapsed();
         if !matches!(result, Err(Interrupt::Words(_))) {
             self.forget_ahead();
@@ -92,14 +97,21 @@ impl Session {
                 .map(|p| tokio::time::Instant::now() + p)
         };
         let mut deadline = limit(&self.hearing);
+        let mut heard_at = Instant::now();
         let mut watch = interval(pace.watch);
         watch.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let verdict = loop {
             let input = tokio::select! {
                 biased;
-                input = self.inputs.recv() => input,
+                input = self.inputs.recv() => match self.receive(input, Awaits::Nothing) {
+                    Some(input) => input,
+                    None => continue,
+                },
                 // Silence may let the task go on, so a stop or takeover must be noticed before it.
                 _ = watch.tick() => match self.check_guard() {
+                    Ok(()) if let Some(words) = self.ear.take_remark(heard_at.elapsed(), pace.remark) => {
+                        Some(Inbound::Voice(VoiceEvent::Final { text: words }))
+                    }
                     Ok(()) if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) => {
                         // Whoever pressed the key meant to say something.
                         break if self.hearing.said || self.hearing.asked {
@@ -135,6 +147,7 @@ impl Session {
                 break verdict;
             }
             if about_speech {
+                heard_at = Instant::now();
                 deadline = limit(&self.hearing);
             }
         };

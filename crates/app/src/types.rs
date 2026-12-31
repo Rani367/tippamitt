@@ -611,6 +611,7 @@ mod tests {
                 last: s(),
             },
             UiEvent::Offer { id: s(), text: s() },
+            UiEvent::Playing { on: true },
             UiEvent::NameWatch {
                 on: false,
                 off: Some(NameOff::Locked),

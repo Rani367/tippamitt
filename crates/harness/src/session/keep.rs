@@ -1,6 +1,6 @@
 //! What outlives a task: notes, routines, and how they come about.
 
-use super::{Outcome, Session, input::Inbound, input::Interrupt, model::now};
+use super::{Outcome, Session, ear::Awaits, input::Inbound, input::Interrupt, model::now};
 use crate::ask::{AskError, ask};
 use crate::fastpath::{Control, control};
 use crate::memory::{self, Heard, LONGEST_NOTE};
@@ -24,7 +24,7 @@ use serde_json::json;
 use tokio::{
     sync::mpsc::unbounded_channel,
     task::JoinSet,
-    time::{MissedTickBehavior, interval, sleep},
+    time::{MissedTickBehavior, interval},
 };
 
 const MOST_NOTES: usize = 200;
@@ -424,7 +424,7 @@ impl Session {
             app: "Tippamitt".into(),
             seconds: time.as_secs_f32(),
         });
-        let objection = self.during(sleep(time)).await.err();
+        let objection = self.count_down(time).await;
         self.send(UiEvent::HeadsUpOver {
             id,
             went_ahead: objection.is_none(),
@@ -887,7 +887,10 @@ impl Session {
         while self.task.record.acts.len() < MOST_SHOWN {
             let input = tokio::select! {
                 biased;
-                input = self.inputs.recv() => input,
+                input = self.inputs.recv() => match self.receive(input, Awaits::Words) {
+                    Some(input) => input,
+                    None => continue,
+                },
                 Some(deed) = deeds.recv() => {
                     self.take_down(&deed);
                     continue;

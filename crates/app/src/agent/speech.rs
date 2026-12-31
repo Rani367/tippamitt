@@ -48,6 +48,12 @@ pub struct Manner {
     single: bool,
 }
 
+/// The microphone stays open for whatever comes next.
+const HANDS_FREE: Manner = Manner {
+    mode: Mode::HandsFree,
+    single: false,
+};
+
 /// One time of listening, from the wish for it to its end.
 #[derive(Debug)]
 pub struct Talk {
@@ -58,6 +64,8 @@ pub struct Talk {
     single: bool,
     /// Tip opened the microphone by itself, which is not the person speaking up.
     unasked: bool,
+    /// The person has asked to be heard, and has not said it yet.
+    pressed: bool,
     /// It began with the talk key, which may still be down.
     by_key: bool,
     /// The harness knows that the person has begun the next request.
@@ -80,6 +88,7 @@ impl Default for Talk {
             mode: Mode::PushToTalk,
             single: false,
             unasked: false,
+            pressed: false,
             by_key: false,
             announced: false,
             deaf: false,
@@ -93,6 +102,15 @@ impl Default for Talk {
 impl Talk {
     pub fn is_closed(&self) -> bool {
         self.stage == Stage::Closed
+    }
+
+    pub fn is_pressed(&self) -> bool {
+        self.pressed
+    }
+
+    /// As [`Self::manner`], once it is really open.
+    pub fn manner_if_open(&self) -> Option<Manner> {
+        self.manner().filter(|_| self.stage == Stage::Open)
     }
 
     /// The person has just asked to be heard, and the rest of the app may not know it yet.
@@ -147,7 +165,19 @@ impl Talk {
         (self.stage, self.mode) = (Stage::Open, Mode::HandsFree);
         (self.single, self.unasked, self.deaf) = (!hands_free, false, false);
         (self.by_key, self.is_ending, self.is_owed) = (false, false, false);
+        self.pressed = true;
         true
+    }
+}
+
+fn words_of(event: &VoiceEvent) -> Option<String> {
+    match event {
+        VoiceEvent::Partial {
+            committed,
+            tentative,
+        } => Some(format!("{committed}{tentative}")),
+        VoiceEvent::Final { text } => Some(text.clone()),
+        _ => None,
     }
 }
 
@@ -179,7 +209,7 @@ impl Core {
             Mode::HandsFree
         };
         desk.talk.single = !key && (!hands_free || desk.practice);
-        desk.talk.unasked = false;
+        (desk.talk.unasked, desk.talk.pressed) = (false, true);
         desk.talk.by_key = from == Origin::Shortcut;
         // Whoever presses the key wants to speak at once, and the microphone never waits for a sound. The hollow is the
         // answer. After a click there is time for one.
@@ -195,29 +225,35 @@ impl Core {
     /// In hands-free mode a question can be answered by simply speaking, also after a long task.
     pub(super) fn listen_for_answer(self: &Arc<Self>, desk: &mut Desk) {
         let hands_free = lock(&self.settings).hands_free && self.hearing.may_open();
-        if hands_free && desk.by_voice && !desk.practice && desk.talk.may_open_for_answer() {
-            self.listen_beside(desk);
+        if hands_free
+            && desk.by_voice
+            && !desk.practice
+            && desk.talk.may_open_for_answer()
+            && !self.waits_for_film(desk, HANDS_FREE)
+        {
+            self.listen_again(desk, HANDS_FREE, true);
         }
     }
 
-    /// Opens the microphone while something stands open that must not go for it, such as a question.
+    /// They have pressed the microphone button while something stands open that must not go for it, such as a question.
     pub(super) fn listen_beside(self: &Arc<Self>, desk: &mut Desk) {
-        let hands_free = lock(&self.settings).hands_free;
+        let single = !lock(&self.settings).hands_free;
         self.listen_again(
             desk,
             Manner {
-                mode: Mode::HandsFree,
-                single: !hands_free,
+                single,
+                ..HANDS_FREE
             },
             true,
         );
+        desk.talk.pressed = true;
     }
 
     /// Nobody has pressed the talk key for it. The sound of a question is one that an open microphone may hear. `unasked`:
     /// something stands open or goes on, and would not if the harness took this for them speaking up.
     pub(super) fn listen_again(self: &Arc<Self>, desk: &mut Desk, manner: Manner, unasked: bool) {
         (desk.talk.mode, desk.talk.single) = (manner.mode, manner.single);
-        desk.talk.unasked = unasked;
+        (desk.talk.unasked, desk.talk.pressed) = (unasked, !unasked);
         desk.talk.by_key = false;
         self.open_microphone(desk, Instant::now());
     }
@@ -227,7 +263,9 @@ impl Core {
         desk.talk.number += 1;
         desk.talk.stage = Stage::Opening { finish: false };
         (desk.talk.is_ending, desk.talk.is_owed) = (false, false);
+        self.forget_film(desk);
         self.follow_work(desk);
+        self.watch_film(desk);
         let number = desk.talk.number;
         self.sounds.ear(Ear::Opening);
         let core = self.clone();
@@ -260,6 +298,7 @@ impl Core {
         }
         desk.talk.stage = Stage::Open;
         let (words, mode, unasked) = (desk.words.clone(), desk.talk.mode, desk.talk.unasked);
+        let was_open = self.mic.load(Ordering::SeqCst);
         let started = self.with_voice(|voice| {
             voice.set_vocabulary(words)?;
             if unasked {
@@ -272,6 +311,10 @@ impl Core {
         });
         if started {
             self.leave_with_tip(&desk);
+            if was_open && !unasked && !desk.practice {
+                // Nothing opens now that could tell the harness that they are being heard.
+                self.harness.voice(VoiceEvent::Mic { open: true });
+            }
         }
         if !started {
             drop(desk);
@@ -429,11 +472,21 @@ impl Core {
                 | VoiceEvent::Partial { .. }
                 | VoiceEvent::Paused { .. }
                 | VoiceEvent::Resumed
-                | VoiceEvent::BargeIn
                 | VoiceEvent::Final { .. }
         );
         if desk.talk.deaf && is_speech {
             // The recogniser works on its own thread, and this was on its way when the person stopped.
+            return;
+        }
+        if is_speech && !desk.practice && self.is_the_film(desk) {
+            return;
+        }
+        // Others have been talking all the time, and these are more words of theirs.
+        if let Some(words) = words_of(&event)
+            && !desk.practice
+            && desk.talk.begins_next(desk.director.phase(), &[&words])
+            && !self.harness.may_begin_with(&words)
+        {
             return;
         }
         if !self.hearing.may_open() {
@@ -443,6 +496,7 @@ impl Core {
         let has_left_words = desk.writing.has_left_words() && desk.director.has_work();
         if matches!(event, VoiceEvent::Final { .. } | VoiceEvent::Ended { .. }) {
             (desk.talk.announced, desk.talk.by_key) = (false, false);
+            desk.talk.pressed = false;
         }
         let mut is_owed = false;
         match &event {
@@ -461,8 +515,9 @@ impl Core {
             VoiceEvent::Mic { open } => {
                 desk.talk.deaf &= !open;
                 self.show_microphone(desk, *open);
-                // The harness takes an opening microphone for the person speaking up, and would drop the question.
-                if *open && desk.talk.unasked {
+                // The harness takes an opening microphone for the person speaking up, and would drop the question or the work.
+                // It also opens again by itself, when somebody puts on headphones.
+                if *open && (desk.talk.unasked || !desk.talk.pressed) {
                     return;
                 }
             }
@@ -572,6 +627,8 @@ impl Core {
         if !desk.talk.is_called(hands_free) {
             return;
         }
+        self.forget_film(desk);
+        self.watch_film(desk);
         self.follow_work(desk);
         self.brain.wake();
         self.harness.command(UiCommand::StartListening);

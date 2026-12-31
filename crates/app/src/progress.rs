@@ -36,6 +36,7 @@ pub struct Progress {
     waits: Option<UiEvent>,
     drawing: Option<UiEvent>,
     name_watch: Option<UiEvent>,
+    playing: Option<UiEvent>,
 }
 
 impl Progress {
@@ -67,6 +68,7 @@ impl Progress {
             UiEvent::Waits { .. } => self.waits = copy,
             UiEvent::Drawing { .. } => self.drawing = copy,
             UiEvent::NameWatch { .. } => self.name_watch = copy,
+            UiEvent::Playing { .. } => self.playing = copy,
             UiEvent::Lesson { on } => {
                 self.lesson = copy.filter(|_| *on);
                 self.your_turn = None;
@@ -99,6 +101,7 @@ impl Progress {
                 waits: self.waits.take(),
                 drawing: self.drawing.take(),
                 name_watch: self.name_watch.take(),
+                playing: self.playing.take(),
                 ..Self::default()
             };
         }
@@ -128,6 +131,7 @@ impl Progress {
             &self.waits,
             &self.drawing,
             &self.name_watch,
+            &self.playing,
             &self.lesson,
         ] {
             events.extend(fact.clone());

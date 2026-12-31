@@ -630,7 +630,7 @@ export class MockAgent {
 
   #phase(phase: Phase): void {
     // Facts of their own, whatever Tip is doing.
-    if (phase === "resting" || phase === "listening") this.#state = this.#state.filter((e) => e.type === "microphone" || e.type === "waits" || e.type === "drawing");
+    if (phase === "resting" || phase === "listening") this.#state = this.#state.filter((e) => e.type === "microphone" || e.type === "playing" || e.type === "waits" || e.type === "drawing");
     this.#emit({ type: "phase", phase, epoch: this.#epoch });
   }
 

@@ -106,7 +106,7 @@ impl Session {
             return;
         };
         let is_control = fastpath::control(words).is_some() || self.is_aside(words);
-        if is_control || words.trim().is_empty() {
+        if is_control || words.trim().is_empty() || !self.ear.may_guess() {
             return;
         }
         let Ok(screen) = self.look_around().await else {
@@ -159,7 +159,7 @@ impl Session {
             || self.about_himself(words).is_some()
             || is_next
             || is_note;
-        if words.trim().is_empty() || is_control {
+        if words.trim().is_empty() || is_control || !self.ear.may_guess() {
             return;
         }
         let mut context = self.context.clone();

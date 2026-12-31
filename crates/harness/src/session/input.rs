@@ -1,6 +1,6 @@
 //! Everything that can arrive while work is going on, and what it does to that work.
 
-use super::{Session, hear::Hearing, lookout::Met};
+use super::{Session, ear::Awaits, hear::Hearing, lookout::Met};
 use crate::fastpath::{Aside, Control, aside, control};
 use crate::journal::Event;
 use contract::{
@@ -114,9 +114,17 @@ impl Session {
         }
     }
 
-    /// Await `work`, but give way at once to a stop, a takeover or new words.
+    /// Await `work`, but give way at once to a stop, a takeover or words that are for him.
     pub(super) async fn during<T>(
         &mut self,
+        work: impl Future<Output = T>,
+    ) -> Result<T, Interrupt> {
+        self.during_which(Awaits::Nothing, work).await
+    }
+
+    pub(super) async fn during_which<T>(
+        &mut self,
+        awaits: Awaits,
         work: impl Future<Output = T>,
     ) -> Result<T, Interrupt> {
         let mut work = pin!(work);
@@ -126,7 +134,8 @@ impl Session {
             tokio::select! {
                 biased;
                 input = self.inputs.recv() => {
-                    if let Some(i) = self.sort(input) {
+                    let input = self.receive(input, awaits);
+                    if let Some(i) = input.and_then(|i| self.sort(i)) {
                         return Err(i);
                     }
                 }
@@ -136,12 +145,34 @@ impl Session {
         }
     }
 
-    /// `Guard::check` only reads shared state, so it is called directly.
+    /// An input, without what the microphone has heard of others. `None` if nothing is left of it.
+    pub(super) fn receive(
+        &mut self,
+        input: Option<Inbound>,
+        awaits: Awaits,
+    ) -> Option<Option<Inbound>> {
+        match input {
+            Some(input) => self.sift(input, awaits).map(Some),
+            None => Some(None),
+        }
+    }
+
+    /// `Guard::check` only reads shared state, so it is called directly. The same for a "stop" that nothing has followed.
     pub(super) fn check_guard(&mut self) -> Result<(), Interrupt> {
+        self.check_ear()?;
         match self.world.guard.check(self.epoch) {
             Ok(()) => Ok(()),
             Err(ControlError::UserTakeover) => Err(self.hold("the person took over")),
             Err(_) => Err(self.halt()),
+        }
+    }
+
+    /// "Stop" and "wait" with nothing behind them.
+    pub(super) fn check_ear(&mut self) -> Result<(), Interrupt> {
+        match self.ear.has_said() {
+            Some(Control::Stop) => Err(self.halt()),
+            Some(Control::Pause) => Err(self.hold("the person said wait")),
+            _ => Ok(()),
         }
     }
 
@@ -204,7 +235,8 @@ impl Session {
                 self.defer(Inbound::Ui(UiCommand::Submit { text }))
             }
             Inbound::Ui(UiCommand::Submit { text }) => self.words(text),
-            // Before a single word is known, because the old request may be exactly what they want to stop.
+            // Before a single word is known, because they have called him, and the old request may be exactly what they want to
+            // stop.
             Inbound::Ui(UiCommand::StartListening)
             | Inbound::Voice(VoiceEvent::Mic { open: true } | VoiceEvent::Resumed)
                 if !self.partial.running =>
@@ -237,7 +269,6 @@ impl Session {
                 self.transcript(&text, "", true);
                 self.words(text)
             }
-            Inbound::Voice(VoiceEvent::BargeIn) if !self.partial.running => Some(self.speech()),
             Inbound::Voice(VoiceEvent::Paused { text })
                 if !self.partial.running && !text.trim().is_empty() =>
             {
@@ -255,7 +286,6 @@ impl Session {
             }
             Inbound::Voice(
                 VoiceEvent::Mic { .. }
-                | VoiceEvent::BargeIn
                 | VoiceEvent::Paused { .. }
                 | VoiceEvent::Resumed
                 | VoiceEvent::NameWatch { .. }
@@ -271,7 +301,7 @@ impl Session {
         None
     }
 
-    /// New speech makes everything planned so far stale, before the words are even known.
+    /// The person speaks to him, which makes everything planned so far stale.
     fn speech(&mut self) -> Interrupt {
         // Only their words or Resume end a takeover. A noise does not.
         if let Err(ControlError::UserTakeover) = self.world.guard.check(self.epoch) {
@@ -321,13 +351,21 @@ impl Session {
     pub(super) async fn wait_for_person_until(&mut self, until: Until) -> Result<(), Interrupt> {
         let began = Instant::now();
         let pause = self.config.pace.typing_pause;
+        // Whoever has told him to wait, or lost their words, has something to say to him.
+        let awaits = match until {
+            Until::Told => Awaits::Request,
+            Until::Entered | Until::Typed => Awaits::Nothing,
+        };
         let mut handed = Handed::new(until);
         let mut look = interval(self.config.pace.watch.max(pause / 10));
         look.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let result = loop {
             let input = tokio::select! {
                 biased;
-                input = self.inputs.recv() => input,
+                input = self.inputs.recv() => match self.receive(input, awaits) {
+                    Some(input) => input,
+                    None => continue,
+                },
                 _ = look.tick() => {
                     // Whoever is speaking right now has more to say about it.
                     if self.phase == Phase::Yielded
@@ -386,7 +424,7 @@ impl Session {
         self.phase(Phase::Asking);
         self.send(UiEvent::ApprovalNeeded { approval: card });
         let result = self
-            .wait_for_person(|command| match command {
+            .wait_for_person(Awaits::Card, |command| match command {
                 UiCommand::Approve { id: i } if *i == id => Some(Decision::Approved),
                 UiCommand::Decline { id: i } if *i == id => Some(Decision::Declined),
                 _ => None,
@@ -414,7 +452,7 @@ impl Session {
             text: text.into(),
         });
         let answer = self
-            .wait_for_person(|command| match command {
+            .wait_for_person(Awaits::Words, |command| match command {
                 UiCommand::Answer { id: i, text } if *i == id && !text.trim().is_empty() => {
                     Some(text.clone())
                 }
@@ -443,6 +481,7 @@ impl Session {
 
     async fn wait_for_person<T>(
         &mut self,
+        awaits: Awaits,
         mut pick: impl FnMut(&UiCommand) -> Option<T>,
     ) -> Result<T, Interrupt> {
         let began = Instant::now();
@@ -451,7 +490,10 @@ impl Session {
         let result = loop {
             let input = tokio::select! {
                 biased;
-                input = self.inputs.recv() => input,
+                input = self.inputs.recv() => match self.receive(input, awaits) {
+                    Some(input) => input,
+                    None => continue,
+                },
                 _ = watch.tick() => {
                     // The person needs the mouse to answer, so only a stop counts here.
                     match self.world.guard.check(self.epoch) {

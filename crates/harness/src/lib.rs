@@ -11,11 +11,13 @@ mod days;
 pub mod dev;
 mod diff;
 mod effects;
+mod ending;
 pub mod fastpath;
 #[cfg(test)]
 mod fixture;
 mod forms;
 mod grammar;
+mod heed;
 mod journal;
 mod lesson;
 mod look;

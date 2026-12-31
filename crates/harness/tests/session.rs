@@ -4,7 +4,6 @@ mod common;
 use common::*;
 use contract::{
     ui::{AskMe, Phase, UiCommand, UiEvent},
-    voice::VoiceEvent,
     *,
 };
 use policy::AppRule;
@@ -129,10 +128,8 @@ async fn a_stop_does_not_wait_for_a_slow_model() {
     rig.say("write in the note");
     rig.when("the request", |r| r.model.turn_count() == 1).await;
     let started = Instant::now();
-    rig.handle.voice(VoiceEvent::Partial {
-        committed: "stop".into(),
-        tentative: String::new(),
-    });
+    rig.hear("stop", false);
+    rig.pause("stop");
     rig.phase(Phase::Resting).await;
     assert!(
         started.elapsed() < Duration::from_millis(100),
@@ -281,11 +278,11 @@ async fn new_speech_voids_a_pending_approval() {
     rig.approve(&first.id);
     rig.quiet().await;
     assert_eq!(rig.mac.mac().sent, Vec::<String>::new());
-    // A spoken "yes" is speech like any other, so it never approves.
+    // A spoken "yes" may come from anybody in the room, so it never approves. The card stays.
     rig.hear("yes", true);
-    let third = rig.card().await;
+    rig.quiet().await;
     assert!(rig.mac.mac().sent.is_empty());
-    rig.approve(&third.id);
+    rig.approve(&second.id);
     rig.when("one mail", |r| r.mac.mac().sent.len() == 1).await;
 }
 
@@ -980,7 +977,7 @@ async fn a_card_waits_as_long_as_it_takes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_noise_that_is_not_speech_does_not_end_the_task() {
+async fn a_noise_that_is_not_speech_changes_nothing() {
     let mut rig = rig(note);
     *rig.model.pace.lock().unwrap() = Duration::from_millis(20);
     rig.turn(|v| steps(&[typing(&v.r("Note"), &"x".repeat(300))]));
@@ -990,7 +987,8 @@ async fn a_noise_that_is_not_speech_does_not_end_the_task() {
     rig.hear("hm", false);
     rig.hear("", true);
     rig.phase(Phase::Asking).await;
-    assert_eq!(rig.mac.inputs(), 0, "the interrupted step did not run");
+    assert_eq!((rig.mac.inputs(), rig.model.turn_count()), (1, 2));
+    assert_eq!(rig.model.cancelled.load(SeqCst), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1042,6 +1040,7 @@ async fn a_hung_app_does_not_delay_a_stop() {
     rig.phase(Phase::Thinking).await;
     let started = Instant::now();
     rig.hear("stop", false);
+    rig.pause("stop");
     rig.phase(Phase::Resting).await;
     assert!(
         started.elapsed() < Duration::from_millis(150),
