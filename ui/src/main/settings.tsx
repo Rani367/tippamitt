@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { type AskMe, bridge, type Permissions, type Settings, type SpeechLanguage, type TextSize, type Tongue } from "../shared/index.ts";
 import { Button, Dialog, type Option, Segmented, Select, Switch } from "../shared/controls/index.tsx";
 import { ShortcutField } from "../shared/controls/shortcut.tsx";
@@ -32,7 +32,13 @@ const Act = ({ title, hint, children }: { title: string; hint: string; children:
 export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsHandle; onRestart: () => void; onAbout: (details: boolean) => void }) {
   const { settings: s, slow, failed, reload, save } = handle;
   const permissions = usePermissions();
-  const { value: languages } = useLoaded(() => bridge.speechLanguages());
+  const { value: languages, reload: askAgain } = useLoaded(() => bridge.speechLanguages());
+  const isComing = languages?.some((l) => l.state === "adding") ?? false;
+  useEffect(() => {
+    if (!isComing) return;
+    const timer = setInterval(askAgain, COMES);
+    return () => clearInterval(timer);
+  }, [isComing, askAgain]);
   const [error, setError] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [forgotten, setForgotten] = useState(false);
@@ -48,7 +54,9 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
   };
   const flip = (key: "hands_free" | "spoken_replies" | "sounds" | "music" | "open_at_login" | "keep_history") => (on: boolean): void => void change({ [key]: on })();
   const tour = async (): Promise<void> => {
-    const wrong = await save({ onboarded: false, onboarding_step: 0 });
+    setError(null);
+    // It stays finished: whoever leaves the tour halfway has the app the next time, and not the tour.
+    const wrong = await save({ onboarding_step: 0 });
     if (wrong === null) onRestart();
     else setError(wrong || t("The tour did not start. Try again."));
   };
@@ -72,6 +80,7 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
     if (isDone) focusNext(".forgotten");
     setForgotten(isDone);
   };
+  const heard = understood(languages);
   const missing = permissions ? VITAL.filter((kind) => !allowed(permissions[kind])) : [];
 
   return (
@@ -87,13 +96,15 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
         <Switch label={t("Sounds")} hint={t("You hear when Tip listens, needs you, finishes or stops.")} checked={s.sounds} onChange={flip("sounds")} />
         <Switch label={t("Music")} hint={t("It plays while Tip shows you around.")} checked={s.music} onChange={flip("music")} />
       </Group>
-      <Group title={t("Languages")}>
-        <Heard languages={languages} />
-        {offered().length > 1 && (
-          <Select label={t("Tippamitt in")} value={s.language ?? "mac"} options={[{ value: "mac", label: t("Same as macOS") }, ...offered().map((code) => ({ value: code, label: TONGUES[code] }))]}
-            onChange={(code) => void change({ language: code === "mac" ? null : code })()} />
-        )}
-      </Group>
+      {(heard || offered().length > 1) && (
+        <Group title={t("Languages")}>
+          {heard && <p className="field-hint" role="status">{heard}</p>}
+          {offered().length > 1 && (
+            <Select label={t("Tippamitt in")} value={s.language ?? "mac"} options={[{ value: "mac", label: t("Same as macOS") }, ...offered().map((code) => ({ value: code, label: TONGUES[code] }))]}
+              onChange={(code) => void change({ language: code === "mac" ? null : code })()} />
+          )}
+        </Group>
+      )}
       <Group title={t("While Tip works")}>
         <div className="pace">
           <Segmented label={t("Ask me")} value={s.ask_me} options={asks()} onChange={(ask_me) => void change({ ask_me })()} />
@@ -128,18 +139,20 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
   );
 }
 
+/** How often to look whether a language that is on its way has come, in milliseconds. */
+const COMES = 10_000;
+
 /** Nobody picks a language to speak in. This only says which ones Tip understands. */
-function Heard({ languages }: { languages: readonly SpeechLanguage[] | null }) {
+function understood(languages: readonly SpeechLanguage[] | null): string {
   const names = new Intl.DisplayNames(locale(), { type: "language" });
   const named = (state: SpeechLanguage["state"]): string[] => [...new Set(languages?.filter((l) => l.state === state).map((l) => names.of(l.code.split(/[-_]/)[0]!) ?? l.name))];
   const ready = named("ready");
   const coming = named("adding");
-  return (
-    <p className="field-hint" role="status">
-      {ready.length > 0 && (ready.length === 1 ? t("Tip understands {languages}.", { languages: list(ready) }) : t("Tip understands {languages}. Speak whichever you like.", { languages: list(ready) }))}
-      {coming.length > 0 && ` ${t("{languages} will be ready in a moment.", { languages: list(coming) })}`}
-    </p>
-  );
+  return [
+    ready.length === 1 && t("Tip understands {languages}.", { languages: list(ready) }),
+    ready.length > 1 && t("Tip understands {languages}. Speak whichever you like.", { languages: list(ready) }),
+    coming.length > 0 && t("{languages} will be ready in a moment.", { languages: list(coming) }),
+  ].filter(Boolean).join(" ");
 }
 
 type Vital = (typeof VITAL)[number];

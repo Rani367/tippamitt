@@ -67,7 +67,9 @@
 .task-head:focus-visible { outline-offset: -3px; }
 .task-head .sign { transform: translateY(0.15rem); }
 .task-words { display: grid; }
-.task-title { font-size: 1.0625rem; font-weight: 600; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+/* A pasted link has no place to break. Not on what is around them, or short labels would break as well. */
+.task-words, .task-more > p, .task-more li, .fill { overflow-wrap: anywhere; }
+.task-title { font-size: 1.0625rem; font-weight: 600; line-height: 1.4; text-wrap: pretty; }
 .task time { font-variant-numeric: tabular-nums; }
 .task-facts::before { content: ","; margin-inline-end: 0.3em; }
 /* What he did last is what most people open the window for. */

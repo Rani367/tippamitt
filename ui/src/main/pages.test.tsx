@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type AppEntry, bridge, type Memory, type Permissions, type Routine, type UiCommand, type UiEvent } from "../shared/index.ts";
+import { type AppEntry, bridge, type HistoryItem, type Memory, type Permissions, type Routine, type UiCommand, type UiEvent } from "../shared/index.ts";
 import { putWords } from "../shared/words.ts";
 import Main from "./index.tsx";
 import { newest, put } from "./memory.tsx";
@@ -53,12 +53,14 @@ afterEach(() => {
 });
 
 const settle = (ms = 100): Promise<void> => act(async () => void await vi.advanceTimersByTimeAsync(ms));
-async function open(page: string, greets = false): Promise<void> {
+async function open(page: string, greets = false, onRestart = (): void => {}): Promise<void> {
+  // One window at a time: another one would follow the address as well.
+  end();
   location.hash = `#${page}`;
   host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<Main greets={greets} onRestart={() => {}} />));
+  act(() => root.render(<Main greets={greets} onRestart={onRestart} />));
   end = () => { act(() => root.unmount()); host.remove(); };
   await settle(400);
 }
@@ -172,8 +174,9 @@ describe("Memory", () => {
   });
 });
 
+const app = (name: string, icon: string | null = null): AppEntry => ({ bundle_id: name, name, icon_png_base64: icon, rule: "allow", allowed_by_macos: true });
+
 describe("the apps of a routine", () => {
-  const app = (name: string, icon: string | null): AppEntry => ({ bundle_id: name, name, icon_png_base64: icon, rule: "allow", allowed_by_macos: true });
   it("are those it opens, once each, and only with a real icon", () => {
     const steps = ["Open Mail", "Click “Send”", "Open Notes", "Open Mail", "Open Figma"];
     expect(appsOf({ steps }, [app("Mail", "a"), app("Figma", null), app("Notes", "b")]).map((a) => a.name)).toEqual(["Mail", "Notes"]);
@@ -301,6 +304,158 @@ describe("the window", () => {
     for (const row of host.querySelectorAll(".task-title, .steps li")) expect(row.querySelector("bdi"), row.textContent!).not.toBeNull();
     await open("memory");
     for (const row of host.querySelectorAll(".note-words p:first-child")) expect(row.querySelector("bdi"), row.textContent!).not.toBeNull();
+  });
+});
+
+describe("what macOS allows", () => {
+  const none: Permissions = { microphone: "granted", screen: "granted", control: "unknown", control_name: "System & App Protection Override", per_app_control: true };
+  let now: Permissions;
+  let tell: (next: Permissions) => Promise<void>;
+  /** What was asked of macOS and which pages were opened, in order. */
+  let done: string[];
+  beforeEach(() => {
+    now = none;
+    done = [];
+    const heard = new Set<(p: Permissions) => void>();
+    vi.spyOn(bridge, "permissions").mockImplementation(async () => ({ ...now }));
+    vi.spyOn(bridge, "onPermissions").mockImplementation((handler) => { heard.add(handler); handler({ ...now }); return () => void heard.delete(handler); });
+    vi.spyOn(bridge, "requestPermission").mockImplementation(async (kind) => void done.push(`ask ${kind}`));
+    vi.spyOn(bridge, "openPermissionSettings").mockImplementation(async (kind) => void done.push(`open ${kind}`));
+    tell = async (next) => { now = next; await act(async () => heard.forEach((handler) => handler({ ...next }))); await settle(); };
+  });
+  const comeBack = async (): Promise<void> => { await act(async () => void dispatchEvent(new Event("focus"))); await settle(); };
+
+  it("is asked for in Settings before the way leads to a list that would not have Tippamitt in it", async () => {
+    await open("settings");
+    expect(host.querySelector(".missing")!.textContent).toContain("Press + under “System & App Protection Override”, and choose Tippamitt.");
+    await press("Open System Settings");
+    expect(done).toEqual(["ask control", "open control"]);
+    end();
+    now = { ...none, control: "granted", screen: "denied" };
+    done = [];
+    await open("settings");
+    expect(host.querySelector(".missing")!.textContent).toContain("Turn on Tippamitt under “Screen & System Audio Recording”.");
+    await press("Open System Settings");
+    expect(done).toEqual(["open screen"]);
+  });
+
+  it("closes the guide once the whole Mac is open", async () => {
+    await open("apps");
+    await press("Open up the whole Mac");
+    expect(host.querySelector("dialog[open]")).not.toBeNull();
+    await tell({ ...none, control: "granted" });
+    expect(host.querySelector("dialog[open]")).toBeNull();
+    // It does not come back by itself either.
+    await tell(none);
+    expect(host.querySelector("dialog[open]")).toBeNull();
+  });
+
+  it("makes the apps load again only when it changes, or when it may have changed for single apps", async () => {
+    const load = vi.spyOn(bridge, "apps").mockImplementation(async () => [app("Mail"), app("Notes")]);
+    await open("apps");
+    await comeBack();
+    expect(load).toHaveBeenCalledTimes(1);
+    await tell({ ...none, control: "some_apps" });
+    expect(load).toHaveBeenCalledTimes(2);
+    await comeBack();
+    expect(load).toHaveBeenCalledTimes(3);
+    await tell({ ...none, control: "granted" });
+    expect(load).toHaveBeenCalledTimes(4);
+    await comeBack();
+    expect(load).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("Settings", () => {
+  it("takes the person to what went wrong, each time", async () => {
+    const seen: string[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { seen.push(`${this.className}: ${this.textContent}`); });
+    vi.spyOn(bridge, "uninstall").mockRejectedValue("macOS did not take back the permissions.");
+    await open("settings");
+    await press("Remove Tippamitt");
+    await press("Remove Tippamitt");
+    expect(seen).toEqual(Array(2).fill("problem: macOS did not take back the permissions."));
+  });
+
+  it("repeats the tour without forgetting that it was finished", async () => {
+    const save = vi.spyOn(bridge, "saveSettings");
+    const restart = vi.fn();
+    await open("settings", false, restart);
+    await press("Repeat the tour");
+    await settle();
+    expect(save.mock.calls).toEqual([[{ onboarding_step: 0 }]]);
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it("has no heading for languages without anything below it, and sees when one has come", async () => {
+    const titles = (): string[] => [...host.querySelectorAll("h2")].map((h) => h.textContent!);
+    const load = vi.spyOn(bridge, "speechLanguages").mockResolvedValue([]);
+    await open("settings");
+    expect(titles()).toContain("While Tip works");
+    expect(titles()).not.toContain("Languages");
+    end();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    load.mockResolvedValue([{ code: "en-US", name: "English", state: "adding" }]);
+    await open("settings");
+    expect(titles()).toContain("Languages");
+    expect(host.textContent).toContain("English will be ready in a moment.");
+    load.mockResolvedValue([{ code: "en-US", name: "English", state: "ready" }]);
+    await settle(10_000);
+    expect(host.textContent).toContain("Tip understands English.");
+    const before = load.mock.calls.length;
+    await settle(30_000);
+    expect(load.mock.calls.length).toBe(before);
+  });
+
+  it("says how to hold the shortcut that there is", async () => {
+    await open("settings");
+    expect(host.textContent).toContain("You can also hold the second press while you talk.");
+    await act(async () => void bridge.saveSettings({ shortcut: "Option+K" }));
+    await settle();
+    expect(host.textContent).toContain("You can also hold the shortcut while you talk.");
+    await act(async () => void bridge.saveSettings({ shortcut: "ctrl+shift+space" }));
+  });
+});
+
+describe("the keyboard", () => {
+  it("keeps its place when everything is erased and the button goes with it", async () => {
+    // Rust takes a moment, and by then the question has closed.
+    const later = (): Promise<void> => new Promise((done) => void setTimeout(done, 10));
+    let kept: HistoryItem[] = [{ id: "h1", at: 100, request: "Move it", summary: "Moved it", outcome: "done", steps: [], seconds: 2 }];
+    vi.spyOn(bridge, "history").mockImplementation(async () => kept);
+    vi.spyOn(bridge, "clearHistory").mockImplementation(async () => { await later(); kept = []; });
+    vi.spyOn(bridge, "saveMemory").mockImplementation(async (next) => { await later(); return next; });
+    for (const [page, name, place] of [["activity", "Clear all", "The list is empty"], ["memory", "Erase all", "Memory"], ["settings", "Forget everything", "Forgotten."]] as const) {
+      await open(page);
+      button(name).focus();
+      await press(name);
+      await press(name, 1);
+      await settle();
+      expect(document.activeElement, page).not.toBe(document.body);
+      expect(document.activeElement!.textContent, page).toContain(place);
+      end();
+    }
+    end = () => {};
+  });
+});
+
+describe("a long list of activity", () => {
+  it("is not drawn again for what Tip hears, and still changes its language", async () => {
+    let drawn = 0;
+    const item: HistoryItem = { id: "h1", at: 100, request: "Move it", get summary() { drawn++; return "Moved it"; }, outcome: "done", steps: [], seconds: 2 };
+    vi.spyOn(bridge, "history").mockResolvedValue([item]);
+    const heard = new Set<(event: UiEvent) => void>();
+    vi.spyOn(bridge, "onEvent").mockImplementation((handler) => { heard.add(handler); return () => void heard.delete(handler); });
+    const say = (event: UiEvent): void => act(() => heard.forEach((handler) => handler(event)));
+    await open("activity");
+    say({ type: "phase", phase: "listening", epoch: 1 });
+    const before = drawn;
+    expect(before).toBeGreaterThan(0);
+    say({ type: "microphone", open: true });
+    expect(host.querySelector(".resident")!.textContent).toContain("The microphone is on.");
+    expect(drawn).toBe(before);
+    await act(async () => putWords("he", { Activity: "פעילות" }));
+    expect(host.querySelector("h1")!.textContent).toBe("פעילות");
   });
 });
 
