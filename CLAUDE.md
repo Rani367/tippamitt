@@ -29,6 +29,6 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 
 ## Now
-31 December 2026, 06:50: branch `final` (worktree `.bench/final`) is installed on the owner's Mac as a developer build (`DEV=1`). New since the evening: Tip flies home into the notch at the end of the tour, and only words meant for him interrupt him (a film no longer does; while the Mac plays aloud his microphone is closed). All tests pass. Next: hear what the owner finds, then merge `final` into `main`. Known weak points: about 1 in 15 "done"s on unseen tasks is wrong, now and then he makes an entry twice, and a spoken "stop" is often missed beside loud talk.
+31 December 2026, 08:35: branch `final` (worktree `.bench/final`) is installed on the owner's Mac as a developer build (`DEV=1`). New since the evening: Tip flies out of the window and home into the notch at the end of the tour (his layer is there from the start since 08:35), and only words meant for him interrupt him (a film no longer does; while the Mac plays aloud his microphone is closed). All tests pass. Next: hear what the owner finds, then merge `final` into `main`. Known weak points: about 1 in 15 "done"s on unseen tasks is wrong, now and then he makes an entry twice, and a spoken "stop" is often missed beside loud talk.
 
 Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.
