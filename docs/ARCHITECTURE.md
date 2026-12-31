@@ -66,6 +66,8 @@ Holo4-35B-A3B, about 600 new tokens per text step, quiet Mac, synthetic screens.
   | 21G and `--cached-states int8` | 2.8 s | 0.6 s |
   | **22016M, nothing rounded** | 2.8 s | 0.6 s |
 
+  **On a full Mac none of these is enough.** Once macOS warns of short memory, the engine keeps no conversation at all, whatever is free. In an afternoon of real use that was 17 of 81 steps. `.bench/cache.sh` with `FULL=hold:4608` fills the Mac like open apps would. Measured then: 22 to 24 s for the five steps with every setting above, with one request at a time, and with 1 to 4 GB of the model left on the disk. Only `--max-cache-disk`, which parks the state on the disk, keeps it: 2.7 s. That is off, because of rule 8.
+
   With 22016M it stays at 0.6 s up to 19,000 tokens. Rounding the state copies references as well (6 and 5 of 120 wrong), but repeated clicks vary more often (5 of 12 and 1 of 12, by 0.8% of the screen at most), so Macs with 32 GB take the memory instead. Macs with 24 GB have none to spare and round it, which was not measured on such a Mac.
 - **Holo4 is the provisional default model.** On 240 real web clicks it scored 216 and Agent-Venus 214, which is a tie. Holo4 copied element references exactly 50 times out of 50, Agent-Venus 40.
 - **First full exam with real models** (40 simulated tasks x 3 wordings, steady mode, before any tuning of the agent):
