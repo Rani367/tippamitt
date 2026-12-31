@@ -21,9 +21,9 @@ pub(crate) fn snapshot_of(
     let app = control.reachable(apps::info(id.process.pid).ok_or_else(gone)?)?;
     // As for the window in front, a little time stays for the reads around it.
     let walk_until = deadline - time.mul_f32(0.15);
-    let look = control.call(&app, time, move |s| s.look_at(id.id, walk_until))?;
-    let mut look = look.or_hung(&app.name)?;
-    control.add_text_by_sight(&app, &mut look, deadline);
+    let look = control
+        .call(&app, time, move |s| s.look_at(id.id, walk_until))?
+        .or_hung(&app.name)?;
     Ok(control.numbered(app, look))
 }
 

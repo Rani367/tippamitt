@@ -10,13 +10,6 @@ use std::{
     },
 };
 
-/// How to tell that a place found by sight still shows the same thing.
-#[derive(Clone, Debug)]
-pub(crate) enum Proof {
-    Text(String),
-    Looks(Box<Patch>),
-}
-
 /// Something visible that Accessibility does not describe.
 #[derive(Clone, Debug)]
 pub(crate) struct Spot {
@@ -28,7 +21,8 @@ pub(crate) struct Spot {
     pub frame: Option<Rect>,
     pub role: &'static str,
     pub name: String,
-    pub proof: Proof,
+    /// To tell that the place still shows the same thing.
+    pub looks: Box<Patch>,
 }
 
 #[derive(Clone, Debug)]

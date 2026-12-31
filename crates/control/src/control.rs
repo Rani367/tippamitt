@@ -15,7 +15,7 @@ use crate::{
     pixels::{Patch, Pixels},
     process::ProcessId,
     protected,
-    refs::{Owner, Proof, Refs, Spot},
+    refs::{Owner, Refs, Spot},
     text,
     watch::Watcher,
     windows,
@@ -23,7 +23,7 @@ use crate::{
 };
 use contract::{
     AppInfo, ControlError, Effect, Element, Entry, Epoch, Frame, Guard, Input, Perceive, Point,
-    Rect, Ref, Snapshot, Source, States, Target, Tell, Watched, WindowInfo, WindowRef,
+    Rect, Ref, Snapshot, Target, Tell, Watched, WindowInfo, WindowRef,
 };
 use objc2::MainThreadMarker;
 use policy::{Execute, Permit};
@@ -184,62 +184,6 @@ impl Control {
         Ok((id, capture::window(listed, self.own_pid, patience)?))
     }
 
-    /// Add text read by sight when Accessibility has little to say, as with canvases and games.
-    pub(crate) fn add_text_by_sight(&self, app: &AppInfo, look: &mut Look, deadline: Instant) {
-        const WORTHWHILE: Duration = Duration::from_millis(150);
-        let left = deadline.saturating_duration_since(Instant::now());
-        if !is_sparse(&look.elements, look.coverage)
-            || left < WORTHWHILE
-            || !permissions::can_record_screen()
-        {
-            return;
-        }
-        let window = look.window.window;
-        let lines = self
-            .shoot(window, left)
-            .and_then(|(_, shot)| Ok((shot.region, ocr::read(shot.image, shot.region, deadline)?)));
-        match lines {
-            Ok((region, lines)) => {
-                let new: Vec<_> = lines
-                    .into_iter()
-                    .filter(|l| !is_known(&look.elements, l))
-                    .collect();
-                for line in new {
-                    let spot = Spot {
-                        app: app.clone(),
-                        window,
-                        window_frame: region,
-                        at: line.frame.center(),
-                        frame: Some(line.frame),
-                        role: "text",
-                        name: line.text.clone(),
-                        proof: Proof::Text(line.text.clone()),
-                    };
-                    let r = self.refs.add(Owner::Spot(Arc::new(spot)));
-                    look.elements.push(Element {
-                        r,
-                        role: "text".into(),
-                        identifier: None,
-                        name: line.text,
-                        value: None,
-                        states: States::default(),
-                        frame: Some(line.frame),
-                        group: None,
-                        depth: 0,
-                        secure: false,
-                        multiline: false,
-                        url: None,
-                        source: Source::Ocr,
-                    });
-                }
-            }
-            Err(error) => {
-                tracing::debug!(%error, "no text by sight");
-                look.partial = true;
-            }
-        }
-    }
-
     pub(crate) fn numbered(&self, app: AppInfo, look: Look) -> Snapshot {
         let Look {
             window,
@@ -266,18 +210,8 @@ impl Control {
         if !coords::same_place(shot.region, spot.window_frame) {
             return Err(stale());
         }
-        let same = match &spot.proof {
-            Proof::Text(wanted) => {
-                let lines = ocr::read(shot.image, shot.region, Instant::now() + CAPTURE_TIME)?;
-                lines
-                    .iter()
-                    .any(|l| l.frame.contains(spot.at) && ocr::same_text(&l.text, wanted))
-            }
-            Proof::Looks(wanted) => {
-                Patch::around(&Pixels::from_image(&shot.image.0)?, shot.region, spot.at)
-                    .is_some_and(|now| now.looks_like(wanted))
-            }
-        };
+        let same = Patch::around(&Pixels::from_image(&shot.image.0)?, shot.region, spot.at)
+            .is_some_and(|now| now.looks_like(&spot.looks));
         if same { Ok(()) } else { Err(stale()) }
     }
 
@@ -347,8 +281,8 @@ pub(crate) fn spot_target(r: Ref, spot: &Spot) -> Target {
         r,
         role: spot.role.into(),
         name: spot.name.clone(),
-        // Words are read again from the picture each time. Anything else has only the name it was given.
-        confirmed_name: matches!(spot.proof, Proof::Text(_)),
+        // It has only the name that it was given.
+        confirmed_name: false,
         identifier: None,
         secure: false,
         multiline: false,
@@ -371,24 +305,6 @@ fn with_plain_text(input: Input) -> Result<Input, ControlError> {
         });
     }
     Ok(Input::Type { target, text, mode })
-}
-
-/// Too little to work with: hardly any named elements, covering hardly any of the window.
-fn is_sparse(elements: &[Element], coverage: f32) -> bool {
-    elements.iter().filter(|e| !e.name.is_empty()).count() < 12 && coverage < 0.15
-}
-
-/// Text that Accessibility already reported, or that sits in a secret field.
-fn is_known(elements: &[Element], line: &ocr::Line) -> bool {
-    elements.iter().any(|e| {
-        let covers = e.frame.is_some_and(|f| f.contains(line.frame.center()));
-        covers
-            && (e.secure
-                || ocr::same_text(&e.name, &line.text)
-                || e.value
-                    .as_deref()
-                    .is_some_and(|v| text::fold(v).contains(&text::fold(&line.text))))
-    })
 }
 
 impl Guard for Control {
@@ -467,13 +383,9 @@ impl Perceive for Control {
         *lock(&self.judged) = Some(app.pid);
         // The walk leaves a little time for the reads around it.
         let walk_until = deadline - time.mul_f32(0.15);
-        let mut look = match self.call(&app, time, move |s| s.look(walk_until))? {
-            Outcome::Done(look) => look?,
-            Outcome::NeverRan | Outcome::StillRunning => {
-                return Err(ControlError::AppHung { app: app.name });
-            }
-        };
-        self.add_text_by_sight(&app, &mut look, deadline);
+        let look = self
+            .call(&app, time, move |s| s.look(walk_until))?
+            .or_hung(&app.name)?;
         Ok(self.numbered(app, look))
     }
 
@@ -569,7 +481,7 @@ impl Perceive for Control {
             frame: None,
             role: "spot",
             name: text::line(name, text::MAX_NAME),
-            proof: Proof::Looks(Box::new(looks)),
+            looks: Box::new(looks),
         };
         let target = |r| spot_target(r, &spot);
         let r = self.refs.add(Owner::Spot(Arc::new(spot.clone())));
@@ -777,46 +689,6 @@ mod tests {
         assert_eq!(check(&[], INSIDE), Err(ControlError::WindowChanged));
     }
 
-    fn element(name: &str, secure: bool) -> Element {
-        Element {
-            r: Ref(1),
-            role: "field".into(),
-            identifier: None,
-            name: name.into(),
-            value: None,
-            states: States::default(),
-            frame: Some(REGION),
-            group: None,
-            depth: 0,
-            secure,
-            multiline: false,
-            url: None,
-            source: Source::Accessibility,
-        }
-    }
-
-    #[test]
-    fn text_by_sight_skips_what_is_known_and_what_is_secret() {
-        let line = |t: &str| ocr::Line {
-            text: t.into(),
-            frame: Rect {
-                x: -450.0,
-                y: 10.0,
-                w: 50.0,
-                h: 10.0,
-            },
-            confidence: 1.0,
-        };
-        assert!(is_known(&[element("Save", false)], &line("save")));
-        assert!(!is_known(&[element("Save", false)], &line("Score 12")));
-        assert!(is_known(&[element("Password", true)], &line("hunter2")));
-        let filled = Element {
-            value: Some("Dear Dana, thanks".into()),
-            ..element("Body", false)
-        };
-        assert!(is_known(&[filled], &line("Dear Dana")));
-    }
-
     #[test]
     fn typed_text_cannot_smuggle_control_keys() {
         let target = Target {
@@ -873,8 +745,14 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_confirmed_only_when_it_was_read() {
-        let spot = |proof| Spot {
+    fn a_place_found_by_sight_has_only_the_name_it_was_given() {
+        let picture = Pixels {
+            width: 64,
+            height: 64,
+            rgb: vec![0; 64 * 64 * 3],
+        };
+        let looks = Patch::around(&picture, REGION, INSIDE).unwrap();
+        let described = Spot {
             app: AppInfo {
                 bundle_id: String::new(),
                 name: String::new(),
@@ -886,30 +764,9 @@ mod tests {
             frame: None,
             role: "spot",
             name: "Send".into(),
-            proof,
+            looks: Box::new(looks),
         };
-        let read = spot(Proof::Text("Send".into()));
-        assert!(spot_target(Ref(1), &read).confirmed_name);
-        let picture = Pixels {
-            width: 64,
-            height: 64,
-            rgb: vec![0; 64 * 64 * 3],
-        };
-        let looks = Patch::around(&picture, REGION, INSIDE).unwrap();
-        let described = spot(Proof::Looks(Box::new(looks)));
         assert!(!spot_target(Ref(1), &described).confirmed_name);
-    }
-
-    #[test]
-    fn sight_is_used_only_when_there_is_little_to_read() {
-        let many: Vec<_> = (0..12).map(|i| element(&format!("b{i}"), false)).collect();
-        assert!(is_sparse(&[], 0.0));
-        assert!(is_sparse(&[element("", false)], 0.1));
-        assert!(!is_sparse(&many, 0.05));
-        assert!(
-            !is_sparse(&[element("Body", false)], 0.8),
-            "one large text area is enough"
-        );
     }
 }
 

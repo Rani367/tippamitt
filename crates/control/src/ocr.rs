@@ -154,42 +154,6 @@ fn continues(line: Rect, next: Rect) -> bool {
         && gap < 0.7 * height
 }
 
-/// Same words, allowing one misread letter in every eight. Short labels and digits must match
-/// exactly, or "Item 1" would pass for "Item 2" and "Login" for "Logic".
-pub(crate) fn same_text(a: &str, b: &str) -> bool {
-    let letters = |s: &str| {
-        text::fold(s)
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect::<Vec<_>>()
-    };
-    let (a, b) = (letters(a), letters(b));
-    let digits = |s: &[char]| {
-        s.iter()
-            .copied()
-            .filter(|c| c.is_numeric())
-            .collect::<String>()
-    };
-    let longest = a.len().max(b.len());
-    // Without letters or digits there is nothing to compare, so nothing is confirmed.
-    longest > 0 && digits(&a) == digits(&b) && distance(&a, &b) <= longest / 8
-}
-
-fn distance(a: &[char], b: &[char]) -> usize {
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, x) in a.iter().enumerate() {
-        let mut corner = row[0];
-        row[0] = i + 1;
-        for (j, y) in b.iter().enumerate() {
-            let next = (corner + usize::from(x != y))
-                .min(row[j] + 1)
-                .min(row[j + 1] + 1);
-            corner = std::mem::replace(&mut row[j + 1], next);
-        }
-    }
-    row[b.len()]
-}
-
 /// Run both modes once, so that macOS prepares its models during setup and not in the middle of
 /// a task. Blocks, for up to half a minute the first time.
 pub fn warm_up() -> Result<(), ControlError> {
@@ -310,18 +274,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn small_misreadings_match_and_different_labels_do_not() {
-        assert!(same_text("Save changes", "Save chanqes"));
-        assert!(same_text("OK", "ok"));
-        assert!(!same_text("Login", "Logic"));
-        assert!(!same_text("Subscribe", "Unsubscribe"));
-        assert!(!same_text("Allow", "Deny"));
-        assert!(!same_text("Item 1", "Item 2"));
-        assert!(!same_text("", ""));
-        assert!(!same_text("***", "---"));
-    }
-
-    #[test]
     fn vision_reads_a_synthetic_window_at_the_right_place() {
         // 2x pixels of a 400 x 200 point window on a display left of the main one.
         let image = picture(
@@ -345,10 +297,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(
-            same_text(&lines[0].text, "Subscribe now") && same_text(&lines[1].text, "Total 42"),
-            "{lines:?}"
-        );
+        let read = [&lines[0], &lines[1]].map(|l| l.text.as_str());
+        assert_eq!(read, ["Subscribe now", "Total 42"]);
         let at = lines[0].frame;
         assert!(
             (at.x - -850.0).abs() < 5.0 && (at.y - 133.0).abs() < 8.0,
