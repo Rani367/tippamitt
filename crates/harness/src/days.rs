@@ -15,6 +15,29 @@ const FORMATS: &[&str] = &[
     "%d/%m/%Y", "%m/%d/%Y", "%d.%m.%Y", "%Y-%m-%d", "%d/%m/%y", "%m/%d/%y",
 ];
 
+/// A request without the words that only look like "tomorrow": "por la mañana" and "Freitag Morgen", which are mornings,
+/// and lunch and Baghdad, which in Arabic have its letters in them.
+fn without_mornings(request: &str) -> String {
+    const BEFORE: &str = "la cada esta am guten jeden diesen";
+    let words: Vec<&str> = request.split_whitespace().collect();
+    let is_morning = |at: usize| {
+        let before = at.checked_sub(1).map(|i| words[i]);
+        // "Not on Friday, tomorrow."
+        let before = before.filter(|b| !b.ends_with([',', ';', '.', ':']));
+        matches!(normalise(words[at]).as_str(), "morgen" | "manana")
+            && before
+                .map(normalise)
+                .is_some_and(|b| is_weekday(&b) || BEFORE.split(' ').any(|w| w == b))
+    };
+    let kept = (0..words.len()).filter(|at| !is_morning(*at));
+    let kept: Vec<&str> = kept.map(|at| words[at]).collect();
+    without_lookalikes(&kept.join(" "))
+}
+
+fn without_lookalikes(text: &str) -> String {
+    text.replace("غداء", "").replace("بغداد", "")
+}
+
 pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
@@ -113,10 +136,11 @@ pub fn says_when(text: &str) -> bool {
         "dia seguinte",
     ];
     let normal = normalise(text);
+    let own = without_lookalikes(text);
     let near = [(TODAY, TODAY_WITHIN), (TOMORROW, TOMORROW_WITHIN)];
     let is_near = near.iter().any(|(list, within)| {
         normal.split(' ').any(|w| list.split(' ').any(|l| l == w))
-            || within.iter().any(|w| text.contains(w))
+            || within.iter().any(|w| own.contains(w))
     });
     let is_day = WEEK.iter().any(|(_, names, within)| {
         normal.split(' ').any(|w| names.split(' ').any(|n| n == w))
@@ -352,6 +376,7 @@ fn is_day_after(normal: &str, request: &str) -> bool {
 
 /// The one day that a request names. `None` if it names none or several.
 pub fn meant(request: &str, today: NaiveDate) -> Option<(&'static str, NaiveDate)> {
+    let request = &without_mornings(request);
     let normal = normalise(request);
     if is_day_after(&normal, request) {
         let day = today + Days::new(2);
@@ -476,10 +501,17 @@ mod tests {
             "am Freitag",
             "el día antes",
             "明日まで",
+            "غدا",
+            "por la mañana",
         ] {
             assert!(says_when(text), "{text}");
         }
-        for text in ["Make up the spare bed", "to the Home list", "room 12"] {
+        for text in [
+            "Make up the spare bed",
+            "to the Home list",
+            "room 12",
+            "غداء مع سارة",
+        ] {
             assert!(!says_when(text), "{text}");
         }
     }
@@ -528,6 +560,32 @@ mod tests {
             "lunch",
         ] {
             assert_eq!(day(words), None, "{words}");
+        }
+    }
+
+    #[test]
+    fn in_the_morning_and_lunch_are_not_tomorrow() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+        let day = |words: &str| meant(words, today).map(|(_, d)| d.format("%d/%m").to_string());
+        for (words, wanted) in [
+            ("Pon una comida el viernes por la mañana", Some("01/01")),
+            ("reunión el viernes a las 9 de la mañana", Some("01/01")),
+            ("Termin am Freitag Morgen", Some("01/01")),
+            ("Termin am Freitag am Morgen", Some("01/01")),
+            ("أضف غداء يوم الجمعة", Some("01/01")),
+            ("رحلة إلى بغداد يوم الجمعة", Some("01/01")),
+            ("Wecker jeden Morgen um 7", None),
+            ("Pon la reunión a las 9 de la mañana", None),
+            ("mañana por la mañana", Some("31/12")),
+            ("reunión mañana a las 9 de la mañana", Some("31/12")),
+            ("Termin morgen am Morgen", Some("31/12")),
+            ("nicht am Freitag, morgen", Some("31/12")),
+            ("Mittagessen morgen", Some("31/12")),
+            ("أضف غداء غدا", Some("31/12")),
+            ("pasado mañana por la mañana", Some("01/01")),
+            ("hoy por la mañana", Some("30/12")),
+        ] {
+            assert_eq!(day(words).as_deref(), wanted, "{words}");
         }
     }
 
