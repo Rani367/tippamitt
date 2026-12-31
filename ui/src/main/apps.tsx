@@ -34,6 +34,12 @@ export function Apps() {
 
   // macOS can change what is allowed at any time, also while this page is open.
   useEffect(() => { reload(); }, [permissions, reload]);
+  // The guide has led there, and the button that opened it is gone.
+  useEffect(() => {
+    if (control !== "granted" || !opening) return;
+    setOpening(false);
+    requestAnimationFrame(() => add.current?.focus());
+  }, [control, opening]);
 
   const change = async (app: AppEntry, rule: AppRule): Promise<void> => {
     const put = (r: AppRule): void => set((all) => all.map((a) => (a.bundle_id === app.bundle_id ? { ...a, rule: r } : a)));

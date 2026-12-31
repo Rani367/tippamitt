@@ -4,7 +4,7 @@ import type { State } from "../companion/state.ts";
 import { Button } from "../shared/controls/index.tsx";
 import { spoken } from "../shared/controls/shortcut.ts";
 import { forestStill, view } from "../shared/forest/index.ts";
-import { bridge, type Page, type PermissionKind } from "../shared/index.ts";
+import { bridge, type Page } from "../shared/index.ts";
 import { Mitt } from "../shared/mitt.tsx";
 import { onTongue, t, tongue } from "../shared/words.ts";
 import type { TipPhase } from "../shared/tip/index.ts";
@@ -14,7 +14,7 @@ import { Climb } from "../onboarding/climb.ts";
 import { allowed } from "../onboarding/permission.ts";
 import { useSettle } from "../onboarding/settle.ts";
 import { About } from "./about.tsx";
-import { useAgent, useEngine, usePermissions, useSettings } from "./data.ts";
+import { turnOn, useAgent, useEngine, usePermissions, useSettings } from "./data.ts";
 import { locked, settling, type Settling } from "./settling.ts";
 import { MemoryPage } from "./memory.tsx";
 import { Routines } from "./routines.tsx";
@@ -118,12 +118,6 @@ function Evening() {
     return () => dark.removeEventListener("change", change);
   }, []);
   return <img src={forestStill(HOLLOW, isDark ? "dusk" : "morning")} alt="" draggable={false} style={{ objectPosition: `${(view(HOLLOW, 1.5).tree * 100).toFixed(1)}% 50%` }} />;
-}
-
-/** macOS asks once by itself. After that, and always for control, the way leads through System Settings. */
-async function turnOn(kind: PermissionKind, isNew: boolean): Promise<void> {
-  if (isNew) await bridge.requestPermission(kind);
-  if (!isNew || kind === "control") await bridge.openPermissionSettings(kind);
 }
 
 /** What Tip is doing, in two short lines. */

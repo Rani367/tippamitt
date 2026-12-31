@@ -7,7 +7,7 @@ import { isFirst, spoken } from "../shared/controls/shortcut.ts";
 import { forced } from "../shared/tongue.ts";
 import { locale, OFFERED, t, TONGUES } from "../shared/words.ts";
 import { allowed, paneOf, VITAL } from "../onboarding/permission.ts";
-import { sentence, type SettingsHandle, useLoaded, usePermissions } from "./data.ts";
+import { sentence, type SettingsHandle, turnOn, useLoaded, usePermissions } from "./data.ts";
 import { list } from "./format.ts";
 import { Failed, Heading, Mark, Problem, Waiting } from "./parts.tsx";
 
@@ -146,14 +146,19 @@ type Vital = (typeof VITAL)[number];
 
 function Missing({ kinds, permissions, onError }: { kinds: readonly Vital[]; permissions: Permissions; onError: (words: string) => void }) {
   const what: Record<Vital, string> = { screen: t("Tip can’t see the screen"), control: t("Tip can’t use your Mac") };
-  const open = (kind: Vital): void => void bridge.openPermissionSettings(kind).catch(() => onError(t("System Settings did not open. Open it yourself and go to Privacy & Security.")));
+  const open = (kind: Vital): void => void turnOn(kind, permissions[kind] === "unknown").catch(() => onError(t("System Settings did not open. Open it yourself and go to Privacy & Security.")));
+  const where = (kind: Vital): string => {
+    const pane = t(paneOf(kind, permissions));
+    // Since macOS 27.3 that page is a list to add to, without a switch.
+    return kind === "control" && permissions.per_app_control ? t("Press + under “{pane}”, and choose Tippamitt.", { pane }) : t("Turn on Tippamitt under “{pane}”.", { pane });
+  };
   const reopen = (): void => void bridge.restart().catch(() => onError(t("That did not work. Quit Tippamitt, and open it again.")));
   return (
     <ul className="missing">
       {kinds.map((kind) => (
         <li key={kind}>
           <Mark kind="no" />
-          <p><b>{what[kind]}</b><span className="field-hint">{t("Turn on Tippamitt under “{pane}”.", { pane: t(paneOf(kind, permissions)) })}</span></p>
+          <p><b>{what[kind]}</b><span className="field-hint">{where(kind)}</span></p>
           {/* macOS shows an app the screen only after it was opened again. */}
           {kind === "screen" && <Button kind="plain" onClick={reopen}>{t("It’s on already")}</Button>}
           <Button onClick={() => open(kind)}>{t("Open System Settings")}<span className="sr-only"> {t(paneOf(kind, permissions))}</span></Button>

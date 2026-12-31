@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { reduce, START, type State } from "../companion/state.ts";
-import { bridge, type DownloadProgress, type EngineStatus, type Model, type Permissions, type Settings } from "../shared/index.ts";
+import { bridge, type DownloadProgress, type EngineStatus, type Model, type PermissionKind, type Permissions, type Settings } from "../shared/index.ts";
 
 /** Rust answers a failure with a plain sentence. Anything else is not for the person. */
 export const sentence = (cause: unknown): string => (typeof cause === "string" ? cause : "");
@@ -51,6 +51,12 @@ export function usePermissions(): Permissions | null {
     return () => { open = false; off(); removeEventListener("focus", check); };
   }, []);
   return value;
+}
+
+/** macOS asks once by itself. After that, and always for control, the way leads through System Settings, which lists an app only once it has asked. */
+export async function turnOn(kind: PermissionKind, isNew: boolean): Promise<void> {
+  if (isNew || kind === "control") await bridge.requestPermission(kind);
+  if (!isNew || kind === "control") await bridge.openPermissionSettings(kind);
 }
 
 export interface Models {
