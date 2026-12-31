@@ -1682,7 +1682,9 @@ impl Session {
                 ran = self.carry_out(&Plan::Step(step.clone()), None).await?;
             }
         }
-        log.running = None;
+        if !matches!(ran, Ran::Effect { .. }) {
+            log.running = None;
+        }
         log.acted = true;
         Ok(match ran {
             Ran::Effect {
@@ -1692,7 +1694,15 @@ impl Session {
                 out,
                 before,
             } => {
-                let mut told = self.account_for(&step, &effect, silence, &before).await?;
+                let told = self.account_for(&step, &effect, silence, &before).await;
+                if told.is_err()
+                    && matches!(effect, Effect::Confirmed { .. })
+                    && let Some(note) = &out
+                {
+                    // It is out, whatever they are saying now.
+                    self.gate.went_out(&before.app, note.clone());
+                }
+                let mut told = told?;
                 if let Some(note) = out.filter(|_| told.moved) {
                     // Mailboxes and orders often show up later, which must not lead to a second one.
                     if told.opened && effect == Effect::Unknown {
@@ -1773,6 +1783,7 @@ impl Session {
                     log.strayed |= self.task.hops > MOST_HOPS;
                 }
                 log.push(told.ok, format!("{what} {}", told.text));
+                log.running = None;
                 log.no_change = (!told.ok).then(|| step_key(&step));
                 if let Step::Open { app } = &step {
                     self.wait_until_open(app).await?;
@@ -2980,6 +2991,7 @@ impl Session {
         evidence: &str,
         log: &mut Log,
     ) -> Result<End, Interrupt> {
+        self.drain().await?;
         let summary = self.in_his_name(evidence);
         // Everything that ends a task comes by here, and it is read out as it stands.
         if let Some(end) = self.wants_the_words(evidence, log) {

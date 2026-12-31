@@ -788,3 +788,41 @@ async fn a_television_behind_a_request_does_not_begin_one_answer_after_the_other
     let begun = rig.model.turn_count();
     assert!((1..=4).contains(&begun), "{begun}");
 }
+
+/// The input lands at once, and what came of it is read back while they are speaking.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_landed_while_they_spoke_is_not_forgotten_and_not_done_again() {
+    for repeats in [false, true] {
+        let mut rig = rig(draft);
+        let has_landed = std::sync::Arc::new(std::sync::atomic::AtomicBool::default());
+        let landed = has_landed.clone();
+        rig.mac.on(move |input, m| {
+            if !matches!(input, contract::Input::Click { target, .. } if target.name == "Send") {
+                return None;
+            }
+            m.sent.push("the mail".into());
+            m.window().info.title = "Sent".into();
+            landed.store(true, SeqCst);
+            std::thread::sleep(Duration::from_millis(100));
+            Some(Ok(contract::Effect::Unknown))
+        });
+        rig.turn(|v| steps(&[click(&v.r("Send"))]));
+        if repeats {
+            rig.turn(|v| steps(&[click(&v.r("Send"))]));
+        }
+        rig.turn(|_| steps(&[done("I sent the mail to Sam")]));
+        rig.always(|v| {
+            assert!(!v.all.contains("Nothing was sent"), "{}", v.last);
+            steps(&[done("I sent the mail to Sam")])
+        });
+        for _ in 0..4 {
+            rig.verify(&[("the mail sent to Sam", true, "c1")]);
+        }
+        rig.say("send this to sam");
+        rig.when("it lands", |_| has_landed.load(SeqCst)).await;
+        rig.say("and tell her I'm late");
+        let (summary, _) = rig.finished().await;
+        assert!(summary.starts_with("I sent the mail"), "{summary}");
+        assert_eq!(rig.mac.mac().sent.len(), 1, "sent twice");
+    }
+}

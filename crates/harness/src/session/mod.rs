@@ -28,7 +28,7 @@ use crate::witness::Witness;
 use crate::words::{asks_to_mark, replaces};
 use crate::world::World;
 use contract::{
-    AppInfo, Epoch, Ref, Request, Snapshot, Step, WindowInfo, WindowRef,
+    AppInfo, Effect, Epoch, Input, Ref, Request, Snapshot, Step, WindowInfo, WindowRef,
     ui::{AskMe, Permission, Phase, UiCommand, UiEvent},
     voice::{VoiceEvent, VoiceFailure},
 };
@@ -38,7 +38,7 @@ use input::{Inbound, Interrupt, Next};
 use keep::{Keeping, Record};
 use lookout::Watch;
 use model::{Ahead, Generation};
-use policy::{AppRule, Gate, Unfit};
+use policy::{AppRule, Gate, Note, Unfit};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, PoisonError},
@@ -46,7 +46,10 @@ use std::{
 };
 use teach::{Lesson, Pointed};
 use tokio::{
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel},
+    sync::{
+        mpsc::{UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel},
+        oneshot,
+    },
     task::{JoinHandle, JoinSet},
 };
 use waits::Waits;
@@ -384,6 +387,8 @@ struct Task {
     has_written: bool,
     /// The person interrupted such a text, and it has not gone on yet.
     cut_off: Option<CutOff>,
+    /// The person interrupted an action, and nobody has looked yet what came of it.
+    cut_short: Option<CutShort>,
     /// Changes of app since something was last done.
     hops: u32,
     /// Files and folders that were opened one after the other without doing anything with them.
@@ -401,6 +406,19 @@ struct CutOff {
     is_drawn: bool,
     /// What the model is told.
     told: String,
+}
+
+/// An action that the person has interrupted. Its input may have landed all the same.
+struct CutShort {
+    input: Input,
+    /// The window as it was just before.
+    screen: Arc<Snapshot>,
+    note: Note,
+    was_announced: bool,
+    /// The line that announced it.
+    line: Option<String>,
+    /// What came of it, once it has returned.
+    effect: oneshot::Receiver<Effect>,
 }
 
 struct Session {
@@ -1158,17 +1176,23 @@ impl Session {
         Ok(())
     }
 
-    /// Let go of every key and button now, and again once an interrupted action has returned.
-    fn release(&mut self, running: Option<crate::world::Blocking<contract::Effect>>) {
+    /// Let go of every key and button now, and again once an interrupted action has returned. Tells what came of it.
+    fn release(
+        &mut self,
+        running: Option<(crate::world::Blocking<Effect>, oneshot::Sender<Effect>)>,
+    ) {
         let execute = self.world.execute.clone();
         let earlier = self.draining.take();
         self.draining = Some(tokio::spawn(async move {
             let let_go =
                 |e: Arc<dyn policy::Execute>| tokio::task::spawn_blocking(move || e.release_all());
             let mut results = vec![let_go(execute.clone()).await];
-            if let Some(running) = running {
-                if let Ok(Err(e)) = running.await {
-                    tracing::debug!(error = %e, "an interrupted action ended");
+            if let Some((running, tell)) = running {
+                match running.await {
+                    // The task may be over by now, and then nobody wants to know.
+                    Ok(Ok(effect)) => _ = tell.send(effect),
+                    Ok(Err(e)) => tracing::debug!(error = %e, "an interrupted action ended"),
+                    Err(_) => {}
                 }
                 results.push(let_go(execute).await);
             }
@@ -1315,6 +1339,7 @@ impl Task {
             obstacle: None,
             has_written: false,
             cut_off: None,
+            cut_short: None,
             hops: 0,
             peeks: 0,
             peeked: HashSet::new(),

@@ -2,7 +2,7 @@
 //! and report what was read back.
 
 use super::{
-    Session,
+    CutShort, Session,
     ear::Awaits,
     input::{Decision, Interrupt},
 };
@@ -15,7 +15,7 @@ use crate::lesson;
 use crate::made::{Again, Field, makes_new};
 use crate::memory;
 use crate::routine::{is_wait, waits};
-use crate::snapshot::{editor, fingerprint, is_entry, is_unreadable, prune, quote};
+use crate::snapshot::{editor, fingerprint, is_entry, is_undecided, is_unreadable, prune, quote};
 use crate::witness::{self, Reach};
 use crate::words::{is_name_of_a_place, is_unread, longer_than_said};
 use crate::world::{blocking, joined};
@@ -29,7 +29,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::time::sleep;
+use tokio::{sync::oneshot, time::sleep};
 
 /// Marks that the model has been told once that the request is meant for later.
 pub(super) const HAS_TO_WAIT: &str = "has to wait";
@@ -177,7 +177,7 @@ impl Session {
 
     /// Wait until an interrupted action has really ended. This can take seconds with a slow app,
     /// so it comes before looking and judging, and never between judging and acting.
-    async fn drain(&mut self) -> Result<(), Interrupt> {
+    pub(super) async fn drain(&mut self) -> Result<(), Interrupt> {
         while let Some(mut draining) = self.draining.take() {
             match self.during(&mut draining).await {
                 Ok(Ok(())) => {}
@@ -196,7 +196,7 @@ impl Session {
                 }
             }
         }
-        Ok(())
+        self.book_what_was_cut_short().await
     }
 
     /// Look up the live target and the window around it. Nothing is ever redirected to a similar element, and a
@@ -590,13 +590,21 @@ impl Session {
                             quote(&line, 120)
                         ))));
                     }
-                    if let Some(ran) = self.warn_and_act(h, plan, &app).await? {
-                        if matches!(ran, Ran::Effect { .. }) {
-                            self.task.announced.insert(line);
+                    match self.warn_and_act(h, plan, &app).await {
+                        Ok(None) => continue,
+                        Ok(Some(ran)) => {
+                            if matches!(ran, Ran::Effect { .. }) {
+                                self.task.announced.insert(line);
+                            }
+                            return Ok(ran);
                         }
-                        return Ok(ran);
+                        Err(interrupt) => {
+                            if let Some(cut) = &mut self.task.cut_short {
+                                cut.line = Some(line);
+                            }
+                            return Err(interrupt);
+                        }
                     }
-                    continue;
                 }
                 Verdict::Ask(card) => card,
             };
@@ -759,6 +767,45 @@ impl Session {
         })
     }
 
+    /// What the person has cut short by speaking may have landed all the same. Then it counts like everything else, or it
+    /// would be done a second time.
+    async fn book_what_was_cut_short(&mut self) -> Result<(), Interrupt> {
+        let Some(cut) = &self.task.cut_short else {
+            return Ok(());
+        };
+        let was_open = is_undecided(&cut.screen);
+        // Something that asks first is not out yet.
+        let now = if cut.note.goes_out && !was_open {
+            self.glance().await?.ok()
+        } else {
+            None
+        };
+        let is_open = now.is_some_and(|now| is_undecided(&now));
+        let Some(mut cut) = self.task.cut_short.take() else {
+            return Ok(());
+        };
+        let effect = match cut.effect.try_recv() {
+            Ok(effect) if effect != Effect::NoVisibleChange => effect,
+            _ => return Ok(()),
+        };
+        let (Ok(effect), silence) = weigh(Ok(effect), &cut.input, &cut.screen) else {
+            return Ok(());
+        };
+        if cut.note.goes_out && !(is_open && effect == Effect::Unknown) {
+            self.gate.went_out(&cut.screen.app, cut.note.clone());
+        }
+        self.task.announced.extend(cut.line);
+        self.book(
+            &cut.input,
+            cut.screen,
+            effect,
+            silence,
+            cut.note,
+            cut.was_announced,
+        );
+        Ok(())
+    }
+
     /// Some obstacles only the person can remove.
     async fn no_access(&mut self, e: ControlError) -> Result<Ran, Interrupt> {
         // Each of them ends with the person typing, or with an app that lets go of the keyboard.
@@ -823,7 +870,19 @@ impl Session {
         let result = match self.during(&mut running).await {
             Ok(r) => joined(r),
             Err(i) => {
-                self.release(Some(running));
+                let (tell, effect) = oneshot::channel();
+                self.release(Some((running, tell)));
+                // Of a text that is being written, what has arrived is known already.
+                if self.writing.is_none() {
+                    self.task.cut_short = Some(CutShort {
+                        input: input.clone(),
+                        screen,
+                        note,
+                        was_announced,
+                        line: None,
+                        effect,
+                    });
+                }
                 self.note(
                     Event::Interrupted,
                     &format!("{label}: cut short, it may have happened"),
@@ -832,11 +891,6 @@ impl Session {
             }
         };
         let (result, silence) = weigh(result, input, &screen);
-        if let (Ok(_), Input::Type { target, text, .. }) = (&result, input)
-            && target.role == "editor"
-        {
-            self.task.drawn_text.push_str(text);
-        }
         let ok =
             matches!(result, Ok(Effect::Confirmed { .. } | Effect::Unknown)) || silence.is_some();
         if !is_more {
@@ -879,6 +933,11 @@ impl Session {
             Some(writing) => writing.label.clone(),
             None => self.label_of(input, &screen),
         };
+        if let Input::Type { target, text, .. } = input
+            && target.role == "editor"
+        {
+            self.task.drawn_text.push_str(text);
+        }
         if effect != Effect::NoVisibleChange || silence.is_some() {
             self.record(input, &screen);
         }

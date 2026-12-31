@@ -290,7 +290,15 @@ impl Session {
                 ..
             } => {
                 let now = if silence.is_none() && needs_a_look(&step, &effect, &before) {
-                    self.glance().await?.ok()
+                    let now = self.glance().await;
+                    if now.is_err()
+                        && matches!(effect, Effect::Confirmed { .. })
+                        && let Some(note) = &out
+                    {
+                        // It is out, whatever they are saying now.
+                        self.gate.went_out(&before.app, note.clone());
+                    }
+                    now?.ok()
                 } else {
                     None
                 };
