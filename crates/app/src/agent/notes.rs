@@ -7,6 +7,7 @@ use crate::{
 };
 use contract::say;
 use engine::ModelPaths;
+use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsExcludedFromBackupKey};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -149,6 +150,16 @@ impl Places {
         }
     }
 
+    /// Whatever can be fetched or made again stays out of Time Machine, which would copy up to 60 GB of it, and keep what
+    /// was deleted on this disk for a while.
+    pub fn keep_out_of_backups(&self) {
+        for folder in [&self.models, &self.engine_data] {
+            if let Err(e) = keep_out_of_backups(folder) {
+                tracing::warn!("{} goes into backups: {e}", folder.display());
+            }
+        }
+    }
+
     /// Everything, for good.
     pub fn erase(&self) -> std::io::Result<()> {
         let logs = self.log.parent().unwrap_or(&self.log);
@@ -168,6 +179,19 @@ impl Places {
         }
         Ok(())
     }
+}
+
+fn keep_out_of_backups(folder: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(folder)?;
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&folder.to_string_lossy()));
+    // SAFETY: the key is a constant of macOS that takes a truth value.
+    unsafe {
+        url.setResourceValue_forKey_error(
+            Some(&NSNumber::new_bool(true)),
+            NSURLIsExcludedFromBackupKey,
+        )
+    }
+    .map_err(|e| std::io::Error::other(e.localizedDescription().to_string()))
 }
 
 fn gone(result: std::io::Result<()>) -> std::io::Result<()> {
@@ -207,6 +231,25 @@ mod tests {
         places.erase().unwrap();
         places.erase().unwrap();
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn only_what_can_be_fetched_again_stays_out_of_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::new(dir.path());
+        fs::create_dir_all(&places.voice).unwrap();
+        // Also at every later start.
+        places.keep_out_of_backups();
+        places.keep_out_of_backups();
+        let is_marked = |path: &Path| {
+            let marks = std::process::Command::new("/usr/bin/xattr")
+                .arg(path)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&marks.stdout).contains("com_apple_backup_excludeItem")
+        };
+        assert!(is_marked(&places.models) && is_marked(&places.engine_data));
+        assert!(!is_marked(dir.path()) && !is_marked(&places.voice));
     }
 
     #[test]

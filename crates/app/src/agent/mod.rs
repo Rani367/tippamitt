@@ -928,6 +928,7 @@ impl Backend for Agent {
         let hardware = parts.mac.hardware(&places.models).map_err(|e| inside(&e))?;
         let rest = Rest::new(parts.patience);
         let brain = Brain::new(parts.engines, handle.clone(), hub.clone(), rest.clone());
+        places.keep_out_of_backups();
         let paced = Arc::new(Paced::new(
             parts.execute,
             parts.live.clone(),
