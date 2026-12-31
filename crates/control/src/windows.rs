@@ -98,14 +98,34 @@ fn read(window: &CFDictionary<CFString, CFType>) -> Option<Listed> {
     })
 }
 
+/// The layers that apps use for windows, panels, sheets and menus.
+const APP_LAYERS: [i32; 4] = [0, 3, 8, 101];
+
 /// Window that a click at `p` would reach. Ours are click-through. The Dock, Notification Centre
-/// and similar keep large transparent windows on other layers, so only the layers that apps use
-/// for windows, panels, sheets and menus count.
+/// and similar keep large transparent windows on other layers, so only those of apps count.
+/// [`is_under_other_layers`] tells whether they show something there.
 pub(crate) fn top_at(windows: &[Listed], p: Point, own_pid: i32) -> Option<&Listed> {
-    const APP_LAYERS: [i32; 4] = [0, 3, 8, 101];
     windows.iter().find(|w| {
         w.pid != own_pid && w.alpha > 0.0 && APP_LAYERS.contains(&w.layer) && w.frame.contains(p)
     })
+}
+
+/// Whether the Dock, a notification or the like would take a real click that is meant for `app`. Their windows are mostly
+/// clear, so only `hit`, the process that has something at `p`, can tell. It is not asked where there is no such window.
+pub(crate) fn is_under_other_layers(
+    windows: &[Listed],
+    p: Point,
+    app: i32,
+    own_pid: i32,
+    hit: impl FnOnce() -> Option<i32>,
+) -> bool {
+    let others: Vec<i32> = windows
+        .iter()
+        .filter(|w| w.alpha > 0.0 && !APP_LAYERS.contains(&w.layer) && w.frame.contains(p))
+        .map(|w| w.pid)
+        .filter(|pid| ![app, own_pid].contains(pid))
+        .collect();
+    !others.is_empty() && hit().is_some_and(|pid| others.contains(&pid))
 }
 
 /// Owners of every window over `p`, on any layer, for spotting system prompts.
@@ -191,6 +211,29 @@ mod tests {
             owners_at(&windows, p).any(|pid| pid == 5),
             "prompts can sit on any layer"
         );
+    }
+
+    #[test]
+    fn the_dock_and_banners_count_only_where_they_show_something() {
+        let windows = [
+            window(1, 5, 21, 1.0),
+            window(2, 9, 102, 1.0),
+            window(3, 7, 0, 1.0),
+        ];
+        let p = Point { x: 50.0, y: 50.0 };
+        let is_under = |windows: &[Listed], hit| is_under_other_layers(windows, p, 7, 9, || hit);
+        assert!(is_under(&windows, Some(5)), "a banner");
+        assert!(!is_under(&windows, Some(7)), "the clear part of its window");
+        assert!(!is_under(&windows, None), "no answer changes nothing");
+        assert!(!is_under(&windows, Some(9)), "our own pointer");
+        let nobody_is_asked = || panic!("there is no such window");
+        assert!(!is_under_other_layers(
+            &windows[1..],
+            p,
+            7,
+            9,
+            nobody_is_asked
+        ));
     }
 
     #[test]

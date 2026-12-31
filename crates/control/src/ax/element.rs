@@ -136,6 +136,12 @@ impl Element {
         Self(unsafe { AXUIElement::new_application(pid) })
     }
 
+    /// Whatever is on top at a place on the screen, in any app.
+    pub fn at(p: Point) -> Result<Self, Fault> {
+        // SAFETY: makes a local token. No message is sent.
+        Self(unsafe { AXUIElement::new_system_wide() }).hit_test(p)
+    }
+
     /// For an element that macOS hands to a callback.
     pub fn of(element: &AXUIElement) -> Self {
         Self(element.retain())
@@ -268,7 +274,8 @@ impl Element {
         names.iter().filter_map(|n| string(&n)).collect()
     }
 
-    /// The app's own answer to "what is here?". Call it on an app element.
+    /// The app's own answer to "what is here?". Call it on an app element. The
+    /// element for the whole system answers for all apps.
     pub fn hit_test(&self, p: Point) -> Result<Element, Fault> {
         let mut hit: *const AXUIElement = std::ptr::null();
         // SAFETY: `hit` is a valid out pointer that receives a +1 reference on success.

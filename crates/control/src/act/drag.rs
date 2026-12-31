@@ -4,8 +4,8 @@
 //! only, nothing is picked up that could end up hanging on the pointer of the person.
 
 use super::{
-    Seen, explain_change, failed, is_uncovered, let_pass, look_up, prepare, refuse_prompts_at,
-    same_target, slide,
+    Seen, explain_change, failed, is_uncovered, is_under_system_ui, let_pass, look_up, prepare,
+    refuse_prompts_at, same_target, slide,
 };
 use crate::{
     ax::{
@@ -289,6 +289,14 @@ fn carry(
     let is_same_window = source.place.0 == target.place.0;
     if !on_top(screen, source.place, source.at, own_pid) {
         bring_forward(hand, source, own_pid)?;
+    }
+    for end in [source, target] {
+        if route == Route::System && is_under_system_ui(screen, end.at, end.app.pid) {
+            return Err(failed(format!(
+                "the Dock or a notification lies over \"{}\"",
+                text::line(&end.target.name, 80)
+            )));
+        }
     }
     let before = state(control, source).ok();
     let way = Way {

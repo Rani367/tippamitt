@@ -351,6 +351,12 @@ fn is_on_top(place: &Place, p: Point, own_pid: i32) -> bool {
     !ours && top.is_some() && top == place.window.map(|(id, _)| id)
 }
 
+/// The Dock or a notification would take a real click here.
+fn is_under_system_ui(windows: &[Listed], p: Point, app: i32) -> bool {
+    let own_pid = std::process::id() as i32;
+    windows::is_under_other_layers(windows, p, app, own_pid, || Element::at(p).ok()?.pid())
+}
+
 /// Where the pointer goes for something, and which way events take to get there.
 struct Aim {
     at: Point,
@@ -407,11 +413,15 @@ fn is_uncovered(s: &Session, live: &Resolved, at: Point) -> Result<(), ControlEr
 }
 
 fn route_to(s: &Session, place: &Place, at: Point) -> Route {
-    event_route(
+    let route = event_route(
         app_route(s, place.window),
         permissions::control_scope(),
         is_on_top(place, at, std::process::id() as i32),
-    )
+    );
+    if route == Route::System && is_under_system_ui(&place.windows, at, s.app.pid) {
+        return app_route(s, place.window);
+    }
+    route
 }
 
 fn click_with_events(
