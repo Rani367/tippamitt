@@ -943,7 +943,7 @@ impl Shell {
         if self.closing.swap(true, Ordering::SeqCst) {
             return;
         }
-        let items = lock(&self.recorder).quit();
+        let items = lock(&self.recorder).quit(SystemTime::now());
         self.remember(items);
         let (saved, wait_saved) = mpsc::channel();
         let _ = self.chores.send(Chore::Flush(saved));

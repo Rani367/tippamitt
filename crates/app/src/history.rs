@@ -206,13 +206,14 @@ impl Recorder {
         }
     }
 
-    /// The app quits, and nothing is waited for any more.
-    pub fn quit(&mut self) -> Vec<HistoryItem> {
+    /// The app quits, and nothing is waited for or worked on any more.
+    pub fn quit(&mut self, now: SystemTime) -> Vec<HistoryItem> {
         let mut items = given_up(std::mem::take(&mut self.ended), &say!("Stopped waiting"));
         items.extend(given_up(
             std::mem::take(&mut self.waits),
             &say!("Tippamitt was closed before it happened"),
         ));
+        items.extend(self.end(Outcome::Stopped, "Stopped before it was done.", None, now));
         items
     }
 
@@ -714,12 +715,27 @@ mod tests {
         let mut r = Recorder::default();
         waiting_for(&mut r, "click Join", &["a"]);
         waiting_for(&mut r, "tell me when it is done", &["a", "b"]);
-        let items = r.quit();
+        let items = r.quit(at(500));
         assert_eq!(items.len(), 2);
         assert!(items.iter().all(|i| i.outcome == Outcome::Stopped));
         assert_eq!(items[0].summary, "Tippamitt was closed before it happened");
         assert_ne!(items[0].id, items[1].id);
         assert_eq!(all(&mut r, &[waits(&[]), phase(Phase::Resting)], 500), []);
+    }
+
+    #[test]
+    fn work_that_quitting_cuts_short_is_written_down_at_once_and_only_once() {
+        let mut r = Recorder::default();
+        let text = "tidy up".to_owned();
+        r.command(&UiCommand::Submit { text }, at(0));
+        r.event(&phase(Phase::Thinking), at(0));
+        let items = r.quit(at(5));
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            (items[0].request.as_str(), items[0].outcome),
+            ("tidy up", Outcome::Stopped)
+        );
+        assert_eq!(all(&mut r, &[phase(Phase::Resting)], 6), []);
     }
 
     #[test]
