@@ -273,6 +273,10 @@ impl Session {
             let roots = std::iter::once(window.clone()).chain(menu).collect();
             let limits = Limits::new(deadline, frame.filter(|_| clipped));
             let mut walk = walk::walk(&self.live, roots, limits).map_err(|f| self.fail(f))?;
+            if walk.tree.nodes.is_empty() {
+                // What answered is no window, and everything after this goes by the first node.
+                return Err(self.fail(Fault::NoAnswer));
+            }
             let page = walk
                 .tree
                 .nodes

@@ -81,7 +81,9 @@ pub(crate) fn walk<S: Source>(
         })
         .collect();
     while let Some(next) = queue.pop_front() {
-        if out.handles.len() >= limits.nodes || Instant::now() >= limits.deadline {
+        // The first one is read even when the time is up, so that there is always something to go by.
+        let is_late = !out.handles.is_empty() && Instant::now() >= limits.deadline;
+        if is_late || out.handles.len() >= limits.nodes {
             out.partial = true;
             break;
         }
@@ -306,6 +308,18 @@ mod tests {
             roles.contains(&"AXToolbar") && roles.contains(&"AXSplitGroup"),
             "{roles:?}"
         );
+    }
+
+    #[test]
+    fn a_walk_that_begins_too_late_still_reads_the_window_itself() {
+        let window = fixture("mail");
+        let menu = fixture("open_menu");
+        let late = Limits::new(Instant::now(), None);
+        let walked = walk(&Fake::default(), vec![window, menu], late).unwrap();
+        assert!(walked.partial);
+        let roles = walked.tree.nodes.iter().map(|n| n.facts.role.as_str());
+        assert_eq!(roles.collect::<Vec<_>>(), ["AXWindow"]);
+        assert_eq!(walked.handles.len(), 1);
     }
 
     #[test]
