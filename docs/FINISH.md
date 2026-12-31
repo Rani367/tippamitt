@@ -2,7 +2,7 @@
 
 Every line has to be shown, not claimed. "Real Mac" means the installed app on a real desktop with real apps.
 
-**No box is ticked yet.** All packages were joined in the night to 30 December 2026. What stands under a line is all that is shown so far. "Pretend Mac" means the simulated apps of `evals` with a scripted planner. That proves the harness, the policy and the tasks, and says nothing about how well the model does or what real apps do.
+**Only the exam on the simulated Mac is ticked.** All packages were joined in the night to 30 December 2026. What stands under a line is all that is shown so far. "Pretend Mac" means the simulated apps of `evals` with a scripted planner. That proves the harness, the policy and the tasks, and says nothing about how well the model does or what real apps do.
 
 ## 1. It does the job
 - [x] Exam on the simulated Mac: at least 90% of short, 80% of medium and 50% of long tasks, measured on tasks the engineer never saw.
@@ -18,11 +18,11 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] Simple commands act within 0.3 s of the last word, and the first visible action of any task comes within 1.5 s.
   - Shown: opening apps, windows, volume and dictation need no model, also before Tip has settled in. Open: the times on a real Mac.
 - [ ] A typical short task takes under 5 s.
-  - Open.
+  - Open. Seen in the engine's log on the owner's Mac, 31 December, 08:49 to 08:56: with a longer conversation most steps waited 5 to 11 s, because the engine had lost its place in it. Mended the same day. With the engine alone and a pretended conversation, five steps wait 2.8 s together instead of 24.0 (ARCHITECTURE.md). Open: the same in the app, during real work.
 - [ ] Stop takes effect within 50 ms.
   - Shown on a pretend Mac: a routine, a routine with a surprise, a lesson, a wait, a drag and "forget everything" were each stopped after every single event. Nothing landed later, nothing stayed drawn and nothing was waited for. Open: the 50 ms, and all of it on a real Mac.
 
-## 3. It does what Skydive does
+## 3. It controls the whole Mac
 - [ ] Controls the whole Mac and follows AUTONOMY.md.
   - Shown on a pretend Mac, in both directions: no needless card in the tasks, and nothing final that nobody asked for, also not from a page, from a wait during a lesson or with the fn key. Open: a real Mac.
 - [ ] Clicks, types, scrolls, uses menus and shortcuts, **drags and drops**, selects text, right-clicks and hovers.
@@ -41,7 +41,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] **Remembers** what the person tells it to, with a list they can see and edit, and custom instructions.
   - Shown: notes, instructions, the page, undo, a restart, a full disk, and a page that wants to be remembered and is not. Open: whether the model follows the notes.
 
-## 4. It does more than Skydive
+## 4. It talks, remembers and learns
 - [ ] Says hello, and speaks to the person and not about them.
   - Seen by the owner: "Hello" took 2.4 seconds, and the answer was "Greeted the user as Tip, the flying squirrel helper." Shown on a pretend Mac: greetings in ten languages are answered without the model, in four ways by turns. A model that only reports what it said is asked once for the words, and "the user" becomes "you" in every ending. Open: whether the real model then gives the words, a native speaker for the other languages, and answers in more than English and Hebrew.
 - [ ] Knows who he is, and can be talked to.
@@ -64,6 +64,8 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 ## 5. It is beautiful
 - [ ] The tour is one 3D world with live Tip in it. No flat leftovers beside 3D ones.
   - The tour is one 3D scene with live Tip in it, seen in a browser. Shown in tests: the climb takes the same holds in the same places at 30, 60, 75, 120 and 240 pictures a second and with uneven ones, and his head and mitts stay in the window after two quick clicks. Open: seen in the app, and the music.
+- [ ] The app is the same world as the tour.
+  - Shown in a browser with a pretended Tip: every page at its place on the tree, in the evening and in the morning, at 860 x 600 with large text, in Hebrew, and the step from the tour into the app. The words keep at least 4.8:1 over every place of the forest, calculated from the still pictures. At rest no picture is asked for in 5 s. Open: seen in the app, the energy that it takes while he climbs, and whether the owner likes it.
 - [ ] Tip flies home at the end of the tour, from the window into the notch.
   - Shown in a browser, on a pretended desktop of 1512 x 982 with the three real pages in it: picture by picture every 42 ms, in light and in dark, in full screen, half off the display on either side, small and far down on a display of 2560 x 1440 without a notch, with Escape in the middle, without a layer and with Reduce Motion. Put side by side in 14 runs, the last picture in the window and the first one on the display lay less than a fifth of a point apart. Looked at pixel by pixel in every second step in four places, he never touched the edge of his own picture. Shown in tests: the same flight at 30, 60, 75, 120 and 240 pictures a second and with uneven ones, no jump in place, size, turn or speed, always rising, his feet on the rim until his legs are long, head and chest over the edge of the window while he is large, all of him on the display while he is at his nearest, with the usual window on displays 1,440 to 2,560 points wide, nothing before his face in the bend, a reach that comes from below and never across his head, both mitts at the notch on the beat, his face towards us when he looks back, lost in the dark before the real notch begins, only one of him in the app, and the layer gone after every way out that the pages know: at the end, with Escape, when it is too late, after an error, without the graphics card, after a sleep in the middle, and when the tour goes. Read in the code only, because no test has a real window: that the shell takes it away when its process ends, when the panel comes in, when the window closes and when the app quits.
   - Open, all of it on a real Mac: whether the layer comes in time and without a flicker in WebKit, whether it lies exactly where the window is and on the right display, whether it is really over everything, also in full screen and with two displays of different sharpness, whether clicks go through it, whether macOS still counts the window of the tour as visible below it, whether it is gone at once when the app quits, 120 pictures a second, how much memory the layer takes at the last two stops, whether his mitts and the landing in the music are heard and seen together, and whether the black of the hollow meets the real notch.
@@ -85,7 +87,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] Sleep and wake, a second display, full-screen apps, no notch, a changed keyboard layout, no internet, a full disk, permissions taken away.
   - Shown in tests: a full disk, a lost connection and a damaged file, each without a question. A model that was deleted from the disk is offered again. Behind the lock screen, as after sleep, a task waits and goes on once the person is back, and the display stays on while Tip works. A permission that was taken away shows in the main window with one button. Where the hollow hangs with a second display and without a notch is tested with numbers only. Open: all of it on a real Mac.
 - [ ] Install, update and uninstall leave nothing behind.
-  - Shown: the release bundle builds, its signature is valid, and macOS will take it for the app that is installed now, because both have the same identity. Settings and history that the installed version wrote are read in full, and its models are the same files. Removing also deletes what macOS writes while the app quits. Open: installing, updating and removing it on a real Mac.
+  - Shown: the release bundle builds, its signature is valid, and macOS will take it for the app that is installed now, because both have the same identity. With an Apple Developer ID that changes, and the permissions have to be given once more. Settings and history that the installed version wrote are read in full, and its models are the same files. Removing also deletes what macOS writes while the app quits. Open: installing, updating and removing it on a real Mac.
 
 ## Needs the owner
 - Granting the macOS permissions, and about 15 minutes at the first real run.
@@ -107,3 +109,12 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - 30 December, 21:40, branch `join` (typing at any time, clicks in place, no guessing about hands, Tip knowing himself), one pass each: usual 47 of 49 with no false claim in 40, new features 48 of 52 with one in 43, careful 45 of 48 with three in 46. Of those three, one was a check that was too strict and is mended, one was the writer who did not know who Tip is and is mended, and one was an entry made twice, which is open.
 - The writer, asked for a text about himself: names nobody else in 15 of 15, says Tip in 8 of 10 in English and in none of 5 in Hebrew. He does not turn up in letters, a biography or a story of the person in 12 of 12.
 - 31 December, 06:50, one pass each with everything joined: usual 47 of 49, new features 50 of 52, careful 16 of 16, with 2 false claims in 98.
+
+## Looked for on 31 December
+
+Ten readers went through the whole project, and ten others tried to refute what they had found. 123 faults were left. What was mended, and what was not, is in the commits of that day. Known and not mended:
+
+- With Sticky Keys on, Control twice may not work. Nobody has tried it.
+- On the slowest Macs that are supported, a very long first request can run into its limit of three minutes.
+- "Create 3 folders called A, B and C" still allows three of the first.
+- An image for others was made without Apple's part. Signing it with a Developer ID and having it checked by Apple has never been done.
