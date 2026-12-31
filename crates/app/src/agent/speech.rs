@@ -3,6 +3,7 @@
 use super::{Core, Desk, lock, name::Waiting, shelf, words};
 use crate::{backend::Origin, sounds::Ear, types::Signal};
 use contract::{
+    say,
     ui::{Permission, Phase, UiCommand, UiEvent},
     voice::{EndedReason, VoiceEvent, VoiceFailure},
 };
@@ -674,7 +675,7 @@ impl Core {
                     self.publish(
                         desk,
                         UiEvent::Problem {
-                            title: "I could not hear you".into(),
+                            title: say!("I could not hear you"),
                             fix: message,
                             permission,
                         },

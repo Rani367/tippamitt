@@ -5,6 +5,7 @@
 use super::{Session, ear::Awaits, input::Inbound, input::Interrupt};
 use crate::fastpath::{Control, control};
 use contract::{
+    say,
     ui::{Phase, UiCommand, UiEvent},
     voice::{EndedReason, VoiceEvent, VoiceFailure},
 };
@@ -155,7 +156,7 @@ impl Session {
             Verdict::Nothing | Verdict::Resume => Ok(()),
             Verdict::Lost => {
                 self.send(UiEvent::Say {
-                    text: "I did not get what you said, so I stopped. Say it again, or press Resume to go on.".into(),
+                    text: say!("I did not get what you said, so I stopped. Say it again, or press Resume to go on."),
                 });
                 let _ = self.hold("the person's words were lost");
                 self.yield_to_person().await

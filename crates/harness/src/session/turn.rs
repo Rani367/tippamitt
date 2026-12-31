@@ -250,7 +250,7 @@ impl Session {
             match quick {
                 Quick::Ran { confirmed } if m.rest.is_none() => {
                     return Ok(Outcome::Done {
-                        summary: describe(&m.command),
+                        summary: told(&m.command),
                         verified: confirmed,
                     });
                 }
@@ -449,8 +449,8 @@ impl Session {
             // Only a lesson leaves steps to the person, and no quick command begins one.
             Ran::Taught { seen, .. } => Quick::Ran { confirmed: seen },
             Ran::Strayed => Quick::NotPossible("the person did something else".into()),
-            Ran::Declined => Quick::Closed("You said no, so I left it.".into()),
-            Ran::IsOut => Quick::Closed("That went out already.".into()),
+            Ran::Declined => Quick::Closed(say!("You said no, so I left it.")),
+            Ran::IsOut => Quick::Closed(say!("That went out already.")),
             Ran::Refused(reason) => Quick::Closed(reason),
             Ran::Unfit(unfit) => Quick::NotPossible(unfit.reason().into()),
             Ran::Moved => Quick::NotPossible("the window changed".into()),
@@ -3791,6 +3791,21 @@ pub(super) fn has_parts(words: &str) -> bool {
     words.split_whitespace().count() + dense / 2 >= WORDS_WORTH_A_PLAN
 }
 
+/// What a quick command did, for the person.
+fn told(command: &Command) -> String {
+    match command {
+        Command::Open(app) => say!("Opened {name}", name = app.name),
+        Command::Key { label, .. } | Command::Menu { label, .. } | Command::Media { label, .. } => {
+            crate::fastpath::told(label)
+        }
+        Command::Quit(Some(app)) => say!("Quit {name}", name = app.name),
+        Command::Quit(None) => say!("Quit"),
+        Command::Type(_) => say!("Typed it"),
+        Command::Url(_) => say!("Opened the page"),
+    }
+}
+
+/// The same for the model, whose prompt is English in every language.
 fn describe(command: &Command) -> String {
     match command {
         Command::Open(app) => format!("Opened {}", app.name),

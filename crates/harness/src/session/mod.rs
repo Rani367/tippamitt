@@ -28,7 +28,7 @@ use crate::witness::Witness;
 use crate::words::{asks_to_mark, replaces};
 use crate::world::World;
 use contract::{
-    AppInfo, Effect, Epoch, Input, Ref, Request, Snapshot, Step, WindowInfo, WindowRef,
+    AppInfo, Effect, Epoch, Input, Ref, Request, Snapshot, Step, WindowInfo, WindowRef, say,
     ui::{AskMe, Permission, Phase, UiCommand, UiEvent},
     voice::{VoiceEvent, VoiceFailure},
 };
@@ -589,7 +589,7 @@ impl Session {
                 self.know_apps(apps, others);
                 self.context = self.new_conversation();
             }
-            Err(e) => self.problem("I could not list your apps", &e.to_string(), None),
+            Err(e) => self.problem(&say!("I could not list your apps"), &e.to_string(), None),
         }
     }
 
@@ -724,7 +724,7 @@ impl Session {
                 self.forget_request();
                 let permission =
                     (kind == VoiceFailure::MicrophoneAccess).then_some(Permission::Microphone);
-                self.problem("I could not hear you", &message, permission);
+                self.problem(&say!("I could not hear you"), &message, permission);
                 self.phase(Phase::Resting);
             }
             Inbound::Voice(VoiceEvent::Ended { .. }) => {

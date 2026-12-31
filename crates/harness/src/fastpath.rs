@@ -2,7 +2,7 @@
 //! goes to the model, and nothing here ever guesses. Policy still judges every input.
 
 use crate::words::{asks_for_a_text, same};
-use contract::{AppInfo, MediaAction};
+use contract::{AppInfo, MediaAction, say};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -594,6 +594,38 @@ const MEDIA: &[(&[&str], MediaAction, &str)] = &[
     ),
 ];
 
+/// The label of a command in these tables, in the language of the person.
+pub(crate) fn told(label: &str) -> String {
+    match label {
+        "Next tab" => say!("Next tab"),
+        "Previous tab" => say!("Previous tab"),
+        "Scroll down" => say!("Scroll down"),
+        "Scroll up" => say!("Scroll up"),
+        "Scroll to the top" => say!("Scroll to the top"),
+        "Scroll to the bottom" => say!("Scroll to the bottom"),
+        "Minimise window" => say!("Minimise window"),
+        "Full screen" => say!("Full screen"),
+        "New tab" => say!("New tab"),
+        "New window" => say!("New window"),
+        "Close tab" => say!("Close tab"),
+        "Close window" => say!("Close window"),
+        "Copy" => say!("Copy"),
+        "Paste" => say!("Paste"),
+        "Undo" => say!("Undo"),
+        "Redo" => say!("Redo"),
+        "Window to the left" => say!("Window to the left"),
+        "Window to the right" => say!("Window to the right"),
+        "Fill the screen" => say!("Fill the screen"),
+        "Turned the volume up" => say!("Turned the volume up"),
+        "Turned the volume down" => say!("Turned the volume down"),
+        "Switched the sound off or on" => say!("Switched the sound off or on"),
+        "Pressed play or pause" => say!("Pressed play or pause"),
+        "Next track" => say!("Next track"),
+        "Previous track" => say!("Previous track"),
+        other => other.into(),
+    }
+}
+
 /// Whether a shortcut only goes from one thing to the next.
 pub(crate) fn moves(keys: &str) -> bool {
     const MOVES: &[&str] = &[
@@ -1089,6 +1121,17 @@ mod tests {
         for words in keys.chain(menus).chain(media).chain(&others) {
             assert!(go(words).is_some(), "{words}");
             assert!(matches!(route(words, &known), Route::Quick(_)), "{words}");
+        }
+    }
+
+    #[test]
+    fn every_command_is_told_in_the_language_of_the_person() {
+        let labels = KEYS.iter().map(|k| k.2);
+        let labels = labels.chain(MENUS.iter().map(|m| m.3));
+        for label in labels.chain(MEDIA.iter().map(|m| m.2)) {
+            assert_eq!(told(label), label);
+            let hebrew = contract::words::spoken_in("he-IL", || told(label));
+            assert_ne!(hebrew, label);
         }
     }
 
