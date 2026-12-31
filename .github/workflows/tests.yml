@@ -3,9 +3,9 @@
 # `.bench/quick-tests.sh` runs all of them on a Mac.
 name: Tests
 on:
-  push:
-    branches: [main]
+  # By hand only: a hosted Mac counts against the paid minutes of a private repository.
   workflow_dispatch:
+
 permissions:
   contents: read
 concurrency:
