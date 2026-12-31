@@ -3,6 +3,7 @@ import type { Tip } from "../shared/tip/index.ts";
 import type { Touch } from "../shared/tip/limbs.ts";
 import { PARAMS, REST } from "../shared/tip/pose.ts";
 import { Springs } from "../shared/tip/spring.ts";
+import { between as steps } from "../shared/forest/numbers.ts";
 import { Climber, plant, STEP, type Step } from "./climber.ts";
 import { stanceAt } from "./stances.ts";
 
@@ -40,6 +41,8 @@ export class Travel {
   #steps: Step[] = [];
   /** Width over height of the window. */
   aspect = 1.5;
+  /** So far the trunk always stands to the right of its usual place, for each place of the forest, as a share of the width. The app has more words than the tour. */
+  over: readonly number[] = [];
 
   constructor(place: number) {
     this.#springs = new Springs([place, place, 0, 0, 0]);
@@ -56,7 +59,8 @@ export class Travel {
   get goal(): number { return this.climber.goal; }
   get camera(): number { return mix(this.#before.camera, this.#camera, this.#share); }
   /** How far the trunk moves over to make room for him, as a share of the width. */
-  get aside(): number { return mix(this.#before.aside, this.#aside, this.#share); }
+  get aside(): number { return mix(this.#before.aside, this.#aside, this.#share) + this.#over(this.camera); }
+  #over(place: number): number { const [i, f] = steps(place); return mix(this.over[i] ?? 0, this.over[i + 1] ?? 0, f); }
   /** What the camera sees now. `sway`: how far the eye has moved to the right and up. */
   view(sway: readonly [number, number] = [0, 0]): View { return view(this.camera, this.aspect, sway, this.aside); }
   get body(): Body {
@@ -106,7 +110,7 @@ export class Travel {
 
   #step(led: Pick<Tip, "lead">): { tip: boolean; camera: boolean } {
     const { climber } = this, { target, value } = this.#springs;
-    climber.eye = view(this.#camera, this.aspect).eye;
+    climber.eye = view(this.#camera, this.aspect, [0, 0], this.#over(this.#camera)).eye;
     const tip = climber.step();
     // His limbs and the place where he is belong to the same moment, or his mitts would slip on the bark.
     if (tip) led.lead(STEP, climber.aim(), (pose) => climber.hold(pose));
@@ -116,7 +120,7 @@ export class Travel {
     target[CAMERA] = this.#sees(value[AIM]!);
     const camera = this.#springs.step(STEP, 0.0004);
     this.#camera = this.#sees(value[CAMERA]!);
-    const seen = view(this.#camera, this.aspect), { at, turn } = climber.body, { x, y, unit } = project(seen, at), leans = Math.max(0, dot(axesOf(turn)[2], seen.across));
+    const seen = view(this.#camera, this.aspect, [0, 0], this.#over(this.#camera)), { at, turn } = climber.body, { x, y, unit } = project(seen, at), leans = Math.max(0, dot(axesOf(turn)[2], seen.across));
     const tail = climber.tail.map((p) => project(seen, p)), far = (way: (p: { x: number; y: number }) => number): number => Math.max(0, ...tail.map(way)) / unit;
     target[OVER] = far((p) => y - p.y);
     target[UNDER] = far((p) => p.y - y);

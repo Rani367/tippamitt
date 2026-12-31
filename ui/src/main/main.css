@@ -1,33 +1,48 @@
-/* The main window is quiet: two grounds, plain rows, one Tip asleep in the corner. */
-.home { position: fixed; inset: 0; display: grid; grid-template-columns: min(14.5rem, 31vw) minmax(0, 1fr); overflow: clip; background: var(--ground-low); }
-.home-drag { position: absolute; inset: 0 0 auto; height: 2.25rem; z-index: 2; }
+/* The app is Tip's tree: the same one as in the tour, and he lives in it. The page is words on the calm side of it. */
+.home {
+  /* Words stand on a picture, so they need the full ink. Size and weight still set them apart. */
+  --text-quiet: light-dark(#33405f, #cbd7e8);
+  --text-fern: light-dark(#125245, #7fd3c0);
+  --mist: light-dark(217 227 237, 43 63 97);
+  --edge: max(2.75rem, 5vw);
+  --column: min(41rem, max(100vw - 432px, 56vw));
+  position: fixed;
+  inset: 0;
+  overflow: clip;
+  background: light-dark(#d9e3ed, #2b3f61);
+  /* The tree is the same in every language. Only the words turn around. */
+  direction: ltr;
+}
+[dir="rtl"] .home :is(.page-column, .resident, .ways span) { direction: rtl; }
+.home-drag { position: absolute; inset: 0 0 auto; height: 2.25rem; z-index: 5; }
+/* The evening mist between the trees lies thicker where there is something to read. */
+.home-mist { position: absolute; inset: 0 auto 0 0; width: calc(var(--column) + 11rem); pointer-events: none; background: light-dark(rgb(217 227 237 / 0.86), rgb(38 54 86 / 0.84)); mask: linear-gradient(to right, #000 calc(100% - 13rem), transparent); }
 
-.side { display: flex; flex-direction: column; justify-content: space-between; min-height: 0; padding-top: 3.5rem; overflow: hidden auto; }
-.side ul { display: grid; gap: var(--s1); padding-inline-start: var(--s3); }
-.side a { position: relative; display: flex; align-items: center; min-height: 2.5rem; padding: 0 var(--s4); border-start-start-radius: 12px; border-end-start-radius: 12px; color: var(--text-quiet); font-weight: 600; text-decoration: none; }
-.side a:hover { color: var(--text); }
-.side a:focus-visible { outline-offset: -3px; }
-/* The open page is one with its tab, with the same flared shoulders as the hollow at the notch. */
-.side a[aria-current] { background: var(--ground); color: var(--text); }
-.side a[aria-current]::before, .side a[aria-current]::after { content: ""; position: absolute; inset-inline-end: 0; width: 12px; height: 12px; pointer-events: none; }
-.side a[aria-current]::before { bottom: 100%; border-end-end-radius: 12px; box-shadow: 4px 4px 0 4px var(--ground); clip-path: inset(0); }
-.side a[aria-current]::after { top: 100%; border-start-end-radius: 12px; box-shadow: 4px -4px 0 4px var(--ground); clip-path: inset(0); }
-/* A shadow has no start and end of its own. */
-[dir="rtl"] .side a[aria-current]::before { box-shadow: -4px 4px 0 4px var(--ground); }
-[dir="rtl"] .side a[aria-current]::after { box-shadow: -4px -4px 0 4px var(--ground); }
+/* The way up and down, beside the trunk, as in the tour. Bark, leaves and sky are behind it, so every name has a board of its own. */
+.ways { position: absolute; z-index: 4; right: 1.25rem; top: 3rem; }
+.ways li { position: relative; }
+.ways li + li::before { content: ""; position: absolute; right: 0.625rem; top: -0.75rem; width: 4px; height: 1.5rem; border-radius: 2px; background: var(--ground-high); }
+.ways a { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; min-height: 2.5rem; color: var(--text); font-weight: 600; text-decoration: none; }
+.ways span { padding: 0.3rem 0.75rem calc(0.3rem + var(--lip)); border-radius: var(--radius-button); background: var(--button); box-shadow: inset 0 calc(-1 * var(--lip)) var(--button-lip); font-size: var(--size-ui); line-height: 1.3; }
+.ways a:hover span { background: var(--button-hover); }
+.ways a[aria-current] span { background: var(--primary); box-shadow: inset 0 calc(-1 * var(--lip)) var(--primary-lip); color: var(--on-primary); font-weight: 700; }
+.ways i { flex: none; width: 0.875rem; height: 0.875rem; margin: 0 0.3125rem; border: 3px solid var(--text); border-radius: 50%; background: var(--ground-high); }
+.ways img { flex: none; width: 2.5rem; height: 2.5rem; margin: -0.5rem; }
 
-.resident { display: grid; gap: var(--s3); padding-block: var(--s5); padding-inline: var(--s5) var(--s4); font-size: var(--size-ui); }
-.resident-tip { transition: opacity 120ms linear; }
-.resident-tip[data-out] { opacity: 0; }
-.resident-title { font-weight: 700; }
+/* How he is, on a sign beside him */
+.resident { position: absolute; z-index: 4; right: 1.25rem; bottom: 1.25rem; display: grid; gap: var(--s3); width: max-content; min-width: 9rem; max-width: min(12.5rem, 25vw); padding: var(--s3) var(--s4) var(--s4); border-radius: var(--radius-sheet); background: var(--ground-high); font-size: var(--size-ui); }
+.resident-title { font: var(--weight-head) 1.125rem / 1.3 var(--font-head); }
 .resident-words { color: var(--text-quiet); line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
 
-.page { min-width: 0; overflow: hidden auto; overscroll-behavior: contain; background: var(--ground); outline: none; }
-.page-column { display: grid; gap: var(--s6); max-width: 47rem; padding: 3.25rem var(--s7) var(--s7); }
+.page { position: absolute; z-index: 3; inset: 0 auto 0 0; width: calc(var(--column) + var(--s4)); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; outline: none; mask: linear-gradient(to bottom, transparent 0.75rem, #000 3rem, #000 calc(100% - 3rem), transparent); }
+.page-column { display: grid; gap: var(--s6); padding: 4.25rem var(--s5) var(--s8) var(--edge); }
+.page[data-comes="above"] .page-column { --from: -1.5rem; animation: comes 260ms var(--ease); }
+.page[data-comes="below"] .page-column { --from: 1.5rem; animation: comes 260ms var(--ease); }
+@keyframes comes { from { opacity: 0; transform: translateY(var(--from)); } }
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
 .page-head > div { display: grid; gap: var(--s2); flex: 1 1 18rem; }
-.page h1 { font-size: var(--size-title); }
-.page h2 { font-size: 1.125rem; font-family: var(--font-text); font-weight: 700; letter-spacing: 0; line-height: 1.4; }
+.page h1 { font-size: clamp(2.75rem, 5.4vw, 4rem); }
+.page h2 { font-size: 1.375rem; line-height: 1.25; }
 .page-lead { text-wrap: pretty; }
 .quiet { color: var(--text-quiet); font-size: var(--size-ui); }
 .sign { flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -45,13 +60,16 @@
 
 /* Activity */
 .day { display: grid; gap: var(--s2); }
-.task-head { display: grid; grid-template-columns: 1rem 1fr auto 0.75rem; align-items: baseline; gap: var(--s3); width: calc(100% + 1.5rem); margin-inline: -0.75rem; padding: var(--s3) 0.75rem; border: 0; border-radius: var(--radius-control); background: none; text-align: start; }
+.task-head { display: grid; grid-template-columns: 1rem 1fr 0.75rem; align-items: baseline; gap: var(--s3); width: calc(100% + 1.5rem); margin-inline: -0.75rem; padding: var(--s3) 0.75rem; border: 0; border-radius: var(--radius-control); background: none; text-align: start; }
 .task-head:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .task-head:focus-visible { outline-offset: -3px; }
 .task-head .sign { transform: translateY(0.15rem); }
 .task-words { display: grid; }
-.task-title { font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; }
+.task-title { font-size: 1.0625rem; font-weight: 600; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
 .task time { font-variant-numeric: tabular-nums; }
+.task-facts::before { content: ","; margin-inline-end: 0.3em; }
+/* What he did last is what most people open the window for. */
+.day:first-of-type li:first-child .task-title { text-wrap: balance; font: var(--weight-head) 1.75rem / 1.18 var(--font-head); letter-spacing: -0.01em; }
 .chevron { width: 0.5rem; height: 0.5rem; border: solid var(--text-quiet); border-width: 0 2px 2px 0; transform: translateY(-0.15rem) rotate(45deg); }
 [aria-expanded="true"] .chevron { transform: translateY(0.1rem) rotate(-135deg); }
 .task-more { display: grid; gap: var(--s3); padding-block: 0 var(--s4); padding-inline: 1.75rem 1.5rem; font-size: var(--size-ui); }
@@ -68,13 +86,13 @@
 .rows { display: grid; }
 .app { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s3) 0; }
 .app-words { flex: 1 1 14rem; min-width: 0; font-size: var(--size-ui); }
-.app-words h2 { font-size: var(--size-body); overflow-wrap: anywhere; }
+.app-words h2 { font: 600 1.0625rem / 1.4 var(--font-text); letter-spacing: 0; overflow-wrap: anywhere; }
 .fix .dialog { width: min(38rem, calc(100vw - 3rem)); }
 
 /* Memory */
 .instructions { display: grid; gap: var(--s1); }
 .instructions .field { gap: var(--s3); }
-.instructions .field-label { font-size: 1.125rem; font-weight: 700; line-height: 1.4; }
+.instructions .field-label { font: var(--weight-head) 1.375rem / 1.25 var(--font-head); letter-spacing: -0.01em; }
 .instructions > .quiet { min-height: 1.3rem; }
 .note { padding: var(--s2) 0; min-height: 3.75rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s4); }
 .note-words { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
@@ -120,5 +138,5 @@
 .dialog h3 { font-size: var(--size-body); font-weight: 700; }
 
 @media (prefers-reduced-motion: reduce) {
-  .resident-tip { transition: none; }
+  .page[data-comes] .page-column { animation: none; }
 }

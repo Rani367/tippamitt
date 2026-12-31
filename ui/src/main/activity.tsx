@@ -67,9 +67,8 @@ function Row({ item }: { item: HistoryItem }) {
         <Mark kind={SIGN[item.outcome]} />
         <span className="task-words">
           <span className="task-title"><bdi>{item.summary}</bdi></span>
-          <span className="quiet">{facts(item)}</span>
+          <span className="quiet"><time dateTime={new Date(item.at * 1000).toISOString()}>{clock(item.at)}</time><span className="task-facts">{facts(item)}</span></span>
         </span>
-        <time className="quiet" dateTime={new Date(item.at * 1000).toISOString()}>{clock(item.at)}</time>
         <span className="chevron" />
       </button>
       <div id={id} className="task-more" hidden={!open}>

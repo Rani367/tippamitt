@@ -1,5 +1,5 @@
 import { type Flight, FLIGHT, OFF, type Start } from "../flight/flight.ts";
-import { add, axesOf, type Body, clamp, type Cut, dot, type Forest, forestStill, type Look, mix, openForest, placeOf, PLACES, project, type Scheme, smooth, sub, UP, unproject, type V3, view, type View, WAIST } from "../shared/forest/index.ts";
+import { add, axesOf, type Body, clamp, type Cut, dot, type Forest, forestStill, LAST, type Look, mix, openForest, placeOf, PLACES, project, type Scheme, smooth, sub, UP, unproject, type V3, view, type View, WAIST } from "../shared/forest/index.ts";
 import { turnOf } from "../shared/space.ts";
 import { onTextSize } from "../shared/text-size.ts";
 import { type Drawer, MARGIN } from "../shared/tip/figure.ts";
@@ -7,8 +7,8 @@ import { TOSSED } from "../shared/tip/gestures.ts";
 import { type Partly, type PlayOptions, type Prop, Tip, type TipPhase } from "../shared/tip/index.ts";
 import { Springs } from "../shared/tip/spring.ts";
 import { goHome, inSight, pause } from "./home.ts";
-import { tell, TOUR } from "./moments.ts";
-import { STANCES } from "./stances.ts";
+import { type Moment, tell as tellAll, TOUR } from "./moments.ts";
+import { type Stance, STANCES } from "./stances.ts";
 import { Travel } from "./travel.ts";
 
 /** What Tip does once it has arrived. */
@@ -16,6 +16,18 @@ export interface Act {
   phase: TipPhase;
   /** Held up in the mitt nearest the words. */
   holds?: NonNullable<PlayOptions["prop"]>;
+}
+
+/** What is different where the same tree is the home of the app and not a tour. */
+export interface Manners {
+  /** How he sits at each stop. */
+  stances?: Partial<Record<number, Stance>>;
+  /** Who hears what happens here. The app is silent. */
+  tell?: (moment: Moment) => void;
+  /** How much the eye moves with the pointer, as a share of the tour's. */
+  sway?: number;
+  /** Where the words end, in pixels from the left. The tree makes room for them. Left out, they end where it stands. */
+  words?: () => number;
 }
 
 export interface Spot {
@@ -29,6 +41,8 @@ export interface Spot {
 const SIZE = 230, BOX = 2.2, FEET = 0.955;
 /** How far his mitts, or the rim of the burrow, reach towards the words at each stop, in units. The words end before that. */
 const REACHES = [0.75, 1.05, 1.2, 0.95, 1.25, 1.2] as const;
+/** So far he reaches to the left while he sleeps, in units, and so far the tree moves over at most, as a share of the width. */
+const CURLED = 1.15, MOST = 0.16;
 /** Springs: the eye, in units, and Tip on his way to a spot on the page. */
 const SWAY_X = 0, SWAY_Y = 1, OUT_X = 2, OUT_Y = 3;
 /** How far the eye moves with the pointer, in units. Tip is two of them tall. */
@@ -63,9 +77,14 @@ export class Climb {
   /** Called when the camera has come to rest at a stop. */
   onArrive: (stop: number) => void = () => {};
   onResize: () => void = () => {};
+  readonly #stances: Partial<Record<number, Stance>>;
+  readonly #tell: (moment: Moment) => void;
+  readonly #share: number;
+  readonly #ends: (() => number) | undefined;
   readonly #root: HTMLElement;
   readonly #scene: HTMLElement;
-  readonly #words: HTMLElement;
+  /** The words that go up and down with the camera, in the tour. */
+  readonly #words: HTMLElement | null;
   readonly #seat: HTMLElement;
   readonly #foot: HTMLElement | null;
   readonly #still = document.createElement("img");
@@ -116,12 +135,16 @@ export class Climb {
   /** Pictures of this climb, and how long they took together. */
   #climbed = { pictures: 0, took: 0 };
 
-  constructor(root: HTMLElement, stop: number) {
+  constructor(root: HTMLElement, stop: number, { stances = STANCES, tell = tellAll, sway = 1, words }: Manners = {}) {
+    this.#ends = words;
+    this.#stances = stances;
+    this.#tell = tell;
+    this.#share = sway;
     this.#root = root;
     this.#stop = clampStop(stop);
     this.#travel = new Travel(PLACES[this.#stop]!);
     this.#scene = root.querySelector<HTMLElement>(".climb-scene")!;
-    this.#words = root.querySelector<HTMLElement>(".climb-words")!;
+    this.#words = root.querySelector<HTMLElement>(".climb-words");
     this.#seat = root.querySelector<HTMLElement>(".climb-tip")!;
     this.#foot = root.querySelector<HTMLElement>(".climb-foot");
     this.#still.alt = "";
@@ -165,7 +188,7 @@ export class Climb {
       // Tip puts things down while nobody can see it.
       if (!this.#away && this.#act.holds) this.#perform();
     }, { signal });
-    tell({ type: "stop", stop: TOUR[this.#stop]! });
+    this.#tell({ type: "stop", stop: TOUR[this.#stop]! });
   }
 
   get stop(): number {
@@ -186,7 +209,7 @@ export class Climb {
     this.#forest = null;
     this.#still.remove();
     this.#live.remove();
-    tell({ type: "over" });
+    this.#tell({ type: "over" });
   }
 
   /** What Tip does at this stop. On the way there it climbs, and starts when it lands. */
@@ -202,7 +225,7 @@ export class Climb {
     const put = (): void => {
       if (this.#dead) return;
       this.#acorns = acorns;
-      if (acorns > before) tell({ type: "acorn", count: acorns });
+      if (acorns > before) this.#tell({ type: "acorn", count: acorns });
       this.#invalidate();
     };
     if (acorns < before || TOUR[this.#stop] !== "settling" || this.#away || this.still || !this.#shown || document.hidden) return put();
@@ -228,8 +251,8 @@ export class Climb {
       return this.#jump();
     }
     this.#away = this.#cameraMoves = true;
-    tell({ type: "climb", way: next > from ? "up" : "down", from: TOUR[from]!, to: TOUR[next]! });
-    this.#words.style.willChange = "transform";
+    this.#tell({ type: "climb", way: next > from ? "up" : "down", from: TOUR[from]!, to: TOUR[next]! });
+    if (this.#words) this.#words.style.willChange = "transform";
     this.tip.setStance(null);
     this.tip.setProp(null);
     this.tip.setPhase("resting");
@@ -397,6 +420,7 @@ export class Climb {
     if (this.#still.getAttribute("src") !== url) this.#still.src = url;
     // The trunk keeps its place when the window has another shape than the picture.
     this.#still.style.objectPosition = `${(view(this.#travel.goal, 1.5).tree * 100).toFixed(1)}% 50%`;
+    this.#still.style.transform = this.#ends ? `translateX(${(this.#travel.aside * 100).toFixed(2)}%)` : "";
   }
 
   get #scheme(): Scheme {
@@ -413,6 +437,13 @@ export class Climb {
     const foot = this.#foot ? h - this.#foot.offsetTop : 0, gap = Math.round(h * 0.85);
     this.#size = { w: Math.max(1, w), h: Math.max(1, h), gap };
     this.#travel.aspect = this.#size.w / this.#size.h;
+    if (this.#ends) {
+      const { aspect } = this.#travel, ends = this.#ends() / this.#size.w;
+      this.#travel.over = Array.from({ length: LAST + 1 }, (_, place) => {
+        const seen = view(place, aspect), { x, unit } = project(seen, seen.stop.seat);
+        return clamp(ends - (x - CURLED * unit) / aspect, 0, MOST);
+      });
+    }
     this.#root.style.setProperty("--foot", `${foot}px`);
     this.#root.style.setProperty("--gap", `${gap}px`);
     REACHES.forEach((reach, i) => {
@@ -432,15 +463,15 @@ export class Climb {
     const box = this.#seat.getBoundingClientRect();
     if (Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2) > box.width / 2) return;
     this.#wonders = null;
-    tell({ type: "curious" });
+    this.#tell({ type: "curious" });
   }
 
   #sway(x: number, y: number): void {
     if (this.#leaves) return;
     if (this.still) x = y = 0;
     const { target } = this.#springs;
-    target[SWAY_X] = clamp(x, -1, 1) * REACH[0];
-    target[SWAY_Y] = clamp(y, -1, 1) * REACH[1];
+    target[SWAY_X] = clamp(x, -1, 1) * REACH[0] * this.#share;
+    target[SWAY_Y] = clamp(y, -1, 1) * REACH[1] * this.#share;
     this.#wake();
   }
 
@@ -453,7 +484,7 @@ export class Climb {
 
   /** How Tip sits at this stop, and what he has with him. After a landing he takes it up once his mitts are together again. */
   #dress(): void {
-    const { pose, prop }: { pose?: Partly; prop?: Prop } = STANCES[this.#stop] ?? {};
+    const { pose, prop }: { pose?: Partly; prop?: Prop } = this.#stances[this.#stop] ?? {};
     this.tip.setStance(pose ?? null);
     this.tip.setProp(this.#climbs ? null : prop ?? null);
   }
@@ -463,7 +494,7 @@ export class Climb {
     this.#raf = 0;
     const travelled = this.#away || this.#cameraMoves || this.#travel.camera !== this.#travel.goal;
     this.#away = this.#climbs = this.#cameraMoves = false;
-    this.#words.style.willChange = "";
+    if (this.#words) this.#words.style.willChange = "";
     this.#arrive();
     this.tip.release();
     this.#picture();
@@ -474,7 +505,7 @@ export class Climb {
 
   /** The camera has come to rest. */
   #rested(): void {
-    tell({ type: "stop", stop: TOUR[this.#stop]! });
+    this.#tell({ type: "stop", stop: TOUR[this.#stop]! });
     this.onArrive(this.#stop);
   }
 
@@ -551,14 +582,14 @@ export class Climb {
       // Far from the tree he throws no shadow on it.
       if (flight.elapsed > OFF + FLIGHT / 2) this.#flight = null;
     } else if (!climbs) this.tip.release();
-    for (const step of this.#travel.steps()) tell(step === "landed" ? { type: step, stop: TOUR[this.#stop]! } : { type: step });
+    for (const step of this.#travel.steps()) this.#tell(step === "landed" ? { type: step, stop: TOUR[this.#stop]! } : { type: step });
     if (this.#stir && clock - this.#stir > STIR) { this.#stir = 0; this.#dirty = true; }
     const stirs = this.#stir > 0 && this.#shown;
     if (stirs) this.#breeze += dt;
     if (moving || this.#dirty || ((stirs || this.#soft) && clock - this.#drawn > EASY)) this.#render();
     if (this.#cameraMoves && this.#travel.there && Math.abs(this.#travel.goal - this.#travel.camera) < 0.0015) {
       this.#cameraMoves = false;
-      this.#words.style.willChange = "";
+      if (this.#words) this.#words.style.willChange = "";
       this.#picture();
       this.#ease();
       this.#breathe();
@@ -587,7 +618,7 @@ export class Climb {
   /** Puts the words and Tip's box where they belong. Returns where he stands in the forest, and the part of the window that shows him. */
   #write(): { place: number[]; box: Box } {
     const { value } = this.#springs, { h, gap } = this.#size, seen = this.#view, { body } = this.#travel;
-    this.#words.style.transform = `translate3d(0, ${(this.#travel.camera * gap).toFixed(2)}px, 0)`;
+    if (this.#words) this.#words.style.transform = `translate3d(0, ${(this.#travel.camera * gap).toFixed(2)}px, 0)`;
     // His box stands upright around the middle of him, whichever way up he is.
     const home = project(seen, add(body.at, UP, -WAIST - 0.25 * (1 - axesOf(body.turn)[2][2])));
     let { x, feet, size } = this.#from ?? { x: home.x * h, feet: home.y * h, size: home.unit * BOX * h };

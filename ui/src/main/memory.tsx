@@ -24,7 +24,7 @@ export const newest = (notes: readonly Note[]): Note[] => [...notes].reverse().s
 type Change = (edit: (memory: Memory) => Memory) => Promise<string | null>;
 
 /** What Tip was told to remember. */
-export function MemoryPage() {
+export function MemoryPage({ onNotes }: { onNotes?: (count: number) => void }) {
   const { value: memory, slow, failed, reload, set } = useLoaded(() => bridge.memory());
   const [erased, setErased] = useState<readonly Note[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
@@ -35,6 +35,9 @@ export function MemoryPage() {
 
   // What is said while the page is open appears by itself.
   useEffect(() => bridge.onEvent((event) => { if (event.type === "finished" || event.type === "say") reload(); }), [reload]);
+
+  const count = memory?.notes.length;
+  useEffect(() => { if (count !== undefined) onNotes?.(count); }, [count, onNotes]);
 
   /** One after the other, each on top of what is there by then: Tip may have been told something in the meantime. */
   const change: Change = useCallback((edit) => {

@@ -37,6 +37,14 @@
   --on-primary: light-dark(var(--fog), var(--dusk));
   --primary-hover: light-dark(#3a4768, #ffffff);
 
+  /* What can be pressed, and the lip below it. Text 9.0 / 7.2 on it, and the lip keeps 3:1 against every ground */
+  --button: light-dark(#f6f9fc, #46557d);
+  --button-hover: light-dark(#ffffff, #526390);
+  --button-lip: light-dark(#7381a6, #8b99c0);
+  --well: light-dark(#c3d0e0, #1f2840); /* what buttons lie in: text 8.0 / 11.5 */
+  --primary-lip: light-dark(#0f1729, #93a5c4);
+  --lip: 3px;
+
   /* Text on the two warm fills is always dusk: 7.1 on amber, 5.5 on tangerine */
   --on-warm: var(--dusk);
   --focus: light-dark(var(--dusk), var(--fog));
@@ -66,6 +74,7 @@
 
   /* Radius follows size */
   --radius-control: 6px;
+  --radius-button: 10px;
   --radius-sheet: 14px;
 
   /* Only under what floats above the desktop or a dimmed window */

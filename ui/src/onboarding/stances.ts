@@ -3,7 +3,7 @@ import { PLACES } from "../shared/forest/index.ts";
 import type { Partly, Prop } from "../shared/tip/index.ts";
 import { arm, both, leg, tail } from "../shared/tip/pose.ts";
 
-interface Stance { pose?: Partly; prop?: Prop }
+export interface Stance { pose?: Partly; prop?: Prop }
 /** How Tip sits at a stop while there is nothing to do, as in assets/forest/poses.ts. */
 export const STANCES: Partial<Record<number, Stance>> = {
   // Foot of the tree: at rest, eyes on the person

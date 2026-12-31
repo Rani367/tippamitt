@@ -19,10 +19,10 @@ addEventListener("keydown", (e) => {
 /**
  * The main window. It shows onboarding until that is finished, then the app.
  * Each side is a folder with an index.tsx whose default export is a component:
- *   src/main/index.tsx        ({ greets, onRestart }) => ...   onRestart shows onboarding again, and greets when he is about to look out of the notch for the first time
+ *   src/main/index.tsx        ({ greets, behind, onRestart }) => ...   behind is true while the tour lies over it, onRestart shows onboarding again, and greets when he is about to look out of the notch for the first time
  *   src/onboarding/index.tsx  ({ onLeave, onHome, onDone }) => ...  onLeave after bridge.finishOnboarding(), onHome when Tip has left the window, onDone when he has waved
  */
-export interface MainProps { greets: boolean; onRestart: () => void }
+export interface MainProps { greets: boolean; behind?: boolean; onRestart: () => void }
 export interface OnboardingProps { onLeave: () => void; onHome: () => void; onDone: () => void }
 
 type Page<P> = () => Promise<{ default: ComponentType<P> }>;
@@ -52,7 +52,7 @@ function Window() {
   if (stage === null) return null;
   return (
     <>
-      {Main && stage !== "tour" && <div key="app" inert={stage === "home" || stage === "done"}><Suspense fallback={null}><Main greets={greets} onRestart={() => { setGreets(false); setStage("tour"); }} /></Suspense></div>}
+      {Main && stage !== "tour" && <div key="app" inert={stage === "home" || stage === "done"}><Suspense fallback={null}><Main greets={greets} behind={stage !== "app"} onRestart={() => { setGreets(false); setStage("tour"); }} /></Suspense></div>}
       {Onboarding && stage !== "app" && (
         <div key="tour" className="window-tour" data-fades={stage === "fades" || undefined}>
           {/* The app is loaded while he flies, and built once he is in. */}

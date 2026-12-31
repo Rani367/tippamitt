@@ -80,7 +80,7 @@ const field = (label: string): HTMLInputElement => {
 };
 
 describe("Tip beside the pages", () => {
-  const isAway = (): boolean => host.querySelector(".resident-tip")!.hasAttribute("data-out");
+  const isAway = (): boolean => host.querySelector(".resident")!.hasAttribute("data-out");
   /** What the shell tells of him. */
   let say: (event: UiEvent) => void;
   beforeEach(() => {

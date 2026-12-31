@@ -1,3 +1,4 @@
+@import "./tree.css";
 /* The climb: a real forest behind flat words. Dusk in dark mode, early morning in light mode. */
 .climb {
   /* Quiet words stand on a picture, so they need the full ink. Size and weight still set them apart. */
@@ -9,20 +10,9 @@
   overflow: clip;
   background: light-dark(#d9e3ed, #2b3f61);
 }
-.climb-scene { position: absolute; inset: 0; pointer-events: none; }
-.climb-scene > * { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; }
 /* Larger words reach places where the forest is not calm. There the mist lies a little thicker, up to where Tip is. */
 .climb[data-large] .climb-scene::after { content: ""; position: absolute; inset: 0 auto 0 0; width: calc(var(--room) + 4rem); background: linear-gradient(to right, light-dark(rgb(217 227 237 / 0.72), rgb(43 63 97 / 0.6)) 62%, transparent); }
 .climb-words { position: absolute; inset: 0 0 auto; height: 0; }
-.climb-tip { position: absolute; left: 0; top: 0; z-index: 2; width: 230px; height: 230px; transform-origin: 0 0; pointer-events: none; transition: opacity 60ms linear; }
-.climb-tip.is-out { opacity: 0; transition-duration: 100ms; }
-/* In the still pictures he stands a little to the left of the middle. */
-.climb-tip img { transform: translateX(4.1%); }
-/* Tip among the branches, over the forest. He goes and comes with his box. */
-.climb-live { position: absolute; left: 0; top: 0; z-index: 2; max-width: none; pointer-events: none; transition: opacity 60ms linear; }
-.climb-tip.is-out + .climb-live { opacity: 0; transition-duration: 100ms; }
-/* On the display he is already in front of his own place. */
-.climb-tip.is-gone, .climb-tip.is-gone + .climb-live { opacity: 0; transition: none; }
 .climb-over { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .climb-drag { position: absolute; inset: 0 0 auto; height: 2.25rem; }
 
