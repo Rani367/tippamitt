@@ -28,7 +28,7 @@
         "max_memory": "16G",
         "context_tokens": 32768,
         "flags": {
-          "steady": ["--verify-rows", "all", "--activations", "bf16", "--cached-states", "exact"],
+          "steady": ["--verify-rows", "all", "--activations", "bf16", "--cached-states", "exact", "--state-format", "bf16"],
           "fast": []
         }
       },
@@ -44,7 +44,7 @@
       "tier": 32,
       "conversation_tokens": 20000,
       "splash": {
-        "max_memory": "21G",
+        "max_memory": "22016M",
         "context_tokens": 32768,
         "flags": {
           "steady": ["--verify-rows", "all", "--activations", "bf16", "--cached-states", "exact"],

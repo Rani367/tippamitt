@@ -594,7 +594,7 @@ mod tests {
         let splash = &profile.splash;
         assert_eq!(
             (splash.max_memory.as_str(), splash.context_tokens),
-            ("21G", 32_768)
+            ("22016M", 32_768)
         );
         assert!(profile.conversation_tokens <= 20_000);
     }

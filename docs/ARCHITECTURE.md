@@ -48,7 +48,7 @@ Holo4-35B-A3B, about 600 new tokens per text step, quiet Mac, synthetic screens.
 | New 1376x864 screenshot | 1.29 s | 3.41 s | 4.59 s |
 
 - **Splash is the primary engine** on M3 or newer with macOS 26.4 or later. llama-server is the fallback. uzu was not measured: it cannot load Holo4 without a conversion.
-- **Run Splash in "steady" mode by default:** `--verify-rows all --activations bf16 --cached-states exact`, with its KV cache left at int8. Measured with Holo4 IQ3_M, `--max-memory 21G --max-context 32K`:
+- **Run Splash in "steady" mode by default:** `--verify-rows all --activations bf16 --cached-states exact`, with its KV cache left at int8. Measured with Holo4 IQ3_M, `--max-memory 21G --max-context 32K` (22016M since 31 December, see below):
 
   | Mode | Largest prompt that fitted | Repeated clicks that moved | Largest move | Hard reference copying | Real web clicks |
   |---|---|---|---|---|---|
@@ -57,6 +57,16 @@ Holo4-35B-A3B, about 600 new tokens per text step, quiet Mac, synthetic screens.
   | Precise (also `--kv-format bf16`) | 8,368 tokens (its stated limit) | 5 of 12 | 0.5% | 100 of 100 | 216 of 240 |
 
   Fast and precise tie on real clicks (they disagree on 3 of 240). Fold history before 20,000 tokens on 32 GB. The speed of steady mode is not measured yet.
+- **The conversation has to survive the short requests between its steps.** Between two steps Tip looks at a picture or checks something, in a prompt of its own. On 31 December 2026 each of these threw the state of the conversation out of the engine's memory, so the next step read all of it again: 5 to 11 s instead of half a second, for most of a long task (`logs/engine.log`). `.bench/cache.sh` repeats that:
+
+  | Holo4 IQ3_M, five steps from 8,000 or 11,000 tokens on, with a look and a check after each | Waited for the first token, together | Longest |
+  |---|---|---|
+  | `--max-memory 21G`, as before | 24.0 s | 5.8 s |
+  | 21G and `--state-format bf16` | 2.7 s | 0.6 s |
+  | 21G and `--cached-states int8` | 2.8 s | 0.6 s |
+  | **22016M, nothing rounded** | 2.8 s | 0.6 s |
+
+  With 22016M it stays at 0.6 s up to 19,000 tokens. Rounding the state copies references as well (6 and 5 of 120 wrong), but repeated clicks vary more often (5 of 12 and 1 of 12, by 0.8% of the screen at most), so Macs with 32 GB take the memory instead. Macs with 24 GB have none to spare and round it, which was not measured on such a Mac.
 - **Holo4 is the provisional default model.** On 240 real web clicks it scored 216 and Agent-Venus 214, which is a tie. Holo4 copied element references exactly 50 times out of 50, Agent-Venus 40.
 - **First full exam with real models** (40 simulated tasks x 3 wordings, steady mode, before any tuning of the agent):
 
