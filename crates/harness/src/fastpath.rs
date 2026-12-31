@@ -969,7 +969,17 @@ const MADE_BY_GOOGLE: &[&str] = &[
 
 /// `example.com`, `example dot com` and `https://example.com/page`.
 pub fn spoken_url(place: &str) -> Option<String> {
-    url_from(place, false)
+    /// Endings of files that are countries as well. "Open readme.md" is about a file.
+    const FILES: &[&str] = &["md", "py", "js", "ts", "rs", "gz", "sh", "ps", "pl"];
+    let is_file = |url: &String| {
+        let place = place.replace(" dot ", ".").to_lowercase();
+        let ending = url.rsplit('.').next().unwrap_or_default().to_lowercase();
+        !place.starts_with("http://")
+            && !place.starts_with("https://")
+            && !place.starts_with("www.")
+            && FILES.contains(&ending.as_str())
+    };
+    url_from(place, false).filter(|url| !is_file(url))
 }
 
 /// The same for something that is an address for certain, so that any ending will do.
@@ -1010,7 +1020,7 @@ fn url_from(place: &str, is_certain: bool) -> Option<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
     (ok && known && host_ok).then(|| {
-        if joined.starts_with("http") {
+        if rest.len() < joined.len() {
             joined.clone()
         } else {
             format!("https://{joined}")
@@ -1400,6 +1410,16 @@ mod tests {
         assert_eq!(spoken_url("ferries dot test"), None, "it may be a search");
         assert_eq!(spoken_url("ferries dot com"), url("https://ferries.com"));
         assert_eq!(spoken_address("a red dot in the sky"), None);
+        assert_eq!(spoken_url("readme.md"), None, "it is a file");
+        assert_eq!(spoken_url("www.readme.md"), url("https://www.readme.md"));
+        assert_eq!(
+            spoken_url("https://docs.rs"),
+            url("https://docs.rs"),
+            "said in full"
+        );
+        assert_eq!(spoken_url("docs.rs/tokio"), url("https://docs.rs/tokio"));
+        assert_eq!(spoken_url("claude.ai"), url("https://claude.ai"));
+        assert_eq!(spoken_url("httpbin.org"), url("https://httpbin.org"));
     }
 
     #[test]
