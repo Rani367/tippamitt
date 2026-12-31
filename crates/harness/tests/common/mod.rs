@@ -137,6 +137,8 @@ pub struct Mac {
     pub is_bare: bool,
     /// Apps under the names that they have in another language of the person.
     pub others: Vec<AppInfo>,
+    /// Apps whose file has another name than they show while they run.
+    pub files: Vec<AppInfo>,
     /// Windows that are no longer there.
     pub closed: HashSet<WindowRef>,
     /// Nothing tells of changes, so one has to look.
@@ -510,9 +512,12 @@ impl<G: Guard> Perceive for FakeMac<G> {
     }
     fn installed_apps(&self) -> Result<Vec<AppInfo>, ControlError> {
         let mut apps: Vec<AppInfo> = Vec::new();
-        for w in &self.mac().windows {
-            if !apps.contains(&w.app) {
-                apps.push(w.app.clone());
+        let m = self.mac();
+        for w in &m.windows {
+            let file = m.files.iter().find(|a| a.bundle_id == w.app.bundle_id);
+            let app = file.unwrap_or(&w.app);
+            if !apps.contains(app) {
+                apps.push(app.clone());
             }
         }
         Ok(apps)

@@ -64,6 +64,8 @@ pub(super) enum Ran {
     Declined,
     /// The person did this part.
     HandedOver,
+    /// Something was in the way that only the person could remove. They have, and this is still to do.
+    NotYet,
     /// In a lesson. The person did it, or only said so.
     Taught {
         seen: bool,
@@ -623,6 +625,18 @@ impl Session {
         ))
     }
 
+    /// The same, and once more if the person had to clear the way for it first.
+    pub(super) async fn carry_through(
+        &mut self,
+        plan: &Plan,
+        expected: Option<WindowRef>,
+    ) -> Result<Ran, Interrupt> {
+        match self.carry_out(plan, expected).await? {
+            Ran::NotYet => self.carry_out(plan, expected).await,
+            ran => Ok(ran),
+        }
+    }
+
     /// Say what is about to happen, and do it unless the person objects. `None` if it is something else by then.
     async fn warn_and_act(
         &mut self,
@@ -818,7 +832,7 @@ impl Session {
             e => return Ok(Ran::Failed(e)),
         };
         self.hand_over(reason, Until::Entered).await?;
-        Ok(Ran::HandedOver)
+        Ok(Ran::NotYet)
     }
 
     async fn execute(

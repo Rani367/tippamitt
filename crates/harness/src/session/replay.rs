@@ -7,6 +7,7 @@ use super::{
     input::Interrupt,
     keep::Record,
     model::now,
+    turn::for_the_person,
 };
 use crate::ask::ask;
 use crate::context::Context;
@@ -281,7 +282,7 @@ impl Session {
     async fn fulfil(&mut self, step: Step, screen: Option<&Snapshot>) -> Result<Fit, Interrupt> {
         let plan = Plan::Step(step.clone());
         let window = screen.map(|s| s.window.window);
-        Ok(match self.carry_out(&plan, window).await? {
+        Ok(match self.carry_through(&plan, window).await? {
             Ran::Effect {
                 effect,
                 silence,
@@ -323,6 +324,7 @@ impl Session {
             Ran::Failed(e @ ControlError::PermissionDenied { .. }) => self.not_allowed_here(&e),
             Ran::Failed(e) => Fit::No(e.to_string()),
             Ran::Unfit(unfit) => Fit::No(unfit.reason().into()),
+            Ran::NotYet => Fit::No("something protected was in the way".into()),
             _ => Fit::No("another window came to the front".into()),
         })
     }
@@ -337,7 +339,7 @@ impl Session {
         let open = Plan::Fixed(Input::OpenApp {
             bundle_id: id.into(),
         });
-        match self.carry_out(&open, None).await? {
+        match self.carry_through(&open, None).await? {
             Ran::Effect { .. } | Ran::HandedOver => {}
             Ran::Declined => {
                 return Ok(Fit::End(Outcome::Stuck {
@@ -580,7 +582,9 @@ impl Session {
                         verified: true,
                     });
                 }
-                Some((Proof::Weak(what) | Proof::Missing(what), _)) => what.join("; "),
+                Some((Proof::Weak(what) | Proof::Missing(what), _)) => {
+                    for_the_person(&what).unwrap_or_default()
+                }
                 Some((Proof::Accepted, _)) | None => String::new(),
             },
             Err(_) => String::new(),

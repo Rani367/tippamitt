@@ -87,6 +87,9 @@ const MOST_HOPS: u32 = 3;
 const FINDER: &str = "com.apple.finder";
 
 /// What one turn did. Written into the conversation even if the turn was cut short.
+/// Told about a step that was held up by a protected field or a locked screen.
+const CLEARED: &str = "something protected was in the way, and the person has dealt with it. Do it now if it is still needed";
+
 #[derive(Default)]
 pub(super) struct Log {
     reader: TurnReader,
@@ -435,6 +438,7 @@ impl Session {
                 confirmed: matches!(effect, Effect::Confirmed { .. }),
             },
             Ran::HandedOver => Quick::Ran { confirmed: false },
+            Ran::NotYet => Quick::NotPossible(CLEARED.into()),
             // Only a lesson leaves steps to the person, and no quick command begins one.
             Ran::Taught { seen, .. } => Quick::Ran { confirmed: seen },
             Ran::Strayed => Quick::NotPossible("the person did something else".into()),
@@ -460,7 +464,7 @@ impl Session {
             bundle_id: app.bundle_id.clone(),
         });
         let ran = self.carry_out(&open, None).await?;
-        if !matches!(ran, Ran::Effect { .. }) || !self.wait_until_open(&app.name).await? {
+        if !matches!(ran, Ran::Effect { .. }) || !self.wait_until_open(&app.bundle_id).await? {
             return Ok(Err("it did not come to the front"));
         }
         Ok(Ok(()))
@@ -1786,7 +1790,9 @@ impl Session {
                 log.running = None;
                 log.no_change = (!told.ok).then(|| step_key(&step));
                 if let Step::Open { app } = &step {
-                    self.wait_until_open(app).await?;
+                    // Many an app shows another name than its file has.
+                    let id = self.find_app(app).unwrap_or_else(|_| app.clone());
+                    self.wait_until_open(&id).await?;
                 }
                 if leaves {
                     *expected = None;
@@ -1878,6 +1884,11 @@ impl Session {
                     false,
                     format!("{what} not run: this went out already, in these words or nearly. It is done, so go on with what is left, or change it if it was not right. If its text is still in the field, take that out"),
                 );
+                Some(End::Batch)
+            }
+            Ran::NotYet => {
+                log.moved = true;
+                log.push(false, format!("{what} not run: {CLEARED}"));
                 Some(End::Batch)
             }
             Ran::HandedOver => {
@@ -2016,6 +2027,7 @@ impl Session {
                 Ran::HandedOver | Ran::Taught { .. } | Ran::Strayed => {
                     "the person had to do something first. Look at it again".into()
                 }
+                Ran::NotYet => CLEARED.into(),
                 Ran::Moved => "another window is in front now".into(),
                 Ran::IsOut => "exactly this went out already".into(),
                 Ran::Effect { .. } => {
@@ -3422,7 +3434,7 @@ impl Session {
 
 /// What was not proven, in words that say something to whoever asked for it: the parts of their request, without what the
 /// planner was told to do about them. `None` if nothing of the kind is left.
-fn for_the_person(missing: &[String]) -> Option<String> {
+pub(super) fn for_the_person(missing: &[String]) -> Option<String> {
     /// How the check speaks of itself, and not of the request.
     const OWN: &[&str] = &[
         "proof that ",
@@ -3431,6 +3443,7 @@ fn for_the_person(missing: &[String]) -> Option<String> {
         "a change",
         "the change",
         "anything ",
+        "that this was taken back",
     ];
     let parts = missing.iter().filter_map(|m| {
         let part = m.split(" (").next().unwrap_or_default().trim();
@@ -3808,5 +3821,22 @@ fn short(step: &Step) -> String {
         Step::Show { r, .. } => format!("show {r}"),
         Step::Ask { .. } => "ask".into(),
         Step::Done { .. } => "done".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_reads_what_was_meant_for_the_planner() {
+        let missing = [
+            "that this was taken back, which was done before the person changed their mind: Click “Thursday”",
+            "the lamp (it was so before, or nothing shows that it changed)",
+            "anything that has to do with the request",
+        ]
+        .map(String::from);
+        assert_eq!(for_the_person(&missing).as_deref(), Some("the lamp"));
+        assert_eq!(for_the_person(&missing[..1]), None);
     }
 }

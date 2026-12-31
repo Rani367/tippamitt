@@ -1171,7 +1171,11 @@ async fn what_only_the_person_can_clear_is_handed_over() {
         rig.mac.on(move |_, _| Some(Err(obstacle.clone())));
         rig.turn(|v| steps(&[typing(&v.r("Note"), "hi")]));
         rig.turn(|v| {
-            assert!(v.last.contains("left to the person"), "{}", v.last);
+            assert!(
+                v.last.contains("the person has dealt with it"),
+                "{}",
+                v.last
+            );
             steps(&[op("ask", "question", "Go on?")])
         });
         rig.say("write hi in the note");
@@ -1187,6 +1191,38 @@ async fn what_only_the_person_can_clear_is_handed_over() {
         rig.handle.command(UiCommand::Resume);
         rig.phase(Phase::Asking).await;
     }
+}
+
+/// Another app keeps the keyboard to itself, and the person sees to that. Nothing was pressed by then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quick_command_that_was_held_up_is_still_to_do() {
+    let mut rig = rig(note);
+    let is_held_up = std::sync::atomic::AtomicBool::new(true);
+    rig.mac.on(move |_, m| {
+        is_held_up
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+            .then(|| {
+                m.inputs.pop();
+                Err(ControlError::SecureEntryByOtherApp)
+            })
+    });
+    rig.turn(|v| {
+        assert!(
+            v.last.contains("the person has dealt with it"),
+            "{}",
+            v.last
+        );
+        steps(&[op("key", "keys", "cmd+t")])
+    });
+    rig.turn(|_| steps(&[op("ask", "question", "What now?")]));
+    rig.say("new tab");
+    rig.until("the hand-off", |e| {
+        matches!(e, UiEvent::HandOff { .. }).then_some(())
+    })
+    .await;
+    rig.handle.command(UiCommand::Resume);
+    rig.phase(Phase::Asking).await;
+    assert_eq!(rig.mac.inputs(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1523,6 +1559,37 @@ async fn an_app_opens_under_its_name_in_another_language() {
     rig.verify(&[("the list", true, "Milk")]);
     rig.say("what do I have to buy");
     rig.finished().await;
+}
+
+/// The file is called "Visual Studio Code", and the app that runs calls itself "Code".
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_shows_another_name_is_not_waited_for() {
+    let slow = |c: &mut harness::Config| c.pace.launch = Duration::from_secs(5);
+    let two = |m: &mut Mac| {
+        m.open("Code", "main.rs", vec![el("button", "Run")]);
+        m.front = m.open("Mail", "Inbox", vec![el("button", "Go")]);
+        m.files = vec![AppInfo {
+            name: "Visual Studio Code".into(),
+            ..info("Code")
+        }];
+        m.others = vec![AppInfo {
+            name: "Kodierer".into(),
+            ..info("Code")
+        }];
+    };
+    let mut rig = rig_with(two, slow);
+    rig.turn(|_| steps(&[op("open", "app", "Visual Studio Code")]));
+    rig.turn(|_| steps(&[op("ask", "question", "What now?")]));
+    let started = Instant::now();
+    rig.say("look at my program and then at the list");
+    rig.phase(Phase::Asking).await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    let mut rig = rig_with(two, slow);
+    rig.say("quit Kodierer");
+    let (_, ok) = rig.finished().await;
+    assert!(ok && started.elapsed() < Duration::from_secs(4));
+    assert_eq!(rig.mac.mac().gone, ["test.Code"]);
 }
 
 /// Not every app calls it "Move & Resize", and on a Mac in another language none does.
