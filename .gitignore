@@ -32,3 +32,6 @@ __pycache__/
 # Working copies of the sound kits
 /tip-sounds/
 /tip-music/
+
+# The film and channel art, and what they were made from
+/promo/

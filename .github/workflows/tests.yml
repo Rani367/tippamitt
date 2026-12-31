@@ -3,7 +3,7 @@
 # `.bench/quick-tests.sh` runs all of them on a Mac.
 name: Tests
 on:
-  # By hand only: a hosted Mac counts against the paid minutes of a private repository.
+  # By hand only, for now.
   workflow_dispatch:
 
 permissions:

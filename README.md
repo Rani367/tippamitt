@@ -1,12 +1,31 @@
+<p align="center">
+  <a href="https://github.com/Rani367/tippamitt/releases/latest/download/tippamitt-teaser.mp4"><img src="docs/media/tip.webp" width="800" alt="Tip, a small flying squirrel with orange mitts, climbs out of the notch of a MacBook and glides towards you"></a>
+</p>
+
 # Tippamitt
 
 A helper for your Mac that you speak or type to. You say it, Tip does it: he opens apps, clicks, types and reads what is on the screen, in the apps you already have.
 
+**[Download the early preview](https://github.com/Rani367/tippamitt/releases)** · [Watch the film](https://github.com/Rani367/tippamitt/releases/latest/download/tippamitt-teaser.mp4) · [Privacy](docs/PRIVACY.md)
+
 Tip is a small flying squirrel with oversized mitts who lives in the Mac's notch. Everything he thinks with runs on your Mac. Tippamitt itself sends nothing of what you say, type or have on your screen anywhere. It uses the network only to fetch what Tip runs on: his model, better speech parts and, through macOS, speech recognition for your languages. If you ask for something on the web, he uses your browser for it, as you would. [PRIVACY](docs/PRIVACY.md) has the details.
+
+<p align="center">
+  <img src="docs/media/chess.jpg" width="49%" alt="Tip has moved a white pawn from e2 to e4 in the Chess app">
+  <img src="docs/media/done.jpg" width="49%" alt="The panel at the notch says: The white pawn has been moved from e2 to e4. Checked.">
+</p>
+
+## Install the early preview
+
+1. Download the `.dmg` from [Releases](https://github.com/Rani367/tippamitt/releases), open it and drag Tippamitt into Applications.
+2. Open it. **macOS will say that it could not check the app,** because this preview has not been through Apple's check yet. Open System Settings, then Privacy & Security, scroll down and press "Open Anyway". This is needed once. Only do it if the file came from this page.
+3. Tip shows you the rest. He fetches his model himself, which takes a while: see below for how much room he needs.
 
 ## Status
 
-**In development. There is no finished version to download yet.** Tip has mostly been tested on a simulated Mac, and only little of it was seen on a real one. He makes mistakes, and now and then he says that something is done when it is not. By default he does what you asked for without asking again, also when that is sending or deleting, with two seconds to stop him. [FINISH](docs/FINISH.md) says what is shown and what is not.
+**An early preview, not a finished app.** Tip has mostly been tested on a simulated Mac, and only some of it was seen on a real one, all of it on a single Mac with an M5. He makes mistakes, and now and then he says that something is done when it is not. By default he does what you asked for without asking again, also when that is sending or deleting, with two seconds to stop him: press Esc twice. Begin with something that you can undo. [FINISH](docs/FINISH.md) says what is shown and what is not.
+
+If Tip makes you smile, a star helps others to find him.
 
 ## What it needs
 
