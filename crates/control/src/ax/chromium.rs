@@ -45,6 +45,8 @@ pub(crate) struct WebAccess {
     is_chromium: bool,
     asked: Option<Instant>,
     page: Option<Rect>,
+    /// It has shown a page before, so a window without one is a dialog and nothing to wait for.
+    has_shown: bool,
 }
 
 /// How long a fresh page tree may take to appear.
@@ -83,12 +85,14 @@ impl WebAccess {
 
     pub fn saw_page(&mut self, page: Option<Rect>) {
         self.page = page;
+        self.has_shown |= page.is_some();
     }
 
     /// The page may still be on its way.
     pub fn is_building(&self) -> bool {
         self.is_chromium
             && self.page.is_none()
+            && !self.has_shown
             && self.asked.is_some_and(|t| t.elapsed() < BUILD_TIME)
     }
 }
@@ -124,6 +128,10 @@ mod tests {
         web.asked = Some(Instant::now());
         assert!(web.is_building());
         web.saw_page(Some(Rect::default()));
+        assert!(!web.is_building());
+        // A dialog without a page comes to the front, and the app is asked for its tree again.
+        web.saw_page(None);
+        web.asked = Some(Instant::now());
         assert!(!web.is_building());
         assert!(
             !WebAccess {
