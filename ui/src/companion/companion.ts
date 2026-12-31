@@ -330,6 +330,8 @@ export class Companion {
       this.#layout();
     };
     if (isOver !== this.#isPointedAt) this.#pointing = window.setTimeout(() => turn(isOver), isOver ? TURNS.rests : TURNS.leaves);
+    // Only a slip over the edge. It can still be forgotten there.
+    else if (isOver && !this.#passive) this.#pointing = window.setTimeout(() => turn(false), TURNS.forgotten);
   };
 
   /** The keyboard has come to the hollow, or has left it. */

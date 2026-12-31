@@ -87,6 +87,19 @@ describe("the strip", () => {
     expect(isFolded()).toBe(true);
   });
 
+  it("shrinks under a forgotten pointer, also if that slipped over the edge before", async () => {
+    await open("driving");
+    point(true);
+    vi.advanceTimersByTime(200);
+    point(false);
+    vi.advanceTimersByTime(200);
+    point(true);
+    vi.advanceTimersByTime(7_000);
+    expect(isFolded()).toBe(false);
+    vi.advanceTimersByTime(2_000);
+    expect(isFolded()).toBe(true);
+  });
+
   it("grows downwards only, so that Stop stays under a pointer that aims at it, and the line where it is read", async () => {
     vi.spyOn(HTMLButtonElement.prototype, "offsetWidth", "get").mockReturnValue(STOP);
     for (const notch of [{ width: 185, height: 32 }, null]) {
