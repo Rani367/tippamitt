@@ -5,6 +5,8 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* Whoever has scroll bars all the time sees only the handle, and no dark track through the picture. */
+  scrollbar-color: var(--line) transparent;
 }
 
 body {
