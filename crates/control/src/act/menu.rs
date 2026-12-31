@@ -1,6 +1,6 @@
 use super::{Seen, failed, observe};
 use crate::{
-    ax::{element::Element, session::Session},
+    ax::{Fault, element::Element, session::Session},
     hand::Hand,
     text,
 };
@@ -15,28 +15,42 @@ pub(crate) fn choose(
     hand: &Hand,
     path: &[String],
 ) -> Result<Effect, ControlError> {
-    let fail = |fault: crate::ax::Fault| fault.into_error(&s.app);
-    let Some((leaf, menus)) = path.split_last().filter(|(_, menus)| !menus.is_empty()) else {
-        return Err(failed("a menu path needs a menu and an item"));
-    };
-    let mut at = s.root.element("AXMenuBar").map_err(fail)?;
     let mut opened = None;
-    for (depth, label) in menus.iter().enumerate() {
-        let item = pick_child(&s.app, &at, label, &path[..depth])?;
-        at = submenu(&item).ok_or_else(|| missing(&path[depth + 1], &path[..=depth]))?;
-        if at.list("AXChildren", 1).map_err(fail)?.is_empty() {
-            // Some apps fill a menu only when it opens.
-            hand.perform(&item, "AXPress")?.map_err(fail)?;
-            opened = Some(at.clone());
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    }
-    let result = press(s, hand, &at, leaf, menus);
+    let result = follow(s, hand, path, &mut opened);
     if let (Err(_), Some(menu)) = (&result, opened) {
         // Leave no menu hanging open. After a stop this is refused, and the person has control.
         let _ = hand.perform(&menu, "AXCancel");
     }
     result
+}
+
+/// `opened` becomes the outermost menu that had to be opened on the way. Closing it closes those inside it.
+fn follow(
+    s: &mut Session,
+    hand: &Hand,
+    path: &[String],
+    opened: &mut Option<Element>,
+) -> Result<Effect, ControlError> {
+    let fail = |fault: Fault| fault.into_error(&s.app);
+    let Some((leaf, menus)) = path.split_last().filter(|(_, menus)| !menus.is_empty()) else {
+        return Err(failed("a menu path needs a menu and an item"));
+    };
+    let mut at = s.root.element("AXMenuBar").map_err(fail)?;
+    for (depth, label) in menus.iter().enumerate() {
+        let item = pick_child(&s.app, &at, label, &path[..depth])?;
+        at = submenu(&item).ok_or_else(|| missing(&path[depth + 1], &path[..=depth]))?;
+        if at.list("AXChildren", 1).map_err(fail)?.is_empty() {
+            // Some apps fill a menu only when it opens.
+            opened.get_or_insert_with(|| at.clone());
+            match hand.perform(&item, "AXPress")? {
+                // Whoever is busy filling the menu may answer late, and it opens all the same.
+                Ok(()) | Err(Fault::NoAnswer) => {}
+                Err(fault) => return Err(fail(fault)),
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    press(s, hand, &at, leaf, menus)
 }
 
 fn press(
@@ -59,7 +73,7 @@ fn press(
     let before = Seen::now(s, None, hand.deadline());
     s.still_as_judged(false)?;
     match hand.perform(&item, "AXPress")? {
-        Ok(()) | Err(crate::ax::Fault::NoAnswer) => {}
+        Ok(()) | Err(Fault::NoAnswer) => {}
         Err(fault) => return Err(fault.into_error(&s.app)),
     }
     let seen = observe(s, hand, &before, None);
