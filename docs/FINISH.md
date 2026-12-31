@@ -18,7 +18,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] Simple commands act within 0.3 s of the last word, and the first visible action of any task comes within 1.5 s.
   - Shown: opening apps, windows, volume and dictation need no model, also before Tip has settled in. Open: the times on a real Mac.
 - [ ] A typical short task takes under 5 s.
-  - Open. Seen in the engine's log on the owner's Mac, 31 December, 08:49 to 08:56: with a longer conversation most steps waited 5 to 11 s, because the engine had lost its place in it. Mended the same day. With the engine alone and a pretended conversation, five steps wait 2.8 s together instead of 24.0 (ARCHITECTURE.md). Open: the same in the app, during real work.
+  - Open. Seen in the engine's log on the owner's Mac, 31 December, 08:49 to 08:56: with a longer conversation most steps waited 5 to 11 s, because the engine had lost its place in it. Mended the same day. With the engine alone and a pretended conversation, five steps wait 2.8 s together instead of 24.0 (ARCHITECTURE.md). **In the app it was not mended:** the same evening, with other programs at work on the Mac, a look at a picture still cost the next step 4 to 6 s. The engine also gives its memory of the conversation away when the whole Mac is nearly full, and the test had run on an empty one. Open.
 - [ ] Stop takes effect within 50 ms.
   - Shown on a pretend Mac: a routine, a routine with a surprise, a lesson, a wait, a drag and "forget everything" were each stopped after every single event. Nothing landed later, nothing stayed drawn and nothing was waited for. Open: the 50 ms, and all of it on a real Mac.
 
@@ -102,6 +102,9 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - 30 December, seen in the engine's log on the owner's Mac: ten minutes after the last request, to the second, the model was let go and its memory was free (22:40:02 and 22:50:03).
 - 30 December, 22:39, the same log: about ten requests cancelled in 13 seconds while something from YouTube was open. Tip took what he heard for the person. Mended on 31 December, and not yet seen on a real Mac.
 
+- 31 December, 17:00, developer build with all fixes so far, real model: "Open Calculator and work out 128 times 46. Then divide the result by 23, add 17, and tell me what comes out." Right (273), checked, 17 steps, 37 s. Ten of them were lost because macOS had started Calculator behind the other windows. "Open Calculator" alone took 1.1 s, 1.2 s, and 0.4 s where it was open already.
+- The same evening: four facts to find in System Settings without changing anything. After 57 s and 10 steps he said that he could not confirm two of them. Honest, and not good enough.
+- The same evening: the new main window, the live tree in it, and real app icons.
 - 31 December: the flight home, played on the owner's Mac in real windows with a pretended Tip behind them. In the usual window and at 860 x 600 he crosses the display for the full four seconds, also for somebody who clicks at once. Before, a quick click left him without a layer in every try. The owner has seen the flight in full screen.
 
 ## Measured with the real model
