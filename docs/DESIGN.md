@@ -19,7 +19,7 @@ Tip is modelled and rigged in Blender and rendered live in the app, so he can tu
 
 Tip lives in the Mac's notch. The companion panel grows out of the notch as a tree hollow, and Tip leans out of it. While he works it is no more than a strip. On a display without a notch, the same hollow hangs from the top edge of the screen. When Tip acts, it leaves the hollow and its mitt becomes the pointer on the desktop. A mitt in the strip instead of him means Tip is out working. When there is nothing to do, nothing is on screen.
 
-Everything else stays quiet so that this reads.
+The main window is the same tree from the inside, see "The main window". The owner, about the flat window with a sidebar that was there before: "the design is too basic and generic." Everything else stays quiet so that these two read.
 
 ## Colour has a job
 
@@ -48,8 +48,9 @@ Mascot-only tints: belly `#FFF1DC`, cheeks `#FFB59E`, line `#1C2233`. The hollow
 ## Shape and surface
 
 - Shapes come from the mascot: the hollow (a wide arch), the membrane (a soft square with slightly concave sides) and the paddle tail. Panels use the hollow shape. Lists are plain rows with space between them, not cards.
-- Flat, opaque colour. No gradients, glows, glass, sparkles or orbs. One short shadow, only under things that float above the desktop.
-- Radius follows size: 6 for controls, 14 for sheets, and the hollow's own curve for the companion.
+- **Everything that can be pressed has a lip,** 3 points along its lower edge, like the lip of the hollow and the caps of the keys (`--lip`). It goes down when it is pressed. No outlines around buttons.
+- Flat, opaque colour. No gradients, glows, glass, sparkles or orbs on what belongs to the interface. One short shadow, only under things that float above the desktop. The forest has natural light, and the mist in it is part of the forest.
+- Radius follows size: 6 for fields, 10 for buttons and boards, 14 for sheets, and the hollow's own curve for the companion.
 
 ## Layout
 
@@ -74,18 +75,32 @@ Companion, seen at the top centre of the screen:
 
 The microphone is in the field: on (●) or off (○). "The panel" has the sizes.
 
-Main window, 1080 x 720, left aligned:
+## The main window
+
+**The app is Tip's tree.** The tour ends in the hollow at its top, and there the app opens: the evening stays, only the words change. It is the same live scene (`Climb` in `ui/src/onboarding/climb.ts`), dusk in dark mode and early morning in light mode.
 
 ```
- ┌───────────────┬────────────────────────────────────────────┐
- │ Activity      │  Today                                      │
- │ Routines      │  Moved "Design review" to Friday 3 pm       │
- │ Memory        │     4 steps, checked, 9 seconds             │
- │ Apps          │  Drafted a reply to Sam. You sent it.       │
- │ Settings      │                                             │
- │ Tip, asleep   │                                             │
- └───────────────┴────────────────────────────────────────────┘
+ 1080 x 720
+ ┌──────────────────────────────┬──────────────────────────┐
+ │ Activity                     │  bough      [Activity] ◖ │
+ │                              │     ╭─────╮ [Routines] ○ │
+ │ Today                        │     │hollow│    [Apps] ○ │
+ │ ✓ Moved "Design review"      │     │ Tip  │  [Memory] ○ │
+ │   to Friday, 3 pm            │     ╰─────╯ [Settings] ○ │
+ │   9:17, 4 steps, checked     │                          │
+ │ ○ Sent the reply to Sam      │  trunk    ┌────────────┐ │
+ │                              │           │ Asleep     │ │
+ └──────────────────────────────┴───────────┴────────────┴─┘
 ```
+
+- **Every page is a place on the tree,** from top to bottom: Activity in the hollow, Routines and Apps on two boughs, Memory beside the store in the trunk, Settings on the ground. Whoever chooses another page sees Tip climb there. The words are there at once and wait for nothing.
+- **The store holds an acorn for each thing that Tip was told,** up to ten. A note that is added while he sits there makes him throw one in.
+- **The way up and down** is the trail of the tour, with his mitt where the person is. Bark, leaves and sky are behind it, so each name hangs on a board of its own.
+- **Tip lives there.** He is asleep at rest, awake when he listens, and his place is empty while he is out on the desktop. A sign beside him says how he is and what he lacks, with one button.
+- **The words stand in the mist** on the calm side, which is thick enough for 4.5:1 over every place of the forest. Where the column is wider than in the tour, the tree moves over for it, so Tip never sits behind a switch.
+- The newest thing he did is set as a headline, because that is what most people open the window for.
+- Nothing of it can be heard, the picture moves less with the pointer than in the tour, and **at rest nothing is drawn**: the leaves stir for 24 s after he has moved, and then the scene costs nothing.
+- Without the graphics card the still pictures of the tour take its place. With Reduce Motion he fades from place to place.
 
 ## Listening
 
@@ -199,12 +214,12 @@ Every step can be skipped and repeated, works from the keyboard and VoiceOver, a
 | 2.9 | On the next first beat, one bar later, both mitts catch the lower edge of the notch, side by side and wider than his ears, with long arms. The black gives way under his weight, he swings on, and looks back at the person over his shoulder, with both eyes and nothing before his face |
 | 3.3 to 3.6 | He goes up, mitts first. The hollow opens further for him, and he goes into the dark between its lip and the notch, his tail last. It closes behind him with a little bounce |
 | 4.4 | He looks out of the panel that he uses every day from then on, waves with a small hello, and says how to call him. The field is below it |
-| 6 | Only when he has waved does the evening in the window fade, and the app is behind it, with its lists |
+| 6 | Only when he has waved do the words of the app come into the evening, which stays |
 
 - **He only ever rises.** Not a straight line, and nothing that slides. His head points where he flies, so he leans into the curve as far as it needs, and he never holds one pose like a picture that is moved.
 - **He crosses the edge of the window while he is large.** That is the moment in which somebody understands that he lives on the Mac and not in a window. He takes the nearer side that has room behind it, and stays a little smaller where there is not much. In full screen there is no edge, and he goes to the side with more room. He never fills more than two fifths of the display. Without a notch the hollow comes to meet him at the upper edge.
 - **From the light of the forest he goes into the light of the notch,** and into the dark once he goes up into the hollow. As long as he hangs there, his mitts are in front of it. He is lost in it before the real notch begins, along a soft arch, so nothing ever cuts him off.
-- **There is only one of him.** His place at the foot of the sidebar is empty until he has said hello at the notch.
+- **There is only one of him.** His hollow in the window is empty until he has said hello at the notch.
 - **Nobody has to watch.** Clicks go through him. Escape brings him home at once: he fades in a tenth of a second, and the music goes with him. Once he is home, a click or a key in the window opens the app without waiting for his wave. With Reduce Motion he fades out of his tree, waves from the notch, and the window fades from the forest to the app. If there is no layer for him in time, he leaps out of the top of the window as he did before, and is home on the same beat.
 - **Whoever calls him on the way,** with the shortcut that he has just taught, has him at the notch at once. The flight ends.
 - **Closing the window** in the middle of it ends the flight as well. The tour counts as seen from the click on “Finish”.
