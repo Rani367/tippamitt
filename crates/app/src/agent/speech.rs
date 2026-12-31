@@ -145,6 +145,23 @@ impl Talk {
         std::mem::take(&mut self.is_owed)
     }
 
+    /// This is still about the listening before: they called him again while the voice session was closing it.
+    fn is_late(&self, event: &VoiceEvent) -> bool {
+        match self.stage {
+            Stage::Closed => false,
+            Stage::Opening { .. } => {
+                matches!(event, VoiceEvent::Final { .. } | VoiceEvent::Ended { .. })
+            }
+            // Whatever stops one closes it here first.
+            Stage::Open => matches!(
+                event,
+                VoiceEvent::Ended {
+                    reason: EndedReason::Stopped
+                }
+            ),
+        }
+    }
+
     /// The first words of another request, while the microphone was open anyway. Words during a task are for that task.
     fn begins_next(&self, phase: Phase, words: &[&str]) -> bool {
         let between = matches!(phase, Phase::Resting | Phase::Done | Phase::Stuck);
@@ -495,8 +512,12 @@ impl Core {
         // What they left in the field may have been "stop".
         let has_left_words = desk.writing.has_left_words() && desk.director.has_work();
         if matches!(event, VoiceEvent::Final { .. } | VoiceEvent::Ended { .. }) {
-            (desk.talk.announced, desk.talk.by_key) = (false, false);
-            desk.talk.pressed = false;
+            desk.talk.announced = false;
+            if !desk.talk.is_late(&event) {
+                (desk.talk.by_key, desk.talk.pressed) = (false, false);
+            } else if matches!(event, VoiceEvent::Ended { .. }) {
+                return;
+            }
         }
         let mut is_owed = false;
         match &event {
@@ -522,6 +543,7 @@ impl Core {
                 }
             }
             VoiceEvent::Final { .. } if desk.talk.single => {
+                desk.talk.is_ending = desk.talk.stage == Stage::Open;
                 self.with_voice(VoiceSession::finish);
             }
             // Starting again replaces the end, so this is about the last start.
@@ -586,9 +608,9 @@ impl Core {
             }
         );
         self.harness.voice(event);
-        // "Stop" has to work for as long as Tip does.
+        // "Stop" has to work for as long as Tip does, also after a press that no words followed.
         let is_asked = desk.director.phase() == Phase::Asking;
-        if (idle && desk.director.in_task()) || (is_owed && is_asked) {
+        if (idle && desk.director.has_work()) || (is_owed && is_asked) {
             self.listen_for_answer(desk);
         }
     }
@@ -822,6 +844,34 @@ mod tests {
         assert!(!talk.may_open_for_answer());
         talk.is_ending = true;
         assert!(!talk.ended());
+    }
+
+    #[test]
+    fn the_end_of_the_listening_before_is_not_the_end_of_this_one() {
+        let at = |stage| Talk {
+            stage,
+            ..Talk::default()
+        };
+        let ended = |reason| VoiceEvent::Ended { reason };
+        let last = VoiceEvent::Final { text: "hi".into() };
+        for finish in [false, true] {
+            let opening = at(Stage::Opening { finish });
+            assert!(opening.is_late(&ended(EndedReason::Stopped)));
+            assert!(opening.is_late(&ended(EndedReason::Finished)));
+            assert!(opening.is_late(&last));
+            assert!(!opening.is_late(&VoiceEvent::Mic { open: false }));
+        }
+        let open = at(Stage::Open);
+        assert!(open.is_late(&ended(EndedReason::Stopped)));
+        for reason in [
+            EndedReason::Finished,
+            EndedReason::Idle,
+            EndedReason::Failed,
+        ] {
+            assert!(!open.is_late(&ended(reason)), "{reason:?}");
+        }
+        assert!(!open.is_late(&last));
+        assert!(!at(Stage::Closed).is_late(&ended(EndedReason::Stopped)));
     }
 
     #[test]

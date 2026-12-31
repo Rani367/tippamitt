@@ -10,7 +10,10 @@ use rig::{
     speak, wait,
 };
 use stage::{Stage, r};
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    time::Duration,
+};
 use tippamitt_shell::settings::Settings;
 
 fn is_phase(wanted: Phase) -> impl Fn(&UiEvent) -> bool {
@@ -331,4 +334,89 @@ async fn a_press_on_an_open_microphone_waits_for_as_long_as_one_that_opens_it() 
     assert_eq!(stage.phase(), Phase::Listening, "{}", stage.journal());
     speak(&stage.person, "stop").await;
     stage.until("the end", is_phase(Phase::Resting)).await;
+}
+
+/// The same, but they never say anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_press_without_words_he_works_on_and_still_hears_a_stop() {
+    let mut stage = at_work().await;
+    stage.press();
+    stage
+        .until("him listening", is_phase(Phase::Listening))
+        .await;
+    let opened = stage.person.lock().unwrap().opened;
+    // The microphone closes after half a minute of silence.
+    wait(28_000).await;
+    stage.until("work", is_phase(Phase::Driving)).await;
+    stage
+        .when("an open microphone", |s| {
+            let person = s.person.lock().unwrap();
+            person.recording && person.opened > opened
+        })
+        .await;
+    assert!(stage.landed(300).await > 0, "{}", stage.journal());
+    speak(&stage.person, "stop").await;
+    stage.until("the end", is_phase(Phase::Resting)).await;
+}
+
+/// They stop him and call him again while the voice session is still closing the microphone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_end_of_the_listening_before_does_not_end_this_one() {
+    let mut stage = at_work().await;
+    *stage.late_end.lock().unwrap() = Duration::from_millis(400);
+    stage.send(UiCommand::Stop);
+    stage.until("a stop", is_phase(Phase::Resting)).await;
+    stage.press();
+    wait(1_000).await;
+    assert_eq!(stage.phase(), Phase::Listening);
+    assert!(stage.person.lock().unwrap().recording);
+    // It still closes with him.
+    stage.send(UiCommand::Dismiss);
+    stage.send(UiCommand::Stop);
+    stage.recording(false).await;
+}
+
+fn asks_every_time() -> Settings {
+    Settings {
+        hands_free: false,
+        ..Settings::default()
+    }
+}
+
+/// Without "Keep listening" the button is good for one request, whatever plays meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_film_opens_no_microphone_that_was_open_for_one_request() {
+    let mut stage = Stage::new(note, asks_every_time());
+    stage.turn(|_| steps(&[op("ask", "question", "Which note?")]));
+    plays(&stage, true);
+    // Long enough for a look at the Mac in between.
+    *stage.late_end.lock().unwrap() = Duration::from_millis(1_000);
+    stage.send(UiCommand::Microphone { on: true });
+    stage.recording(true).await;
+    wait(1_000).await;
+    speak(&stage.person, "write that down").await;
+    let mut events = stage.until("a question", is_phase(Phase::Asking)).await;
+    stage.recording(false).await;
+    wait(1_200).await;
+    plays(&stage, false);
+    wait(2_500).await;
+    assert_eq!(stage.phase(), Phase::Asking);
+    assert_eq!(stage.person.lock().unwrap().opened, 1);
+    stage.send(UiCommand::Stop);
+    events.extend(stage.until("a stop", is_phase(Phase::Resting)).await);
+    assert!(!events.iter().any(is_playing(true)), "{events:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_turns_listening_off_during_a_film_is_not_heard_after_it() {
+    let mut stage = at_work().await;
+    plays(&stage, true);
+    stage.until("a closed microphone", is_playing(true)).await;
+    stage.recording(false).await;
+    let opened = stage.person.lock().unwrap().opened;
+    stage.settings(asks_every_time()).await;
+    stage.until("nothing to wait for", is_playing(false)).await;
+    plays(&stage, false);
+    wait(2_500).await;
+    assert_eq!(stage.person.lock().unwrap().opened, opened);
 }

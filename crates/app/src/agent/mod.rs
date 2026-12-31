@@ -1152,7 +1152,9 @@ impl Backend for Agent {
         }
         core.follow_microphone(&mut lock(&core.desk));
         if before.hands_free && !settings.hands_free {
-            core.finish_listening(&mut lock(&core.desk));
+            let mut desk = lock(&core.desk);
+            core.finish_listening(&mut desk);
+            core.forget_film(&mut desk);
         }
         core.follow_name();
     }
