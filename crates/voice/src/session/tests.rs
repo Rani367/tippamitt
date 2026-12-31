@@ -998,6 +998,20 @@ fn the_microphone_closes_when_nobody_speaks() {
     assert_eq!(events[3..], [ended(EndedReason::Idle)]);
 }
 
+/// They press after a long silence, and need a moment to find the words.
+#[test]
+fn a_press_on_an_open_microphone_leaves_the_whole_time_to_begin() {
+    let mut rig = Rig::new(&["hello"]);
+    rig.start(Mode::HandsFree);
+    rig.quiet(29_000);
+    rig.start(Mode::HandsFree);
+    rig.quiet(29_000);
+    assert!(rig.is_open());
+    assert_eq!(rig.take_events(), [opened()]);
+    rig.quiet(1_100);
+    assert_eq!(rig.take_events(), [closed(), ended(EndedReason::Idle)]);
+}
+
 #[test]
 fn a_key_that_never_comes_up_cannot_record_for_ever() {
     let mut config = SessionConfig::default();
@@ -1095,6 +1109,53 @@ fn losing_the_device_as_the_key_goes_up_is_still_a_loss() {
         assert_eq!(failure(last_words(&events).0), VoiceFailure::WordsLost);
         assert!(!stalled.is_open());
     }
+}
+
+/// The headset that is pulled off was close to the mouth, and the Mac is not.
+#[test]
+fn how_loud_somebody_was_at_a_lost_microphone_says_nothing_about_the_next_one() {
+    let mut rig = Rig::new(&["one", "two", "three"]);
+    rig.start(Mode::HandsFree);
+    rig.speak(700);
+    rig.quiet(2_000);
+    rig.speak(300);
+    rig.stall(3_010);
+    assert_eq!(rig.get(|w| w.opens), 2);
+    rig.take_events();
+    rig.set(|w| w.fed.clear());
+    // Six seconds of short words.
+    for _ in 0..15 {
+        for _ in 0..30 {
+            let sound: Vec<f32> = voice(rig.phase).iter().map(|s| 0.25 * s).collect();
+            rig.phase += STEP;
+            rig.step(sound);
+        }
+        rig.quiet(100);
+    }
+    let events = rig.take_events();
+    assert!(
+        !events.iter().any(|e| matches!(e, VoiceEvent::Final { .. })),
+        "in the middle of it: {events:?}"
+    );
+    rig.quiet(2_000);
+    assert_eq!(rig.take_events().last(), Some(&last("one two three")));
+    let fed = rig.get(|w| w.fed.len());
+    assert!(fed >= RATE as usize * 5, "{fed}");
+}
+
+/// The worker looks at the clock before it opens the microphone and again afterwards.
+#[test]
+fn a_microphone_that_takes_long_to_open_is_opened_once() {
+    let mut rig = Rig::new(&["hello"]);
+    rig.start(Mode::HandsFree);
+    rig.now += Duration::from_secs(4);
+    rig.step(Vec::new());
+    rig.speak(300);
+    rig.quiet(2_000);
+    assert_eq!(rig.get(|w| w.opens), 1);
+    assert_eq!(rig.take_events().last(), Some(&last("hello")));
+    rig.stall(3_100);
+    assert_eq!(rig.get(|w| w.opens), 2, "it still counts as lost later on");
 }
 
 #[test]

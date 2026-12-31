@@ -135,7 +135,8 @@ pub(super) struct Listening {
     /// Later than `started` if the device changed.
     opened: Instant,
     last_speech: Instant,
-    last_audio: Instant,
+    /// `None` until somebody has looked. Opening may have taken seconds, and that is no silence of the device.
+    last_audio: Option<Instant>,
     /// Set once the key is up.
     release: Option<Instant>,
     /// Speech was detected in the current push-to-talk turn.
@@ -354,7 +355,7 @@ impl Engine {
         {
             if hush {
                 self.hush();
-                self.is_asked();
+                self.is_asked(now);
             }
             return;
         }
@@ -380,11 +381,12 @@ impl Engine {
 
     /// The person has pressed something while the microphone was open, and what they say from here on is for him. What others
     /// were just saying is dropped.
-    fn is_asked(&mut self) {
+    fn is_asked(&mut self, now: Instant) {
         let Some(listening) = &mut self.listening else {
             return;
         };
-        listening.asked = true;
+        // They have as long to begin as after a press that opens it.
+        (listening.asked, listening.last_speech) = (true, now);
         let Some(turn) = self.turns.back_mut().filter(|t| t.finished.is_none()) else {
             return;
         };
@@ -529,13 +531,14 @@ impl Engine {
         if let Err(e) = result {
             return self.fail(&e);
         }
-        let Some(listening) = &self.listening else {
+        let Some(listening) = &mut self.listening else {
             return;
         };
+        let last_audio = *listening.last_audio.get_or_insert(now);
         let released = listening.release.is_some_and(|at| now >= at);
         // Checked before the release, so that a turn with missing words is never reported.
         let patience = if released { RELEASE_STALL } else { STALL };
-        if read.is_err() || now.duration_since(listening.last_audio) >= patience {
+        if read.is_err() || now.duration_since(last_audio) >= patience {
             return self.device_lost(now);
         }
         if released {
@@ -604,7 +607,7 @@ impl Engine {
         if raw.is_empty() {
             return Ok(());
         }
-        listening.last_audio = now;
+        listening.last_audio = Some(now);
         let speaking = listening.gate.speaking();
         listening
             .front
@@ -876,6 +879,8 @@ impl Engine {
         self.give_up(VoiceFailure::WordsLost, &told::lost_words());
         if carry_on {
             self.ending = None;
+            // As in `reopen`.
+            self.near = Near::default();
             if let Err(e) = self.open(Mode::HandsFree, false, now) {
                 self.fail(&e);
             }
@@ -934,7 +939,7 @@ impl Engine {
             started: now,
             opened: now,
             last_speech: now,
-            last_audio: now,
+            last_audio: None,
             release: None,
             heard_speech: false,
             silence: Duration::ZERO,
