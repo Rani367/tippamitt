@@ -28,10 +28,6 @@ const RETRIES: [Duration; 3] = [
 ];
 /// How often to look whether the connection is a better one.
 const GLANCE: Duration = Duration::from_secs(30);
-/// All that Tip understands.
-const KNOWN: [&str; 10] = [
-    "en-US", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ja-JP", "zh-CN", "ar-SA", "he-IL",
-];
 
 /// On their way from Apple.
 static COMING: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -85,7 +81,7 @@ fn follow(
     network: &watch::Receiver<Network>,
 ) -> Result<(), VoiceError> {
     hearing.wait();
-    let wanted = heard(voice::find_languages(own())?.into_iter().flatten());
+    let wanted = wanted()?;
     let (ready, missing): (Vec<Heard>, Vec<Heard>) =
         wanted.iter().cloned().partition(|l| l.is_ready);
     let codes = |all: &[Heard]| all.iter().map(|l| l.code.clone()).collect::<Vec<_>>();
@@ -117,6 +113,11 @@ fn listen(session: &Languages, languages: Vec<String>) -> Result<(), VoiceError>
     session.listen_for(languages)
 }
 
+/// Without internet it would only fail, and then nobody would try again for a long time.
+fn may_fetch(network: Network) -> bool {
+    network.online && !network.costly
+}
+
 /// Never at the person's expense, and not while the microphone is off.
 fn fetch(
     code: &str,
@@ -124,7 +125,7 @@ fn fetch(
     network: &watch::Receiver<Network>,
 ) -> Result<(), VoiceError> {
     hearing.wait();
-    while network.borrow().costly {
+    while !may_fetch(*network.borrow()) {
         thread::sleep(GLANCE);
         hearing.wait();
     }
@@ -132,6 +133,11 @@ fn fetch(
     let done = voice::fetch_language(code);
     lock(&COMING).retain(|c| c != code);
     done
+}
+
+/// What the voice session listens for, once it is all there.
+fn wanted() -> Result<Vec<Heard>, VoiceError> {
+    Ok(heard(voice::find_languages(own())?.into_iter().flatten()))
 }
 
 /// The first two of the person's languages that can be recognised, and English in place of the second if it stands anywhere
@@ -172,19 +178,20 @@ pub fn hears_only_english() -> bool {
     if let Some(known) = ONLY.get() {
         return *known;
     }
-    let Ok(found) = voice::find_languages(own()) else {
+    let Ok(all) = wanted() else {
         return false;
     };
-    let all = heard(found.into_iter().flatten());
     *ONLY.get_or_init(|| !all.is_empty() && all.iter().all(|l| primary(&l.code) == "en"))
 }
 
-/// Every language that can be heard or is on its way.
+/// The languages that Tip listens for, whatever else macOS could recognise.
 pub fn all() -> Result<Vec<SpeechLanguage>, Fault> {
-    let known = KNOWN.map(String::from);
-    let found = voice::find_languages(&known).map_err(|e| Fault::new(e.to_string()))?;
-    let coming = lock(&COMING).clone();
-    let list = found.into_iter().flatten().map(|language| SpeechLanguage {
+    let wanted = wanted().map_err(|e| Fault::new(e.to_string()))?;
+    Ok(shown(wanted, &lock(&COMING)))
+}
+
+fn shown(wanted: Vec<Heard>, coming: &[String]) -> Vec<SpeechLanguage> {
+    let list = wanted.into_iter().map(|language| SpeechLanguage {
         name: name(&language.code),
         state: if language.is_ready {
             SpeechState::Ready
@@ -195,7 +202,7 @@ pub fn all() -> Result<Vec<SpeechLanguage>, Fault> {
         },
         code: language.code,
     });
-    Ok(list.collect())
+    list.collect()
 }
 
 /// As the person calls it, or else its code.
@@ -229,8 +236,46 @@ mod tests {
 
     #[test]
     fn every_language_that_tip_understands_can_be_recognised() {
-        let all = all().unwrap();
-        assert!(all.len() == KNOWN.len(), "{all:?}");
-        assert!(all.iter().all(|l| !l.name.is_empty()));
+        let known = [
+            "en-US", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ja-JP", "zh-CN", "ar-SA",
+            "he-IL",
+        ];
+        let found = voice::find_languages(&known.map(String::from)).unwrap();
+        assert!(found.iter().all(Option::is_some), "{found:?}");
+        assert!(known.iter().all(|code| !name(code).is_empty()));
+    }
+
+    #[test]
+    fn settings_names_the_languages_that_he_listens_for_and_no_others() {
+        let language = |code: &str, is_ready| Heard {
+            code: code.into(),
+            is_ready,
+        };
+        let coming = ["en-GB".to_owned()];
+        let states = |found: Vec<Heard>| -> Vec<(String, SpeechState)> {
+            let list = shown(heard(found.into_iter()), &coming);
+            list.into_iter().map(|l| (l.code, l.state)).collect()
+        };
+        assert_eq!(
+            states(vec![
+                language("he-IL", true),
+                language("es-ES", true),
+                language("en-GB", false),
+            ]),
+            [
+                ("he-IL".into(), SpeechState::Ready),
+                ("en-GB".into(), SpeechState::Adding)
+            ],
+            "Spanish is there, and he does not hear it"
+        );
+        let missing = states(vec![language("de-DE", false)]);
+        assert_eq!(missing, [("de-DE".into(), SpeechState::Missing)]);
+    }
+
+    #[test]
+    fn a_language_is_fetched_only_where_there_is_internet_that_costs_nothing() {
+        let on = |online, costly| may_fetch(Network { online, costly });
+        assert!(on(true, false) && may_fetch(Network::default()));
+        assert!(!on(false, false) && !on(true, true) && !on(false, true));
     }
 }
