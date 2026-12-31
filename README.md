@@ -79,7 +79,7 @@ The same tests side by side, which is much faster:
 cd ui && npm run check && npm test
 ```
 
-GitHub runs those that need no permissions, no speech and no model for every change on `main`.
+GitHub runs those that need no permissions, no speech and no model when somebody starts them there by hand.
 
 The task exam, here with a scripted planner instead of a model. `--tasks features` has dragging, waiting, lessons, memory, routines and languages. `--tasks fresh` is for a final measurement only: nobody who works on the harness, the policy or the prompt may read those tasks.
 
