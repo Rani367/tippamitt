@@ -242,6 +242,9 @@ export class Climb {
     this.#travel.to(PLACES[next]!);
     this.#tossed = Math.min(this.#tossed, performance.now());
     this.#spot = this.#from = null;
+    // He climbs in the tree, also when he was in front of the page a moment ago.
+    const { target, value, velocity } = this.#springs;
+    for (const i of [OUT_X, OUT_Y]) target[i] = value[i] = velocity[i] = 0;
     this.#visible = true;
     this.#leaves = false;
     this.#seat.classList.remove("is-out", "is-gone");

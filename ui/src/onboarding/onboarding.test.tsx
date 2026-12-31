@@ -585,7 +585,7 @@ describe("stopping him in the practice window", () => {
     host = document.body.appendChild(document.createElement("div"));
     const over = { current: document.body.appendChild(document.createElement("div")) };
     root = createRoot(host);
-    act(() => root.render(<Practice climb={climb} over={over} onNext={() => {}} />));
+    act(() => root.render(<Practice climb={climb} over={over} current onNext={() => {}} />));
     await press("Show me");
     await pass(9_000);
     expect(host.textContent).toContain("press Esc twice, or press Stop");
@@ -630,6 +630,67 @@ describe("stopping him in the practice window", () => {
     await press("Stop");
     await pass(5_000);
     expect(packed()).toBe(0);
+  });
+});
+
+describe("leaving the practice window in the middle of it", () => {
+  let host: HTMLDivElement, over: { current: HTMLDivElement }, root: Root;
+  const did: string[] = [];
+  const climb = { still: false, at: { x: 0, y: 0 }, act: ({ phase }: Act) => void did.push(phase), perch: (spot: object | null) => void did.push(spot ? "out" : "in"), show: (is: boolean) => void did.push(is ? "seen" : "hidden") } as unknown as Climb;
+  const draw = (current = true): void => act(() => root.render(<Practice climb={climb} over={over} current={current} onNext={() => {}} />));
+  const pass = (ms: number): Promise<void> => act(async () => void await vi.advanceTimersByTimeAsync(ms));
+  const press = (name: string): void => act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === name)!.click());
+  const escape = (): KeyboardEvent => {
+    const e = new KeyboardEvent("keydown", { code: "Escape", cancelable: true });
+    act(() => void dispatchEvent(e));
+    return e;
+  };
+  /** Until he carries the picnic. */
+  const carried = async (): Promise<void> => {
+    for (let i = 0; i < 200 && !host.querySelector<HTMLElement>(".play-event")!.style.transform; i++) await pass(20);
+    expect(host.querySelector<HTMLElement>(".play-event")!.style.transform).not.toBe("");
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    did.length = 0;
+    host = document.body.appendChild(document.createElement("div"));
+    over = { current: document.body.appendChild(document.createElement("div")) };
+    root = createRoot(host);
+    draw();
+    press("Show me");
+  });
+  afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); vi.useRealTimers(); });
+
+  it("takes him along, and nothing goes on behind the next stop", async () => {
+    for (let i = 0; i < 100 && !over.current.querySelector(".practice-notice"); i++) await pass(100);
+    expect(over.current.querySelector(".practice-notice")).not.toBeNull();
+    draw(false);
+    const then = did.length;
+    expect(did.slice(-3).sort()).toEqual(["in", "resting", "seen"]);
+    await pass(5_000);
+    expect(did).toHaveLength(then);
+    expect(over.current.querySelector(".practice-notice, .is-on")).toBeNull();
+    expect(escape().defaultPrevented).toBe(false);
+    draw();
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Show me"]);
+  });
+  it("puts the picnic back where it was", async () => {
+    await carried();
+    draw(false);
+    await pass(1_000);
+    expect(host.querySelector<HTMLElement>(".play-event")!.style.transform).toBe("");
+  });
+  it("stops him with Esc twice during the first job as well, and stays in full screen", async () => {
+    await carried();
+    expect(document.activeElement?.textContent).toBe("Stop");
+    expect(escape().defaultPrevented).toBe(true);
+    expect(host.textContent).toContain("Now twice, quickly.");
+    escape();
+    await pass(9_000);
+    expect(host.textContent).toContain("I stopped at once");
+    expect(host.textContent).not.toContain("Sent.");
+    expect(host.querySelector<HTMLElement>(".play-event")!.style.transform).toBe("");
+    expect(escape().defaultPrevented).toBe(false);
   });
 });
 

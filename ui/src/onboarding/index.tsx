@@ -228,7 +228,7 @@ function Tree({ settings: first, notch, onLeave, onHome, onDone }: OnboardingPro
       case "settling": return <SettlingIn settling={settling} onNext={() => onwards(index)} />;
       case "permissions": return <PermissionStop climb={climb} permissions={permissions} isOff={settings.microphone_off} onType={type} current={current} onNext={() => onwards(index)} />;
       case "hello": return climb && <Hello climb={climb} microphone={permissions !== null && !isOff} current={current} onNext={() => onwards(index)} />;
-      case "try": return climb && <><h1 tabIndex={-1}>{t("Try it with me")}</h1><Practice climb={climb} over={over} onNext={() => onwards(index)} /></>;
+      case "try": return climb && <><h1 tabIndex={-1}>{t("Try it with me")}</h1><Practice climb={climb} over={over} current={current} onNext={() => onwards(index)} /></>;
       case "home": return <Home shortcut={settings.shortcut} before={settings.shortcut_before} handsFree={settings.hands_free} isOff={isOff} notch={notch !== null} settling={settling} keys={missing(permissions)} current={current} onGo={run} onFinish={() => void finish()} />;
     }
   };

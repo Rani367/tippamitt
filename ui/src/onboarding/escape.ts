@@ -11,7 +11,10 @@ export function useEscape(isOn: boolean, onPress: (isSecond: boolean) => void): 
     if (!isOn) return;
     let last = -Infinity;
     const key = (e: KeyboardEvent): void => {
-      if (e.code !== "Escape" || e.repeat) return;
+      if (e.code !== "Escape") return;
+      // Or a window in full screen would leave it.
+      e.preventDefault();
+      if (e.repeat) return;
       const isSecond = performance.now() - last < DOUBLE_MS;
       last = performance.now();
       press.current(isSecond);

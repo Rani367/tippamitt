@@ -21,7 +21,13 @@ const HEADS_UP: HeadsUp = { id: "practice", verb: "Sending", target: "to Sam", a
  * One small job, one heads-up and one stop. All of it happens inside this window: nothing
  * is sent to Rust, no other app is touched.
  */
-export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObject<HTMLDivElement | null>; onNext: () => void }) {
+export function Practice({ climb, over, current, onNext }: {
+  climb: Climb;
+  over: RefObject<HTMLDivElement | null>;
+  /** The stop in view. The others keep still. */
+  current: boolean;
+  onNext: () => void;
+}) {
   const [mode, setMode] = useState<Mode>("ready");
   const [doing, setDoing] = useState("");
   const [sunday, setSunday] = useState(false);
@@ -52,7 +58,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
 
   // The button that comes next gets the focus, so the keyboard never loses its place.
   useEffect(() => {
-    if (mode !== "sent" && mode !== "packing" && mode !== "yielded" && mode !== "packed") return;
+    if (mode !== "moving" && mode !== "sent" && mode !== "packing" && mode !== "yielded" && mode !== "packed") return;
     main.current?.focus({ preventScroll: true });
     main.current?.scrollIntoView?.({ block: "nearest" });
   }, [mode]);
@@ -81,12 +87,27 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     return run;
   }, [climb, over]);
 
+  /** The mitt lets go of everything, and he is on his branch again. */
   const comeBack = useCallback((phase: "resting" | "yielded" | "done") => {
     pointer.current?.stop();
+    notice.current?.close();
+    notice.current = null;
+    picnic.current?.style.removeProperty("transform");
     climb.perch(null, true);
     climb.show(true);
     climb.act({ phase });
   }, [climb]);
+
+  const anew = useCallback((): void => {
+    setMode("ready");
+    setSunday(false);
+    setSent(null);
+    setPacked(0);
+    setHalf(false);
+  }, []);
+
+  // Whoever climbs on in the middle of it takes him along. Whoever turns back before he has arrived finds everything as at first.
+  useEffect(() => (current ? anew() : comeBack("resting")), [current, anew, comeBack]);
 
   const guard = async (script: () => Promise<void>): Promise<void> => {
     try {
@@ -97,9 +118,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
   };
 
   const start = (): Promise<void> => guard(async () => {
-    setSunday(false);
-    setSent(null);
-    setPacked(0);
+    anew();
     setMode("moving");
     setDoing(t("Finding the picnic"));
     const p = pointer.current!;
@@ -138,8 +157,6 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
 
   /** Stopped before it went out. */
   const cancel = useCallback((): void => {
-    notice.current?.close();
-    notice.current = null;
     comeBack("yielded");
     setSent(false);
     setMode("sent");
@@ -170,12 +187,12 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
     setMode("yielded");
   }, [mode, comeBack, cancel]);
   // As on the whole Mac: Esc twice, or Stop. The mouse and the other keys stay theirs, and he goes on.
-  useEscape(mode === "packing" || mode === "sending", (isSecond) => (isSecond ? stop() : setHalf(true)));
+  useEscape(current && (mode === "moving" || mode === "packing" || mode === "sending"), (isSecond) => (isSecond ? stop() : setHalf(true)));
 
   const again = half && t("Now twice, quickly.");
   const words: Record<Mode, string> = {
     ready: t("This is only practice, and nothing is really sent. I’ll move the picnic to Sunday and tell Sam. Just watch."),
-    moving: doing,
+    moving: again || doing,
     sending: again || t("Before I send something, I show it to you for two seconds. Then it goes, unless you stop me."),
     sent: `${sent ? t("Sent.") : t("You stopped me, so nothing was sent.")} ${t("Now the most important thing: I stop when you say so. While I pack the basket, press Esc twice, or press Stop.")}`,
     packing: again || `${doing}. ${t("Press Esc twice, or Stop")}`,
@@ -220,7 +237,7 @@ export function Practice({ climb, over, onNext }: { climb: Climb; over: RefObjec
         {mode === "ready" && <Button kind="primary" size="large" onClick={() => void start()}>{t("Show me")}</Button>}
         {mode === "sent" && <Button ref={main} kind="primary" size="large" onClick={() => void pack()}>{t("Pack the basket")}</Button>}
         {/* A Return that is still held down from the button before means nothing here. */}
-        {mode === "packing" && <Button ref={main} size="large" onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }} onClick={stop}>{t("Stop")}</Button>}
+        {(mode === "moving" || mode === "packing") && <Button ref={main} size="large" onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }} onClick={stop}>{t("Stop")}</Button>}
         {(mode === "yielded" || mode === "packed") && <Onward ref={main} onClick={onNext} />}
         {mode === "packed" && <Button size="large" onClick={() => void pack()}>{t("Pack again")}</Button>}
         {mode === "yielded" && <Button kind="plain" size="large" onClick={() => void start()}>{t("Start again")}</Button>}
