@@ -420,7 +420,7 @@ impl Session {
         self.send(UiEvent::HeadsUp {
             id: id.clone(),
             verb: say!("Erasing"),
-            target: say!("everything I remember about you"),
+            target: say!("your notes and your routines"),
             app: "Tippamitt".into(),
             seconds: time.as_secs_f32(),
         });
@@ -434,10 +434,19 @@ impl Session {
             Some(Interrupt::Held) => return Ok(stuck(say!("I left everything as it was."))),
             Some(objection) => return Err(objection),
         }
-        Ok(match self.world.shelf.set_memory(Default::default()) {
-            Ok(()) => done(say!("Forgotten. I remember nothing about you now")),
-            Err(why) => stuck(not_saved(&why)),
-        })
+        let shelf = &self.world.shelf;
+        let forgotten = shelf.set_memory(Default::default());
+        Ok(
+            match forgotten.and_then(|()| shelf.set_routines(Vec::new())) {
+                Ok(()) => {
+                    self.forget_everything();
+                    done(say!(
+                        "Forgotten: your notes and your routines. The list of what I did can be cleared under Activity"
+                    ))
+                }
+                Err(why) => stuck(not_saved(&why)),
+            },
+        )
     }
 
     // ---- Writing down ----

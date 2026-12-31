@@ -522,9 +522,13 @@ async fn a_note_alone_changes_nothing_about_the_task_in_hand() {
 async fn everything_is_forgotten_after_a_moment_to_object() {
     let mut home = home(draft);
     home.answer("remember that I use Fantastical").await;
+    home.turn(|v| steps(&[replace(&v.r("To"), "Sam"), PARTIAL.into()]));
+    home.answer("fill in the report for Sam").await;
+    home.answer("remember how you did that").await;
+    assert_eq!(home.shelf.routines().len(), 1);
     home.say("forget everything about me");
     let (id, line) = home.heads_up().await;
-    assert_eq!(line, "Erasing everything I remember about you");
+    assert_eq!(line, "Erasing your notes and your routines");
     home.handle.command(UiCommand::Stop);
     assert!(!home.over(&id).await);
     home.phase(Phase::Resting).await;
@@ -540,9 +544,14 @@ async fn everything_is_forgotten_after_a_moment_to_object() {
     let (s, ok) = home.answer("forget everything about me").await;
     assert_eq!(
         (s.as_str(), ok),
-        ("Forgotten. I remember nothing about you now", true)
+        (
+            "Forgotten: your notes and your routines. The list of what I did can be cleared under Activity",
+            true
+        )
     );
-    assert!(home.notes().is_empty());
+    assert!(home.notes().is_empty() && home.shelf.routines().is_empty());
+    let (s, _) = home.answer("remember how you did that").await;
+    assert!(s.starts_with("There is nothing to keep yet"), "{s}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
