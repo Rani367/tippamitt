@@ -34,7 +34,8 @@ const SHOW: &[&str] = &[
     "wie kann ich",
     "wie mache ich",
     "wie macht man",
-    "wie geht",
+    "wie geht das",
+    "wie geht man",
     "muestrame como",
     "ensename",
     "como puedo",
@@ -150,10 +151,24 @@ pub fn wish(words: &str, in_a_task: bool) -> Option<Wish> {
     if (in_a_task || w.contains(' ')) && ends(RATHER_DO) {
         return Some(Wish::Do);
     }
-    if begins(SHOW) || (in_a_task && (begins(RATHER_SHOW) || ends(RATHER_SHOW))) {
+    if (begins(SHOW) && !is_no_lesson(w))
+        || (in_a_task && (begins(RATHER_SHOW) || ends(RATHER_SHOW)))
+    {
         return Some(Wish::Show);
     }
     later_clause(words).map(|_| Wish::Show)
+}
+
+/// "How do you do?", and questions about words and feelings that begin like one about a Mac.
+fn is_no_lesson(w: &str) -> bool {
+    let Some(rest) = w.strip_prefix("how do you ") else {
+        return false;
+    };
+    let mut words = rest.split(' ');
+    match words.next().unwrap_or_default() {
+        "do" => matches!(words.next(), None | Some("tip" | "today")),
+        first => ["say", "feel", "spell", "pronounce", "know", "like", "mean"].contains(&first),
+    }
 }
 
 /// Where the question begins if a reason comes first, as in "I'd like to know this myself, so walk me through it".
@@ -388,7 +403,7 @@ pub fn tell(input: &Input, element: Option<&Element>, said: &[String]) -> Told {
 }
 
 /// `cmd+shift+s` as it stands in menus.
-fn symbols(keys: &str) -> String {
+pub(crate) fn symbols(keys: &str) -> String {
     const ORDER: [char; 4] = ['⌃', '⌥', '⇧', '⌘'];
     let mut parts: Vec<&str> = keys.split('+').map(str::trim).collect();
     let last = parts.pop().unwrap_or_default();

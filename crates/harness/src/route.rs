@@ -250,6 +250,11 @@ mod tests {
             ("what can you do", "himself"),
             ("who are you, write that in the note", "model"),
             ("show me who made this", "model"),
+            ("How do you do?", "model"),
+            ("how do you say good night in French", "model"),
+            ("how do you do that", "lesson"),
+            ("how do you do a mail merge", "lesson"),
+            ("how do you print this", "lesson"),
         ] {
             assert_eq!(name_of(words, &["en-US"], false), wanted, "{words}");
         }
@@ -274,6 +279,9 @@ mod tests {
             ("Montre-moi comment imprimer", "fr-FR", "lesson"),
             ("Muéstrame cómo crear una carpeta", "es-ES", "lesson"),
             ("Mostrami come si stampa", "it-IT", "lesson"),
+            ("Wie geht es dir?", "de-DE", "model"),
+            ("Wie geht das?", "de-DE", "lesson"),
+            ("Wie geht man auf Vollbild?", "de-DE", "lesson"),
             ("Schau mir zu", "de-DE", "watch them"),
             ("Merk dir, dass Mama Ruth Okafor heißt", "de-DE", "keep"),
             ("תפתח את פתקים", "he-IL", "quick"),
