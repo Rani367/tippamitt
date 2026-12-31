@@ -254,6 +254,153 @@ lista carpeta calendario jour semaine mois dossier calendrier giorno settimana m
         "פעמיים",
         "مرتين",
     ];
+    let normal = normalise(request);
+    let name = normalise(name);
+    let is_in = |w: &str, list: &str| list.split_whitespace().any(|l| l == w);
+    let said: Vec<&str> = normal.split(' ').collect();
+    let own = parts_about(request, &name);
+    let is_several = said.iter().any(|w| is_in(w, SEVERAL))
+        || said
+            .windows(2)
+            .any(|w| is_in(w[0], EACH) && (is_in(w[1], PLACES) || crate::days::is_weekday(w[1])))
+        || WITHIN.iter().any(|w| request.contains(w))
+        || crate::days::names_several(&own)
+        || crate::times::names_several(&own);
+    if is_several {
+        return Wanted::Several;
+    }
+    number_of(request, &name).map_or(Wanted::One, Wanted::Exactly)
+}
+
+/// Lead over to another thing, or to another day for the same one.
+const AND: &str = "and und y et e";
+
+/// Whether a part of a sentence only says more about the part before it, as "on Thursday" and "at 20:00" do.
+fn goes_on(part: &str) -> bool {
+    const SMALL: &str = "the el la le il a one once again also then too einmal noch auch una uno";
+    const LINKS: &str = "on at in to for from by with until till before after every as um am im bei mit fur zu ab von bis nach \
+en para con por hasta desde las dans pour avec vers per alle da na em com";
+    let is_in = |w: &str, list: &str| list.split_whitespace().any(|l| l == w);
+    let is_number = |w: &str| w.bytes().all(|b| b.is_ascii_digit());
+    let normal = normalise(part);
+    let mut said = normal.split(' ').skip_while(|w| is_in(w, SMALL));
+    let (first, second) = (said.next().unwrap_or_default(), said.next());
+    let begins: Vec<&str> = part.split_whitespace().take(2).collect();
+    if is_number(first) {
+        // "20:00", "14 March" and "14/3/2027", and not "2 lamps".
+        return !crate::times::times(&begins.join(" ")).is_empty()
+            || !crate::days::dates(&begins.join(" ")).is_empty()
+            || second.is_some_and(|w| crate::days::is_day_word(w) && !is_number(w));
+    }
+    is_in(first, LINKS) || crate::days::is_day_word(first)
+}
+
+/// What a request says about the thing of this name, without the days and times of the others, as in "Dentist on Monday and
+/// gym on Thursday". All of it if nobody can tell.
+fn parts_about(request: &str, name: &str) -> String {
+    /// These speak once more of something that was named before.
+    const AGAIN: &str = "it them same another more again too also es sie gleiche selbe nochmal lo mismo otra encore meme autre \
+stesso altra mesmo outra";
+    let mut said = request.replace(" & ", ", ");
+    for and in AND.split(' ') {
+        said = said.replace(&format!(" {and} "), ", ");
+    }
+    let said = said.replace(['\n', '、', '，'], ", ").replace(". ", ", ");
+    let mut parts: Vec<String> = Vec::new();
+    for part in said.split([',', ';']) {
+        // Inside of "1,5" nothing ends.
+        let is_inside = part.starts_with(|c: char| c.is_ascii_digit())
+            && parts
+                .last()
+                .is_some_and(|p| p.ends_with(|c: char| c.is_ascii_digit()));
+        match parts.last_mut() {
+            Some(last) if is_inside => {
+                last.push('.');
+                last.push_str(part);
+            }
+            Some(last) if goes_on(part) => {
+                last.push_str(", ");
+                last.push_str(part.trim());
+            }
+            _ if part.trim().is_empty() => {}
+            _ => parts.push(part.trim_start().to_string()),
+        }
+    }
+    let says_when = |p: &String| crate::days::says_when(p);
+    let is_own = |p: &String| place_of(&words_of(p), name).is_some();
+    let speaks_again = |p: &String| {
+        let normal = normalise(p);
+        says_when(p) && normal.split(' ').any(|w| AGAIN.split(' ').any(|a| a == w))
+    };
+    let is_only_when = |p: &String| p.split_whitespace().all(goes_on);
+    let Some(at) = parts.iter().position(is_own) else {
+        return request.to_string();
+    };
+    // "Dentist and gym on Monday and Thursday" says it for both.
+    let has_none = !parts.iter().any(|p| is_own(p) && says_when(p));
+    let next = (at + 1..parts.len()).find(|i| has_none && says_when(&parts[*i]));
+    let about = parts
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| is_own(p) || is_only_when(p) || speaks_again(p) || Some(*i) == next);
+    let about: Vec<&str> = about.map(|(_, p)| p.trim_end()).collect();
+    about.join(", ")
+}
+
+/// What stands between a word and the one before it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gap {
+    None,
+    Comma,
+    And,
+    End,
+}
+
+/// The words of a request, each with what stands in front of it.
+fn words_of(request: &str) -> Vec<(String, Gap)> {
+    let mut out: Vec<(String, Gap)> = Vec::new();
+    let mut gap = Gap::None;
+    for raw in request.split_whitespace() {
+        for word in normalise(raw).split(' ').filter(|w| !w.is_empty()) {
+            let is_and = AND.split(' ').any(|a| a == word);
+            let before = if is_and { Gap::None } else { gap };
+            gap = if is_and { Gap::And } else { Gap::None };
+            out.push((word.to_string(), before));
+        }
+        let end = raw.trim_end_matches(['"', '”', '“', '’', '\'', ')']);
+        gap = match end.chars().last() {
+            Some(',' | ';' | ':') => Gap::Comma,
+            Some('.' | '!' | '?') => Gap::End,
+            Some('&') => Gap::And,
+            _ => gap,
+        };
+    }
+    out
+}
+
+/// Where a name begins. "2 lamps" speaks of a lamp, and "steam" not of tea.
+fn place_of(words: &[(String, Gap)], name: &str) -> Option<usize> {
+    let name: Vec<&str> = name.split(' ').collect();
+    let find = |is_last: &dyn Fn(&str, &str) -> bool| {
+        words.windows(name.len()).position(|w| {
+            let mut pairs = w.iter().zip(&name).enumerate();
+            pairs.all(|(i, ((said, _), wanted))| {
+                said == wanted
+                    || (i + 1 == name.len() && is_last(said, wanted))
+                    || (wanted.contains(joins_words) && said.contains(wanted))
+            })
+        })
+    };
+    let is_plural = |said: &str, wanted: &str| {
+        said.strip_prefix(wanted)
+            .is_some_and(|rest| matches!(rest, "s" | "es" | "n" | "en" | "e" | "er"))
+    };
+    find(&|_, _| false).or_else(|| find(&is_plural))
+}
+
+/// How many things of this name a number asks for, as in "two entries called Tennis". In "3 things: eggs, milk and bread" it
+/// counts all of them together, and each is wanted once.
+fn number_of(request: &str, name: &str) -> Option<u32> {
     const NUMBERS: &[(&str, &str)] = &[
         ("2", "two zwei dos deux due dois duas"),
         ("3", "three drei tres trois tre"),
@@ -263,35 +410,49 @@ lista carpeta calendario jour semaine mois dossier calendrier giorno settimana m
     ];
     /// A number stands before the kind of thing, and its name comes soon after.
     const BEFORE: usize = 6;
-    let normal = normalise(request);
-    let name = normalise(name);
-    let is_in = |w: &str, list: &str| list.split_whitespace().any(|l| l == w);
-    let said: Vec<&str> = normal.split(' ').collect();
-    let is_several = said.iter().any(|w| is_in(w, SEVERAL))
-        || said
-            .windows(2)
-            .any(|w| is_in(w[0], EACH) && (is_in(w[1], PLACES) || crate::days::is_weekday(w[1])))
-        || WITHIN.iter().any(|w| request.contains(w))
-        || crate::days::names_several(request)
-        || crate::times::names_several(request);
-    if is_several {
-        return Wanted::Several;
-    }
-    let Some(at) = normal.find(&name) else {
-        return Wanted::One;
-    };
-    let words: Vec<&str> = normal[..at].split_whitespace().collect();
-    let near = words[words.len().saturating_sub(BEFORE)..].iter().map(|w| {
+    const NAMES: &str = "called named titled each namens genannt jeweils llamado llamada llamados llamadas appele appelee \
+nomme chiamato chiamata chamado chamada";
+    let mut words = words_of(request);
+    let at = place_of(&words, name)?;
+    for (w, _) in &mut words[..at] {
+        // "Due tomorrow" is no Italian.
+        let is_word = w == "due" && crate::verify::is_english(request);
         let digit = NUMBERS
             .iter()
-            .find(|(_, all)| all.split(' ').any(|n| n == *w));
-        digit.map_or(*w, |(digit, _)| digit)
-    });
-    let near = near.collect::<Vec<_>>().join(" ");
-    match how_many(&format!("{near} {name}")) {
-        Some(n) => Wanted::Exactly(n),
-        None => Wanted::One,
+            .find(|(_, all)| !is_word && all.split(' ').any(|n| n == w));
+        if let Some((digit, _)) = digit {
+            *w = digit.to_string();
+        }
     }
+    let text = |from: usize, to: usize| -> String {
+        let some = words[from..to.min(words.len())].iter();
+        some.map(|(w, _)| w.as_str()).collect::<Vec<_>>().join(" ")
+    };
+    let counts = |i: &usize| {
+        let number = words[*i].0.parse().ok().filter(|n| *n > 1)?;
+        let near = amounts(&text(i.saturating_sub(1), i + 2));
+        near.contains(&number).then_some((*i, number))
+    };
+    let (from, number) = (at.saturating_sub(BEFORE)..at)
+        .rev()
+        .find_map(|i| counts(&i))?;
+    // Another thing begins here, and not only more about the one before.
+    let is_next = |i: &usize| {
+        let (word, gap) = &words[*i];
+        let names_them = matches!(word.as_str(), "call" | "name")
+            && matches!(text(i + 1, i + 2).as_str(), "them" | "it" | "both");
+        *gap != Gap::None
+            && !names_them
+            && !NAMES.split_whitespace().any(|n| n == word)
+            && !goes_on(&text(*i, i + 3))
+    };
+    let Some(first) = (from + 1..=at).find(is_next) else {
+        return Some(number);
+    };
+    let ends = |i: &usize| words[*i].1 == Gap::End;
+    let end = (first + 1..words.len()).find(ends).unwrap_or(words.len());
+    let is_list = words[first].1 != Gap::Comma || (first + 1..end).any(|i| is_next(&i));
+    (!is_list).then_some(number)
 }
 
 /// Whether a name that Tip is about to write down is only the word that the person had for something they did not know,
@@ -1438,9 +1599,46 @@ mod tests {
             ("Tennis um 8 und um 20 Uhr", Several),
             ("move lunch to 13:00 and add Tennis at 18:00", One),
             ("add Tennis from 18:00 to 19:30, and 2 lamps", One),
+            ("On Monday and Thursday add Tennis", Several),
+            ("On Monday and on Thursday, add Tennis and golf", Several),
+            ("add Tennis and golf on Monday and Thursday", Several),
+            ("add Tennis on Monday, and the same on Thursday", Several),
+            ("add Tennis on Monday and golf on Thursday", One),
+            ("add Tennis on 1/3/2027 and 5/3/2027", Several),
+            ("add Tennis on 1.3.2027, 5.3.2027", Several),
+            ("add Tennis on 1.3.2027 and golf on 5.3.2027", One),
+            ("golf at 8:00, Tennis at 9:30 and lunch at 13:00", One),
+            ("add two entries, called Tennis", Exactly(2)),
+            ("add two entries and call them Tennis", Exactly(2)),
+            ("add two reminders: Tennis", Exactly(2)),
+            ("add 2 lamps, a chair and Tennis", One),
+            ("add 2 lamps and Tennis", One),
+            ("add 3 table tennismatches", One),
+            ("add a reminder due tomorrow called Tennis", One),
         ] {
             assert_eq!(wanted(words, "Tennis"), wants, "{words}");
         }
+    }
+
+    /// These are the requests in which something is made twice.
+    #[test]
+    fn a_number_before_a_list_counts_all_of_it_together() {
+        use Wanted::*;
+        let list = "Add 3 things to my list: eggs, milk and bread";
+        let two = "Add two reminders: call mum and buy milk";
+        let days = "Dentist on Monday and gym on Thursday";
+        for (words, name) in [
+            (list, "Eggs"),
+            (list, "Milk"),
+            (list, "Bread"),
+            (two, "Call mum"),
+            (two, "Buy milk"),
+            (days, "Dentist"),
+            (days, "Gym"),
+        ] {
+            assert_eq!(wanted(words, name), One, "{name} in {words}");
+        }
+        assert_eq!(wanted("add 2 lamps and a chair", "Lamp"), Exactly(2));
     }
 
     #[test]
