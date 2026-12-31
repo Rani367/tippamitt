@@ -75,8 +75,10 @@ pub fn run() -> ExitCode {
             }
         })
         .on_web_content_process_terminate(|webview| {
-            if webview.label() == flight::LABEL {
+            if !comes_back(webview.label()) {
                 flight::follow(webview.app_handle(), flight::State::Over);
+            } else if let Err(e) = webview.reload() {
+                tracing::warn!("the page did not come back: {e}");
             }
         })
         .on_window_event(|window, event| {
@@ -141,6 +143,12 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// macOS has ended the process of a page, for example because memory is short. The page loads again and hears from the hub
+/// where things stand. Only a flight that broke off is over.
+fn comes_back(label: &str) -> bool {
+    label != flight::LABEL
+}
+
 /// A page is gone or starts over, and with it whatever it had asked for. On the main thread.
 fn forget(app: &tauri::AppHandle, label: &str) {
     let shell = app.state::<Arc<Shell>>();
@@ -161,4 +169,15 @@ fn data_dir(app: &tauri::App, demo: bool) -> tauri::Result<PathBuf> {
     }
     let dir = app.path().app_data_dir()?;
     Ok(if demo { dir.join("demo") } else { dir })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_that_macos_has_ended_comes_back_but_a_flight_does_not() {
+        assert!(comes_back(companion::LABEL) && comes_back(window::LABEL));
+        assert!(!comes_back(flight::LABEL));
+    }
 }

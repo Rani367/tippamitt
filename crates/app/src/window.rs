@@ -9,7 +9,7 @@ use objc2_foundation::{MainThreadMarker, NSArray};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
     },
     time::Duration,
 };
@@ -67,6 +67,8 @@ fn build(app: &AppHandle, page: Option<Page>) -> tauri::Result<()> {
     app.set_activation_policy(ActivationPolicy::Regular)?;
 
     let path = address("index.html", page);
+    // A page that loads again must not bring back a window that was put away.
+    let is_shown = AtomicBool::new(false);
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(path.into()))
         .title("Tippamitt")
         .inner_size(1080.0, 720.0)
@@ -83,8 +85,8 @@ fn build(app: &AppHandle, page: Option<Page>) -> tauri::Result<()> {
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .initialization_script(webkit::QUIET_CONTEXT_MENU)
         .with_webview_configuration(webkit::configuration(main))
-        .on_page_load(|window, load| {
-            if load.event() == PageLoadEvent::Finished {
+        .on_page_load(move |window, load| {
+            if load.event() == PageLoadEvent::Finished && !is_shown.swap(true, Ordering::Relaxed) {
                 reveal(&window);
             }
         })
