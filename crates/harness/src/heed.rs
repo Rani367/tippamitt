@@ -196,7 +196,8 @@ pub(crate) fn heed<'a>(words: &'a str, task: &str) -> Heed<'a> {
         if let Some(name) = name_in(sentence) {
             let after = words[at + name..].trim_start_matches(|c: char| !c.is_alphanumeric());
             if !plain(after).is_empty() {
-                return Heed::Him(after);
+                let is_called = is_called_first(sentence, name);
+                return Heed::Him(if is_called { after } else { rest });
             }
             // "Stop, Tip."
             let before = without_name(sentence);
@@ -363,7 +364,11 @@ pub(crate) fn without_name(words: &str) -> &str {
     {
         let after = trimmed[name..].trim_start_matches(|c: char| !c.is_alphanumeric());
         if !after.is_empty() {
-            return after;
+            return if is_called_first(first, name) {
+                after
+            } else {
+                trimmed
+            };
         }
         let before = trimmed[..name].trim_end_matches(|c: char| !c.is_alphanumeric());
         let last = before.rfind(char::is_whitespace);
@@ -373,6 +378,12 @@ pub(crate) fn without_name(words: &str) -> &str {
         }
     }
     trimmed
+}
+
+/// Whether nothing is asked for before his name, which ends here. In "Open Notes, Tip. Then write a list." something is.
+fn is_called_first(sentence: &str, end: usize) -> bool {
+    let before = &sentence[..end - placed_length(sentence, end)];
+    is_in_all(&plain(before), CALLS) || control(before).is_some()
 }
 
 /// Where his name ends in this sentence, if he is called by it: at the beginning, or behind a comma at the end.
@@ -766,6 +777,11 @@ mod tests {
             ("Tip stop", "stop"),
             ("Stop, Tip.", "Stop"),
             ("טיפ, תעצור", "תעצור"),
+            (
+                "No, the other one, Tip. And make it blue",
+                "No, the other one, Tip. And make it blue",
+            ),
+            ("Stop, Tip. Open Mail instead.", "Open Mail instead."),
         ] {
             assert_eq!(part(words), Some(wanted), "{words}");
         }
@@ -775,6 +791,11 @@ mod tests {
         for (words, wanted) in [
             ("Tip, open Notes", "open Notes"),
             ("open Notes, Tip.", "open Notes"),
+            (
+                "Open Notes, Tip. Then write a list.",
+                "Open Notes, Tip. Then write a list.",
+            ),
+            ("Hey, Tip. Open Notes.", "Open Notes."),
             ("hey Tip", "hey Tip"),
             ("Tip", "Tip"),
             ("tip the waiter", "tip the waiter"),
