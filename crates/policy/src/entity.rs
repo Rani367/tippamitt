@@ -193,6 +193,16 @@ fn url_key(token: &str) -> Option<String> {
     })
 }
 
+/// The whole of a web address, whatever signs it holds.
+pub(crate) fn address(url: &str) -> Option<Entity> {
+    let key = url_key(&url.trim().to_lowercase())?;
+    Some(Entity {
+        kind: EntityKind::Url,
+        key,
+        text: url.to_string(),
+    })
+}
+
 fn path_key(token: &str) -> Option<String> {
     let rooted = token.starts_with("~/") || (token.starts_with('/') && !token.starts_with("//"));
     (rooted

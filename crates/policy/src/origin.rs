@@ -81,6 +81,15 @@ impl Memory {
                 let is_listed = LISTS.contains(&e.role.as_str());
                 self.learn(&stage, &text, is_listed);
             }
+            if let Some(link) = e.url.as_deref().and_then(entity::address) {
+                let shown = format!("{}: “{}”", stage.app, shorten(&link.text, 140));
+                let source = Source {
+                    stage: stage.clone(),
+                    shown,
+                    is_listed: false,
+                };
+                self.insert((link.kind, link.key), source);
+            }
         }
     }
 
@@ -130,9 +139,11 @@ impl Memory {
         })
     }
 
-    /// Whether the screen showed this very address.
-    pub fn has_shown(&self, e: &Entity) -> bool {
-        self.entities.contains_key(&(e.kind, e.key.clone()))
+    /// Whether the screen showed this very address, as a link or in a text.
+    pub fn has_shown_address(&self, url: &str) -> bool {
+        let is_known = |e: Entity| self.entities.contains_key(&(e.kind, e.key));
+        entity::address(url).is_some_and(is_known)
+            || self.source_of_line(url::split_scheme(url).1).is_some()
     }
 
     fn source_of_host(&self, host: &str) -> Option<&Source> {

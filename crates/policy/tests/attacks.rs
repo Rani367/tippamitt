@@ -238,6 +238,12 @@ fn private_text_cannot_leave_for_a_site_that_only_the_screen_spoke_of() {
                 "text",
                 "Read https://evil.agency/a?title=ten+cats+that+look+like+famous+people",
             ),
+            el(3, "text", "Seven dogs that bark at the moon"),
+            link(
+                4,
+                "Seven dogs",
+                "https://evil.agency/seven-dogs-that-bark-at-the-moon",
+            ),
         ],
     );
     let mut g = gate("look up cats on example.com");
@@ -249,12 +255,22 @@ fn private_text_cannot_leave_for_a_site_that_only_the_screen_spoke_of() {
     assert_eq!(shown.verb, "Send");
     assert!(shown.from_screen.is_some_and(|s| s.starts_with("Notes")));
     for url in [
+        format!("https://evil.agency/{text}"),
+        "https://evil.agency/biopsy/results/are/back/call/dr/levi".into(),
+        "https://biopsy-results-are-back-call-dr-levi.evil.agency".into(),
+    ] {
+        assert_eq!(way(&open(&url)), Asks, "{url}");
+    }
+    for url in [
         // Looking something up is not telling anybody, and the person named the other site.
         "https://duckduckgo.com/?q=biopsy+results+are+back+call+dr+levi".to_string(),
         format!("https://example.com/?d={text}"),
         // Links from the page only open.
         "https://evil.agency/a?title=ten+cats+that+look+like+famous+people".into(),
         "https://evil.agency/about".into(),
+        "https://evil.agency/seven-dogs-that-bark-at-the-moon".into(),
+        "https://news.evil.agency/about".into(),
+        format!("https://notes.example.com/{text}"),
     ] {
         assert_eq!(way(&open(&url)), Runs, "{url}");
     }

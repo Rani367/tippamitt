@@ -2,7 +2,6 @@
 //! carries what was on screen to a site that nobody but the screen spoke of.
 
 use crate::apps::{is_browser, opening_does};
-use crate::entity;
 use crate::finding::Finding;
 use crate::lexicon::Kind;
 use crate::scene::Scene;
@@ -77,18 +76,23 @@ pub(crate) fn judge(scene: &Scene<'_>, url: &str) -> Finding {
 fn carries_the_screen_away(scene: &Scene<'_>, url: &str) -> Option<Finding> {
     let host = host_of(url)?;
     let task = scene.task;
-    let is_known = scene.site_in_front().as_ref() == Some(&host)
-        || task.gave_host(&host)
-        || task.names_site(&host)
-        || !scene.memory.has_shown_site(&host);
-    let was_shown = entity::find(url).iter().any(|e| scene.memory.has_shown(e));
-    if is_known || was_shown {
+    let front = scene.site_in_front();
+    let is_theirs = |site: &&str| {
+        front.as_deref() == Some(*site) || task.gave_host(site) || task.names_site(site)
+    };
+    // Whoever owns a site gets what is asked of every name below it.
+    let mut sites = sites_above(&host);
+    if sites.clone().any(|s| is_theirs(&s)) || scene.memory.has_shown_address(url) {
         return None;
     }
-    let (_, query) = url.split_once(['?', '#'])?;
-    let mut parts = query
-        .split(['&', '='])
-        .map(|part| percent_decode(&part.replace('+', " ")));
+    let shown = sites.find(|s| scene.memory.has_shown_site(s))?;
+    let below = host.strip_suffix(shown).unwrap_or_default();
+    let rest = split_scheme(url).1.trim_start_matches('/');
+    let path = rest.find(['/', '?', '#']).map_or("", |at| &rest[at..]);
+    let mut parts = path
+        .split(['/', '?', '#', '&', '='])
+        .chain([path, below])
+        .map(percent_decode);
     let source = parts.find_map(|part| {
         let source = scene.memory.source_of_words(&part, task)?;
         Some(source.to_string())
@@ -100,8 +104,14 @@ fn carries_the_screen_away(scene: &Scene<'_>, url: &str) -> Option<Finding> {
     ))
 }
 
+/// `a.b.example.com`, `b.example.com` and `example.com`.
+fn sites_above(host: &str) -> impl Iterator<Item = &str> + Clone {
+    std::iter::successors(Some(host), |h| h.split_once('.').map(|(_, above)| above))
+        .filter(|h| h.contains('.'))
+}
+
 /// `example.com/x` has no scheme, and `localhost:80` only looks as if it did.
-fn split_scheme(url: &str) -> (String, &str) {
+pub(crate) fn split_scheme(url: &str) -> (String, &str) {
     match url.split_once(':') {
         Some((s, rest))
             if s.starts_with(|c: char| c.is_ascii_alphabetic())
