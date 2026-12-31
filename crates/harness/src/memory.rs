@@ -94,6 +94,15 @@ const FROM_NOW_ON: &[&str] = &[
     "من الآن فصاعدا",
     "מעכשיו",
 ];
+/// And without "that", what follows is as often a condition: "Order a pizza. Remember, no onions."
+const BARE: &[&str] = &[
+    "remember",
+    "keep in mind",
+    "merk dir",
+    "记住",
+    "記住",
+    "请记住",
+];
 /// Behind what is to be kept.
 const KEEP_AFTER: &[&str] = &[
     "remember that",
@@ -281,6 +290,31 @@ fn named(rest: &str) -> Option<String> {
     name.filter(|n| !n.is_empty())
 }
 
+/// "Tell Sam I don't remember that" keeps nothing. "I use Spark, remember that" does.
+fn ends_in_pause(s: &str) -> bool {
+    s.trim_end().ends_with([',', ';', ':', '-', '–', '—'])
+}
+
+/// "Forget that, open Mail" and "forget about it, …" take something back that was just said. "Forget that Sam means Sam
+/// Okafor" is about a note.
+fn is_never_mind(whole: &str, forget: &str) -> bool {
+    let pauses_before = |rest: &str| {
+        ends_in_pause(&whole[..whole.len() - rest.len()])
+            || rest.starts_with(['.', ';', '!', '?', '–', '—'])
+    };
+    let Some(rest) = behind(whole, forget) else {
+        return false;
+    };
+    match forget {
+        "forget that" => pauses_before(rest),
+        "forget about" => ["it", "this", "that"]
+            .iter()
+            .find_map(|w| behind(rest, w))
+            .is_some_and(pauses_before),
+        _ => false,
+    }
+}
+
 pub fn heard(words: &str) -> Option<Heard> {
     let whole = polite(words);
     let is = |list: &[&str]| {
@@ -325,6 +359,7 @@ pub fn heard(words: &str) -> Option<Heard> {
     }
     if let Some(what) = FORGET
         .iter()
+        .filter(|f| !is_never_mind(whole, f))
         .find_map(|f| behind(whole, f))
         .map(tidy)
         .filter(|w| !w.is_empty())
@@ -355,7 +390,9 @@ pub fn heard(words: &str) -> Option<Heard> {
                 rest: rest(a, *to),
             });
         }
-        let starts = KEEP.iter().filter(|k| i == 0 || !FROM_NOW_ON.contains(k));
+        let starts = KEEP
+            .iter()
+            .filter(|k| i == 0 || !(FROM_NOW_ON.contains(k) || BARE.contains(k)));
         if let Some(fact) = starts.into_iter().find_map(|k| behind(sentence, k)) {
             let is_fact = !NOT_A_FACT.iter().any(|n| behind(fact, n).is_some())
                 && !tidy(fact).is_empty()
@@ -377,6 +414,7 @@ pub fn heard(words: &str) -> Option<Heard> {
                     .filter(|t| t.eq_ignore_ascii_case(k))
                     .map(|_| &bare[..cut])
             }) && !tidy(fact).is_empty()
+                && (!k.starts_with(|c: char| c.is_ascii_alphabetic()) || ends_in_pause(fact))
             {
                 return Some(Heard::Keep {
                     text: tidy(fact),
@@ -620,6 +658,15 @@ mod tests {
             "write a mail that says remember that the office is closed",
             "Write to the team: The office is closed on Friday. Remember that the alarm is on.",
             "Tell Dana I am moving. From now on, use my new address",
+            "Forget that, open Mail",
+            "Forget that. Open Mail.",
+            "Forget about it, play some music",
+            "Tell Sam I don't remember that",
+            "Write to Dana that I will always remember that",
+            "Order a pizza. Remember, no onions.",
+            "Write a mail to Dana. Remember the attachment.",
+            "Bestell eine Pizza. Merk dir, keine Zwiebeln.",
+            "订一个披萨。记住，不要洋葱。",
         ] {
             assert_eq!(heard(words), None, "{words}");
         }
@@ -666,6 +713,17 @@ mod tests {
             heard("forget what I said about Sam"),
             Some(Heard::Forget { what: "Sam".into() })
         );
+        for (words, what) in [
+            ("forget that Sam means Sam Okafor", "Sam means Sam Okafor"),
+            ("Vergiss, dass Mama Ruth heißt", "Mama Ruth heißt"),
+            ("forget about that old report", "that old report"),
+        ] {
+            assert_eq!(
+                heard(words),
+                Some(Heard::Forget { what: what.into() }),
+                "{words}"
+            );
+        }
         assert_eq!(heard("watch the video about otters"), None);
     }
 
