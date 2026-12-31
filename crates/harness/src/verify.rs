@@ -787,11 +787,14 @@ fn not_taken_back(deed: &str) -> String {
 /// hours down". Nothing shows afterwards that somebody has looked.
 fn is_preparation(need: &str) -> bool {
     const LOOKS: &str = "check read look see find view review consult access";
+    /// "Check the box" and "check off eggs" are to be done.
+    const TICKED: &str = "off box boxes checkbox option item items task tasks done";
     let normal = normalise(need);
-    normal
-        .split(' ')
-        .next()
-        .is_some_and(|w| LOOKS.split(' ').any(|l| l == w))
+    let is_one = |list: &str, w: &str| list.split(' ').any(|l| l == w);
+    let mut words = normal.split(' ');
+    let first = words.next().unwrap_or_default();
+    let is_ticked = first == "check" && words.any(|w| is_one(TICKED, w));
+    is_one(LOOKS, first) && !is_ticked && !asks_for_a_change(need) && !asks_to_set(need)
 }
 
 /// A reminder that was only written down, although the person has said in the same breath when it is due.
@@ -2207,6 +2210,42 @@ mod tests {
         let off = [check("switch \"Bluetooth\" unchecked")];
         assert!(is_read_from("Bluetooth is off", &off));
         assert!(!is_read_from("Bluetooth is on", &off));
+    }
+
+    #[test]
+    fn what_is_to_be_ticked_is_no_preparation() {
+        let list = |milk: Vec<Element>| {
+            let all = [vec![el(1, "row", "Eggs")], milk].concat();
+            snapshot("Reminders", "Shopping", all)
+        };
+        let words = "Add milk to my list and check off eggs";
+        let mut story = Story::new(words, list(vec![]));
+        let after = list(vec![el(2, "row", "Milk")]);
+        story.witness.landed(Input {
+            label: "Type 4 characters into the field",
+            said: vec!["Milk".into()],
+            line: None,
+            sent: false,
+            effect: &Effect::Unknown,
+            reach: Reach::Acts,
+            field: None,
+            leaves: false,
+            brings_a_file: false,
+            beside: None,
+        });
+        story.witness.see(&after);
+        story.screen = after;
+        let with =
+            |need: &str| story.claims(&[("milk on the list", true, "Milk"), (need, false, "")]);
+        assert_eq!(with("check the list"), Proof::Accepted);
+        let open = with("check off eggs");
+        assert_eq!(open, Proof::Missing(vec!["check off eggs".into()]));
+        for need in ["check the box", "find and replace Lee", "check off eggs"] {
+            assert!(!is_preparation(need), "{need}");
+        }
+        for need in ["check the page", "view the hours", "look up the price"] {
+            assert!(is_preparation(need), "{need}");
+        }
     }
 
     #[test]
