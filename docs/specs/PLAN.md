@@ -2,7 +2,7 @@
 
 Merges [hands-and-eyes.md](hands-and-eyes.md), [show-me.md](show-me.md), [memory-and-routines.md](memory-and-routines.md) and [voice-and-languages.md](voice-and-languages.md). Those four say how each feature works. **This file decides the types, the prompt, the order and who writes which file, and wins wherever they differ.** AUTONOMY.md wins over all of them: nothing here adds a question, a card or a warning.
 
-`keep/` beside this file holds what is ready to copy, and what existed only in a temporary folder.
+**`keep/`, which these files mention, was removed on 31 December 2026.** It held prototypes that are built by now, and recordings of a system voice that may not be passed on. The last commit with it is `4688a11`.
 
 | | State on 29 December 2026 |
 |---|---|

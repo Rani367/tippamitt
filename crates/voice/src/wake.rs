@@ -9,7 +9,7 @@
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex32};
 use std::sync::Arc;
 
-/// 98 KB. How they were made is in docs/specs/keep/voice/training.
+/// 98 KB. How they were made was in docs/specs/keep/voice/training until commit 4688a11.
 const WEIGHTS: &[u8] = include_bytes!("../assets/hey-tippamitt.bin");
 /// Above this it might be the name, and a recogniser takes a closer look. In prose read aloud that is 28 times an hour.
 pub(crate) const MIGHT: f32 = -2.0;

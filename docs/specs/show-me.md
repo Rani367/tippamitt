@@ -366,7 +366,7 @@ The trail's mitt moves when the person goes on: it slides along the trail to the
 
 ## 10. What has been proven, and what has not
 
-Prototypes in `/private/tmp/claude-501/s/514180768524/scratchpad/showme` (`draw`, `follow`, `logic`, `mitt`, pictures in `out1`). A reboot may clear it, so everything needed is in the appendices.
+Prototypes in a temporary folder that is gone (`draw`, `follow`, `logic`, `mitt`, pictures in `out1`). A reboot may clear it, so everything needed is in the appendices.
 
 Proven on this Mac (M5, macOS 27.3):
 - The look, over light and dark, with loops from 16 x 16 to 700 x 420 pt, rendered with `CARenderer` at 2x. The mitt stays at the tip of the line while it is drawn, seen at 60, 120, 180 and 330 ms.

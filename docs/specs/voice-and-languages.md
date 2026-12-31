@@ -455,7 +455,7 @@ Both are equally easy to understand. Phonon is chosen because of how it sounds, 
 
 ## 9. Proven, and not
 
-Prototypes: `/private/tmp/claude-501/s/514180768524/scratchpad/voice-languages`. What has to be kept is in `keep/voice/` beside this file. Nothing was downloaded, and nothing was played. The Mac was busy with other work the whole time (load 6 to 27), so delays are on the high side.
+Prototypes: a temporary folder that is gone. What has to be kept is in `keep/voice/` beside this file. Nothing was downloaded, and nothing was played. The Mac was busy with other work the whole time (load 6 to 27), so delays are on the high side.
 
 ### The name
 
