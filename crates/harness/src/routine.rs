@@ -213,6 +213,8 @@ pub fn awaited(request: &str) -> Option<(String, bool)> {
 
 /// How a step that waits is written down, as in `until “Join” appears`.
 const UNTIL: &str = "until ";
+/// How a row begins that was picked by reading it. The rest is for the model.
+const ROW: &str = "the right row in ";
 
 pub fn is_wait(act: &Act) -> bool {
     matches!(act, Act::Sight { what } if what.starts_with(UNTIL))
@@ -524,7 +526,7 @@ pub fn write_down(
             .find(|e| e.r == target.r)
             .and_then(|e| e.group.clone());
         return Some(Act::Sight {
-            what: format!("the right row in {}", list.unwrap_or("the list".into())),
+            what: format!("{ROW}{}", list.unwrap_or("the list".into())),
         });
     }
     let whole = |t: &str| vec![Piece::Text(t.to_string())];
@@ -950,7 +952,7 @@ pub fn label(act: &Act, values: &[String]) -> String {
         }
         Act::Slide { at: m, to } => say!("Set {name} to {n}%", name = at(m), n = to),
         Act::Hover { at: m } => say!("Point at {name}", name = at(m)),
-        Act::Key { keys } => say!("Press {keys}", keys = keys),
+        Act::Key { keys } => say!("Press {keys}", keys = crate::lesson::symbols(keys)),
         Act::Scroll { .. } => say!("Scroll if needed"),
         Act::Menu { path } => {
             let path: Vec<String> = path.iter().map(|p| fill(p, values)).collect();
@@ -966,6 +968,9 @@ pub fn label(act: &Act, values: &[String]) -> String {
             MediaAction::Mute => say!("Switch the sound off or on"),
         },
         Act::Sight { .. } if is_wait(act) => say!("Wait for what you said"),
+        Act::Sight { what } if what.starts_with(ROW) => {
+            say!("Pick the right one in the list")
+        }
         Act::Sight { what } => say!("Look for “{name}”", name = clean(what)),
     }
 }
@@ -974,6 +979,38 @@ pub fn label(act: &Act, values: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::fixture::{el, snapshot};
+
+    #[test]
+    fn a_step_reads_like_something_that_people_do() {
+        let keys = Act::Key {
+            keys: "cmd+shift+d".into(),
+        };
+        assert_eq!(label(&keys, &[]), "Press ⇧⌘D");
+        let mut s = snapshot(
+            "Mail",
+            "Inbox",
+            vec![el(1, "row", "Your invoice for December from Ruth")],
+        );
+        s.elements[0].group = Some("list \"Messages\"".into());
+        let click = Input::Click {
+            target: Target {
+                r: s.elements[0].r,
+                role: "row".into(),
+                name: "Your invoice for December from Ruth".into(),
+                confirmed_name: true,
+                identifier: None,
+                secure: false,
+                multiline: false,
+                frame: None,
+                point: None,
+            },
+            button: Button::Left,
+            count: 1,
+        };
+        let act = write_down(&click, &s, "open the newest mail", |_| String::new()).unwrap();
+        assert!(matches!(&act, Act::Sight { what } if what.contains("Messages")));
+        assert_eq!(label(&act, &[]), "Pick the right one in the list");
+    }
 
     #[test]
     fn a_time_is_told_from_the_rest() {
