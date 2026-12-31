@@ -84,8 +84,8 @@ pub struct Pace {
     pub sight: Duration,
     /// How long a prefill may still run once the words are known.
     pub prefill: Duration,
-    /// How long to wait for an engine that is being started again, and how often to try. Loading a model of 20 GB takes
-    /// most of a minute, and it may take a second attempt.
+    /// How long to wait for an engine that is being started, and how often to try. After an update that can take minutes, and
+    /// another engine may have to take over. One that has given up is not waited for.
     pub engine: Duration,
     pub engine_poll: Duration,
     /// How long a result stays before one that came meanwhile takes its place.
@@ -126,7 +126,7 @@ impl Default for Pace {
             typing_pause: ms(1_500),
             sight: ms(1_800),
             prefill: ms(4_000),
-            engine: ms(120_000),
+            engine: ms(620_000),
             engine_poll: ms(500),
             result: ms(4_000),
             reaction: ms(1_000),

@@ -196,8 +196,9 @@ async fn an_engine_that_has_just_started_reads_ahead_and_hears_what_it_missed() 
     assert_eq!(read(&rig), 3);
 }
 
+/// One engine may take seven minutes after an update, and the other three more. The app compares this with their real limits.
 #[test]
 fn the_shipping_wait_covers_loading_the_model_again() {
     let wait = harness::Pace::default().engine;
-    assert!((Duration::from_secs(60)..=Duration::from_secs(180)).contains(&wait));
+    assert!((Duration::from_secs(600)..=Duration::from_secs(660)).contains(&wait));
 }

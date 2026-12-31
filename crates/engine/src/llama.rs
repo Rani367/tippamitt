@@ -7,6 +7,8 @@ use crate::{
 };
 use std::{path::Path, time::Duration};
 
+pub const READY_WITHIN: Duration = Duration::from_secs(180);
+
 pub fn launch(
     program: &Path,
     model: &ModelPaths,
@@ -55,7 +57,7 @@ pub fn launch(
         key_env: "LLAMA_API_KEY",
         socket,
         ready_path: "/health",
-        ready_within: Duration::from_secs(180),
+        ready_within: READY_WITHIN,
         gives_up_with: None,
     }
 }

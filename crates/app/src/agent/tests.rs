@@ -331,6 +331,13 @@ fn mark() -> Mark {
 const LONG: Duration = Duration::from_secs(3);
 
 // What Tip waits for.
+/// The engine compiles its programs anew after an update, and quitting in between would throw that away.
+#[test]
+fn a_request_waits_for_as_long_as_the_engines_may_take_to_start() {
+    let both = engine::splash::READY_WITHIN + engine::llama::READY_WITHIN;
+    assert!(harness::Pace::default().engine >= both);
+}
+
 
 #[test]
 fn the_hollow_closes_soon_after_tip_begins_to_wait() {

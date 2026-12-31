@@ -8,7 +8,9 @@ use crate::{
 use std::{ffi::OsString, path::Path, time::Duration};
 
 /// Only names Splash's lock and record files, because it listens on a socket.
-const RECORD_PORT: &str = "48731";
+pub const RECORD_PORT: &str = "48731";
+/// The first start after an update compiles GPU programs, which can take minutes.
+pub const READY_WITHIN: Duration = Duration::from_secs(420);
 /// Splash restarts its own engine process, and exits with this once it has given up on it.
 const EX_UNAVAILABLE: i32 = 69;
 
@@ -56,8 +58,7 @@ pub fn launch(
         key_env: "SPLASH_API_KEY",
         socket,
         ready_path: "/ready",
-        // The first start after an update compiles GPU programs, which can take minutes.
-        ready_within: Duration::from_secs(420),
+        ready_within: READY_WITHIN,
         gives_up_with: Some(EX_UNAVAILABLE),
     }
 }
