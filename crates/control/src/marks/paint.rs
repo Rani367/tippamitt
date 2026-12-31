@@ -282,7 +282,8 @@ impl Words {
         self.text.fontName().to_string()
     }
 
-    fn scale(&self) -> f64 {
+    /// The setting for larger text, 1 for normal.
+    pub(crate) fn scale(&self) -> f64 {
         self.text.pointSize() / SIZE
     }
 }

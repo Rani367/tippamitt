@@ -36,6 +36,7 @@ pub(crate) const LEVEL: isize = 102;
 const FADE: f64 = 0.12;
 /// Long enough to be seen as a pat, and over before the next step.
 const PAT: f64 = 0.16;
+/// The label, before the setting for larger text.
 const LABEL_HEIGHT: f64 = 24.0;
 const LABEL_PADDING: f64 = 10.0;
 const FONT_SIZE: f64 = 12.0;
@@ -100,12 +101,12 @@ fn glide_seconds(distance: f64) -> f64 {
 }
 
 /// Below and to the right of the pointer, moved as needed to stay on the display.
-fn label_origin(at: Point, width: f64, screen: Rect) -> Point {
+fn label_origin(at: Point, width: f64, height: f64, screen: Rect) -> Point {
     const GAP: f64 = 18.0;
     /// The mitt reaches 22 points to the left of its spot and 18 to the right.
     const BESIDE: f64 = 26.0;
     let fits_right = at.x + BESIDE + width <= screen.w;
-    let fits_below = at.y + GAP + LABEL_HEIGHT <= screen.h;
+    let fits_below = at.y + GAP + height <= screen.h;
     let x = if fits_right {
         at.x + BESIDE
     } else {
@@ -114,11 +115,11 @@ fn label_origin(at: Point, width: f64, screen: Rect) -> Point {
     let y = if fits_below {
         at.y + GAP
     } else {
-        at.y - GAP - LABEL_HEIGHT
+        at.y - GAP - height
     };
     Point {
         x: x.clamp(0.0, (screen.w - width).max(0.0)),
-        y: y.clamp(0.0, (screen.h - LABEL_HEIGHT).max(0.0)),
+        y: y.clamp(0.0, (screen.h - height).max(0.0)),
     }
 }
 
@@ -215,10 +216,8 @@ impl Scene {
 
         let label = CALayer::new();
         label.setAnchorPoint(CGPoint::ZERO);
-        label.setCornerRadius(LABEL_HEIGHT / 2.0);
         label.setBackgroundColor(Some(&color(DUSK, 0.94)));
         let text = CATextLayer::new();
-        text.setFontSize(FONT_SIZE);
         text.setForegroundColor(Some(&color(FOG, 1.0)));
         text.setContentsScale(scale);
         label.addSublayer(&text);
@@ -251,11 +250,13 @@ impl Scene {
         view
     }
 
-    fn set_label(&self, words: &str, at: Point) {
+    fn set_label(&self, words: &str, at: Point, text_size: f64) {
         const LONGEST: usize = 48;
+        let [height, padding, font_size] =
+            [LABEL_HEIGHT, LABEL_PADDING, FONT_SIZE].map(|n| n * text_size);
         let words = NSString::from_str(&crate::text::line(words, LONGEST));
         // SAFETY: an immutable constant exported by AppKit.
-        let font = NSFont::systemFontOfSize_weight(FONT_SIZE, unsafe { NSFontWeightSemibold });
+        let font = NSFont::systemFontOfSize_weight(font_size, unsafe { NSFontWeightSemibold });
         // SAFETY: the attribute name and its value type match, as `NSFontAttributeName` requires.
         let size = unsafe {
             let font_object: &AnyObject = &font;
@@ -264,20 +265,22 @@ impl Scene {
                 &[font_object],
             )))
         };
-        let width = size.width.ceil() + 2.0 * LABEL_PADDING;
-        let origin = label_origin(at, width, self.size);
+        let width = size.width.ceil() + 2.0 * padding;
+        let origin = label_origin(at, width, height, self.size);
+        self.label.setCornerRadius(height / 2.0);
         self.label.setFrame(coords::to_cg(Rect {
             x: origin.x,
             y: origin.y,
             w: width,
-            h: LABEL_HEIGHT,
+            h: height,
         }));
         self.text.setFrame(coords::to_cg(Rect {
-            x: LABEL_PADDING,
-            y: (LABEL_HEIGHT - size.height) / 2.0,
+            x: padding,
+            y: (height - size.height) / 2.0,
             w: size.width.ceil() + 1.0,
             h: size.height,
         }));
+        self.text.setFontSize(font_size);
         // SAFETY: `NSFont` is the documented type for this property on macOS, and it is toll-free
         // bridged to CTFont. The string is an `NSString`.
         unsafe {
@@ -297,6 +300,7 @@ impl Scene {
         at: Point,
         frame: Option<Rect>,
         words: &str,
+        text_size: f64,
         reduce_motion: bool,
     ) -> Duration {
         let position = CGPoint::new(at.x, at.y);
@@ -321,7 +325,7 @@ impl Scene {
                 .as_deref(),
         );
         self.outline.setOpacity(1.0);
-        self.set_label(words, at);
+        self.set_label(words, at, text_size);
 
         if reduce_motion {
             for layer in [&*self.arrow, &*self.outline, &*self.label] {
@@ -740,7 +744,7 @@ impl PointerOverlay {
         }
     }
 
-    /// The typeface and size for what is written beside marks from now on.
+    /// The typeface and size for what is written beside marks from now on. The label beside the mitt takes its size too.
     pub fn set_words(&mut self, words: Words) {
         self.words = words;
     }
@@ -768,9 +772,10 @@ impl PointerOverlay {
             let from = stage.scene.arrow_position();
             stage.panel.orderFrontRegardless();
             let frame = frame.map(|f| stage.local_rect(f));
+            let (at, text_size) = (stage.local(at), self.words.scale());
             stage
                 .scene
-                .aim(from, stage.local(at), frame, label, reduce_motion)
+                .aim(from, at, frame, label, text_size, reduce_motion)
         })
     }
 
@@ -1075,11 +1080,25 @@ mod tests {
         let mut scene = Scene::new(1200.0, 800.0, 1.0, None);
         show(&mut scene, &[step(1, 400.0, true)], false);
         let at = Point { x: 50.0, y: 60.0 };
-        scene.aim(None, at, None, "Click Save", false);
+        scene.aim(None, at, None, "Click Save", 1.0, false);
         let keys = scene.arrow.animationKeys().map(|k| k.to_vec());
         let is_pen = |k: &objc2::rc::Retained<NSString>| k.to_string().starts_with("pen");
         assert!(!keys.iter().flatten().any(is_pen));
         assert_eq!(scene.arrow.position(), CGPoint::new(50.0, 60.0));
+    }
+
+    #[test]
+    fn the_label_grows_with_the_setting_for_larger_text() {
+        let scene = Scene::new(1200.0, 800.0, 1.0, None);
+        let at = Point { x: 50.0, y: 60.0 };
+        let shown = |text_size| {
+            scene.aim(None, at, None, "Click Save", text_size, false);
+            (scene.label.frame().size, scene.text.fontSize())
+        };
+        let (small, large) = (shown(1.0), shown(2.0));
+        assert_eq!((small.0.height, small.1), (24.0, 12.0));
+        assert_eq!((large.0.height, large.1), (48.0, 24.0));
+        assert!(large.0.width > 1.8 * small.0.width);
     }
 
     #[test]
@@ -1091,16 +1110,18 @@ mod tests {
             h: 600.0,
         };
         assert_eq!(
-            label_origin(Point { x: 100.0, y: 100.0 }, 80.0, screen),
+            label_origin(Point { x: 100.0, y: 100.0 }, 80.0, LABEL_HEIGHT, screen),
             Point { x: 126.0, y: 118.0 }
         );
-        let corner = label_origin(Point { x: 995.0, y: 595.0 }, 80.0, screen);
-        assert!(
-            corner.x + 80.0 < 995.0 && corner.y + LABEL_HEIGHT < 595.0,
-            "flips to the other side"
-        );
+        for height in [LABEL_HEIGHT, 2.0 * LABEL_HEIGHT] {
+            let corner = label_origin(Point { x: 995.0, y: 595.0 }, 80.0, height, screen);
+            assert!(
+                corner.x + 80.0 < 995.0 && corner.y + height < 595.0,
+                "flips to the other side"
+            );
+        }
         assert_eq!(
-            label_origin(Point { x: 10.0, y: 10.0 }, 2000.0, screen).x,
+            label_origin(Point { x: 10.0, y: 10.0 }, 2000.0, LABEL_HEIGHT, screen).x,
             0.0
         );
     }

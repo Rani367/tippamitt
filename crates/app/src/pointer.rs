@@ -142,7 +142,7 @@ pub fn carry(to: Point) {
     });
 }
 
-/// How large the words beside a drawing are, 1 for normal. Called from any thread, also when the setting changes.
+/// How large the words beside a drawing and beside the mitt are, 1 for normal. Called from any thread, also when the setting changes.
 pub fn set_text_size(size: f64) {
     on_main(move |overlay, _| {
         TEXT_SIZE.set(size);

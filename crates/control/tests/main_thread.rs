@@ -364,7 +364,7 @@ fn draws(mitt: Option<&pointer::Mitt>, picture: &str) {
         h: 36.0,
     };
     let at = Point { x: 120.0, y: 68.0 };
-    let wait = scene.aim(None, at, Some(button), "Click Send", true);
+    let wait = scene.aim(None, at, Some(button), "Click Send", 1.0, true);
     assert!(wait.as_millis() > 0 && wait.as_millis() < 500);
 
     let pixels = render(&scene, W, H);
@@ -553,6 +553,7 @@ fn the_mitt_arrives_with_what_it_carries(_: MainThreadMarker) {
             from,
             None,
             "Drag “Q3 report.pdf” to “Invoices”",
+            1.0,
             reduce_motion,
         );
         scene.carry(from, to, Duration::from_millis(170), time, reduce_motion);
