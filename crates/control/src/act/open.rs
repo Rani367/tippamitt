@@ -14,6 +14,9 @@ use std::{
 
 type Opened = Result<i32, ControlError>;
 
+/// An app that has started is in front sooner than this.
+const COMES_FORWARD: Duration = Duration::from_secs(1);
+
 /// Runs `start` with a callback, then waits for the app that opened. Gives up on a stop, though
 /// macOS will still finish opening it.
 fn wait_for_app(
@@ -62,18 +65,29 @@ pub(crate) fn app(hand: &Hand, bundle_id: &str, own_pid: i32) -> Result<Effect, 
     let url = url.ok_or_else(|| ControlError::NotFound {
         what: format!("an app with the id {bundle_id}"),
     })?;
-    let opened = wait_for_app(hand, |workspace, configuration, done| {
-        workspace.openApplicationAtURL_configuration_completionHandler(
-            &url,
-            configuration,
-            Some(done),
-        )
-    })?;
-    let Some(pid) = opened else {
+    let ask = || {
+        wait_for_app(hand, |workspace, configuration, done| {
+            workspace.openApplicationAtURL_configuration_completionHandler(
+                &url,
+                configuration,
+                Some(done),
+            )
+        })
+    };
+    let Some(mut pid) = ask()? else {
         return Ok(Effect::Unknown);
     };
-    let until = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < until && hand.admit().is_ok() {
+    let began = Instant::now();
+    let mut has_asked_again = false;
+    while began.elapsed() < Duration::from_secs(3) && hand.admit().is_ok() {
+        // Now and then macOS starts an app and leaves it behind the others. Asked once more, it brings it forward at once.
+        if !has_asked_again && began.elapsed() >= COMES_FORWARD {
+            has_asked_again = true;
+            match ask()? {
+                Some(again) => pid = again,
+                None => return Ok(Effect::Unknown),
+            }
+        }
         if let Ok(front) = apps::frontmost(own_pid)
             && front.pid == pid
         {
