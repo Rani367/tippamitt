@@ -195,6 +195,7 @@ impl Mac for System {
     }
 
     fn prepare(&self) {
+        control::warm_up_text_recognition();
         let control = self.control.clone();
         DispatchQueue::main().exec_async(move || {
             if let Some(main) = MainThreadMarker::new() {

@@ -2,6 +2,7 @@
 
 use crate::{capture::Image, coords, text};
 use contract::{ControlError, Rect};
+use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::{AnyThread, rc::autoreleasepool};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
@@ -10,7 +11,7 @@ use objc2_vision::{
     VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
 };
 use std::{
-    sync::mpsc,
+    sync::{Once, mpsc},
     time::{Duration, Instant},
 };
 
@@ -154,9 +155,22 @@ fn continues(line: Rect, next: Rect) -> bool {
         && gap < 0.7 * height
 }
 
-/// Run both modes once, so that macOS prepares its models during setup and not in the middle of
-/// a task. Blocks, for up to half a minute the first time.
-pub fn warm_up() -> Result<(), ControlError> {
+/// Have macOS prepare its models during setup and not in the middle of a task. Returns at once, and does something only the
+/// first time.
+pub fn warm_up() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let quiet = GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility);
+        DispatchQueue::global_queue(quiet).exec_async(|| {
+            if let Err(error) = run_both() {
+                tracing::warn!(%error, "text recognition was not prepared");
+            }
+        });
+    });
+}
+
+/// Blocks, for up to half a minute the first time.
+fn run_both() -> Result<(), ControlError> {
     let paint = |c: &objc2_core_graphics::CGContext, _: CGRect| {
         objc2_core_graphics::CGContext::set_rgb_fill_color(Some(c), 0.0, 0.0, 0.0, 1.0);
         objc2_core_graphics::CGContext::fill_rect(
@@ -304,6 +318,11 @@ pub(crate) mod tests {
             (at.x - -850.0).abs() < 5.0 && (at.y - 133.0).abs() < 8.0,
             "{at:?}"
         );
+    }
+
+    #[test]
+    fn both_modes_run_without_anything_to_read() {
+        assert_eq!(run_both(), Ok(()));
     }
 
     #[test]

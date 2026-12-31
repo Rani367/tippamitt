@@ -106,6 +106,7 @@ pub fn run() -> ExitCode {
             // Everything is on screen or hidden by now, so this cannot take the keyboard from anyone.
             app.set_activation_policy(ActivationPolicy::Accessory);
             if !shell.settings().onboarded {
+                control::warm_up_text_recognition();
                 window::open(app.handle(), None);
             }
             #[cfg(debug_assertions)]
