@@ -345,9 +345,16 @@ impl Session {
             Command::Open(app) => Plan::Fixed(Input::OpenApp {
                 bundle_id: app.bundle_id.clone(),
             }),
-            Command::Key { keys, .. } => Plan::Step(Step::Key {
-                keys: (*keys).into(),
-            }),
+            Command::Key { keys, label, .. } => {
+                // In a browser cmd+w closes only the tab.
+                let front = match *label {
+                    crate::fastpath::CLOSE_WINDOW => self.read(|p| p.frontmost()).await?.ok(),
+                    _ => None,
+                };
+                let is_web = front.is_some_and(|app| policy::is_browser(&app.bundle_id));
+                let keys = if is_web { "cmd+shift+w" } else { keys };
+                Plan::Step(Step::Key { keys: keys.into() })
+            }
             Command::Menu { path, .. } => Plan::Step(Step::Menu {
                 path: path.iter().map(|p| (*p).into()).collect(),
             }),

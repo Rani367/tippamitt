@@ -117,7 +117,7 @@ pub(crate) fn is_developer_tool(bundle_id: &str) -> bool {
     )
 }
 
-pub(crate) fn is_browser(bundle_id: &str) -> bool {
+pub fn is_browser(bundle_id: &str) -> bool {
     starts_with_any(
         bundle_id,
         &[

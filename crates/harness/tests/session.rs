@@ -1660,6 +1660,28 @@ async fn an_app_behind_another_is_closed_without_the_model() {
     assert_eq!(rig.mac.inputs(), 2);
 }
 
+/// In a browser cmd+w takes one tab of several, and the window stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_closes_as_a_whole_also_in_a_browser() {
+    for (app, words, wanted) in [
+        ("Safari", "close this window", "cmd+shift+w"),
+        ("Safari", "close this tab", "cmd+w"),
+        ("Notes", "close this window", "cmd+w"),
+    ] {
+        let mut rig = rig(|m| {
+            m.open(app, "Start", vec![el("button", "Share")]);
+        });
+        rig.say(words);
+        rig.finished().await;
+        let inputs = rig.mac.mac().inputs.clone();
+        let [Input::Key { keys, .. }] = inputs.as_slice() else {
+            panic!("{inputs:?}")
+        };
+        assert_eq!(keys, wanted, "{app}: {words}");
+        assert_eq!(rig.model.turn_count(), 0);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_that_asks_before_it_closes_is_not_closed() {
     let mut rig = rig(note);

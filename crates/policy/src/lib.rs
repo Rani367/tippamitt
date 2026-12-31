@@ -23,7 +23,7 @@ mod task;
 mod text;
 mod url;
 
-pub use apps::is_lock_screen;
+pub use apps::{is_browser, is_lock_screen};
 pub use entity::redact;
 pub use finding::Until;
 pub use fit::Unfit;

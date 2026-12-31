@@ -365,6 +365,8 @@ fn bare(w: &str) -> &str {
     w.strip_suffix(" please").unwrap_or(w)
 }
 
+pub(crate) const CLOSE_WINDOW: &str = "Close window";
+
 const KEYS: &[(&[&str], &str, &str, bool)] = &[
     (
         &["next tab", "go to the next tab", "switch to the next tab"],
@@ -465,7 +467,7 @@ const KEYS: &[(&[&str], &str, &str, bool)] = &[
     (
         &["close window", "close this window", "close the window"],
         "cmd+w",
-        "Close window",
+        CLOSE_WINDOW,
         false,
     ),
     (&["copy", "copy that", "copy this"], "cmd+c", "Copy", false),
