@@ -347,7 +347,17 @@ fn closing_a_window_does_not_throw_away_what_is_in_it() {
     ];
     let s = dialog(&app("com.apple.TextEdit", "TextEdit"), "", elements);
     let discard = || click(&s.elements[2]);
-    for words in ["close this window", "close TextEdit", "quit"] {
+    for words in [
+        "close this window",
+        "close TextEdit",
+        "quit",
+        "delete the last paragraph and close the window",
+        "remove the empty lines, then close it",
+        "when you are done with it close it",
+        "get rid of the last sentence and close it",
+        "delete the rows I don't need and close the window",
+        "תכתוב סיכום של המחקר ותסגור את החלון",
+    ] {
         let v = verdict(words, &s, discard());
         assert!(is_closing(&v), "{words}: {v:?}");
         assert_eq!(
@@ -356,8 +366,52 @@ fn closing_a_window_does_not_throw_away_what_is_in_it() {
             "{words}"
         );
     }
-    for words in ["close it without saving", "close this, don't save it"] {
+    for words in [
+        "close it without saving",
+        "close this, don't save it",
+        "close it and discard the changes",
+        "get rid of it",
+        "close it, I don't need it",
+    ] {
         assert_eq!(way(&verdict(words, &s, discard())), Runs, "{words}");
+    }
+}
+
+/// Both take what was not saved with them, whichever app is in front.
+#[test]
+fn nothing_restarts_and_no_app_is_forced_to_quit_unasked() {
+    let quit = el(1, "button", "Force Quit");
+    let mut s = window(
+        &app("com.apple.ActivityMonitor", "Activity Monitor"),
+        "Activity Monitor",
+        vec![quit.clone(), el(2, "button", "Restart")],
+    );
+    s.window.window = WindowRef(9);
+    let restart = || menu(&["Apple", "Restart…"]);
+    let begun = |words: &str, input| judge(&mut begun(words, &document()), &s, input);
+    for words in ["tidy up", "install the printer", "close TextEdit"] {
+        assert!(is_closing(&begun(words, restart())), "{words}");
+        assert!(is_closing(&begun(words, click(&quit))), "{words}");
+    }
+    let log_out = menu(&["Apple", "Log Out Sam…"]);
+    assert!(is_closing(&begun("tidy up", log_out.clone())));
+    assert!(is_closing(&begun("tidy up", key("cmd+shift+q"))));
+    for (words, input) in [
+        ("restart the Mac", restart()),
+        ("reboot", restart()),
+        ("turn my Mac off", menu(&["Apple", "Shut Down…"])),
+        ("log me out", log_out),
+        ("force quit TextEdit", click(&quit)),
+        ("TextEdit is frozen, close it", click(&quit)),
+        ("tidy up", menu(&["Apple", "Sleep"])),
+        ("tidy up", menu(&["Apple", "Force Quit…"])),
+        ("tidy up", click(&s.elements[1])),
+    ] {
+        assert_eq!(
+            way(&begun(words, input.clone())),
+            Runs,
+            "{words}: {input:?}"
+        );
     }
 }
 

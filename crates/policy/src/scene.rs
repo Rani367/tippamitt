@@ -938,7 +938,7 @@ fn is_update(name: &str) -> bool {
     normalise(name) == "update"
 }
 
-fn ends_in_dots(name: &str) -> bool {
+pub(crate) fn ends_in_dots(name: &str) -> bool {
     let name = name.trim_end();
     name.ends_with('…') || name.ends_with("...")
 }

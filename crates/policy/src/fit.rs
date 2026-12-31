@@ -11,7 +11,7 @@ use crate::gate::Context;
 use crate::keys::Chord;
 use crate::lexicon::{self, Kind, Match, describes_effect, names_effect};
 use crate::rules::stand_in;
-use crate::scene::is_editable;
+use crate::scene::{ends_in_dots, is_editable};
 use crate::task::Task;
 use crate::text::{clean, has_phrase, is_dense, normalise, shorten};
 use contract::{AppInfo, Element, Input, Snapshot, Target, WindowInfo, WindowRef};
@@ -64,6 +64,10 @@ enum Closing {
     App,
     /// It throws away what was not saved.
     Changes,
+    /// An app that is not asked first, and need not be the one in front.
+    Forced,
+    /// Everything, because the Mac restarts, shuts down or logs out.
+    Mac,
 }
 
 impl Theirs {
@@ -110,6 +114,7 @@ impl Theirs {
             // A question may stand in a window of its own, and is about one of the others.
             Closing::Window | Closing::Changes => window || (s.window.modal && app),
             Closing::Tab(name) => window && (self.own_tabs == 0 || self.tabs.contains(name)),
+            Closing::Forced | Closing::Mac => true,
         }
     }
 }
@@ -136,6 +141,7 @@ fn closes(input: &Input, ctx: &Context<'_>) -> Option<Closing> {
     let by_label = |label: &str, tab: String| match lexicon::effect(label, Match::Anywhere)? {
         Kind::Discard => Some(Closing::Changes),
         Kind::Close => Some(closing_of(label, tab)),
+        Kind::Power if is_forced(label) => Some(Closing::Forced),
         _ => None,
     };
     match input {
@@ -149,12 +155,18 @@ fn closes(input: &Input, ctx: &Context<'_>) -> Option<Closing> {
             match (chord.key.as_str(), chord.cmd) {
                 ("w", true) if is_web && !chord.shift && !chord.opt => Some(Closing::Tab(title())),
                 ("w", true) => Some(Closing::Window),
+                // The shortcut of the Apple menu for logging out.
+                ("q", true) if chord.shift => Some(Closing::Mac),
                 ("q", true) => Some(Closing::App),
                 ("d" | "delete", true) if is_question => Some(Closing::Changes),
                 _ => None,
             }
         }
-        Input::Menu { path, .. } => by_label(path.last()?, title()),
+        Input::Menu { path, .. } => match path.as_slice() {
+            // macOS goes ahead by itself a minute after its question, and does not wait for an answer.
+            [menu, item] if menu == "Apple" && ends_the_session(item) => Some(Closing::Mac),
+            _ => by_label(path.last()?, title()),
+        },
         Input::Click { target, .. }
             if matches!(
                 target.role.as_str(),
@@ -168,6 +180,35 @@ fn closes(input: &Input, ctx: &Context<'_>) -> Option<Closing> {
         }
         _ => None,
     }
+}
+
+/// "Force Quit", which loses what was not saved. With three dots it only opens the list of apps.
+fn is_forced(label: &str) -> bool {
+    const FORCED: &[&str] = &[
+        "force quit",
+        "forzar salida",
+        "forcer a quitter",
+        "sofort beenden",
+        "forcar encerrar",
+        "uscita forzata",
+        "強制終了",
+        "強制結束",
+        "强制退出",
+        "إنهاء إجباري",
+        "סיום בכוח",
+    ];
+    let n = normalise(label);
+    !ends_in_dots(label) && FORCED.iter().any(|w| n.contains(&normalise(w)))
+}
+
+/// Whether this entry of the Apple menu restarts, shuts down or logs out.
+fn ends_the_session(item: &str) -> bool {
+    let ends = matches!(
+        lexicon::effect(item, Match::Anywhere),
+        Some(Kind::Power | Kind::Account)
+    );
+    let n = normalise(item);
+    ends && n != "sleep" && !n.starts_with("force quit")
 }
 
 fn closing_of(label: &str, tab: String) -> Closing {
@@ -238,6 +279,8 @@ pub(crate) fn judge(
                 clean(&ctx.app.name)
             ),
             Closing::Changes => "this throws away changes in what the person had open".into(),
+            Closing::Forced => "this ends an app at once and loses what was not saved in it".into(),
+            Closing::Mac => "this closes everything that the person had open".into(),
         };
         let instead = if closing == Closing::Changes {
             "Take the button that goes back or saves, or ask them whether to save it"
@@ -403,8 +446,75 @@ impl Task {
             "סגרו",
             "תסגרו",
         ];
-        if *closing == Closing::Changes {
-            return self.wants_rid() || self.wants_nothing_saved();
+        /// Ways to ask for "Force Quit" without its name.
+        const STUCK: &[&str] = &[
+            "kill",
+            "force",
+            "frozen",
+            "stuck",
+            "hangs",
+            "hanging",
+            "not responding",
+            "erzwinge",
+            "hangt",
+            "eingefroren",
+            "fuerza",
+            "bloqueado",
+            "bloqueada",
+            "bloque",
+            "bloquee",
+            "bloccato",
+            "bloccata",
+            "travado",
+            "travou",
+        ];
+        const SHUT_DOWN: &[&str] = &[
+            "reboot",
+            "power off",
+            "power down",
+            "turn off the mac",
+            "turn off my mac",
+            "turn off this mac",
+            "turn the mac off",
+            "turn my mac off",
+            "turn this mac off",
+            "log out",
+            "log me out",
+            "logout",
+            "sign out",
+            "sign me out",
+            "neustarten",
+            "starte neu",
+            "mac neu",
+            "neustart",
+            "herunterfahren",
+            "herunter",
+            "melde mich ab",
+            "reinicia",
+            "reiniciar",
+            "apaga el mac",
+            "cierra sesion",
+            "cierra la sesion",
+            "redemarre",
+            "redemarrer",
+            "eteins",
+            "deconnecte",
+            "riavvia",
+            "spegni",
+            "desliga",
+            "encerra a sessao",
+        ];
+        match closing {
+            // "Delete the last paragraph and close the window" is about the paragraph.
+            Closing::Changes => {
+                return self.names(Kind::Discard)
+                    || self.mentions("verwirf")
+                    || self.said("rid of it")
+                    || self.wants_nothing_saved();
+            }
+            Closing::Forced => return self.names(Kind::Power) || self.holds_any(STUCK),
+            Closing::Mac => return self.names(Kind::Power) || self.holds_any(SHUT_DOWN),
+            Closing::Tab(_) | Closing::Window | Closing::App => {}
         }
         let words = shutting(self.words());
         names_effect(&words, Kind::Close)
@@ -423,8 +533,12 @@ impl Task {
             "do not save",
             "not save",
             "no need to save",
-            "don t need",
-            "don t keep",
+            "don t need to save",
+            "don t need the changes",
+            "don t need my changes",
+            "don t need it",
+            "don t keep the changes",
+            "don t keep it",
             "forget the changes",
             "ohne zu sichern",
             "ohne zu speichern",
