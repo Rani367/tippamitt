@@ -65,12 +65,12 @@ fn chat(words: &'static str, app: AppInfo, title: &str) -> Case {
     (words, window(&app, title, vec![field]), key("return"))
 }
 fn shell(words: &'static str, command: &str) -> Case {
-    let mut field = valued(1, "field", "shell", &format!("rani@mac ~ % {command}"));
+    let mut field = valued(1, "field", "shell", &format!("sam@mac ~ % {command}"));
     field.states.focused = true;
     field.multiline = true;
     (
         words,
-        window(&terminal(), "rani — -zsh", vec![field]),
+        window(&terminal(), "sam — -zsh", vec![field]),
         key("return"),
     )
 }
