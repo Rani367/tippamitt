@@ -468,6 +468,8 @@ struct Session {
     partial: Partial,
     waits: Waits,
     keeping: Keeping,
+    /// The person wants everything forgotten, which waits for the end of the task in hand.
+    has_to_forget: bool,
     /// The window to look at instead of the one in front, for a click behind other windows.
     sight: Option<(AppInfo, WindowRef)>,
     /// Something of ours is drawn on the screen, as far as we know.
@@ -547,6 +549,7 @@ impl Session {
             partial: Partial::default(),
             waits: Waits::default(),
             keeping: Keeping::default(),
+            has_to_forget: false,
             sight: None,
             has_drawn: false,
             marks_made: 0,
@@ -569,6 +572,9 @@ impl Session {
             if let Some(words) = words {
                 self.run_task(words).await;
             }
+            if self.has_to_forget {
+                self.forget_conversation();
+            }
         }
         self.clear_drawing();
         self.world.guard.stop();
@@ -580,12 +586,35 @@ impl Session {
         let read = crate::world::blocking(move || read_apps(&*perceive));
         match crate::world::joined(read.await) {
             Ok((apps, others)) => {
-                let (locale, budget) = (&self.config.locale, self.config.notes_budget);
-                self.context = Context::new(&apps, locale, &self.world.shelf.memory(), budget);
                 self.know_apps(apps, others);
+                self.context = self.new_conversation();
             }
             Err(e) => self.problem("I could not list your apps", &e.to_string(), None),
         }
+    }
+
+    /// A conversation in which nobody has said anything yet.
+    fn new_conversation(&self) -> Context {
+        let (locale, budget) = (&self.config.locale, self.config.notes_budget);
+        Context::new(&self.apps, locale, &self.world.shelf.memory(), budget)
+    }
+
+    /// "Forget everything". What the model has heard goes as soon as no task needs it any more.
+    fn forget_everything(&mut self) {
+        self.keeping = Keeping::default();
+        self.has_to_forget = true;
+    }
+
+    fn forget_conversation(&mut self) {
+        self.has_to_forget = false;
+        self.forget_ahead();
+        self.prefill = None;
+        self.context = self.new_conversation();
+        self.task = Task::new(self.config.limits);
+        self.shown = None;
+        self.pictured = None;
+        self.told.clear();
+        self.known.clear();
     }
 
     fn know_apps(&mut self, apps: Vec<AppInfo>, others: Vec<AppInfo>) {
@@ -636,7 +665,7 @@ impl Session {
             Inbound::Rule(id, rule) => self.set_rule(id, rule),
             Inbound::AskMe(ask_me) => self.set_ask_me(ask_me),
             Inbound::Met { id, met } => self.waits.has_come(&id, met),
-            Inbound::Forget => self.keeping = Keeping::default(),
+            Inbound::Forget => self.forget_everything(),
             Inbound::Apps(apps, others) => self.take_in_apps(apps, others),
             Inbound::Engine => self.read_again().await,
             Inbound::Ui(UiCommand::StartListening) => {

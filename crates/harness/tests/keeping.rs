@@ -680,6 +680,21 @@ async fn nothing_that_was_not_seen_to_work_is_reported_as_checked() {
     assert_eq!(home.end().await, Some(End::NotChecked));
 }
 
+/// The check speaks to the model, with orders in brackets.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_routine_cannot_prove_is_said_in_words_for_the_person() {
+    let mut home = home(draft);
+    home.teach().await;
+    home.mac.on(|input, _| match input {
+        Input::Click { .. } => Some(Ok(Effect::Unknown)),
+        _ => None,
+    });
+    home.verify(&[("the lamp", true, "New Message")]);
+    let (s, ok) = home.answer("send the weekly report to Dana").await;
+    assert!(!ok && s.contains("could not confirm: the lamp"), "{s}");
+    assert!(!s.contains(['(', ';']) && !s.contains("anything"), "{s}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_value_is_asked_for() {
     let mut home = home(draft);
@@ -982,6 +997,45 @@ async fn there_is_nothing_to_keep_before_a_task_or_after_one_that_failed() {
     home.handle.clear_journal();
     assert_eq!(home.answer("remember how you did that").await.0, nothing);
     assert!(home.shelf.routines().is_empty());
+}
+
+/// "Forget everything" means the conversation as well, and that nobody reads out once more what was forgotten.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_forgotten_never_reaches_the_model_again() {
+    let mut home = home(draft);
+    let wishes = Memory {
+        instructions: "Speak of marzipan".into(),
+        notes: Vec::new(),
+    };
+    home.shelf.set_memory(wishes).unwrap();
+    home.turn(|v| steps(&[replace(&v.r("Subject"), "Halva"), PARTIAL.into()]));
+    home.answer("fill in the halva report").await;
+    home.shelf.set_memory(Memory::default()).unwrap();
+    home.handle.clear_journal();
+    home.mac.mac().named("Subject").value = Some("Q3".into());
+    // Pressed in the middle of a task, it counts from the end of it.
+    home.turn(|v| {
+        let all = v.all.to_lowercase();
+        let is_there = |w: &&str| all.contains(*w);
+        let known = ["halva", "marzipan", "no longer true"];
+        assert!(!known.iter().any(|w| is_there(&w)), "{}", v.all);
+        steps(&[op("ask", "question", "Which one?")])
+    });
+    home.say("fill in the nougat report");
+    let (id, _) = home.question().await;
+    home.handle.clear_journal();
+    home.turn(|v| {
+        assert!(v.all.contains("nougat"), "{}", v.all);
+        steps(&[PARTIAL.into()])
+    });
+    let text = "The first".into();
+    home.handle.command(UiCommand::Answer { id, text });
+    home.finished().await;
+    home.turn(|v| {
+        assert!(!v.all.contains("nougat"), "{}", v.all);
+        steps(&[PARTIAL.into()])
+    });
+    home.answer("fill in the report").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

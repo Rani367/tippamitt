@@ -221,7 +221,7 @@ impl Session {
                 None
             }
             Inbound::Forget => {
-                self.keeping = Default::default();
+                self.forget_everything();
                 None
             }
             Inbound::Apps(apps, others) => {
