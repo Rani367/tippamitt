@@ -205,10 +205,19 @@ describe("settling in", () => {
     expect(settle({ ...facts("available"), models: null })).toEqual({ state: "unknown" });
   });
   it("says how long it takes, and goes on in silence after a break or a broken file", () => {
-    expect(settle(facts("downloading", { known: some(10e9, 35e6) }))).toEqual({ state: "coming", share: 0.5, left: "about 5 minutes left", cut: false });
+    expect(settle(facts("downloading", { known: some(10e9, 35e6) }))).toEqual({ state: "coming", share: 0.5, left: "about 5 minutes left", cut: false, later: false });
     for (const trouble of ["broken", "refused"] as const) expect(settle(facts("failed", { known: some(10e9, 0, trouble) }))).toMatchObject({ state: "coming", cut: false });
     expect(settle(facts("failed", { known: some(10e9, 0, "offline") }))).toMatchObject({ state: "coming", cut: true });
     expect(settle(facts("failed", { known: some(10e9), cut: true }))).toMatchObject({ state: "coming", cut: true });
+  });
+  it("does not blame the internet when something else is in the way", () => {
+    const now = settle(facts("failed", { known: some(10e9, 0, "refused"), cut: true }));
+    expect(now).toMatchObject({ state: "coming", cut: false, later: true });
+    const host = document.createElement("div"), root = createRoot(host);
+    act(() => root.render(<SettlingIn settling={{ ...quiet, now }} onNext={() => {}} />));
+    expect(host.textContent).toContain("That did not work just now. I’ll try again later.");
+    expect(host.textContent).not.toContain("internet");
+    act(() => root.unmount());
   });
   it("does not seem well while something that is in use has to come again", () => {
     const used = (state: Model["state"]): Settle => settle(facts(state, { models: [model(state, { active: true })], known: some(10e9, 35e6) }));
@@ -322,6 +331,9 @@ describe("getting everything here", () => {
     act(() => seen.current!.anyway());
     await wait(10);
     expect(asked).toEqual([["a", false], ["a", true]]);
+    // What is here already is read again first, which takes a while.
+    await report("queued", 0);
+    expect(seen.current!.now.state).toBe("coming");
     end();
   });
   it("sees by itself when there is room", async () => {

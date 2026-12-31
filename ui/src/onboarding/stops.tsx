@@ -62,7 +62,7 @@ export function SettlingIn({ settling: { now, begin, anyway, failed }, onNext }:
       case "coming": return {
         title: t("I’m settling in"),
         text: <>
-          <p className="stop-lead" role="status">{now.cut ? t("I can’t reach the internet. When it’s back, I carry on by myself.") : `${upperFirst(howFar(now))}.`}</p>
+          <p className="stop-lead" role="status">{now.later ? t("That did not work just now. I’ll try again later.") : now.cut ? t("I can’t reach the internet. When it’s back, I carry on by myself.") : `${upperFirst(howFar(now))}.`}</p>
           <p className="stop-text">{t("You don’t have to wait. I do this while we climb.")}</p>
         </>,
       };

@@ -21,8 +21,8 @@ export type Settle =
   | { state: "costly"; rest: string }
   /** This copy of the app is broken. */
   | { state: "damaged" }
-  /** On its way. `left` is the time in words, when it is known. `cut`: there is no internet at the moment. */
-  | { state: "coming"; share: number; left: string | null; cut: boolean }
+  /** On its way. `left` is the time in words, when it is known. `cut`: there is no internet at the moment. `later`: something else is in the way, and he tries again by himself. */
+  | { state: "coming"; share: number; left: string | null; cut: boolean; later?: boolean }
   | { state: "here" };
 
 export interface Known { bytes: number; rate: number; trouble: DownloadProgress["trouble"] }
@@ -66,11 +66,11 @@ export function settle({ models, known, mac, begun, cut }: Facts): Settle {
   const moves = main.state === "downloading" || main.state === "queued" || main.state === "checking";
   if (!moves && main.missing_bytes > 0) return { state: "full", missing: whole(main.missing_bytes) };
   if (main.state === "available" && !begun) return { state: "new", room: whole(total) };
-  return { state: "coming", share: total > 0 ? got / total : 0, left: main.state === "downloading" ? timeLeft(got, total, rate) : null, cut: (cut || trouble === "offline") && rate === 0 && main.state !== "checking" };
+  return { state: "coming", share: total > 0 ? got / total : 0, left: main.state === "downloading" ? timeLeft(got, total, rate) : null, cut: (cut || trouble === "offline") && trouble !== "refused" && rate === 0 && main.state !== "checking", later: trouble === "refused" };
 }
 
 /** How far he is, in a few words that fit behind "Settling in:" as well as on their own. */
-export const howFar = (now: Extract<Settle, { state: "coming" }>): string => (now.cut ? t("waiting for the internet") : now.left ?? (now.share > 0.98 ? t("nearly there") : t("this takes a while")));
+export const howFar = (now: Extract<Settle, { state: "coming" }>): string => (now.later ? t("trying again later") : now.cut ? t("waiting for the internet") : now.left ?? (now.share > 0.98 ? t("nearly there") : t("this takes a while")));
 
 /** The first acorn goes in at once, and the last one when everything is here. */
 export function acornsOf(now: Settle): number {
@@ -104,9 +104,9 @@ export function useSettle(): Settling {
   const [silent, setSilent] = useState(false);
   const memory = useRef(new Map<string, Known>());
 
-  // While what is here is being read again nothing is known about it, so the last word on it counts.
+  // While what is here is being read again it counts as it was. What was in the way before is over.
   const known = memory.current;
-  for (const [id, p] of progress) if (p.state !== "queued") known.set(id, { bytes: p.done_bytes, rate: p.bytes_per_second, trouble: p.trouble });
+  for (const [id, p] of progress) known.set(id, p.state === "queued" ? { bytes: known.get(id)?.bytes ?? 0, rate: 0, trouble: null } : { bytes: p.done_bytes, rate: p.bytes_per_second, trouble: p.trouble });
   const now = settle({ models, known, mac: mac.value, begun, cut: !online || silent });
   const main = models ? mind(models) : undefined, bytes = main ? known.get(main.id)?.bytes ?? 0 : 0;
 
