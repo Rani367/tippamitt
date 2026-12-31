@@ -1,0 +1,19 @@
+title Two paws
+meter 6/8
+tempo 1=106 1.4~115 1.75~88
+rubato 0
+life 1
+seed 9
+room 0.9
+ride 0.27
+lufs -18.6
+tail 5
+
+[kalimba] gain=-10
+p a4:.5 c5 f5:2 | r:3 |
+
+[piano] gain=0
+p a4:.5 c5 f5:.75 e5:.25 pp [a4 c5]:1~ | r:3 |
+
+[harp] gain=-4
+p r:1 [f3 c4]:2 | r:3 |

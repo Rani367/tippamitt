@@ -21,7 +21,7 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import butter, fftconvolve, lfilter, oaconvolve, resample_poly, sosfilt, sosfiltfilt
 
-SCRATCH = pathlib.Path("/private/tmp/claude-501/s/514180768524/scratchpad/sound")
+SCRATCH = pathlib.Path(__file__).resolve().parent
 SAMPLES = pathlib.Path(os.environ.get("BAND_SAMPLES", SCRATCH / "samples"))
 BANK = pathlib.Path(os.environ.get("BAND_BANK", SCRATCH / "bank"))
 SR = 48000

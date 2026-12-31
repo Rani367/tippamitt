@@ -11,6 +11,7 @@ Recorded instruments in one warm wooden room, played from a text file. Nothing h
 | `examples/taps.txt` | Small wooden sounds, tuned to one chord |
 | `effects.py`, `effects/` | The small sounds of the app, and what makes them |
 | `music/` | "Two Warm Paws", the music of the tour, and its numbers |
+| `music/score/` | What the music is made from: the scores, the sampler as its composer changed it, and the notes. `render.py` writes beside itself, not into the app |
 | `licences/` | The CC0 texts of both libraries |
 
 **Sources:** [VCSL](https://github.com/sgossner/VCSL) at `7f9e4b5` and [VSCO 2 CE](https://github.com/sgossner/VSCO-2-CE) at `52ceb82`, both CC0 1.0. No credit is required. The small sounds and the music use nothing else.
