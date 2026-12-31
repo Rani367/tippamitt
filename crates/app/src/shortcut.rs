@@ -116,8 +116,16 @@ pub fn parse(text: &str) -> Result<Shortcut, Fault> {
     Ok(Shortcut::new(Some(modifiers), key))
 }
 
-/// In words, for a sentence: `Control Shift Space`.
+/// The one that everybody has at first. Control twice does the same, is shorter, and is what people are told, see `taps`.
+pub fn is_control_twice(keys: &Shortcut) -> bool {
+    parse(CANDIDATES[0]).is_ok_and(|first| first == *keys)
+}
+
+/// In words, for a sentence: `Control twice`, or `Option Shift Space`.
 pub fn spoken(text: &str) -> String {
+    if parse(text).is_ok_and(|keys| is_control_twice(&keys)) {
+        return say!("Control twice");
+    }
     let word = |part: &str| match part.trim().to_ascii_lowercase().as_str() {
         "ctrl" | "control" => "Control".to_owned(),
         "opt" | "option" | "alt" => "Option".to_owned(),
@@ -130,8 +138,11 @@ pub fn spoken(text: &str) -> String {
     text.split('+').map(word).collect::<Vec<_>>().join(" ")
 }
 
-/// The way macOS writes it in menus: `⌃⇧Space`.
+/// The way macOS writes it in menus: `⌥⇧Space`. Control twice is `⌃⌃`.
 pub fn symbols(shortcut: &Shortcut) -> String {
+    if is_control_twice(shortcut) {
+        return "⌃⌃".into();
+    }
     let mut out = String::new();
     for (modifier, symbol) in [
         (Modifiers::CONTROL, '⌃'),
@@ -191,8 +202,8 @@ mod tests {
     #[test]
     fn the_default_works_and_reads_well() {
         let text = crate::settings::Settings::default().shortcut;
-        assert_eq!(symbols(&parse(&text).unwrap()), "⌃⇧Space");
-        assert_eq!(spoken(&text), "Control Shift Space");
+        assert_eq!(symbols(&parse(&text).unwrap()), "⌃⌃");
+        assert_eq!(spoken(&text), "Control twice");
         assert_eq!(spoken("Command+ return"), "Command Return");
     }
 

@@ -2,9 +2,11 @@
 //! it says nothing, so the widespread apps are known here by name.
 
 use crate::shortcut::key_number;
-use objc2::rc::Retained;
+use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{MainThreadMarker, NSArray, NSDictionary, NSNumber, NSString, ns_string};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSDictionary, NSNumber, NSString, NSUserDefaults, ns_string,
+};
 use std::ffi::c_void;
 use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 
@@ -88,6 +90,30 @@ pub fn is_shared(keys: &Shortcut) -> bool {
             .URLForApplicationWithBundleIdentifier(&NSString::from_str(id))
             .is_some()
     })
+}
+
+/// Dictation can be set to "Press Control Key Twice". macOS keeps that as shortcut 164, with the modifier alone.
+pub fn dictation_has_control_twice() -> bool {
+    const CONTROL_ALONE: i64 = 1 << 18;
+    let read = || {
+        let all = NSUserDefaults::standardUserDefaults()
+            .persistentDomainForName(ns_string!("com.apple.symbolichotkeys"))?
+            .objectForKey(ns_string!("AppleSymbolicHotKeys"))?;
+        let one = inside(&all, "164")?;
+        let is_on = inside(&one, "enabled")?.downcast::<NSNumber>().ok()?;
+        let value = inside(&one, "value")?;
+        let kind = inside(&value, "type")?.downcast::<NSString>().ok()?;
+        let keys = inside(&value, "parameters")?.downcast::<NSArray>().ok()?;
+        let first = keys.firstObject()?.downcast::<NSNumber>().ok()?;
+        Some(is_on.boolValue() && kind.to_string() == "modifier" && first.as_i64() == CONTROL_ALONE)
+    };
+    read().unwrap_or(false)
+}
+
+fn inside(dictionary: &AnyObject, name: &str) -> Option<Retained<AnyObject>> {
+    dictionary
+        .downcast_ref::<NSDictionary>()?
+        .objectForKey(&NSString::from_str(name))
 }
 
 fn is_read_aloud() -> bool {

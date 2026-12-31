@@ -28,6 +28,7 @@ pub mod sounds;
 mod store;
 mod system;
 pub mod talk;
+mod taps;
 pub mod types;
 mod uninstall;
 mod webkit;

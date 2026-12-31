@@ -113,7 +113,7 @@ channel.onmessage = ({ data }: MessageEvent<DesktopNews>) => {
     case "prepare": layer ??= open("layer", "flight.html"); break;
     case "end": end(); break;
     case "cut": tell({ to: "windows", news: { type: "cut" } }); break;
-    case "welcome": tell({ to: "windows", welcome: "I’m home. Press Control Shift Space whenever you need me" }); break;
+    case "welcome": tell({ to: "windows", welcome: "I’m home. Press Control twice whenever you need me" }); break;
     case "is":
       if (data.state === "ready") isReady = !query.has("late");
       if (data.state !== "ready" || isReady) tell({ to: "windows", news: { type: data.state } });

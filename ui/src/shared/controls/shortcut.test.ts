@@ -21,6 +21,9 @@ describe("shortcuts", () => {
   });
   it("understands the short names Rust uses", () => {
     expect(partsOf("ctrl+opt+space")).toEqual(["Control", "Option", "Space"]);
+    // Everybody has this one at first, and Control twice does the same.
+    expect(partsOf("ctrl+shift+space")).toEqual(["Control", "Control"]);
+    expect(spoken("Control+Shift+Space")).toBe("Control twice");
     expect(spoken("cmd+shift+j")).toBe("Command Shift J");
   });
   it("recognises a press whatever the order it was written in", () => {

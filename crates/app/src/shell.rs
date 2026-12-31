@@ -16,6 +16,7 @@ use crate::{
     shortcut,
     sounds::Moment,
     talk::{Act, DOUBLE, Escape, Escaping, HOLD, Stance, Talk, turns_microphone_off},
+    taps::{self, Edge},
     types::{Fault, HistoryItem},
     window,
 };
@@ -119,8 +120,11 @@ fn settle_shortcut(file: &mut SettingsFile) -> bool {
     let main = MainThreadMarker::new().expect("the shell starts on the main thread");
     let settings = file.get().clone();
     // A shortcut that takes something from VoiceOver still wakes Tip, so whoever chose one keeps it.
-    let is_lost =
-        |keys: &Shortcut| matches!(clashes::owner(keys, main), Some(Owner::Macos | Owner::App));
+    let dictation = clashes::dictation_has_control_twice();
+    let is_lost = |keys: &Shortcut| {
+        (dictation && shortcut::is_control_twice(keys))
+            || matches!(clashes::owner(keys, main), Some(Owner::Macos | Owner::App))
+    };
     let next = shortcut::instead_of(&settings.shortcut, is_lost, clashes::is_shared);
     let Some(next) = next else {
         return false;
@@ -214,6 +218,7 @@ impl Shell {
             Ok(keys) => shell.menu_bar.show_shortcut(Some(&keys))?,
             Err(fault) => tracing::error!("the shortcut does not work: {fault}"),
         }
+        shell.listen_for_taps()?;
         // The tour shows the shortcut anyway.
         if moved && shell.settings().onboarded {
             shell.mention_shortcut();
@@ -531,6 +536,32 @@ impl Shell {
                     keys = shortcut::symbols(&keys)
                 ))
             })
+    }
+
+    /// Control twice does what the first shortcut does, for everybody who has not chosen another one.
+    fn listen_for_taps(self: &Arc<Self>) -> std::io::Result<()> {
+        let shell = Arc::downgrade(self);
+        taps::watch(move |edge| {
+            let Some(shell) = shell.upgrade() else {
+                return false;
+            };
+            let Some(edge) = edge.filter(|_| {
+                shortcut::parse(&shell.settings().shortcut)
+                    .is_ok_and(|keys| shortcut::is_control_twice(&keys))
+            }) else {
+                return true;
+            };
+            let app = shell.app.clone();
+            app.run_on_main_thread(move || {
+                let now = Instant::now();
+                let act = match edge {
+                    Edge::Pressed => shell.pressed(now),
+                    Edge::Released => lock(&shell.talk).release(now),
+                };
+                shell.act(act);
+            })
+            .is_ok()
+        })
     }
 
     fn watch_escape(self: &Arc<Self>, watch: bool) {

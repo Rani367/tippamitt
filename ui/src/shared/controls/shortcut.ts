@@ -52,16 +52,21 @@ export function read(e: Pressed): Reading {
 
 const ALIAS: Record<string, string> = { alt: "Option", opt: "Option", cmd: "Command", meta: "Command", super: "Command", ctrl: "Control" };
 
-/** The keys of a shortcut, as they are printed on a keyboard. */
-export const partsOf = (shortcut: string): string[] =>
+const written = (shortcut: string): string[] =>
   shortcut.split("+").map((p) => p.trim().toLowerCase()).filter(Boolean).map((p) => ALIAS[p] ?? p.charAt(0).toUpperCase() + p.slice(1));
 
-/** For a screen reader and for running text: "Option Space". */
-export const spoken = (shortcut: string): string => partsOf(shortcut).join(" ");
+/** The one that everybody has at first. Control twice does the same, is shorter, and is what people are told. */
+const isFirst = (shortcut: string): boolean => written(shortcut).join() === "Control,Shift,Space";
+
+/** The keys to press, as they are printed on a keyboard. */
+export const partsOf = (shortcut: string): string[] => (isFirst(shortcut) ? ["Control", "Control"] : written(shortcut));
+
+/** For a screen reader and for running text: "Control twice", or "Option Space". */
+export const spoken = (shortcut: string): string => (isFirst(shortcut) ? t("Control twice") : partsOf(shortcut).join(" "));
 
 export const signOf = (part: string): string | null => SIGN[part] ?? null;
 
 export function matches(e: Pressed, shortcut: string): boolean {
   const key = keyOf(e.code);
-  return key !== null && [...heldBy(e), key].join("+") === [...MODIFIERS.filter((m) => partsOf(shortcut).includes(m)), partsOf(shortcut).at(-1)].join("+");
+  return key !== null && [...heldBy(e), key].join("+") === [...MODIFIERS.filter((m) => written(shortcut).includes(m)), written(shortcut).at(-1)].join("+");
 }
