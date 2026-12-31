@@ -128,7 +128,7 @@ Whenever Tip is at the notch there is a place to type: below everything he shows
 
 ## The shortcut
 
-**Control twice**, unless the person picks another one. The owner: "the shift+control+space bind is wayyy too long, should be something like double-tap control". Hold the second tap to talk for as long as it is held. Only two short taps with nothing else pressed count (`app/src/taps.rs`). It needs no permission. Control, Shift and Space goes on working beside it, and is what the settings call it. If dictation of macOS has Control twice, Tip takes the next one in the list.
+**Control twice**, unless the person picks another one. The owner: "the shift+control+space bind is wayyy too long, should be something like double-tap control". Hold the second tap to talk for as long as it is held. Only two short taps with nothing else pressed count (`app/src/taps.rs`). It needs no permission. Control, Shift and Space goes on working beside it, and is what the settings call it. If dictation of macOS has Control twice, Tip takes the next one in the list. Settings refuses it then and says why. Behind the lock screen and while another shortcut is set, nobody looks at the keys.
 
 | Left out | Why |
 |---|---|

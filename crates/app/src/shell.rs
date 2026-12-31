@@ -538,30 +538,31 @@ impl Shell {
             })
     }
 
-    /// Control twice does what the first shortcut does, for everybody who has not chosen another one.
+    /// Control twice does what the first shortcut does, for everybody who has not chosen another one. Behind the lock screen
+    /// macOS keeps shortcuts from us but not the state of the keys, and nobody could see who listens there.
     fn listen_for_taps(self: &Arc<Self>) -> std::io::Result<()> {
         let shell = Arc::downgrade(self);
-        taps::watch(move |edge| {
-            let Some(shell) = shell.upgrade() else {
-                return false;
-            };
-            let Some(edge) = edge.filter(|_| {
+        let is_wanted = move || {
+            shell.upgrade().is_some_and(|shell| {
                 shortcut::parse(&shell.settings().shortcut)
                     .is_ok_and(|keys| shortcut::is_control_twice(&keys))
-            }) else {
-                return true;
-            };
+                    && !voice::is_locked()
+            })
+        };
+        let shell = Arc::downgrade(self);
+        let tell = move |edge| {
+            let Some(shell) = shell.upgrade() else { return };
             let app = shell.app.clone();
-            app.run_on_main_thread(move || {
+            let _ = app.run_on_main_thread(move || {
                 let now = Instant::now();
                 let act = match edge {
                     Edge::Pressed => shell.pressed(now),
                     Edge::Released => lock(&shell.talk).release(now),
                 };
                 shell.act(act);
-            })
-            .is_ok()
-        })
+            });
+        };
+        taps::watch(is_wanted, tell)
     }
 
     fn watch_escape(self: &Arc<Self>, watch: bool) {
@@ -619,6 +620,7 @@ impl Shell {
         let chore = match event {
             UiEvent::Phase { phase, epoch } => {
                 self.epoch.store(*epoch, Ordering::Relaxed);
+                taps::tip_works(pointer::stays(*phase));
                 lock(&self.talk).phase(*phase);
                 // Before the page hears of it.
                 if *phase != Phase::Resting {
