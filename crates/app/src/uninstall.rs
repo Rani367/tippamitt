@@ -298,4 +298,13 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(config["identifier"], BUNDLE_ID);
     }
+
+    /// A disk image from Tauri would be packed before `bundle/build.sh` has put the engines, the voice, the sounds and the
+    /// licences into the app.
+    #[test]
+    fn tauri_makes_the_app_and_no_disk_image() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["bundle"]["targets"], serde_json::json!(["app"]));
+    }
 }
