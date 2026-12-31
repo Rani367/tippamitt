@@ -23,7 +23,7 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Limit tuning with the real model to two hours. Longer runs only taught it the exam.
 - `.bench/` is outside Git except its scripts. It holds models and results.
 - `cargo test` runs its programs one after the other and takes 13 minutes. `.bench/quick-tests.sh` runs all of them side by side.
-- A step that waits longer than a second for its first word has lost its place in the engine's memory: compare `cached` in `logs/engine.log`. `.bench/cache.sh` measures it.
+- A step that waits longer than a second for its first word has lost its place in the engine's memory: compare `cached` in `logs/engine.log`. `.bench/cache.sh` measures it, with `FULL=hold:4608` on a full Mac. A setting that is good on an empty Mac proves nothing.
 - In a hidden browser pane no pictures are drawn. Open the pages with `?frames=timer`.
 - `tip-sounds/` and `tip-music/` belong to the owner's Codex. Leave them alone.
 - Build the app with `crates/app/bundle/build.sh`. The certificate "Tippamitt Dev" keeps the macOS permissions across updates.
@@ -34,6 +34,6 @@ A local-only Mac helper you speak or type to. Tip, a flying squirrel in the notc
 - Words on screen go through `t()` in the interface and `say!` in Rust, with a draft in `assets/words/he.json`.
 
 ## Now
-31 December 2026, 08:35: branch `final` (worktree `.bench/final`) is installed on the owner's Mac as a developer build (`DEV=1`). New since the evening: Tip flies out of the window and home into the notch at the end of the tour (his layer is there from the start since 08:35), and only words meant for him interrupt him (a film no longer does; while the Mac plays aloud his microphone is closed). Control twice calls Tip (`taps.rs`; the settings still say `ctrl+shift+space`, which works too). All tests pass. Next: hear what the owner finds, then merge `final` into `main`. Known weak points: about 1 in 15 "done"s on unseen tasks is wrong, now and then he makes an entry twice, and a spoken "stop" is often missed beside loud talk.
+31 December 2026, 18:00: everything is on `main` and pushed. The owner's Mac has a developer build of it (`DEV=1`). New today: the main window is Tip's tree (see "The main window" in DESIGN.md), 123 faults from a search through the whole project are dealt with, the licence texts and a privacy page are there, and `build.sh --release` waits for the owner's Apple Developer certificate. The engine keeps the conversation on the disk while it runs, because on a full Mac it otherwise forgot it at every look at a picture. Measured with the engine alone, **not yet in the app**: say "look in System Settings for ..." with some apps open, and compare `cached` in `logs/engine.log`. Known weak points: about 1 in 15 "done"s on unseen tasks was wrong before today and has not been measured again, a click takes about a second, and a spoken "stop" is often missed beside loud talk. FINISH.md has the rest.
 
 Keep this file short. Update "Now" when a piece of work ends, and add a trap only if it cost time.
