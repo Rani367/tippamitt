@@ -6,7 +6,7 @@ import { t } from "../shared/words.ts";
 import { AppIcon } from "./app-icon.tsx";
 import { sentence, useLoaded } from "./data.ts";
 import { dayName, lastRun, rhythm, week } from "./format.ts";
-import { Erased, Failed, Heading, Sentence, Waiting } from "./parts.tsx";
+import { Erased, Failed, Heading, Problem, Sentence, Waiting } from "./parts.tsx";
 
 const SAVE_AFTER_MS = 800;
 
@@ -88,7 +88,7 @@ export function Routines({ busy }: { busy: boolean }) {
   return (
     <>
       <Heading title={t("Routines")}><p className="page-lead">{t("Things Tip can do again, the way you like them.")}</p></Heading>
-      {error && <p className="problem" role="alert">{error}</p>}
+      <Problem words={error} />
       {failed && !routines ? <Failed title={t("Your routines could not be loaded")} retry={reload} />
         : !routines ? <Waiting slow={slow} />
         : all.length === 0 ? (

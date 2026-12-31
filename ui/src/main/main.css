@@ -48,6 +48,8 @@
 .sign { flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .sign.is-ok { color: var(--text-fern); }
 .sign.is-stop { padding: 1px; }
+/* Below the edge where the page fades out. */
+.page-column > .problem { scroll-margin-block: 4.25rem; }
 .problem { font-weight: 600; font-size: var(--size-ui); text-wrap: pretty; }
 .notice { padding: var(--s3) var(--s4); border-radius: var(--radius-control); background: var(--ground-high); font-size: var(--size-ui); }
 .notice.is-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); }

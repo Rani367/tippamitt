@@ -2,13 +2,14 @@ import { type ReactNode, useState } from "react";
 import { type AskMe, bridge, type Permissions, type Settings, type SpeechLanguage, type TextSize, type Tongue } from "../shared/index.ts";
 import { Button, Dialog, type Option, Segmented, Select, Switch } from "../shared/controls/index.tsx";
 import { ShortcutField } from "../shared/controls/shortcut.tsx";
+import { useFocusNext } from "../shared/controls/keep-focus.ts";
 import { isFirst, spoken } from "../shared/controls/shortcut.ts";
 import { forced } from "../shared/tongue.ts";
 import { locale, OFFERED, t, TONGUES } from "../shared/words.ts";
 import { allowed, paneOf, VITAL } from "../onboarding/permission.ts";
 import { sentence, type SettingsHandle, useLoaded, usePermissions } from "./data.ts";
 import { list } from "./format.ts";
-import { Failed, Heading, Mark, Waiting } from "./parts.tsx";
+import { Failed, Heading, Mark, Problem, Waiting } from "./parts.tsx";
 
 const asks = (): Option<AskMe>[] => [{ value: "never", label: t("Never") }, { value: "surprises", label: t("Only about surprises") }, { value: "always", label: t("Before anything final") }];
 
@@ -35,6 +36,7 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
   const [error, setError] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [forgotten, setForgotten] = useState(false);
+  const focusNext = useFocusNext();
 
   if (failed && !s) return <><Heading title={t("Settings")} /><Failed title={t("Your settings could not be loaded")} retry={reload} /></>;
   if (!s) return <><Heading title={t("Settings")} /><Waiting slow={slow} /></>;
@@ -62,18 +64,20 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
   };
   const forget = async (): Promise<void> => {
     setForgetting(false);
-    setForgotten(await attempt(async () => {
+    const isDone = await attempt(async () => {
       await bridge.saveMemory({ instructions: "", notes: [] });
       for (const routine of await bridge.routines()) await bridge.removeRoutine(routine.id);
       await bridge.clearHistory();
-    }));
+    });
+    if (isDone) focusNext(".forgotten");
+    setForgotten(isDone);
   };
   const missing = permissions ? VITAL.filter((kind) => !allowed(permissions[kind])) : [];
 
   return (
     <>
       <Heading title={t("Settings")} />
-      {error && <p className="problem" role="alert">{error}</p>}
+      <Problem words={error} />
       {permissions && missing.length > 0 && <Group title={t("macOS is holding Tip back")}><Missing kinds={missing} permissions={permissions} onError={setError} /></Group>}
       <Group title={t("Talking to Tip")}>
         <p className="field-hint">{t("Talk or type, whichever you like. When you type, the microphone turns off until you press its button in the field.")}</p>
@@ -106,7 +110,7 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
       <Group title={t("What Tip remembers")}>
         <Switch label={t("Keep activity")} hint={t("What you asked for and what got done. It stays on this Mac.")} checked={s.keep_history} onChange={flip("keep_history")} />
         <Act title={t("Forget everything")} hint={forgotten ? "" : t("Your notes, your routines and the list of what Tip did.")}>
-          {forgotten ? <p role="status">{t("Forgotten.")}</p> : <Button onClick={() => setForgetting(true)}>{t("Forget everything")}</Button>}
+          {forgotten ? <p className="forgotten" role="status" tabIndex={-1}>{t("Forgotten.")}</p> : <Button onClick={() => setForgetting(true)}>{t("Forget everything")}</Button>}
         </Act>
       </Group>
       <Group title={t("Tippamitt")}>

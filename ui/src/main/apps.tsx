@@ -5,7 +5,7 @@ import { Button, Dialog, type Option, Segmented, TextField } from "../shared/con
 import { t } from "../shared/words.ts";
 import { AppIcon } from "./app-icon.tsx";
 import { useLoaded, usePermissions } from "./data.ts";
-import { Failed, Heading, Waiting } from "./parts.tsx";
+import { Failed, Heading, Problem, Waiting } from "./parts.tsx";
 
 const rules = (): Option<AppRule>[] => [{ value: "ask", label: t("Ask") }, { value: "never", label: t("Never") }];
 
@@ -58,7 +58,7 @@ export function Apps() {
           <Button kind="primary" onClick={() => setOpening(true)}>{permissions.per_app_control ? t("Open up the whole Mac") : t("Let Tip in")}</Button>
         </div>
       )}
-      {error && <p className="problem" role="alert">{error}</p>}
+      <Problem words={error} />
       {failed && !apps ? <Failed title={t("Your apps could not be loaded")} retry={reload} /> : !apps ? <Waiting slow={slow} />
         : shown.length === 0 ? <p className="quiet">{t("No exceptions.")}</p> : (
           <ul className="rows">

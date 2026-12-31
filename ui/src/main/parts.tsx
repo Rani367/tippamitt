@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useEffect, useRef } from "react";
 import { Button } from "../shared/controls/index.tsx";
 import { t } from "../shared/words.ts";
 
@@ -26,6 +26,13 @@ export function Failed({ title, retry }: { title: string; retry: () => void }) {
       <Button onClick={retry}>{t("Try again")}</Button>
     </div>
   );
+}
+
+/** What went wrong, at the top of the page. Whoever pressed something further down is taken there, or it would look as if nothing had happened. */
+export function Problem({ words }: { words: string | null }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => line.current?.scrollIntoView({ block: "nearest" }), [words]);
+  return words && <p ref={line} className="problem" role="alert">{words}</p>;
 }
 
 /** In place of something that was erased, until the page is left. */

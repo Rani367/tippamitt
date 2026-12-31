@@ -5,7 +5,7 @@ import { useFocusNext } from "../shared/controls/keep-focus.ts";
 import { t } from "../shared/words.ts";
 import { sentence, useLoaded } from "./data.ts";
 import { dayOf } from "./format.ts";
-import { Erased, Failed, Heading, Waiting } from "./parts.tsx";
+import { Erased, Failed, Heading, Problem, Waiting } from "./parts.tsx";
 
 /** The same limits as in Rust. */
 const LONGEST_NOTE = 200;
@@ -51,11 +51,13 @@ export function MemoryPage({ onNotes }: { onNotes?: (count: number) => void }) {
   }, [set]);
 
   const erase = async (note: Note): Promise<void> => {
+    setError(null);
     const wrong = await change((m) => ({ ...m, notes: m.notes.filter((n) => n.id !== note.id) }));
     setError(wrong);
     if (wrong === null) setErased((all) => [...all, note]);
   };
   const undo = async (note: Note): Promise<void> => {
+    setError(null);
     const wrong = await change((m) => ({ ...m, notes: put(m.notes, note) }));
     setError(wrong);
     if (wrong !== null) return;
@@ -64,9 +66,13 @@ export function MemoryPage({ onNotes }: { onNotes?: (count: number) => void }) {
   };
   const eraseAll = async (): Promise<void> => {
     setAsking(false);
+    setError(null);
     const wrong = await change(() => ({ instructions: "", notes: [] }));
     setError(wrong);
-    if (wrong === null) setErased([]);
+    if (wrong !== null) return;
+    // The button that opened the question is gone.
+    focusNext(".page");
+    setErased([]);
   };
   const stop = (id: string): void => {
     focusNext(`[data-edit="${CSS.escape(id)}"]`);
@@ -81,7 +87,7 @@ export function MemoryPage({ onNotes }: { onNotes?: (count: number) => void }) {
       <Heading title={t("Memory")} aside={isEmpty ? undefined : <Button onClick={() => setAsking(true)}>{t("Erase all")}</Button>}>
         <p className="page-lead">{t("What Tip knows about you. It stays on this Mac.")}</p>
       </Heading>
-      {error && <p className="problem" role="alert">{error}</p>}
+      <Problem words={error} />
       {failed && !memory ? <Failed title={t("Your notes could not be loaded")} retry={reload} /> : !memory ? <Waiting slow={slow} /> : (
         <>
           <Instructions saved={memory.instructions} change={change} />

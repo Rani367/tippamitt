@@ -2,10 +2,11 @@ import { useEffect, useId, useState } from "react";
 import { bridge, type HistoryItem } from "../shared/index.ts";
 import { Button, Dialog } from "../shared/controls/index.tsx";
 import { Keys } from "../shared/controls/shortcut.tsx";
+import { useFocusNext } from "../shared/controls/keep-focus.ts";
 import { t } from "../shared/words.ts";
 import { useLoaded } from "./data.ts";
 import { advice, byDay, clock, facts } from "./format.ts";
-import { Failed, Heading, Mark, Sentence, Waiting } from "./parts.tsx";
+import { Failed, Heading, Mark, Problem, Sentence, Waiting } from "./parts.tsx";
 
 const SIGN = { done: "ok", unverified: "open", stopped: "stop", stuck: "no" } as const;
 
@@ -14,6 +15,7 @@ export function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cleared, setCleared] = useState(false);
+  const focusNext = useFocusNext();
   const days = byDay(items ?? []);
 
   // A task that ends while the page is open appears by itself.
@@ -26,6 +28,8 @@ export function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean
     setError(null);
     try {
       await bridge.clearHistory();
+      // The button that opened the question goes with the list.
+      focusNext(".empty h2");
       set(() => []);
       setCleared(true);
     } catch {
@@ -36,7 +40,7 @@ export function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean
   return (
     <>
       <Heading title={t("Activity")} aside={items && items.length > 0 ? <Button onClick={() => setAsking(true)}>{t("Clear all")}</Button> : undefined} />
-      {error && <p className="problem" role="alert">{error}</p>}
+      <Problem words={error} />
       {!keeps && <p className="notice"><Sentence text={t("New tasks aren’t kept. Turn that on in {settings}.")} settings={<a tabIndex={0} href="#settings">{t("Settings")}</a>} /></p>}
       {failed && !items ? <Failed title={t("Your activity could not be loaded")} retry={reload} />
         : !items ? <Waiting slow={slow} />
@@ -92,7 +96,7 @@ function Row({ item }: { item: HistoryItem }) {
 function Empty({ shortcut, cleared }: { shortcut: string; cleared: boolean }) {
   return (
     <div className="empty">
-      <h2>{cleared ? t("The list is empty") : t("Nothing here yet")}</h2>
+      <h2 tabIndex={-1}>{cleared ? t("The list is empty") : t("Nothing here yet")}</h2>
       {shortcut && <p><Sentence text={t("Press {keys} and tell Tip what you want done:")} keys={<Keys shortcut={shortcut} />} /></p>}
       <ul>
         <li>{t("“What is on my calendar tomorrow?”")}</li>
