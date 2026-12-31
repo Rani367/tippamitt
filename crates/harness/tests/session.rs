@@ -1787,3 +1787,66 @@ async fn a_task_waits_behind_the_lock_screen() {
     }
     assert!(rig.finished().await.1);
 }
+
+/// "Tell me both" about two pages that take each other's place, as in System Settings.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_read_on_two_pages_is_told_once_and_not_looked_for_again() {
+    let page = |m: &mut Mac, lines: &[&str]| {
+        let mut elements = vec![el("button", "About"), el("button", "Storage")];
+        elements.extend(lines.iter().map(|l| el("text", l)));
+        let front = m.front;
+        m.windows[front].elements.clear();
+        for e in elements {
+            m.add(front, e);
+        }
+    };
+    let mut rig = rig(|m| {
+        m.open(
+            "System Settings",
+            "General",
+            vec![el("button", "About"), el("button", "Storage")],
+        );
+    });
+    rig.mac.on(move |input, m| match input {
+        Input::Click { target, .. } => {
+            match target.name.as_str() {
+                // Every value is a piece of its own, as macOS shows them.
+                "About" => page(m, &["Chip", "Apple M5", "macOS version", "27.3"]),
+                _ => page(m, &["412 GB available of 994 GB"]),
+            }
+            Some(Ok(Effect::Unknown))
+        }
+        _ => None,
+    });
+    rig.turn(|v| steps(&[click(&v.r("About"))]));
+    rig.turn(|v| steps(&[click(&v.r("Storage"))]));
+    let answer = "Your Mac has an M5 and macOS version 27.3, and 412 GB are free.";
+    rig.turn(move |_| steps(&[done(answer)]));
+    // The second reader only sees the page that is left.
+    rig.verify(&[("macOS version", false, ""), ("free space", false, "")]);
+    rig.say("Without changing anything, look in System Settings for the chip, the macOS version and the free space. Tell me all three.");
+    let (summary, verified) = rig.finished().await;
+    assert_eq!(summary, answer);
+    assert!(!verified, "nobody has checked the page that was left");
+    assert_eq!(rig.mac.inputs(), 2, "he does not go round again");
+}
+
+/// He clicked past a page without reading it, and says something that sounds right.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_that_no_window_has_shown_is_not_told() {
+    let mut rig = rig(|m| {
+        m.open(
+            "System Settings",
+            "About",
+            vec![el("text", "Chip"), el("text", "Apple M5")],
+        );
+    });
+    rig.turn(|_| steps(&[done("Your Mac has an Apple M1 with 560 GB free.")]));
+    rig.turn(|v| {
+        assert!(v.last.contains("has shown 560, m1"), "{}", v.last);
+        steps(&[done("Your Mac has an Apple M1.")])
+    });
+    rig.say("tell me the chip and the free space");
+    let (summary, _) = rig.finished().await;
+    assert!(!summary.contains("M1"), "{summary}");
+}

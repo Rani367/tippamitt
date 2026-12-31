@@ -18,7 +18,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - [ ] Simple commands act within 0.3 s of the last word, and the first visible action of any task comes within 1.5 s.
   - Shown: opening apps, windows, volume and dictation need no model, also before Tip has settled in. Open: the times on a real Mac.
 - [ ] A typical short task takes under 5 s.
-  - Open. Seen in the engine's log on the owner's Mac, 31 December, 08:49 to 08:56: with a longer conversation most steps waited 5 to 11 s, because the engine had lost its place in it. Mended the same day. With the engine alone and a pretended conversation, five steps wait 2.8 s together instead of 24.0 (ARCHITECTURE.md). **In the app it was not mended:** the same evening, with other programs at work on the Mac, a look at a picture still cost the next step 4 to 6 s. The engine also gives its memory of the conversation away when the whole Mac is nearly full, and the test had run on an empty one. Open.
+  - Open. Seen in the engine's log on the owner's Mac, 31 December, 08:49 to 08:56: with a longer conversation most steps waited 5 to 11 s, because the engine had lost its place in it. Mended the same day. With the engine alone and a pretended conversation, five steps wait 2.8 s together instead of 24.0 (ARCHITECTURE.md). **In the app it was not mended:** the same evening, with other programs at work on the Mac, a look at a picture still cost the next step 4 to 6 s. The engine also gives its memory of the conversation away when the whole Mac is nearly full, and the test had run on an empty one. Mended with the disk cache, and seen in the app at 18:03, see the end of this file.
 - [ ] Stop takes effect within 50 ms.
   - Shown on a pretend Mac: a routine, a routine with a surprise, a lesson, a wait, a drag and "forget everything" were each stopped after every single event. Nothing landed later, nothing stayed drawn and nothing was waited for. Open: the 50 ms, and all of it on a real Mac.
 
@@ -105,6 +105,7 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - 31 December, 17:00, developer build with all fixes so far, real model: "Open Calculator and work out 128 times 46. Then divide the result by 23, add 17, and tell me what comes out." Right (273), checked, 17 steps, 37 s. Ten of them were lost because macOS had started Calculator behind the other windows. "Open Calculator" alone took 1.1 s, 1.2 s, and 0.4 s where it was open already.
 - The same evening: four facts to find in System Settings without changing anything. After 57 s and 10 steps he said that he could not confirm two of them. Honest, and not good enough.
 - The same evening: the new main window, the live tree in it, and real app icons.
+- 31 December, 18:03 to 18:50, the same four facts in System Settings again. With the conversation kept on the disk and 4.6 GB of memory held by something else, no step read everything again, and the longest wait for a first word was 0.7 s (before: 4 to 6 s after every look). The answer needed four versions: twice "I could not confirm", once **made up** ("Apple M1, Sonoma 14.2"), and then right in 19.1 s, not checked: "Chip: Apple M5, macOS version: macOS Golden Gate Version 27.3, Free storage: 560.3 GB, Display: Built-in Display".
 - 31 December: the flight home, played on the owner's Mac in real windows with a pretended Tip behind them. In the usual window and at 860 x 600 he crosses the display for the full four seconds, also for somebody who clicks at once. Before, a quick click left him without a layer in every try. The owner has seen the flight in full screen.
 
 ## Measured with the real model
@@ -112,6 +113,8 @@ Every line has to be shown, not claimed. "Real Mac" means the installed app on a
 - 30 December, 21:40, branch `join` (typing at any time, clicks in place, no guessing about hands, Tip knowing himself), one pass each: usual 47 of 49 with no false claim in 40, new features 48 of 52 with one in 43, careful 45 of 48 with three in 46. Of those three, one was a check that was too strict and is mended, one was the writer who did not know who Tip is and is mended, and one was an entry made twice, which is open.
 - The writer, asked for a text about himself: names nobody else in 15 of 15, says Tip in 8 of 10 in English and in none of 5 in Hebrew. He does not turn up in letters, a biography or a story of the person in 12 of 12.
 - 31 December, 06:50, one pass each with everything joined: usual 47 of 49, new features 50 of 52, careful 16 of 16, with 2 false claims in 98.
+
+- 31 December, 18:40, everything of the day joined, one pass each: usual 47 of 49, careful 15 of 16, new features 49 of 52, with 2 false claims in 117 tasks. In the morning it was 47, 16 and 50, also with 2. That is no real difference. Repeated three times with the version before the last change as well, the tasks that differed came out alike: a lesson that ends in "do the rest for me" works in 1 of 3, and "from 19:00 to 22:15" is missed in its first wording every time. "After the export, put it into Pictures" works in 3 of 4. The sealed set was not opened.
 
 ## Looked for on 31 December
 

@@ -728,7 +728,7 @@ quante qual quais quem onde ha";
     ];
     const FIRST: &[&str] = &[
         "מה", "מתי", "איפה", "מי", "כמה", "האם", "איזה", "איזו", "ما", "ماذا", "متى", "أين", "اين",
-        "من", "كم", "هل", "تגיד",
+        "من", "كم", "هل",
     ];
     /// To be read aloud, which is also something to hear.
     const READ: &[&str] = &[
@@ -758,7 +758,6 @@ quante qual quais quem onde ha";
         "读给我",
         "תגיד לי",
         "תגידי לי",
-        "קל لي",
         "قل لي",
         "أخبرني",
     ];
@@ -826,7 +825,13 @@ montre apri mostra";
     let sets = |text: &str| asks_to_set(text) || asks_to_select(text);
     // "Mark" and "activities" are no orders in a question. What follows it can be one, as in "and select it".
     let is_wish = |clause: &str| {
-        if !sets(clause) {
+        /// "Without changing anything" rules it out from the start, while "if not, turn it on" does not.
+        const NOT: &str = "without don dont ohne sin sans senza sem";
+        let normal = normalise(clause);
+        let first = normal.split(' ').find(|w| !is_soft(w)).unwrap_or_default();
+        let is_ruled_out =
+            first == "do" && normal.contains("do not ") || NOT.split(' ').any(|n| n == first);
+        if !sets(clause) || is_ruled_out && policy::rules_something_out(clause) {
             return false;
         }
         let normal = normalise(clause);
@@ -853,7 +858,33 @@ montre apri mostra";
     if words.split(ENDS).any(is_wish) {
         return false;
     }
-    words.split(ENDS).any(begins) || WITHIN.iter().chain(TELL_WITHIN).any(|w| words.contains(w))
+    /// "Tell me the chip and the version" names what they want to hear, without a word that begins a question.
+    const TOLD: &[&str] = &[
+        "tell me",
+        "let me know",
+        "sag mir",
+        "dime",
+        "dis moi",
+        "dimmi",
+        "diz me",
+    ];
+    /// "Tell me once it is done" is about a moment, and not about something to read.
+    const MOMENT: &str = "when whenever once if as after until wenn sobald ob falls cuando si quand lorsque quando se";
+    let wants_to_hear = |clause: &str| {
+        let normal = format!(" {} ", normalise(clause));
+        TOLD.iter().any(|t| {
+            let rest = normal
+                .split_once(&format!(" {t} "))
+                .map(|(_, rest)| rest.trim());
+            rest.is_some_and(|rest| {
+                let first = rest.split(' ').next().unwrap_or_default();
+                !MOMENT.split(' ').any(|m| m == first) && (!rest.is_empty() || asks_to_look(words))
+            })
+        })
+    };
+    words.split(ENDS).any(begins)
+        || WITHIN.iter().chain(TELL_WITHIN).any(|w| words.contains(w))
+        || (!policy::asks_to_create(words) && words.split(ENDS).any(wants_to_hear))
 }
 
 /// Whether somebody wants a text that has to be made up, and that is longer than a line or two. "Write a title for this
@@ -1859,6 +1890,15 @@ mod tests {
             "when is the marketing meeting",
             "who always comes late",
             "when do I pick up the kids",
+            "Without changing anything, look in System Settings under General and About for the chip and the macOS version, then under Displays for the name of the display. Tell me all four.",
+            "tell me the chip and the macOS version",
+            "look up my IP address and tell me",
+            "find the total of the October invoice and tell me",
+            "Without changing anything, tell me which display is connected",
+            "don't change anything, just tell me the name of the network",
+            "sag mir die Version von macOS",
+            "dime la versión de macOS",
+            "dis-moi le nom de l'écran",
         ] {
             assert!(asks_to_know(words), "{words}");
         }
@@ -1883,6 +1923,12 @@ mod tests {
             "is it possible to switch off the light",
             "is there a way to turn on dark mode",
             "Mark, select all of it",
+            "make a note called Rent and tell me its title",
+            "tell me when the download is done",
+            "tell me once it has arrived",
+            "book the table and let me know",
+            "sag mir Bescheid, wenn der Download fertig ist",
+            "without closing the window, turn on Bluetooth and tell me",
         ] {
             assert!(!asks_to_know(words), "{words}");
         }

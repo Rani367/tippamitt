@@ -611,6 +611,7 @@
   "I did “{words}” the way it went last time, but I could not confirm: {missing}": "עשיתי \"{words}\" כמו בפעם הקודמת, אבל לא הצלחתי לוודא: {missing}",
   "I finished, but I could not confirm that it worked": "סיימתי, אבל לא הצלחתי לוודא שזה עבד",
   "I could not finish this. Nothing was sent.": "לא הצלחתי לסיים את זה. שום דבר לא נשלח.",
+  "I could not read that for certain, so I’d rather not say it": "לא הצלחתי לקרוא את זה בוודאות, אז עדיף שלא אגיד",
   "I could not confirm that it worked": "לא הצלחתי לוודא שזה עבד",
   "I lost my train of thought": "איבדתי את חוט המחשבה",
   "Ask me again. If that does not help, quit Tippamitt and open it again.": "אפשר לבקש ממני שוב. אם זה לא עוזר, כדאי לצאת מ-Tippamitt ולפתוח אותו מחדש.",

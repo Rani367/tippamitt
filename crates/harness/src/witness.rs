@@ -309,6 +309,8 @@ pub struct Witness {
     slips: Vec<(Ref, String, String)>,
     /// What windows said that nobody has typed, line by line, each with its app. Values are mostly taken from there.
     read: Vec<(String, String)>,
+    /// Every word with a digit in it that a window has shown, such as "27", "506" and "m5".
+    numbers: HashSet<String>,
     /// The window as it was when all this was last looked through, to leave out looks at which nothing is new.
     print: Option<(u64, Option<Ref>, usize)>,
 }
@@ -685,6 +687,15 @@ impl Witness {
 
     /// Words of a mail, a page or a chat, for telling later from which of its lines a value came.
     fn read_lines(&mut self, s: &Snapshot) {
+        /// More than a person reads in one task.
+        const NUMBERS: usize = 4_000;
+        for e in s.elements.iter().filter(|e| !e.secure) {
+            if self.numbers.len() < NUMBERS {
+                self.numbers.extend(numbers(&e.name));
+                self.numbers
+                    .extend(e.value.as_deref().map(numbers).unwrap_or_default());
+            }
+        }
         const MOST: usize = 600;
         const LONGEST: usize = 160;
         let is_text = |e: &&Element| !e.secure && (is_static(e) || e.multiline || e.role == "text");
@@ -719,6 +730,34 @@ impl Witness {
         let mut lines = self.read.iter().filter(holds);
         let (_, first) = lines.next()?;
         lines.next().is_none().then_some(first.as_str())
+    }
+
+    /// The values of an answer that nothing has shown since the task began, such as "m1" or "560". `known` is what the window
+    /// shows now, with what the person said and today's date. A small number may be a count or an hour, and one more or less
+    /// is rounded.
+    pub fn never_shown(&self, answer: &str, known: &str) -> Vec<String> {
+        const COUNTS: u64 = 60;
+        let known = numbers(known);
+        let shown = || known.iter().chain(&self.numbers);
+        let is_new = |n: &String| match n.parse::<u64>() {
+            Ok(n) => {
+                n > COUNTS && !shown().any(|s| s.parse::<u64>().is_ok_and(|s| s.abs_diff(n) <= 1))
+            }
+            Err(_) => !shown().any(|s| s == n),
+        };
+        let mut new: Vec<String> = numbers(answer).into_iter().filter(is_new).collect();
+        new.sort_unstable();
+        new
+    }
+
+    /// Whether the answer has numbers that the window does not show, and all of them were seen since the task began. They
+    /// come from a page that was left again.
+    pub fn is_from_an_earlier_page(&self, answer: &str, window: &str) -> bool {
+        let (wanted, here) = (numbers(answer), numbers(window));
+        wanted.iter().any(|n| !here.contains(n))
+            && wanted
+                .iter()
+                .all(|n| here.contains(n) || self.numbers.contains(n))
     }
 
     /// A place that was read in a line with another time than the one at which the entry begins, while a line with that time
@@ -1326,6 +1365,23 @@ dans le dossier en la carpeta";
         !self.landed.iter().any(Landed::did_something)
     }
 
+    /// The same, also where a button brought another page, as in System Settings. Whoever only wants to know something has
+    /// done no more than look then, as long as nothing was typed, set, sent or taken away.
+    pub fn only_turned_pages(&self) -> bool {
+        let sets = |c: &Change| {
+            let f = &c.fact;
+            c.how == "now" && (f.is_setting || f.is_field || f.switch.is_some())
+        };
+        let is_turn = |l: &Landed| {
+            !l.sent
+                && l.said.is_empty()
+                && !l.brings_a_file
+                && !takes_away(&l.label)
+                && !l.changes.iter().any(sets)
+        };
+        self.landed.iter().all(|l| !l.did_something() || is_turn(l))
+    }
+
     /// Something is known to have gone, or an input that takes things away landed.
     pub fn has_removed(&self) -> bool {
         let is_less = |c: &Change| {
@@ -1802,6 +1858,14 @@ fn key_of(label: &str) -> &str {
         .or_else(|| label.strip_prefix("Press "));
     let menu = || label.strip_prefix("Choose ")?.rsplit(" ▸ ").next();
     name.or_else(menu).unwrap_or_default()
+}
+
+/// The words of a text that have a digit in them.
+fn numbers(text: &str) -> HashSet<String> {
+    let normal = normalise(text);
+    let words = normal.split(' ');
+    let words = words.filter(|w| w.contains(|c: char| c.is_ascii_digit()));
+    words.map(str::to_string).collect()
 }
 
 impl Look {

@@ -3235,7 +3235,7 @@ impl Session {
             return Ok(End::Finished(outcome));
         }
         let words = self.task.words.join(". ");
-        let is_answer = asks_to_know(&words) && self.task.witness.only_looked();
+        let is_answer = asks_to_know(&words) && self.task.witness.only_turned_pages();
         if is_answer && is_real && !policy::boasts_of_sending(&summary) {
             // They only wanted to hear it, and nothing was done that could be wrong.
             return Ok(End::Finished(Outcome::Done {
@@ -3317,7 +3317,7 @@ impl Session {
         log: &mut Log,
     ) -> Result<Option<End>, Interrupt> {
         let words = self.task.words.join(". ");
-        let is_question = asks_to_know(&words) && self.task.witness.only_looked();
+        let is_question = asks_to_know(&words) && self.task.witness.only_turned_pages();
         if !is_question || self.task.lesson.is_on {
             return Ok(None);
         }
@@ -3327,12 +3327,45 @@ impl Session {
         };
         let planner = self.world.planner.clone();
         let (whole, now) = (render(&screen, self.config.budget), now(&words));
+        // A small model that clicked past the pages without reading them makes the values up, and they sound right.
+        let made_up = self
+            .task
+            .witness
+            .never_shown(answer, &format!("{whole} {words} {now}"));
+        if !made_up.is_empty() {
+            if !self.task.mistakes.insert("made up".into()) {
+                return Ok(Some(End::Finished(Outcome::Stuck {
+                    summary: say!("I could not read that for certain, so I’d rather not say it"),
+                })));
+            }
+            log.moved = true;
+            log.push(
+                false,
+                format!(
+                    "done not run: no window of this task has shown {}. Say only what you have read. Go to each page again, one click at a time, and read its values in the new SCREEN before you go on to the next page",
+                    made_up.join(", ")
+                ),
+            );
+            return Ok(Some(End::Batch));
+        }
         let read = self
             .side_question(|| read_again(&*planner, &words, &whole, &now, &screen))
             .await?;
-        let Some(checks) = read.ok().filter(|checks| !checks.is_empty()) else {
+        let checks = read.ok().unwrap_or_default();
+        // Asked about several pages, he has left all but the last. The window in front can neither prove such an answer nor
+        // speak against it, so they hear it, and that it was not checked.
+        let witness = &self.task.witness;
+        if !is_read_from(answer, &checks, &words) && witness.is_from_an_earlier_page(answer, &whole)
+        {
+            log.push(true, "done accepted".into());
+            return Ok(Some(End::Finished(Outcome::Done {
+                summary: answer.into(),
+                verified: false,
+            })));
+        }
+        if checks.is_empty() {
             return Ok(None);
-        };
+        }
         if is_read_from(answer, &checks, &words) {
             log.push(true, "done accepted".into());
             self.keep_checks(checks);
