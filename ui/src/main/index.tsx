@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MainProps } from "../window.tsx";
 import type { State } from "../companion/state.ts";
 import { Button } from "../shared/controls/index.tsx";
@@ -6,7 +6,7 @@ import { spoken } from "../shared/controls/shortcut.ts";
 import { forestStill, view } from "../shared/forest/index.ts";
 import { bridge, type Page } from "../shared/index.ts";
 import { Mitt } from "../shared/mitt.tsx";
-import { onTongue, t, tongue } from "../shared/words.ts";
+import { t } from "../shared/words.ts";
 import type { TipPhase } from "../shared/tip/index.ts";
 import { Activity } from "./activity.tsx";
 import { Apps } from "./apps.tsx";
@@ -14,7 +14,7 @@ import { Climb } from "../onboarding/climb.ts";
 import { allowed } from "../onboarding/permission.ts";
 import { useSettle } from "../onboarding/settle.ts";
 import { About } from "./about.tsx";
-import { turnOn, useAgent, useEngine, usePermissions, useSettings } from "./data.ts";
+import { turnOn, useAgent, useEngine, usePermissions, useSettings, useTongue } from "./data.ts";
 import { locked, settling, type Settling } from "./settling.ts";
 import { MemoryPage } from "./memory.tsx";
 import { Routines } from "./routines.tsx";
@@ -48,8 +48,7 @@ export default function Main({ greets, behind = false, onRestart }: MainProps) {
   const page = tabOf(place);
   const settings = useSettings();
   const agent = useAgent();
-  // Every word on the page is looked up while it is drawn, so a new language needs nothing but a new drawing.
-  useSyncExternalStore(onTongue, tongue);
+  useTongue();
   const root = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLElement>(null);
   const [climb, setClimb] = useState<Climb | null>(null);

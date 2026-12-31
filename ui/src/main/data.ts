@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { reduce, START, type State } from "../companion/state.ts";
 import { bridge, type DownloadProgress, type EngineStatus, type Model, type PermissionKind, type Permissions, type Settings } from "../shared/index.ts";
+import { onTongue, tongue } from "../shared/words.ts";
 
 /** Rust answers a failure with a plain sentence. Anything else is not for the person. */
 export const sentence = (cause: unknown): string => (typeof cause === "string" ? cause : "");
+
+/** Every word is looked up while it is drawn, so a new language needs nothing but a new drawing. */
+export const useTongue = (): void => void useSyncExternalStore(onTongue, tongue);
 
 export interface Loaded<T> {
   value: T | null;
@@ -39,14 +43,17 @@ export function useLoaded<T>(load: () => Promise<T>): Loaded<T> {
   return { value, slow, failed, reload, set };
 }
 
-/** Follows the live state and checks again whenever the person comes back from System Settings. */
+const isSame = (a: Permissions, b: Permissions): boolean => (Object.keys(b) as (keyof Permissions)[]).every((key) => a[key] === b[key]);
+
+/** Follows the live state and checks again whenever the person comes back from System Settings. The answer is a new one only if something has changed. */
 export function usePermissions(): Permissions | null {
   const [value, setValue] = useState<Permissions | null>(null);
   useEffect(() => {
     let open = true;
-    const check = (): void => void bridge.permissions().then((p) => { if (open) setValue(p); }, () => {});
+    const keep = (next: Permissions): void => setValue((old) => (old && isSame(old, next) ? old : next));
+    const check = (): void => void bridge.permissions().then((p) => { if (open) keep(p); }, () => {});
     check();
-    const off = bridge.onPermissions(setValue);
+    const off = bridge.onPermissions(keep);
     addEventListener("focus", check);
     return () => { open = false; off(); removeEventListener("focus", check); };
   }, []);

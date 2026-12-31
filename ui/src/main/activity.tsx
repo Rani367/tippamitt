@@ -1,16 +1,18 @@
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import { bridge, type HistoryItem } from "../shared/index.ts";
 import { Button, Dialog } from "../shared/controls/index.tsx";
 import { Keys } from "../shared/controls/shortcut.tsx";
 import { useFocusNext } from "../shared/controls/keep-focus.ts";
 import { t } from "../shared/words.ts";
-import { useLoaded } from "./data.ts";
+import { useLoaded, useTongue } from "./data.ts";
 import { advice, byDay, clock, facts } from "./format.ts";
 import { Failed, Heading, Mark, Problem, Sentence, Waiting } from "./parts.tsx";
 
 const SIGN = { done: "ok", unverified: "open", stopped: "stop", stuck: "no" } as const;
 
-export function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean }) {
+/** Up to 200 rows, so they are not drawn again for every word that Tip hears. */
+export const Activity = memo(function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean }) {
+  useTongue();
   const { value: items, slow, failed, reload, set } = useLoaded(() => bridge.history());
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +61,7 @@ export function Activity({ shortcut, keeps }: { shortcut: string; keeps: boolean
       </Dialog>
     </>
   );
-}
+});
 
 function Row({ item }: { item: HistoryItem }) {
   const [open, setOpen] = useState(false);

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { bridge, type Memory, type Note } from "../shared/index.ts";
 import { Button, Dialog, TextArea, TextField } from "../shared/controls/index.tsx";
 import { useFocusNext } from "../shared/controls/keep-focus.ts";
 import { t } from "../shared/words.ts";
-import { sentence, useLoaded } from "./data.ts";
+import { sentence, useLoaded, useTongue } from "./data.ts";
 import { dayOf } from "./format.ts";
 import { Erased, Failed, Heading, Problem, Waiting } from "./parts.tsx";
 
@@ -24,7 +24,8 @@ export const newest = (notes: readonly Note[]): Note[] => [...notes].reverse().s
 type Change = (edit: (memory: Memory) => Memory) => Promise<string | null>;
 
 /** What Tip was told to remember. */
-export function MemoryPage({ onNotes }: { onNotes?: (count: number) => void }) {
+export const MemoryPage = memo(function MemoryPage({ onNotes }: { onNotes?: (count: number) => void }) {
+  useTongue();
   const { value: memory, slow, failed, reload, set } = useLoaded(() => bridge.memory());
   const [erased, setErased] = useState<readonly Note[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
@@ -124,7 +125,7 @@ export function MemoryPage({ onNotes }: { onNotes?: (count: number) => void }) {
       </Dialog>
     </>
   );
-}
+});
 
 /** Saves by itself, a moment after the last key or when the person goes somewhere else. */
 function Instructions({ saved, change }: { saved: string; change: Change }) {

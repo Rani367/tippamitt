@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { OverrideGuide, SwitchGuide } from "../onboarding/guide.tsx";
 import { bridge, type AppEntry, type AppRule } from "../shared/index.ts";
 import { Button, Dialog, type Option, Segmented, TextField } from "../shared/controls/index.tsx";
 import { t } from "../shared/words.ts";
 import { AppIcon } from "./app-icon.tsx";
-import { useLoaded, usePermissions } from "./data.ts";
+import { useLoaded, usePermissions, useTongue } from "./data.ts";
 import { Failed, Heading, Problem, Waiting } from "./parts.tsx";
 
 const rules = (): Option<AppRule>[] => [{ value: "ask", label: t("Ask") }, { value: "never", label: t("Never") }];
@@ -21,7 +21,8 @@ export const matching = (apps: readonly AppEntry[], text: string): AppEntry[] =>
   return apps.filter((a) => words.every((w) => plain(a.name).includes(w))).sort(byName);
 };
 
-export function Apps() {
+export const Apps = memo(function Apps() {
+  useTongue();
   const { value: apps, slow, failed, reload, set } = useLoaded(() => bridge.apps());
   const permissions = usePermissions();
   const [adding, setAdding] = useState(false);
@@ -32,8 +33,18 @@ export function Apps() {
   const control = permissions?.control;
   const inside = apps?.filter((a) => a.allowed_by_macos).length ?? 0;
 
-  // macOS can change what is allowed at any time, also while this page is open.
-  useEffect(() => { reload(); }, [permissions, reload]);
+  // macOS can change what is allowed at any time, also while this page is open. Reading all the apps is work, so only then.
+  const known = useRef(control);
+  useEffect(() => {
+    if (known.current && known.current !== control) reload();
+    known.current = control;
+  }, [control, reload]);
+  // One app more or less is no other state.
+  useEffect(() => {
+    if (control !== "some_apps") return;
+    addEventListener("focus", reload);
+    return () => removeEventListener("focus", reload);
+  }, [control, reload]);
   // The guide has led there, and the button that opened it is gone.
   useEffect(() => {
     if (control !== "granted" || !opening) return;
@@ -82,7 +93,7 @@ export function Apps() {
       <OpenUp open={opening} pane={permissions?.control_name ?? "Accessibility"} whole={permissions?.per_app_control ?? false} onClose={() => { setOpening(false); reload(); }} />
     </>
   );
-}
+});
 
 /** Picks one app for the list. It starts on Never, and Ask is one click further. */
 function Add({ open, apps, onClose, onPick }: { open: boolean; apps: readonly AppEntry[]; onClose: () => void; onPick: (app: AppEntry) => void }) {

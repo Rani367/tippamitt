@@ -1,10 +1,10 @@
-import { Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { type AppEntry, bridge, type Routine, type Schedule } from "../shared/index.ts";
 import { Button, Dialog, Switch, TextField } from "../shared/controls/index.tsx";
 import { useFocusNext } from "../shared/controls/keep-focus.ts";
 import { t } from "../shared/words.ts";
 import { AppIcon } from "./app-icon.tsx";
-import { sentence, useLoaded } from "./data.ts";
+import { sentence, useLoaded, useTongue } from "./data.ts";
 import { dayName, lastRun, rhythm, week } from "./format.ts";
 import { Erased, Failed, Heading, Problem, Sentence, Waiting } from "./parts.tsx";
 
@@ -31,7 +31,8 @@ export function appsOf(routine: Pick<Routine, "steps">, apps: readonly AppEntry[
 }
 
 /** What Tip can do again by name. */
-export function Routines({ busy }: { busy: boolean }) {
+export const Routines = memo(function Routines({ busy }: { busy: boolean }) {
+  useTongue();
   const { value: routines, slow, failed, reload, set } = useLoaded(() => bridge.routines());
   const { value: apps } = useLoaded(() => bridge.apps());
   const [error, setError] = useState<string | null>(null);
@@ -118,7 +119,7 @@ export function Routines({ busy }: { busy: boolean }) {
       {running && <Ask routine={running} onClose={() => leave(running)} onRun={(values) => run(running, values)} />}
     </>
   );
-}
+});
 
 /** The sentence of a routine, with something in each gap. */
 const spoken = (say: Routine["say"], gap: (index: number, before: string) => ReactNode): ReactNode =>
