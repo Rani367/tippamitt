@@ -72,7 +72,7 @@ pub(crate) fn type_text(
     }
     enter(s, hand, &live)?;
 
-    let before = field.text("AXValue").unwrap_or_default();
+    let before = field.whole_text("AXValue").unwrap_or_default();
     if let Some(end) = end_of(&before, was_there, mode) {
         // Whoever does not know this stays where it was, which is mostly the end as well.
         let _ = hand.set_range(&field, "AXSelectedTextRange", end, 0)?;
@@ -303,7 +303,7 @@ fn read_back(field: &Element, before: &str, text: &str, mode: TypeMode) -> Readi
         std::thread::sleep(Duration::from_millis(30));
         last = compare(
             before,
-            &field.text("AXValue").unwrap_or_default(),
+            &field.whole_text("AXValue").unwrap_or_default(),
             text,
             mode,
         );
@@ -349,6 +349,17 @@ mod tests {
         assert_eq!(end_of("milk", true, Insert), None);
         assert_eq!(end_of("milk", false, Replace), None);
         assert_eq!(end_of("", false, Insert), None);
+    }
+
+    #[test]
+    fn a_text_that_is_added_to_a_long_document_is_seen_there() {
+        let before = "word ".repeat(6_000);
+        assert_eq!(end_of(&before, false, Insert), Some(30_000));
+        let after = format!("{before}The end.");
+        assert_eq!(
+            compare(&before, &after, "The end.", Insert),
+            Reading::AsWanted
+        );
     }
 
     #[test]

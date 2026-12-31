@@ -17,7 +17,7 @@ use objc2_core_foundation::{
 };
 use std::{ffi::c_void, ptr::NonNull, sync::OnceLock};
 
-/// Longest string read from another app, in UTF-16 units.
+/// Longest string read from another app, in UTF-16 units, unless the whole of it is needed.
 const MAX_STRING: isize = 20_000;
 /// Text areas longer than this are read around what is visible instead of whole.
 const LONG_TEXT: f64 = 4_000.0;
@@ -66,8 +66,8 @@ unsafe fn owned<T: Type>(code: AXError, value: *const T) -> Result<CFRetained<T>
 
 /// Unpaired surrogates become replacement characters. A strict conversion would lose the whole
 /// window for one bad string.
-fn lenient(s: &CFString) -> String {
-    let length = s.length().clamp(0, MAX_STRING);
+fn lenient(s: &CFString, most: isize) -> String {
+    let length = s.length().clamp(0, most);
     let mut buffer = vec![0u16; length as usize];
     // SAFETY: `buffer` holds `length` units and the range lies inside the string.
     unsafe { s.characters(CFRange::new(0, length), buffer.as_mut_ptr()) };
@@ -75,12 +75,17 @@ fn lenient(s: &CFString) -> String {
 }
 
 fn string(v: &CFType) -> Option<String> {
+    string_up_to(v, MAX_STRING)
+}
+
+fn string_up_to(v: &CFType, most: isize) -> Option<String> {
     if let Some(s) = v.downcast_ref::<CFString>() {
-        Some(lenient(s))
+        Some(lenient(s, most))
     } else if let Some(s) = v.downcast_ref::<CFAttributedString>() {
-        s.string().map(|s| lenient(&s))
+        s.string().map(|s| lenient(&s, most))
     } else {
-        v.downcast_ref::<CFURL>().map(|u| lenient(&u.string()))
+        v.downcast_ref::<CFURL>()
+            .map(|u| lenient(&u.string(), most))
     }
 }
 
@@ -173,6 +178,11 @@ impl Element {
 
     pub fn text(&self, attribute: &str) -> Option<String> {
         string(&*self.copy(attribute).ok()?)
+    }
+
+    /// Not cut, however long it is, for places in a text and for comparing it with what it was.
+    pub fn whole_text(&self, attribute: &str) -> Option<String> {
+        string_up_to(&*self.copy(attribute).ok()?, isize::MAX)
     }
 
     pub fn flag(&self, attribute: &str) -> Option<bool> {
@@ -549,8 +559,16 @@ mod tests {
         let broken = [0x48u16, 0xD800, 0x69];
         // SAFETY: the pointer and length describe `broken`, which is copied.
         let s = unsafe { CFString::with_characters(None, broken.as_ptr(), 3) }.unwrap();
-        assert_eq!(lenient(&s), "H\u{FFFD}i");
+        assert_eq!(lenient(&s, MAX_STRING), "H\u{FFFD}i");
         assert_eq!(string(&s).as_deref(), Some("H\u{FFFD}i"));
+    }
+
+    #[test]
+    fn a_long_text_is_cut_unless_the_whole_of_it_is_needed() {
+        let long = CFString::from_str(&"é".repeat(30_000));
+        let units = |s: Option<String>| s.map(|s| s.encode_utf16().count());
+        assert_eq!(units(string(&long)), Some(MAX_STRING as usize));
+        assert_eq!(units(string_up_to(&long, isize::MAX)), Some(30_000));
     }
 
     #[test]

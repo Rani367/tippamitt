@@ -95,9 +95,9 @@ fn in_field(
     words: &str,
 ) -> Result<Effect, ControlError> {
     let field = &live.element;
-    let all = field.text("AXValue").unwrap_or_default();
+    let all = field.whole_text("AXValue").unwrap_or_default();
     let found = if words.is_empty() {
-        // Long texts are read only in part, but counted as a whole.
+        // The app's own count holds even if it does not hand out the text.
         let length = field.number("AXNumberOfCharacters").map(|n| n as usize);
         Found::all(length.unwrap_or(0).max(all.encode_utf16().count()))
     } else {
@@ -180,7 +180,9 @@ fn on_page(s: &Session, hand: &Hand, live: &Resolved, words: &str) -> Result<Eff
     }
     let parts = texts(&live.element);
     let hit = parts.iter().find_map(|part| {
-        let all = part.text("AXValue").or_else(|| part.text("AXTitle"))?;
+        let all = part
+            .whole_text("AXValue")
+            .or_else(|| part.text("AXTitle"))?;
         let found = find(&all, words)?;
         Some((part, all, found))
     });
@@ -291,7 +293,7 @@ fn read_selection(
     for _ in 0..6 {
         hand.rest(Duration::from_millis(30))?;
         for e in [Some(part.clone()), s.focused()].into_iter().flatten() {
-            if let Some(now) = e.text("AXSelectedText")
+            if let Some(now) = e.whole_text("AXSelectedText")
                 && !now.is_empty()
                 && is_right(&text::fold(&now))
             {
@@ -501,6 +503,15 @@ mod tests {
         assert_eq!(part(all, "Dana"), None);
         assert_eq!(part("", "x"), None);
         assert_eq!(part("xx xx xx", "xx"), Some(("xx".into(), 3)));
+    }
+
+    #[test]
+    fn words_far_down_in_a_long_text_are_found() {
+        let all = format!("{}Dear Sam, that is all.", "word ".repeat(6_000));
+        let found = find(&all, "dear sam").unwrap();
+        assert_eq!((found.start, found.length), (30_000, 8));
+        let to_the_end = find(&all, "Dear Sam …").unwrap();
+        assert_eq!((to_the_end.start, to_the_end.length), (30_000, 22));
     }
 
     #[test]
