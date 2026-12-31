@@ -4,6 +4,10 @@ use crate::{
     EngineKind,
     catalogue::{Catalogue, Model, Tier},
 };
+use objc2::rc::autoreleasepool;
+use objc2_foundation::{
+    NSNumber, NSString, NSURL, NSURLVolumeAvailableCapacityForImportantUsageKey,
+};
 use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice};
 use serde::Serialize;
 use std::{ffi::CStr, io, path::Path};
@@ -56,7 +60,7 @@ impl Hardware {
                 c"kern.osproductversion",
                 "the macOS version",
             )?),
-            free_disk_bytes: free_space(models_dir).map_err(HardwareError::Disk)?,
+            free_disk_bytes: available_space(models_dir).map_err(HardwareError::Disk)?,
         })
     }
 
@@ -77,20 +81,49 @@ impl Hardware {
         model.resident_bytes + WORKING_ROOM <= self.gpu_budget_bytes
     }
 
+    /// Whether this model belongs on a Mac with more memory, for example after a move to a new one. A model for a Mac of this
+    /// size is never judged here, because it may well work although macOS has a little less to give than usual.
+    pub fn is_too_small_for(&self, model: &Model) -> bool {
+        self.gpu_budget_bytes > 0 && !self.fits(model) && self.tier().is_none_or(|t| t < model.tier)
+    }
+
     /// Splash needs M3 or newer and macOS 26.4 or later.
     pub fn runs_splash(&self) -> bool {
         self.generation.is_some_and(|g| g >= 3) && self.macos >= (26, 4)
     }
 }
 
-/// Free bytes on the volume that holds, or will hold, `path`.
+/// Bytes on the volume that holds, or will hold, `path` which nothing takes up at this moment.
 pub fn free_space(path: &Path) -> io::Result<u64> {
-    let existing = path
-        .ancestors()
-        .find(|p| p.exists())
-        .unwrap_or(Path::new("/"));
-    let stat = nix::sys::statvfs::statvfs(existing)?;
+    let stat = nix::sys::statvfs::statvfs(existing(path))?;
     Ok(u64::from(stat.blocks_available()) * stat.fragment_size())
+}
+
+/// The same with what macOS clears away by itself as soon as something needs the room, such as copies of what is in iCloud.
+/// This is what the Finder shows. Asks macOS, so it is not for every megabyte of a download.
+pub fn available_space(path: &Path) -> io::Result<u64> {
+    let free = free_space(path)?;
+    let available = autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&existing(path).to_string_lossy()));
+        let mut value = None;
+        // SAFETY: the key is a constant of macOS, and `value` is a place for one object.
+        unsafe {
+            url.getResourceValue_forKey_error(
+                &mut value,
+                NSURLVolumeAvailableCapacityForImportantUsageKey,
+            )
+        }
+        .ok()?;
+        u64::try_from(value?.downcast::<NSNumber>().ok()?.as_i64()).ok()
+    });
+    // Some volumes have no answer to this, or answer 0.
+    Ok(free.max(available.unwrap_or(0)))
+}
+
+fn existing(path: &Path) -> &Path {
+    path.ancestors()
+        .find(|p| p.exists())
+        .unwrap_or(Path::new("/"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -303,6 +336,33 @@ mod tests {
         assert!(
             matches!(recommend(&hw, &c).problem, Some(Problem::TooLittleDisk { have, .. }) if have == 20 * GIB)
         );
+    }
+
+    #[test]
+    fn only_a_model_for_a_larger_mac_is_too_large() {
+        let c = Catalogue::built_in().unwrap();
+        let (small, large) = (
+            c.get("ui-mate-9b-q4-k-m").unwrap(),
+            c.get("holo4-35b-iq3-m").unwrap(),
+        );
+        let mut hw = mac("Apple M5", 16, (27, 3));
+        assert!(hw.is_too_small_for(large) && !hw.is_too_small_for(small));
+        assert!(mac("Apple M5", 8, (27, 3)).is_too_small_for(large));
+        hw.gpu_budget_bytes = 0;
+        assert!(!hw.is_too_small_for(large), "macOS has not said anything");
+        // It is for a Mac of this size, and worked here until now.
+        let mut hw = mac("Apple M5", 32, (27, 3));
+        hw.gpu_budget_bytes = 20 * GIB;
+        assert!(!hw.fits(large) && !hw.is_too_small_for(large));
+    }
+
+    #[test]
+    fn what_macos_can_clear_away_counts_as_room() {
+        for path in ["/", "/nonexistent/models"] {
+            let path = Path::new(path);
+            // Other programs write meanwhile.
+            assert!(available_space(path).unwrap() + GIB > free_space(path).unwrap());
+        }
     }
 
     #[test]

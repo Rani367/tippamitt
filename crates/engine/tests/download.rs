@@ -49,6 +49,8 @@ struct Lab {
     dir: TempDir,
     catalogue: Catalogue,
     data: Vec<u8>,
+    /// With what macOS can clear away.
+    available: Arc<AtomicU64>,
     free: Arc<AtomicU64>,
     progress: watch::Sender<Progress>,
 }
@@ -72,13 +74,14 @@ impl Lab {
             dir: tempdir().unwrap(),
             catalogue: Catalogue::parse(&catalogue.to_string()).unwrap(),
             data,
+            available: Arc::new(AtomicU64::new(u64::MAX)),
             free: Arc::new(AtomicU64::new(u64::MAX)),
             progress: watch::channel(Progress::default()).0,
         }
     }
 
     fn downloader(&self, fake: &Fake) -> Downloader {
-        let free = self.free.clone();
+        let (available, free) = (self.available.clone(), self.free.clone());
         let options = Options {
             max_failures: 3,
             first_backoff: Duration::from_millis(5),
@@ -90,6 +93,7 @@ impl Lab {
         Downloader::with(
             self.root(),
             Box::new(ToFake(fake.socket.clone())),
+            Box::new(move |_| Ok(available.load(Ordering::SeqCst))),
             Box::new(move |_| Ok(free.load(Ordering::SeqCst))),
             options,
         )
@@ -276,7 +280,7 @@ async fn a_full_disk_stops_before_and_during_the_download() {
         free.store(100, Ordering::SeqCst);
         vec![serve(&data, seen, usize::MAX)]
     });
-    lab.free.store(3_500_999, Ordering::SeqCst);
+    lab.available.store(3_500_999, Ordering::SeqCst);
     assert!(matches!(
         lab.fetch(&fake).await,
         Err(DownloadError::DiskFull {
@@ -289,10 +293,15 @@ async fn a_full_disk_stops_before_and_during_the_download() {
         "nothing is fetched when it cannot fit"
     );
 
-    lab.free.store(u64::MAX, Ordering::SeqCst);
+    // macOS could clear enough away to begin, and then does not do it in time.
+    lab.available.store(u64::MAX, Ordering::SeqCst);
+    lab.free.store(2_000, Ordering::SeqCst);
     assert!(matches!(
         lab.fetch(&fake).await,
-        Err(DownloadError::DiskFull { have: 100, .. })
+        Err(DownloadError::DiskFull {
+            need: 500,
+            have: 100
+        })
     ));
     assert!(
         lab.part().exists(),
@@ -450,7 +459,7 @@ fn without_note(lab: &Lab) {
 async fn a_whole_file_without_its_note_needs_no_disk_space() {
     let lab = Lab::new();
     without_note(&lab);
-    lab.free.store(10, Ordering::SeqCst);
+    lab.available.store(10, Ordering::SeqCst);
     let fake = Fake::start(lab.dir.path(), |_, _| json("500 Oops", "{}"));
     lab.fetch(&fake).await.unwrap();
     assert!(fake.requests().is_empty(), "nothing had to be fetched");
@@ -459,7 +468,7 @@ async fn a_whole_file_without_its_note_needs_no_disk_space() {
     let lab = Lab::new();
     without_note(&lab);
     fs::write(lab.target(), vec![0; lab.data.len()]).unwrap();
-    lab.free.store(10, Ordering::SeqCst);
+    lab.available.store(10, Ordering::SeqCst);
     let fake = Fake::start(lab.dir.path(), |_, _| json("500 Oops", "{}"));
     assert!(matches!(
         lab.fetch(&fake).await,
@@ -476,7 +485,7 @@ async fn a_model_from_another_program_is_checked_and_used_without_a_download() {
     let original = elsewhere.join("tiny.gguf");
     fs::write(&original, &lab.data).unwrap();
     // Not enough room for a copy: sharing the blocks needs none.
-    lab.free.store(10, Ordering::SeqCst);
+    lab.available.store(10, Ordering::SeqCst);
     let fake = Fake::start(lab.dir.path(), |_, _| json("500 Oops", "{}"));
     let downloader = lab.downloader(&fake);
     let model = lab
@@ -726,6 +735,62 @@ async fn a_model_is_not_deleted_while_it_is_downloaded() {
     assert!(lab.part().exists());
     controller.cancel();
     assert!(task.await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn what_nothing_needs_any_more_goes_and_nothing_else_does() {
+    let lab = Lab::new();
+    let data = lab.data.clone();
+    let fake = Fake::start(lab.dir.path(), move |_, seen| {
+        vec![serve(&data, seen, usize::MAX)]
+    });
+    let (catalogue, downloader) = (twins(&lab), lab.downloader(&fake));
+    let (one, two) = (&catalogue.models[0], &catalogue.models[1]);
+    let (_controller, mut control) = control();
+    for model in [one, two] {
+        downloader
+            .fetch(model, LLAMA, &mut control, &lab.progress)
+            .await
+            .unwrap();
+    }
+    assert!(!downloader.has_outdated(&catalogue));
+
+    // Left by an earlier version of the app, which had another revision and another model.
+    let write = |name: &str| {
+        let path = lab.root().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x").unwrap();
+        path
+    };
+    let old = ["a__b/ffffffffffff/one.gguf", "c__d/ffffffffffff/x.gguf"].map(|name| {
+        write(&format!("{name}.verified"));
+        write(name)
+    });
+    let unfinished = write("c__d/ffffffffffff/y.gguf.part");
+    let busy = write("c__d/eeeeeeeeeeee/z.gguf.part");
+    let lock = fs::File::open(&busy).unwrap();
+    lock.lock().unwrap();
+    // Neither of these is ours to delete: one was never downloaded, and the person chose the other themselves.
+    let strange = write("e__f/ffffffffffff/theirs.gguf");
+    let own = write("g__h/ffffffffffff/own.gguf");
+    write("g__h/ffffffffffff/own.gguf.verified");
+    assert!(downloader.has_outdated(&catalogue));
+
+    let freed = downloader.sweep(&catalogue, &["two"], &[&own]);
+    assert!(freed >= lab.data.len() as u64, "{freed}");
+    for gone in old.iter().chain([&unfinished]) {
+        no_leftovers(gone);
+    }
+    assert!(!lab.root().join("c__d/ffffffffffff").exists());
+    for kept in [&busy, &strange, &own] {
+        assert!(kept.exists(), "{}", kept.display());
+    }
+    assert!(downloader.installed(one, LLAMA).is_none());
+    assert!(
+        downloader.installed(two, LLAMA).is_some(),
+        "also the projector that both had"
+    );
+    drop(lock);
 }
 
 /// Fetches one public 2 KB file through the real redirect chain.

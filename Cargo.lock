@@ -1362,6 +1362,8 @@ dependencies = [
  "hyper-util",
  "libc",
  "nix",
+ "objc2",
+ "objc2-foundation",
  "objc2-metal",
  "rustls",
  "serde",

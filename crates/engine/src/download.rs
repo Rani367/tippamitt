@@ -7,7 +7,7 @@ use crate::{
     EngineKind,
     catalogue::{Catalogue, Model, ModelFile, ModelPaths, Role, VoiceModel},
     exchange::Exchange,
-    hardware::{DISK_RESERVE, GIB, free_space},
+    hardware::{DISK_RESERVE, GIB, available_space, free_space},
     net::{Https, Transport, UrlError, check_redirect, check_url},
 };
 use aws_lc_rs::digest;
@@ -221,12 +221,13 @@ impl Default for Options {
     }
 }
 
-type FreeSpace = Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
+type Space = Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
 
 pub struct Downloader {
     root: PathBuf,
     transport: Box<dyn Transport>,
-    free: FreeSpace,
+    available: Space,
+    free: Space,
     options: Options,
 }
 
@@ -248,21 +249,25 @@ impl Downloader {
         Ok(Self::with(
             root,
             Box::new(Https::new()?),
+            Box::new(available_space),
             Box::new(free_space),
             Options::default(),
         ))
     }
 
-    /// Choose the transport and the free-space probe. Address checks still apply to every request.
+    /// Choose the transport, and how to ask for the room on the disk: with what macOS can clear away, before a download
+    /// begins, and without it while one runs. Address checks still apply to every request.
     pub fn with(
         root: impl Into<PathBuf>,
         transport: Box<dyn Transport>,
-        free: FreeSpace,
+        available: Space,
+        free: Space,
         options: Options,
     ) -> Self {
         Self {
             root: root.into(),
             transport,
+            available,
             free,
             options,
         }
@@ -376,7 +381,7 @@ impl Downloader {
         }
         if clone_file(source, &draft).is_err() {
             // Another disk, or one that cannot share blocks.
-            self.require_space(bytes + self.options.reserve)?;
+            self.require_room_for(bytes)?;
             if let Err(e) = fs::copy(source, &draft) {
                 let _ = fs::remove_file(&draft);
                 return Err(failed(e));
@@ -399,30 +404,68 @@ impl Downloader {
             model
                 .files
                 .iter()
-                .filter(|f| !shared.contains(&f.local_path(&self.root))),
+                .map(|f| f.local_path(&self.root))
+                .filter(|path| !shared.contains(path)),
         )
     }
 
     pub fn delete_voice(&self, voice: &VoiceModel) -> Result<u64, DownloadError> {
-        self.delete_files(voice.files())
+        self.delete_files(voice.files().into_iter().map(|f| f.local_path(&self.root)))
     }
 
-    fn delete_files<'a>(
-        &self,
-        files: impl IntoIterator<Item = &'a ModelFile>,
-    ) -> Result<u64, DownloadError> {
-        let own: Vec<_> = files
+    /// Whether files are here that an earlier version of the app has downloaded and this one does not know.
+    pub fn has_outdated(&self, catalogue: &Catalogue) -> bool {
+        !self.unneeded(catalogue, |_| true).is_empty()
+    }
+
+    /// Deletes what was downloaded once and is of no use any more: every model but the ones to `keep`, and what an earlier
+    /// version of the app needed. Returns the space this freed.
+    ///
+    /// Only files with our own note beside them go, and unfinished downloads that nobody is working on. Files for speech
+    /// stay, and so does everything in the places of the person's `own` models.
+    pub fn sweep(&self, catalogue: &Catalogue, keep: &[&str], own: &[&Path]) -> u64 {
+        let unneeded = self.unneeded(catalogue, |m| keep.contains(&m.id.as_str()));
+        unneeded
             .into_iter()
-            .map(|f| (f, f.local_path(&self.root)))
+            .filter(|path| !own.iter().any(|o| path.starts_with(o)))
+            .map(|path| {
+                self.delete_files([path]).unwrap_or_else(|e| {
+                    tracing::warn!("an old file stays behind: {e}");
+                    0
+                })
+            })
+            .sum()
+    }
+
+    /// What was downloaded, finished or not, and is not in the catalogue as a part of speech or of a model that is needed.
+    fn unneeded(&self, catalogue: &Catalogue, is_needed: impl Fn(&Model) -> bool) -> Vec<PathBuf> {
+        let models = catalogue.models.iter().filter(|m| is_needed(m));
+        let needed: HashSet<PathBuf> = models
+            .flat_map(|m| &m.files)
+            .chain(catalogue.voice.iter().flat_map(VoiceModel::files))
+            .map(|f| f.local_path(&self.root))
             .collect();
+        let downloaded: HashSet<PathBuf> = files_below(&self.root)
+            .iter()
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|e| e == "verified" || e == "part")
+            })
+            .map(|p| p.with_extension(""))
+            .collect();
+        downloaded.difference(&needed).cloned().collect()
+    }
+
+    fn delete_files(&self, files: impl IntoIterator<Item = PathBuf>) -> Result<u64, DownloadError> {
+        let own: Vec<PathBuf> = files.into_iter().collect();
         // Nothing is deleted while any of it is being downloaded. The locks are held until the end.
         let mut locks = Vec::new();
-        for (file, path) in &own {
+        for path in &own {
             match File::open(part_path(path)) {
                 Ok(part) => match part.try_lock() {
                     Ok(()) => locks.push(part),
                     Err(TryLockError::WouldBlock) => {
-                        return Err(DownloadError::Busy(file.path.clone()));
+                        return Err(DownloadError::Busy(path.display().to_string()));
                     }
                     Err(TryLockError::Error(e)) => return Err(disk_error(path, e)),
                 },
@@ -431,7 +474,7 @@ impl Downloader {
             }
         }
         let mut freed = 0;
-        for (_, path) in &own {
+        for path in &own {
             // The note goes first, so that a half-deleted model never looks complete.
             for path in [receipt_path(path), path.clone(), part_path(path)] {
                 let bytes = size(&path);
@@ -547,7 +590,7 @@ impl Downloader {
         };
         let to_fetch: u64 = missing.iter().map(|f| f.bytes - on_disk(f)).sum();
         if to_fetch > 0 {
-            self.require_space(to_fetch + self.options.reserve)?;
+            self.require_room_for(to_fetch)?;
         }
 
         for file in files {
@@ -583,7 +626,7 @@ impl Downloader {
         .await?
         {
             Found::Verified => return Ok(()),
-            Found::Wrong => self.require_space(file.bytes + self.options.reserve)?,
+            Found::Wrong => self.require_room_for(file.bytes)?,
             Found::Nothing => {}
         }
         let (path, bytes) = (part_path(&target), file.bytes);
@@ -716,7 +759,7 @@ impl Downloader {
             }
             part.buffer.extend_from_slice(&bytes);
             if part.buffer.len() >= WRITE_CHUNK {
-                self.require_space(self.options.floor)?;
+                self.require(self.options.floor, &self.free)?;
                 part.flush().await?;
                 report(Stage::Downloading, part.written);
             }
@@ -743,8 +786,12 @@ impl Downloader {
         Err(Broken::Retry("too many redirects".into()))
     }
 
-    fn require_space(&self, need: u64) -> Result<(), DownloadError> {
-        let have = (self.free)(&self.root).map_err(|e| disk_error(&self.root, e))?;
+    fn require_room_for(&self, bytes: u64) -> Result<(), DownloadError> {
+        self.require(bytes + self.options.reserve, &self.available)
+    }
+
+    fn require(&self, need: u64, space: &Space) -> Result<(), DownloadError> {
+        let have = space(&self.root).map_err(|e| disk_error(&self.root, e))?;
         if have < need {
             Err(DownloadError::DiskFull { need, have })
         } else {

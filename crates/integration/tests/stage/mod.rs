@@ -595,6 +595,7 @@ impl Stage {
         let phase = Arc::new(Mutex::new(Phase::Resting));
         let (tell, events) = mpsc::unbounded_channel();
         let now = phase.clone();
+                    Box::new(|_| Ok(u64::MAX)),
         hub.on_event(
             "test",
             1,
