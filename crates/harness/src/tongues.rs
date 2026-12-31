@@ -73,6 +73,7 @@ pub struct Tongue {
     pub after: &'static [&'static str],
     pub open: &'static [&'static str],
     pub quit: &'static [&'static str],
+    /// Only verbs for typing word for word. "Write a mail to Ana" asks for a text that has to be made up.
     pub write: &'static [&'static str],
     pub search: &'static [&'static str],
     /// Words that may stand before the name of an app: "die App Notizen".
@@ -97,7 +98,7 @@ pub const TONGUES: &[Tongue] = &[
             "muestrame {}",
         ],
         quit: &["cierra la app {}", "sal de {}", "salir de {}"],
-        write: &["escribe {}", "dicta {}"],
+        write: &["teclea {}", "dicta {}"],
         search: &[
             "busca en internet {}",
             "busca en la web {}",
@@ -198,7 +199,7 @@ pub const TONGUES: &[Tongue] = &[
             "ferme l app {}",
             "ferme l application {}",
         ],
-        write: &["ecris {}", "tape {}", "dicte {}"],
+        write: &["tape {}", "dicte {}"],
         search: &[
             "cherche sur internet {}",
             "cherche sur le web {}",
@@ -283,13 +284,7 @@ pub const TONGUES: &[Tongue] = &[
             "{} starten",
         ],
         quit: &["beende {}", "schliess die app {}", "{} beenden"],
-        write: &[
-            "schreib {}",
-            "schreibe {}",
-            "tippe {}",
-            "tipp {}",
-            "diktiere {}",
-        ],
+        write: &["tippe {}", "tipp {}", "diktiere {}"],
         search: &[
             "such im internet nach {}",
             "suche im internet nach {}",
@@ -417,7 +412,7 @@ pub const TONGUES: &[Tongue] = &[
             "mostre {}",
         ],
         quit: &["encerra {}", "encerrar {}", "sai do {}", "sair do {}"],
-        write: &["escreve {}", "escreva {}", "digita {}", "digite {}"],
+        write: &["digita {}", "digite {}"],
         search: &[
             "pesquisa na internet {}",
             "pesquisa na web {}",
@@ -501,7 +496,7 @@ pub const TONGUES: &[Tongue] = &[
             "mostrami {}",
         ],
         quit: &["esci da {}", "chiudi l app {}"],
-        write: &["scrivi {}", "digita {}", "detta {}"],
+        write: &["digita {}", "detta {}"],
         search: &[
             "cerca su internet {}",
             "cerca sul web {}",
@@ -588,7 +583,7 @@ pub const TONGUES: &[Tongue] = &[
             "{}を開く",
         ],
         quit: &["{}を終了して", "{}を終了"],
-        write: &["{}と入力して", "{}と書いて", "{}って入力して"],
+        write: &["{}と入力して", "{}って入力して"],
         search: &[
             "{}をネットで検索して",
             "{}をウェブで検索して",
@@ -742,7 +737,7 @@ pub const TONGUES: &[Tongue] = &[
             "أظهر {}",
         ],
         quit: &["أغلق تطبيق {}", "أنه {}"],
-        write: &["اكتب {}", "اطبع النص {}"],
+        write: &["اطبع النص {}"],
         search: &[
             "ابحث في الإنترنت عن {}",
             "ابحث على الإنترنت عن {}",
@@ -980,7 +975,7 @@ impl Tongue {
             return Some(Said::Id(*id));
         }
         let from = from + (f.text[from..to].len() - f.text[from..to].trim_start().len());
-        let slot = |frames: &[&str]| -> Option<String> {
+        let slot = |frames: &[&str], is_text: bool| -> Option<String> {
             // The longest frame that fits says the most.
             let fits = frames.iter().filter_map(|frame| {
                 let (head, tail) = frame.split_once("{}")?;
@@ -994,9 +989,17 @@ impl Tongue {
             } else {
                 f.at[b]
             };
-            let text = words[f.at[a]..end].trim();
+            let before = &words[..f.at[a]];
+            let begin = if is_text {
+                before.trim_end_matches(['¿', '¡']).len()
+            } else {
+                before.len()
+            };
+            let text = words[begin..end].trim();
             let text = text.trim_end_matches([',', '،', '、', '，', ' ']);
-            let text = if tail == 0 {
+            let text = if is_text {
+                crate::fastpath::without_full_stop(text)
+            } else if tail == 0 {
                 text.trim_end_matches(['.', '!', '?', '؟', '。', '！', '？'])
             } else {
                 text
@@ -1007,11 +1010,11 @@ impl Tongue {
             )
         };
         // Searching before writing and opening, because its frames are the most particular.
-        slot(self.search)
+        slot(self.search, false)
             .map(Said::Search)
-            .or_else(|| slot(self.write).map(Said::Write))
-            .or_else(|| slot(self.quit).map(|s| Said::Quit(self.bare(&s, plain))))
-            .or_else(|| slot(self.open).map(|s| Said::Open(self.bare(&s, plain))))
+            .or_else(|| slot(self.write, true).map(Said::Write))
+            .or_else(|| slot(self.quit, false).map(|s| Said::Quit(self.bare(&s, plain))))
+            .or_else(|| slot(self.open, false).map(|s| Said::Open(self.bare(&s, plain))))
     }
 
     /// The name of an app without what stands before it.
@@ -1100,7 +1103,9 @@ mod tests {
                 open("Mail"),
             ),
             ("fr", "Baisse le son !", Some(Said::Id(VolumeDown))),
-            ("fr", "Écris À bientôt, Zoé !", write("À bientôt, Zoé")),
+            ("fr", "Tape À bientôt, Zoé !", write("À bientôt, Zoé !")),
+            ("es", "Teclea ¿vienes hoy?", write("¿vienes hoy?")),
+            ("de", "Tippe Bis morgen.", write("Bis morgen")),
             ("de", "Öffne bitte Safari", open("Safari")),
             ("de", "Mach Safari auf", open("Safari")),
             ("de", "Öffne die App Notizen.", open("Notizen")),
@@ -1139,9 +1144,25 @@ mod tests {
             ("he", "תגביר קצת", Some(Said::Id(VolumeUp))),
             ("he", "תסגור את החלון.", Some(Said::Id(CloseWindow))),
             ("he", "תחפש בגוגל טיסות לפריז", search("טיסות לפריז")),
-            ("he", "תקליד שלום, מה נשמע?", write("שלום, מה נשמע")),
+            ("he", "תקליד שלום, מה נשמע?", write("שלום, מה נשמע?")),
         ] {
             assert_eq!(read(code, words), expected, "{code}: {words}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_has_to_be_made_up_is_not_typed_word_for_word() {
+        for (code, words) in [
+            ("es", "escribe un correo a Ana"),
+            ("fr", "Écris un poème sur la mer"),
+            ("de", "Schreib eine kurze Geschichte in dieses Dokument"),
+            ("de", "Schreibe Dana, dass ich später komme"),
+            ("pt", "Escreve um email à Ana"),
+            ("it", "Scrivi una mail a Sam"),
+            ("ja", "ペンギンの物語と書いて"),
+            ("ar", "اكتب رسالة"),
+        ] {
+            assert_eq!(read(code, words), None, "{code}: {words}");
         }
     }
 

@@ -1,7 +1,7 @@
 //! Commands that need no model. A command counts only if a whole clause matches; anything else
 //! goes to the model, and nothing here ever guesses. Policy still judges every input.
 
-use crate::words::same;
+use crate::words::{asks_for_a_text, same};
 use contract::{AppInfo, MediaAction};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -618,7 +618,14 @@ pub(crate) fn same_words(a: &str, b: &str) -> bool {
 
 /// Match the words against the command table. `apps` are the installed apps.
 pub fn parse(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Match> {
-    let words = polite(words.trim());
+    let (words, is_question) = without_lead(words.trim());
+    if let Some(command) = typing(words, is_question) {
+        return Some(Match {
+            command,
+            rest: None,
+        });
+    }
+    let words = without_tail(words);
     if let Some(command) = whole(words, apps, search_url) {
         return Some(Match {
             command,
@@ -755,8 +762,10 @@ pub fn workplace(words: &str, apps: &[AppInfo], front: Option<&AppInfo>) -> Opti
     (!begins_elsewhere).then_some(app)
 }
 
-fn polite(words: &str) -> &str {
+/// What is asked for without the politeness before it, and whether it was put as a question.
+fn without_lead(words: &str) -> (&str, bool) {
     let mut w = words;
+    let mut is_question = false;
     for p in [
         "hey ",
         "ok ",
@@ -766,9 +775,16 @@ fn polite(words: &str) -> &str {
         "could you ",
         "please ",
     ] {
-        w = strip_start(w, p).unwrap_or(w);
+        if let Some(rest) = strip_start(w, p) {
+            w = rest;
+            is_question |= p.ends_with("you ");
+        }
     }
-    let w = w.trim_end_matches(['.', '!', '?', ' ']);
+    (w, is_question)
+}
+
+fn without_tail(words: &str) -> &str {
+    let w = words.trim_end_matches(['.', '!', '?', ' ']);
     if w.len() > 7
         && w.is_char_boundary(w.len() - 7)
         && w[w.len() - 7..].eq_ignore_ascii_case(" please")
@@ -777,6 +793,51 @@ fn polite(words: &str) -> &str {
     } else {
         w
     }
+}
+
+/// "Type …" and "dictate …". The text stays as it was said, with its question mark and its "yes please".
+fn typing(words: &str, is_question: bool) -> Option<Command> {
+    let dictated = strip_start(words, "dictate ");
+    let text = dictated.or_else(|| strip_start(words, "type "))?.trim();
+    if dictated.is_none() && is_more_than_text(words, text) {
+        return None;
+    }
+    let bare = text.trim_end_matches(['.', '!', '?', ' ']);
+    let polite = bare.len().checked_sub(", please".len());
+    let polite =
+        polite.filter(|at| strip_start(bare.get(*at..).unwrap_or(""), ", please").is_some());
+    let text = match polite {
+        Some(at) => &bare[..at],
+        // In "Can you type hello?" the mark belongs to the request.
+        None if is_question => text.strip_suffix('?').unwrap_or(text),
+        None => text,
+    };
+    let text = without_full_stop(text);
+    (!text.is_empty()).then(|| Command::Type(text.to_string()))
+}
+
+/// Whether "type …" says more than what to type: where it goes, what comes next, or which text is to be made up.
+fn is_more_than_text(words: &str, text: &str) -> bool {
+    const NEXT: &[&str] = &["and press", "then press", "and hit", "then hit", "and send"];
+    let normal = plain(text);
+    let said = format!(" {normal} ");
+    let all: Vec<&str> = normal.split(' ').collect();
+    let is_place = |place: &[&str]| match place {
+        ["in" | "into", "this", "document" | "note"] => true,
+        ["in" | "into", "the" | "this", .., last] => matches!(*last, "field" | "box" | "bar"),
+        _ => false,
+    };
+    // "In the search field", with up to two words that say which one.
+    let ends_in_place = (3..=5).any(|n| all.len() > n && is_place(&all[all.len() - n..]));
+    // "I finished the report" is a text, and "a report about bees" is none yet.
+    let is_described = matches!(all[0], "a" | "an" | "some" | "me") && asks_for_a_text(words);
+    ends_in_place || is_described || NEXT.iter().any(|n| said.contains(&format!(" {n} ")))
+}
+
+/// Recognisers end every sentence with one. Three of them were meant.
+pub(crate) fn without_full_stop(text: &str) -> &str {
+    let bare = text.strip_suffix(['.', '。']);
+    bare.filter(|t| !t.ends_with('.')).unwrap_or(text)
 }
 
 fn strip_start<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
@@ -824,9 +885,6 @@ fn whole(words: &str, apps: &[AppInfo], search_url: &str) -> Option<Command> {
     if let Some(app) = after(words, &["quit ", "close ", "exit "]) {
         let app = strip_start(app, "the ").unwrap_or(app);
         return find_app(app, apps).map(|a| Command::Quit(Some(a)));
-    }
-    if let Some(text) = after(words, &["type ", "dictate "]) {
-        return (!text.is_empty()).then(|| Command::Type(text.to_string()));
     }
     if let Some(query) = after(
         words,
@@ -1068,6 +1126,25 @@ mod tests {
             ("next song", "Next"),
             ("previous track", "Previous"),
             ("type Hello, World", "type Hello, World"),
+            ("Type hello.", "type hello"),
+            (
+                "Type Are you coming tonight?",
+                "type Are you coming tonight?",
+            ),
+            ("type yes please", "type yes please"),
+            ("type Watch out!", "type Watch out!"),
+            ("type wait...", "type wait..."),
+            ("Can you type hello?", "type hello"),
+            ("type hello, please.", "type hello"),
+            ("type I finished the report", "type I finished the report"),
+            (
+                "type A bird in the hand is worth two in the bush",
+                "type A bird in the hand is worth two in the bush",
+            ),
+            (
+                "dictate A story and press releases",
+                "type A story and press releases",
+            ),
             (
                 "search the web for cats & dogs",
                 "https://duckduckgo.com/?q=cats+%26+dogs",
@@ -1190,6 +1267,11 @@ mod tests {
             "turn it up to eleven",
             "mute the call with Sam",
             "play some jazz",
+            "type hello in the search field and press return",
+            "type hello in the search field",
+            "type a short story in this document",
+            "type me a poem",
+            "type see you at six and send it",
             "",
         ] {
             assert_eq!(label(words), "model", "{words}");
