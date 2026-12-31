@@ -557,7 +557,10 @@ impl Core {
             is_lesson: desk.is_lesson,
             has_kept: noted > desk.noted,
             is_own_fault: matches!(event, UiEvent::Problem { .. })
-                && matches!(self.brain.no_answer(), Some(director::NoAnswer::Engine(_))),
+                && matches!(
+                    self.brain.no_answer(),
+                    Some(director::NoAnswer::Engine(_) | director::NoAnswer::Stuck)
+                ),
         };
         let all = desk.cues.follow(event, told, Instant::now());
         // What the person writes on the page between two tasks is not news.

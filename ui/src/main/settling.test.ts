@@ -12,6 +12,15 @@ describe("settling in, under Tip", () => {
     expect(settling({ state: "here" }, ready)).toBeNull();
   });
 
+  it("does not mention what only makes him faster", () => {
+    for (const state of ["stopped", "starting", "ready"] as const) expect(settling({ state: "costly", rest: "1 GB" }, { ...ready, state })).toBeNull();
+    for (const engine of [null, failed, { ...ready, state: "no_model" as const }]) expect(settling({ state: "costly", rest: "1 GB" }, engine)?.title).toBe("Waiting for Wi-Fi");
+  });
+
+  it("offers no button when only a restart of the Mac helps", () => {
+    expect(settling({ state: "here" }, { ...failed, state: "stuck" })).toMatchObject({ words: "Restart your Mac, and Tip is back.", action: null });
+  });
+
   it("does not call it a problem when he rests or wakes up", () => {
     // He gives his memory back when nobody needs him, so this is how he is most of the day.
     for (const state of ["stopped", "starting"] as const) expect(settling({ state: "here" }, { state, name: "", detail: "Holo4" })).toBeNull();

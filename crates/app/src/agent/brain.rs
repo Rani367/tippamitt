@@ -184,6 +184,7 @@ impl Brain {
         let state = lock(&self.state);
         match (&state.choice, state.status.state) {
             (None, _) => Some(NoAnswer::NoModel),
+            (_, EngineState::Stuck) => Some(NoAnswer::Stuck),
             (_, EngineState::Failed) => Some(NoAnswer::Engine(state.status.detail.clone())),
             _ => None,
         }
@@ -235,7 +236,11 @@ impl Brain {
     /// [`Self::wake`].
     pub fn get_ready(&self) {
         self.rest.touch();
-        if !self.rest.is_short() && self.status().state != EngineState::Failed {
+        let has_failed = matches!(
+            self.status().state,
+            EngineState::Failed | EngineState::Stuck
+        );
+        if !self.rest.is_short() && !has_failed {
             self.wake();
         }
     }
@@ -302,7 +307,10 @@ impl Brain {
                     }
                     Err(e) => {
                         tracing::error!("the model did not start: {e}");
-                        state.status = failed(&explain(&e));
+                        state.status = match e {
+                            EngineError::Start(StartError::Stuck) => stuck(),
+                            e => failed(&explain(&e)),
+                        };
                     }
                 }
                 None
@@ -350,12 +358,12 @@ impl Brain {
                         tracing::error!("the engine gave up: {reason}");
                         failed("It stopped several times in a row.")
                     }
-                    Status::Stuck => failed(STUCK),
+                    Status::Stuck => stuck(),
                     Status::Stopped => stopped(Some(&model)),
                 };
                 let has_ended = matches!(
                     state.status.state,
-                    EngineState::Failed | EngineState::Stopped
+                    EngineState::Failed | EngineState::Stuck | EngineState::Stopped
                 );
                 if has_ended {
                     state.running = None;
@@ -443,14 +451,19 @@ impl Planner for Brain {
     }
 }
 
-const STUCK: &str =
-    "Its old process hangs inside macOS and still holds the memory. Restart your Mac.";
-
 fn failed(detail: &str) -> EngineStatus {
     EngineStatus {
         state: EngineState::Failed,
         name: String::new(),
         detail: detail.into(),
+    }
+}
+
+fn stuck() -> EngineStatus {
+    EngineStatus {
+        state: EngineState::Stuck,
+        name: String::new(),
+        detail: "Its old process hangs inside macOS and still holds the memory.".into(),
     }
 }
 
@@ -463,7 +476,6 @@ fn explain(error: &EngineError) -> String {
         EngineError::Start(StartError::InUse) => {
             "Another copy of Tippamitt is using a model. Quit that one first.".into()
         }
-        EngineError::Start(StartError::Stuck) => STUCK.into(),
         EngineError::Start(StartError::Stopped) => "It was stopped while it started.".into(),
         EngineError::AllFailed(_) => {
             "It ended while it was starting. Close other large apps and try again.".into()

@@ -110,6 +110,8 @@ pub enum EngineState {
     Starting,
     Ready,
     Failed,
+    /// Its old process hangs inside macOS and holds the memory. Only a restart of the Mac helps.
+    Stuck,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -709,7 +711,8 @@ mod tests {
                     EngineState::Stopped,
                     EngineState::Starting,
                     EngineState::Ready,
-                    EngineState::Failed
+                    EngineState::Failed,
+                    EngineState::Stuck
                 ]),
             ),
             (

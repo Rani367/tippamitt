@@ -168,7 +168,7 @@ export interface DownloadProgress {
 }
 
 /** `stopped` is normal: the chosen model starts with the next request. */
-export type EngineState = "no_model" | "stopped" | "starting" | "ready" | "failed";
+export type EngineState = "no_model" | "stopped" | "starting" | "ready" | "failed" | "stuck";
 export interface EngineStatus { state: EngineState; name: string; detail: string }
 
 /** `allow` is the rule for every app that has no other, also for apps installed later. */

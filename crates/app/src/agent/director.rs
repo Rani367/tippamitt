@@ -13,6 +13,8 @@ pub enum NoAnswer {
     NoModel,
     /// The engine does not start, with its own words.
     Engine(String),
+    /// Something of the engine hangs until the Mac is restarted.
+    Stuck,
 }
 
 impl NoAnswer {
@@ -25,6 +27,7 @@ impl NoAnswer {
                     "So far I can only do simple things, such as opening an app. Open Tippamitt and let me settle in, then try again."
                 ),
             ),
+            Self::Stuck => (say!("I am stuck"), say!("Restart your Mac, and I am back.")),
             Self::Engine(why) => {
                 tracing::warn!("no answer, because the engine does not start: {why}");
                 (
@@ -215,6 +218,20 @@ mod tests {
         let out = d.take(phase(Phase::Stuck, 2), || None);
         assert!(
             matches!(&out[1], UiEvent::Problem { title, .. } if title == "I have not settled in yet")
+        );
+    }
+
+    #[test]
+    fn whoever_can_only_restart_the_mac_is_told_so() {
+        let mut d = Director::default();
+        d.take(phase(Phase::Thinking, 1), || None);
+        d.take(problem("I lost my train of thought"), || {
+            Some(NoAnswer::Stuck)
+        });
+        let out = d.take(phase(Phase::Stuck, 1), || None);
+        assert!(
+            matches!(&out[1], UiEvent::Problem { fix, .. } if fix == "Restart your Mac, and I am back."),
+            "{out:?}"
         );
     }
 
