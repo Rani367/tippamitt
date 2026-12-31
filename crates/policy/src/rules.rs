@@ -101,6 +101,13 @@ fn click(scene: &Scene<'_>, target: &Target, button: Button, count: u8) -> Findi
         return Finding::plain(&target.name);
     }
     let finding = scene.press_target(target);
+    if target.role == "menuitem"
+        && is_open(&normalise(&target.name))
+        && !scene.is_web()
+        && let Some(opens) = keys::open_right_clicked(scene)
+    {
+        return finding.worst(opens);
+    }
     if pastes_into_terminal(scene, &target.name, Some(target.into())) {
         return paste_runs(scene, &target.name);
     }
@@ -193,10 +200,14 @@ fn typing(scene: &Scene<'_>, target: &Target, text: &str, mode: TypeMode) -> Fin
     let multiline = keys::is_multiline(&focus);
     // The first line break acts on what the field holds by then.
     let before = focus.value.take().filter(|_| mode == TypeMode::Insert);
+    let before = before.unwrap_or_default();
+    let command = keys::typed_command(&before, text);
     let first_line = text.split(ends_line).next().unwrap_or_default();
-    focus.value = Some(before.unwrap_or_default() + first_line);
-    if submits(text, multiline && !terminal) {
-        finding = finding.worst(keys::submit(scene, Some(&focus), false));
+    focus.value = Some(before + first_line);
+    // In a page that draws itself the hand presses the plain key, and a chat of that kind would send.
+    let takes_lines = focus.multiline && !terminal && focus.role != "editor";
+    if submits(text, multiline && !terminal, takes_lines) {
+        finding = finding.worst(keys::submit(scene, Some(&focus), false, command));
         finding.target.clone_from(&target.name);
     }
     let label = if mode == TypeMode::Replace {
@@ -208,11 +219,12 @@ fn typing(scene: &Scene<'_>, target: &Target, text: &str, mode: TypeMode) -> Fin
 }
 
 /// Some characters act like keys: Return submits, and Tab moves on to the next control, where a
-/// following space presses it.
-fn submits(text: &str, multiline: bool) -> bool {
+/// following space presses it. A field that takes several lines only gets another line.
+fn submits(text: &str, multiline: bool, takes_lines: bool) -> bool {
     text.chars().any(|c| match c {
         '\t' => !multiline,
-        c => ends_line(c) || c.is_control(),
+        c if ends_line(c) => !takes_lines,
+        c => c.is_control(),
     })
 }
 
@@ -429,7 +441,7 @@ pub(crate) fn check_target(scene: &Scene<'_>, finding: Finding) -> Finding {
         }
         Kind::Run if !ABOUT_COMMANDS.iter().any(|w| scene.task.mentions_some(w)) => {
             let stage = scene.stage();
-            let source = keys::command_line(scene).and_then(|c| {
+            let source = command_of(scene, &finding).and_then(|c| {
                 let source = scene.memory.source_of_command(&c, &stage, scene.task)?;
                 Some(source.to_string())
             });
@@ -442,6 +454,11 @@ pub(crate) fn check_target(scene: &Scene<'_>, finding: Finding) -> Finding {
         }
         _ => finding,
     }
+}
+
+fn command_of(scene: &Scene<'_>, finding: &Finding) -> Option<String> {
+    let typed = finding.command.clone();
+    typed.or_else(|| keys::command_line(scene))
 }
 
 /// One line about something final, such as "Sending" and "to Sam". Built from what is on screen, never from the model.
@@ -479,7 +496,7 @@ pub(crate) fn announcement(scene: &Scene<'_>, finding: &Finding) -> (String, Str
             Some(("Sharing", format!("with {}", shorten(&with, LONGEST))))
         }
         Kind::Delete => selected().map(|what| ("Deleting", what)),
-        Kind::Run => keys::command_line(scene)
+        Kind::Run => command_of(scene, finding)
             .map(|c| quoted(&c))
             .or_else(selected)
             .map(|what| ("Running", what)),

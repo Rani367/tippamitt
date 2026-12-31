@@ -30,6 +30,8 @@ pub(crate) struct Scene<'a> {
     addressed: &'a [String],
     /// The list of choices that the agent has just opened, and nothing else since.
     pub choosing: Option<Ref>,
+    /// What the menu in front was opened for with a right click.
+    pub right_clicked: Option<Ref>,
     composing: OnceCell<bool>,
     paying: OnceCell<bool>,
 }
@@ -179,8 +181,22 @@ fn is_part_of_a_message(e: &Element) -> bool {
         "to field",
         "subject",
     ];
+    // Chats name the box after the room or the person, as in "Message #general".
+    const MESSAGES: &[&str] = &[
+        "message",
+        "nachricht",
+        "mensaje",
+        "mensagem",
+        "messaggio",
+        "bericht",
+    ];
     let words = e.identifier.as_deref().map(identifier_words);
-    (lexicon::COMPOSE_FIELD.is_in(&e.name) && !lexicon::DESTINATION.is_exactly(&e.name))
+    let names_a_room = !is_static(&e.role) && e.name.contains(['#', '@']) && {
+        let n = normalise(&e.name);
+        MESSAGES.iter().any(|w| has_phrase(&n, w))
+    };
+    names_a_room
+        || (lexicon::COMPOSE_FIELD.is_in(&e.name) && !lexicon::DESTINATION.is_exactly(&e.name))
         || words.is_some_and(|id| PARTS.iter().any(|w| has_phrase(&id, w)))
 }
 
@@ -191,7 +207,7 @@ impl<'a> Scene<'a> {
         task: &'a Task,
         memory: &'a Memory,
         (wrote, addressed): (&'a [String], &'a [String]),
-        choosing: Option<Ref>,
+        (choosing, right_clicked): (Option<Ref>, Option<Ref>),
     ) -> Self {
         Self {
             app,
@@ -201,6 +217,7 @@ impl<'a> Scene<'a> {
             wrote,
             addressed,
             choosing,
+            right_clicked,
             composing: OnceCell::new(),
             paying: OnceCell::new(),
         }
@@ -891,7 +908,15 @@ impl<'a> Scene<'a> {
         let id = c.identifier.map(identifier_words).unwrap_or_default();
         let says = |p: &lexicon::Phrases| p.is_in(c.name) || p.is_in(&id);
         let group = c.group.unwrap_or_default();
-        if says(&lexicon::ROBOT_CHECK) || lexicon::ROBOT_CHECK.is_in(group) {
+        let is_short = |s: &str| s.chars().count() <= FIELD_NAME;
+        // A result of a search or a headline only speaks of such a check.
+        let is_to_read = matches!(
+            c.role,
+            "link" | "row" | "cell" | "listitem" | "heading" | "tab"
+        );
+        let checks = is_short(c.name) && (c.sighted.is_some() || !is_to_read);
+        let robot = &lexicon::ROBOT_CHECK;
+        if (checks && robot.is_in(c.name)) || robot.is_in(&id) || robot.is_in(group) {
             return Some(Finding::hand_off(
                 c.name,
                 Until::Told,
@@ -903,7 +928,6 @@ impl<'a> Scene<'a> {
             .iter()
             .position(|e| e.r == c.r)
             .and_then(|i| secret::label_before(elements, i));
-        let is_short = |s: &str| s.chars().count() <= FIELD_NAME;
         let named = |p: &lexicon::Phrases| {
             (is_short(c.name) && says(p)) || label.is_some_and(|l| is_short(l) && p.is_in(l))
         };

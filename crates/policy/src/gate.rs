@@ -102,6 +102,10 @@ struct After {
     addressed: Option<String>,
     /// It opened this list of choices.
     choosing: Option<Ref>,
+    /// It opened a menu with a right click on this.
+    right_clicked: Option<Ref>,
+    /// It chose from a menu, which may only have led to a menu inside it.
+    is_in_menu: bool,
 }
 
 impl After {
@@ -134,6 +138,16 @@ impl After {
             wrote,
             addressed,
             choosing: list.map(|e| e.r),
+            right_clicked: match input {
+                Input::Click {
+                    target,
+                    button: Button::Right,
+                    ..
+                } => Some(target.r),
+                _ => None,
+            },
+            is_in_menu: matches!(input, Input::Click { target, .. } | Input::Hover { target }
+                if target.role == "menuitem"),
         }
     }
 }
@@ -154,6 +168,8 @@ pub(crate) struct Work {
     out: Vec<(String, Note)>,
     /// The list of choices that the last input opened.
     choosing: Option<Ref>,
+    /// What the menu in front was opened for with a right click.
+    right_clicked: Option<Ref>,
     /// What was open before the task began.
     pub theirs: Theirs,
     /// The selected entry, if Tip has made it himself in this task.
@@ -211,6 +227,7 @@ impl Gate {
         self.pending.clear();
         self.work = aside.0;
         self.work.choosing = None;
+        self.work.right_clicked = None;
     }
 
     /// What the person told Tip to remember. It says who is meant by a name, and never counts as asking for a step. Call
@@ -256,6 +273,7 @@ impl Gate {
             self.epoch = epoch;
             self.pending.clear();
             self.work.choosing = None;
+            self.work.right_clicked = None;
         }
     }
 
@@ -491,6 +509,9 @@ impl Gate {
         self.work.wrote.extend(after.wrote);
         self.work.addressed.extend(after.addressed);
         self.work.choosing = after.choosing;
+        if !after.is_in_menu {
+            self.work.right_clicked = after.right_clicked;
+        }
         Permit::issue(input, epoch, note)
     }
 
@@ -567,7 +588,7 @@ impl Gate {
             &self.work.task,
             &self.memory,
             (&self.work.wrote, &self.work.addressed),
-            self.work.choosing,
+            (self.work.choosing, self.work.right_clicked),
         );
         let mut finding = rules::check_target(&scene, rules::assess(&scene, input));
         if finding.kind == Kind::Delete && self.takes_back(input, &scene) {

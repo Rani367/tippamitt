@@ -34,6 +34,8 @@ pub(crate) struct Finding {
     pub asked: bool,
     pub from_screen: Option<String>,
     pub details: Vec<(String, String)>,
+    /// What runs in a terminal, if it is not only what stands at the prompt now.
+    pub command: Option<String>,
 }
 
 impl Finding {
@@ -63,6 +65,7 @@ impl Finding {
             asked: false,
             from_screen: None,
             details: Vec::new(),
+            command: None,
         }
     }
 
@@ -114,6 +117,7 @@ impl Finding {
         if keep.from_screen.is_none() {
             keep.from_screen = drop.from_screen;
         }
+        keep.command = keep.command.or(drop.command);
         for d in drop.details {
             if !keep.details.contains(&d) {
                 keep.details.push(d);

@@ -4,7 +4,7 @@
 use crate::apps;
 use crate::finding::Finding;
 use crate::lexicon::{self, Kind};
-use crate::place::texts_in;
+use crate::place::{place_of, texts_in};
 use crate::scene::{Control, Scene, is_editable};
 use crate::text::shorten;
 use crate::url;
@@ -82,7 +82,7 @@ pub(crate) fn judge(scene: &Scene<'_>, keys: &str) -> Finding {
         return f;
     }
     let mut finding = match chord.key.as_str() {
-        "return" => submit(scene, focus, chord.modified()),
+        "return" => submit(scene, focus, chord.modified(), command_line(scene)),
         "space" if !chord.modified() => space(scene, focus),
         "delete" => delete(scene, &chord, focus),
         "down" if chord.cmd => open_selection(scene).unwrap_or_else(|| Finding::plain("")),
@@ -117,15 +117,21 @@ fn is_spoken_of(scene: &Scene<'_>, command: &str) -> bool {
             .any(|w| !w.starts_with('-') && scene.task.mentions(w))
 }
 
-/// Return, on its own or with modifiers.
-pub(crate) fn submit(scene: &Scene<'_>, focus: Option<&Element>, modified: bool) -> Finding {
+/// Return, on its own or with modifiers. `command` is what it runs if this is a terminal.
+pub(crate) fn submit(
+    scene: &Scene<'_>,
+    focus: Option<&Element>,
+    modified: bool,
+    command: Option<String>,
+) -> Finding {
     let app = scene.app.bundle_id.as_str();
     let focused: Option<Control<'_>> = focus.map(Into::into);
     if scene.is_terminal(focused) {
         let mut f = effect(scene, Kind::Run);
-        return match command_line(scene) {
+        return match command {
             Some(line) => {
-                f.asked |= is_spoken_of(scene, &line);
+                f.asked |= is_spoken_of(scene, line.lines().next().unwrap_or_default());
+                f.command = Some(line.clone());
                 f.detail("Command line", shorten(&line, 500))
             }
             None => f,
@@ -153,14 +159,25 @@ pub(crate) fn command_line(scene: &Scene<'_>) -> Option<String> {
     }
     let value = focus.and_then(|e| e.value.as_deref()).unwrap_or_default();
     let line = value.lines().rev().find(|l| !l.trim().is_empty());
-    let after_prompt = |l: &str| {
-        let prompts = ["$ ", "% ", "> ", "# "];
-        let ends = prompts.iter().filter_map(|p| Some(l.find(p)? + p.len()));
-        l[ends.min().unwrap_or(0)..].trim().to_string()
-    };
-    line.map(after_prompt)
+    line.map(|l| after_prompt(l).unwrap_or(l).trim().to_string())
         .or_else(|| scene.wrote.last().map(|w| w.trim().to_string()))
         .filter(|l| !l.is_empty())
+}
+
+fn after_prompt(line: &str) -> Option<&str> {
+    let prompts = ["$ ", "% ", "> ", "# "];
+    let ends = prompts.iter().filter_map(|p| Some(line.find(p)? + p.len()));
+    Some(&line[ends.min()?..])
+}
+
+/// What runs when this text goes into a terminal with its line breaks. `before` is what the terminal shows until then.
+pub(crate) fn typed_command(before: &str, text: &str) -> Option<String> {
+    let line = before.lines().rev().find(|l| !l.trim().is_empty());
+    // The space behind an empty prompt may be missing. A line without a prompt is what another command said.
+    let line = line.map(|l| format!("{l} ")).unwrap_or_default();
+    let waiting = after_prompt(&line).unwrap_or_default();
+    let command = waiting.strip_suffix(' ').unwrap_or(waiting).to_string() + text;
+    Some(command.trim().to_string()).filter(|c| !c.is_empty())
 }
 
 /// Return adds a line here instead of submitting.
@@ -293,6 +310,21 @@ pub(crate) fn open_selection(scene: &Scene<'_>) -> Option<Finding> {
         .reduce(Finding::worst)
 }
 
+/// The same for "Open" in the menu of a right click. Finder does not select what was clicked, and only draws a ring
+/// around it.
+pub(crate) fn open_right_clicked(scene: &Scene<'_>) -> Option<Finding> {
+    let elements = &scene.snapshot.elements;
+    let row = scene.right_clicked.map(|r| {
+        let row = place_of(elements, r).and_then(|p| p.row);
+        row.unwrap_or(r)
+    });
+    let clicked = elements.iter().find(|e| Some(e.r) == row);
+    match clicked.filter(|e| !e.states.selected) {
+        Some(e) => Some(open_item(scene, e.r, &e.name)),
+        None => open_selection(scene),
+    }
+}
+
 /// What opening a file, folder or program from a list does.
 pub(crate) fn open_item(scene: &Scene<'_>, r: contract::Ref, name: &str) -> Finding {
     let mut texts = texts_in(&scene.snapshot.elements, r);
@@ -320,7 +352,8 @@ fn shortcut(scene: &Scene<'_>, c: &Chord) -> Finding {
         // Dialogs have such a shortcut for the button that deletes or does not save.
         "d" if c.cmd && scene.modal() => modal_default(scene),
         "d" if c.cmd && c.shift && apps::is_mail(app) => effect(scene, Kind::Send),
-        "o" if c.cmd && !c.shift && !c.opt && !c.ctrl => {
+        // With the option key, Finder also closes the window that it was opened from.
+        "o" if c.cmd && !c.shift && !c.ctrl => {
             open_selection(scene).unwrap_or_else(|| Finding::plain(""))
         }
         "r" | "b" | "u" if c.cmd && apps::is_developer_tool(app) => effect(scene, Kind::Run),

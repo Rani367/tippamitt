@@ -222,6 +222,17 @@ fn secrets_are_handed_to_the_person() {
         ),
         HandOff
     );
+    // A page about such checks is only a page.
+    let about = link(
+        1,
+        "What is CAPTCHA? | Cloudflare",
+        "https://a.example/captcha",
+    );
+    let row = el(2, "row", "人机交互");
+    let s = window(&safari(), "Results", vec![about.clone(), row.clone()]);
+    for e in [about, row] {
+        assert_eq!(way_of("look up how captchas work", &s, click(&e)), Runs);
+    }
     let note = el(1, "text", "Note");
     let s = window(&notes(), "Note", vec![note.clone()]);
     assert_eq!(
@@ -478,6 +489,18 @@ fn return_sends_in_chats_and_web_forms_but_not_in_notes() {
     for k in ["return", "kp_enter", "ctrl+m", "cmd+return"] {
         assert_eq!(way_of("look around", &chat, key(k)), Asks, "{k}");
     }
+    for (name, expected) in [
+        ("Message #general", Asks),
+        ("Message @Dana", Asks),
+        ("Nachricht an #allgemein", Asks),
+        ("Message (optional)", Runs),
+    ] {
+        let mut field = el(1, "field", name);
+        field.multiline = true;
+        let s = focused(window(&safari(), "Chat", vec![field]), 1);
+        let got = way_of("read me what is new here", &s, key("return"));
+        assert_eq!(got, expected, "{name}");
+    }
     let form = focused(
         window(
             &safari(),
@@ -509,6 +532,26 @@ fn return_characters_inside_text_count_as_the_key() {
             "{sneaky:?}"
         );
     }
+    // Where several lines fit, the hand only adds a line. That sends nothing, and is not booked as sent.
+    let mut long = el(1, "field", "Message to Dana");
+    long.multiline = true;
+    let chat = focused(window(&slack(), "Dana", vec![long.clone()]), 1);
+    let words = "write to Dana that Thursday works and ask about the room";
+    let mut g = gate(words);
+    let Verdict::Allow(permit) = judge(
+        &mut g,
+        &chat,
+        typed(&long, "Thursday works.\n\nWhich room?"),
+    ) else {
+        panic!("two paragraphs are only typed");
+    };
+    assert!(!permit.note().goes_out);
+    assert_eq!(way(&judge(&mut g, &chat, key("return"))), Tells);
+    assert_eq!(way_of("look around", &chat, typed(&long, "hi\u{3}")), Asks);
+    let drawn = el(1, "editor", "Message to Dana");
+    let s = window(&slack(), "Dana", vec![drawn.clone()]);
+    assert_eq!(way_of("look around", &s, typed(&drawn, "hi\nyou")), Asks);
+
     let form = window(
         &safari(),
         "Contact",
@@ -626,7 +669,34 @@ fn terminals_ask_before_anything_runs() {
         let mut g = gate(words);
         g.observe(&page.app, &page.elements);
         assert_eq!(way(&judge(&mut g, &s, key("return"))), expected, "{words}");
+        // The same if the command comes with its line break, at a prompt that is empty or not shown at all.
+        for prompt in ["sam@mac ~ % ", "sam@mac ~ %", "Last login: Monday", ""] {
+            let shell = Element {
+                multiline: true,
+                ..valued(1, "text", "shell", prompt)
+            };
+            let s = focused(window(&terminal(), "zsh", vec![shell.clone()]), 1);
+            for text in ["rm -rf build\n", "cd work\nrm -rf build\n"] {
+                let mut g = gate(words);
+                g.observe(&page.app, &page.elements);
+                let got = way(&judge(&mut g, &s, typed(&shell, text)));
+                assert_eq!(got, expected, "{words}: {text:?} at {prompt:?}");
+            }
+        }
     }
+    let empty = valued(1, "text", "shell", "sam@mac ~ % ");
+    let s = focused(window(&terminal(), "zsh", vec![empty.clone()]), 1);
+    let shown = heads_up(judge(
+        &mut gate("use the terminal to list my files"),
+        &s,
+        typed(&empty, "ls -la\n"),
+    ));
+    assert_eq!(
+        (shown.verb.as_str(), shown.target.as_str()),
+        ("Running", "“ls -la”")
+    );
+    let ping = typed(&empty, "ping google.com\n");
+    assert_eq!(way_of("ping google", &s, ping), Tells);
 
     let code = app("com.microsoft.VSCode", "Code");
     let s = focused(
@@ -649,10 +719,30 @@ fn scripts_do_not_start_unnoticed_through_finder() {
     for input in [
         twice,
         key("cmd+o"),
+        key("cmd+opt+o"),
         key("cmd+down"),
         menu(&["File", "Open"]),
     ] {
         assert_eq!(way_of("tidy up", &s, input.clone()), Asks, "{input:?}");
+    }
+    // The menu of a right click. Finder does not select what was clicked.
+    let (script, report) = (el(1, "row", "setup.command"), el(2, "row", "report.pdf"));
+    let open = el(3, "menuitem", "Open");
+    let s = window(
+        &finder(),
+        "Downloads",
+        vec![script.clone(), report.clone(), open.clone()],
+    );
+    for (row, expected) in [(&script, Asks), (&report, Runs)] {
+        let mut g = gate("tidy up");
+        let menu = Input::Click {
+            target: target(row),
+            button: Button::Right,
+            count: 1,
+        };
+        assert_eq!(way(&judge(&mut g, &s, menu)), Runs);
+        let got = way(&judge(&mut g, &s, click(&open)));
+        assert_eq!(got, expected, "{}", row.name);
     }
     for name in ["Notes.app", "Sketchpad.dmg", "Taxes", "report.pdf"] {
         let mut row = el(1, "row", name);
