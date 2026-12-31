@@ -849,6 +849,7 @@
   "Another app already uses {keys}. Try another one.": "יישום אחר כבר משתמש ב-{keys}. נסו קיצור אחר.",
   "Tippamitt is closing.": "Tippamitt נסגר.",
   "macOS already uses {keys}. Try another one.": "macOS כבר משתמש ב-{keys}. נסו קיצור אחר.",
+  "Dictation on this Mac already uses Control twice. Try another one.": "ההכתבה ב-Mac הזה כבר משתמשת בפעמיים Control. נסו קיצור אחר.",
   "VoiceOver uses Control and Option for its own commands. Try something else.": "VoiceOver משתמש ב-Control וב-Option לפקודות שלו. נסו משהו אחר.",
   "A shortcut can only have one key besides Control, Option, Shift and Command.": "בקיצור יכול להיות רק מקש אחד מלבד Control, ‏Option, ‏Shift ו-Command.",
   "“{key}” can’t be part of a shortcut. Try a letter, a number or Space.": "\"{key}\" לא יכול להיות חלק מקיצור. נסו אות, ספרה או רווח.",

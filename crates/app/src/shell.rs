@@ -120,10 +120,11 @@ fn settle_shortcut(file: &mut SettingsFile) -> bool {
     let main = MainThreadMarker::new().expect("the shell starts on the main thread");
     let settings = file.get().clone();
     // A shortcut that takes something from VoiceOver still wakes Tip, so whoever chose one keeps it.
-    let dictation = clashes::dictation_has_control_twice();
     let is_lost = |keys: &Shortcut| {
-        (dictation && shortcut::is_control_twice(keys))
-            || matches!(clashes::owner(keys, main), Some(Owner::Macos | Owner::App))
+        matches!(
+            clashes::owner(keys, main),
+            Some(Owner::Macos | Owner::Dictation | Owner::App)
+        )
     };
     let next = shortcut::instead_of(&settings.shortcut, is_lost, clashes::is_shared);
     let Some(next) = next else {

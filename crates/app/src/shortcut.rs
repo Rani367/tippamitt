@@ -55,6 +55,9 @@ pub fn refuse(keys: &Shortcut, owner: Option<Owner>) -> Result<(), Fault> {
             "macOS already uses {keys}. Try another one.",
             keys = keys_words
         ),
+        Some(Owner::Dictation) => {
+            say!("Dictation on this Mac already uses Control twice. Try another one.")
+        }
         _ if is_former(keys) || owner == Some(Owner::VoiceOver) => {
             say!("VoiceOver uses Control and Option for its own commands. Try something else.")
         }
@@ -247,6 +250,10 @@ mod tests {
         let says = |text: &str, owner| refuse(&parse(text).unwrap(), owner).unwrap_err().0;
         assert!(says("cmd+opt+space", Some(Owner::Macos)).contains("macOS already uses ⌥⌘Space"));
         assert!(says("cmd+j", Some(Owner::App)).contains("Another app"));
+        assert_eq!(
+            says(CANDIDATES[0], Some(Owner::Dictation)),
+            "Dictation on this Mac already uses Control twice. Try another one."
+        );
         assert!(says("ctrl+opt+j", Some(Owner::VoiceOver)).contains("VoiceOver"));
         assert!(says(FORMER, None).contains("VoiceOver"));
         assert!(refuse(&parse("ctrl+opt+j").unwrap(), None).is_ok());

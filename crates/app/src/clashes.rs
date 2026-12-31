@@ -1,7 +1,7 @@
 //! Who else on this Mac uses a shortcut. macOS tells of its own and of those that an app keeps to itself. About the rest
 //! it says nothing, so the widespread apps are known here by name.
 
-use crate::shortcut::key_number;
+use crate::shortcut::{is_control_twice, key_number};
 use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{
@@ -59,6 +59,8 @@ unsafe extern "C" {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
     Macos,
+    /// It listens to Control twice, and so would Tip.
+    Dictation,
     /// It reads the screen aloud, and Control with Option is the beginning of all its commands.
     VoiceOver,
     App,
@@ -66,6 +68,9 @@ pub enum Owner {
 
 /// Who keeps these keys from everybody else.
 pub fn owner(keys: &Shortcut, main: MainThreadMarker) -> Option<Owner> {
+    if is_control_twice(keys) && dictation_has_control_twice() {
+        return Some(Owner::Dictation);
+    }
     let (key, held) = (key_number(keys.key)?, mask(keys.mods));
     if macos_uses().contains(&(key, held)) {
         Some(Owner::Macos)
@@ -93,7 +98,7 @@ pub fn is_shared(keys: &Shortcut) -> bool {
 }
 
 /// Dictation can be set to "Press Control Key Twice". macOS keeps that as shortcut 164, with the modifier alone.
-pub fn dictation_has_control_twice() -> bool {
+fn dictation_has_control_twice() -> bool {
     const CONTROL_ALONE: i64 = 1 << 18;
     let read = || {
         let all = NSUserDefaults::standardUserDefaults()
