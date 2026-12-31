@@ -7,6 +7,7 @@
 use crate::memory;
 use crate::snapshot::{estimate_tokens, quote};
 use contract::{AppInfo, Message, Request, Speaker, Turn, keep::Memory};
+use std::collections::HashSet;
 
 const SYSTEM: &str = include_str!("prompt/system.txt");
 const MAX_OUTPUT_TOKENS: u32 = 1_200;
@@ -285,25 +286,67 @@ impl Context {
         }
     }
 
-    /// Forget finished tasks. Used when even folded history is too long.
+    /// Forget finished tasks. Used when even folded history is too long. What stays of the older part is the last request,
+    /// with all that they said about it, and what they want remembered.
     pub fn forget_all_but_last(&mut self, entries: usize) {
-        let extra = self.entries.len().saturating_sub(entries);
-        let mut dropped: Vec<Entry> = self.entries.drain(..extra).collect();
-        let kept: Vec<Block> = dropped
-            .drain(..)
+        let mut extra = self.entries.len().saturating_sub(entries);
+        // A conversation begins with the person.
+        while extra > 0 && self.entries.get(extra).map(|e| e.speaker) == Some(Speaker::Assistant) {
+            extra += 1;
+        }
+        let is_task = |b: &Block| b.kind == Kind::Person && b.text.starts_with("TASK ");
+        let is_later = self.entries[extra..]
+            .iter()
+            .any(|e| e.blocks.iter().any(is_task));
+        let mut words: Vec<Block> = self
+            .entries
+            .drain(..extra)
             .flat_map(|e| e.blocks)
             .filter(|b| b.kind == Kind::Person)
             .collect();
-        if !kept.is_empty() {
+        let last = match words.iter().rposition(is_task) {
+            _ if is_later => words.len(),
+            last => last.unwrap_or_default(),
+        };
+        let mut blocks = words.split_off(last);
+        let remembered = self.remembered(&words, &blocks);
+        if !remembered.is_empty() {
+            blocks.insert(
+                0,
+                Block {
+                    kind: Kind::Person,
+                    text: remembered,
+                    png: None,
+                },
+            );
+        }
+        if !blocks.is_empty() {
             self.entries.insert(
                 0,
                 Entry {
                     speaker: Speaker::User,
-                    blocks: kept,
+                    blocks,
                     sealed: true,
                 },
             );
         }
+    }
+
+    /// What these old blocks tell of the memory, each line once and where it was said last, because a later line wins.
+    /// Without what is said again in `next` or in the entries.
+    fn remembered(&self, old: &[Block], next: &[Block]) -> String {
+        let is_memory = |l: &&str| l.starts_with("MEMORY ");
+        let entries = self.entries.iter().flat_map(|e| &e.blocks);
+        let mut said: HashSet<&str> = next
+            .iter()
+            .chain(entries)
+            .filter(|b| b.kind == Kind::Person)
+            .flat_map(|b| b.text.lines())
+            .collect();
+        let lines = old.iter().flat_map(|b| b.text.lines()).filter(is_memory);
+        let mut kept: Vec<&str> = lines.rev().filter(|l| said.insert(l)).collect();
+        kept.reverse();
+        kept.iter().map(|l| format!("{l}\n")).collect()
     }
 
     fn messages(&mut self) -> Vec<Message> {
@@ -451,6 +494,58 @@ mod tests {
             .map(|m| m.text.clone())
             .collect();
         assert!(all.contains("reply to Sam") && !all.contains("\"steps\":[]"));
+    }
+
+    #[test]
+    fn requests_that_are_done_do_not_pile_up() {
+        const LIMIT: usize = 4_200;
+        let wishes = "Keep it short and friendly. ".repeat(28);
+        let old = memory(&wishes, &[("1", "Sam means Sam Okafor")]);
+        let new = memory(&wishes, &[("2", "Sam means Samira")]);
+        let mut c = Context::new(&[], "en", &old, 600);
+        for i in 0..300 {
+            c.sync(if i < 9 { &old } else { &new }, "do it");
+            c.task(
+                &format!("write to Sam, number {i}"),
+                "Monday",
+                Asked::default(),
+            );
+            c.request();
+            c.assistant("{\"steps\":[]}".into());
+            c.result("RESULT task closed: \"done\"\n".into());
+            if c.history_tokens() > LIMIT {
+                c.fold();
+                c.forget_all_but_last(12);
+            }
+            assert!(c.history_tokens() <= LIMIT, "after {i}");
+        }
+        c.forget_all_but_last(2);
+        let messages = texts(&c.request());
+        assert_eq!(messages[1].0, Speaker::User, "it begins with the person");
+        let all: String = messages[1..].iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(all.matches("TASK ").count(), 1);
+        assert!(all.contains("number 299"));
+        assert_eq!(all.matches("Keep it short").count(), 28, "said once");
+        let place = |words: &str| all.find(words).expect("still known");
+        assert!(place("no longer true: \"Sam means Sam Okafor\"") < place("Sam means Samira"));
+    }
+
+    #[test]
+    fn what_was_said_about_the_task_in_hand_is_never_forgotten() {
+        let mut c = context();
+        c.task("open Mail", "Monday", Asked::default());
+        c.interruption("no, the other one");
+        c.assistant("{}".into());
+        c.task("write to Sam", "Monday", Asked::default());
+        c.interruption("and to Kim");
+        for _ in 0..9 {
+            c.assistant("{}".into());
+            c.result("RESULT ok\n".into());
+        }
+        c.forget_all_but_last(2);
+        let first = &c.request().messages[1].text;
+        assert!(first.contains("write to Sam") && first.contains("and to Kim"));
+        assert!(!first.contains("open Mail") && !first.contains("the other one"));
     }
 
     #[test]
