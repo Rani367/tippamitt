@@ -268,6 +268,17 @@ describe("the window", () => {
     expect(about()).toContain("macOS 27");
   });
 
+  it("opens the licences from About, and says so if they do not open", async () => {
+    const opened = vi.spyOn(bridge, "openLicences").mockRejectedValueOnce("No.").mockResolvedValue();
+    const about = (): string => host.querySelector("dialog[open]")!.textContent!;
+    await open("about");
+    await press("Read the licences");
+    expect(about()).toContain("The licences did not open.");
+    await press("Read the licences");
+    expect(about()).not.toContain("The licences did not open.");
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
   it("shows About over Settings when the menu asks for it", async () => {
     for (const [page, knows] of [["about", false], ["support", true]] as const) {
       await open(page);

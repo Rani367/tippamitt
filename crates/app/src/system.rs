@@ -1,6 +1,7 @@
-//! Two small errands with macOS: opening Tippamitt again, and showing the person where the room on their disk went.
+//! Small errands with macOS: opening Tippamitt again, showing the person where the room on their disk went, and opening
+//! the licences.
 
-use crate::{types::Fault, uninstall};
+use crate::{agent, types::Fault, uninstall};
 use contract::say;
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
@@ -60,6 +61,17 @@ pub fn open_storage() -> Result<(), Fault> {
             "System Settings did not open. Open it yourself, then choose General and Storage."
         ))
     })
+}
+
+/// The text with the licences of everything in the app, which `bundle/notices.mjs` writes. macOS picks the app for it.
+pub fn open_licences() -> Result<(), Fault> {
+    let is_open = agent::resource("licences/THIRD-PARTY-NOTICES.txt").is_some_and(|text| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&text.to_string_lossy()));
+        NSWorkspace::sharedWorkspace().openURL(&url)
+    });
+    is_open
+        .then_some(())
+        .ok_or_else(|| Fault::new(say!("The licences did not open. Try again.")))
 }
 
 #[cfg(test)]

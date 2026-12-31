@@ -343,6 +343,8 @@ export interface Bridge {
   welcome(): Promise<void>;
   /** The page of System Settings that says what fills the disk. */
   openStorage(): Promise<void>;
+  /** The text with the licences of everything in the app. */
+  openLicences(): Promise<void>;
   /** Quits, and macOS opens Tippamitt again. A permission for the screen only counts from then on. */
   restart(): Promise<void>;
   /** Removes models, settings, history and permissions after a native confirmation. */

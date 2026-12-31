@@ -52,7 +52,7 @@ commands! {
     speech_languages, moment,
     settings, save_settings, version,
     notch, resize_companion, show_main_window, finish_onboarding,
-    prepare_flight, fly, flight_is, end_flight, welcome, open_storage, restart, uninstall,
+    prepare_flight, fly, flight_is, end_flight, welcome, open_storage, open_licences, restart, uninstall,
     companion_visible,
 }
 
@@ -420,6 +420,11 @@ async fn open_storage(shell: State<'_, Arc<Shell>>) -> Answer {
         system::open_storage()
     })
     .await?
+}
+
+#[tauri::command]
+async fn open_licences(shell: State<'_, Arc<Shell>>) -> Answer {
+    away(&shell, |_| system::open_licences()).await?
 }
 
 /// macOS shows an app the screen only after it was opened again.

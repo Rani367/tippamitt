@@ -72,6 +72,7 @@ commands.allow = [
   "end_flight",
   "welcome",
   "open_storage",
+  "open_licences",
   "restart",
   "uninstall",
 ]

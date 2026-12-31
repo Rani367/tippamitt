@@ -969,6 +969,7 @@ export const mockBridge: Bridge = {
   resizeCompanion: async (width, height) => { hollow = { width, height }; },
   showMainWindow: (page) => { if (page) pageRequests.emit(page); return nothing(); },
   openStorage: nothing,
+  openLicences: nothing,
   restart: async () => location.reload(),
   finishOnboarding: () => { settings = { ...settings, onboarded: true }; settingsChanges.emit(settings); return nothing(); },
   // A browser alone has nothing outside of the window.

@@ -97,6 +97,7 @@ export const tauriBridge: Bridge = {
   endFlight: (fades = false) => invoke("end_flight", { fades }),
   welcome: () => invoke("welcome"),
   openStorage: () => invoke("open_storage"),
+  openLicences: () => invoke("open_licences"),
   restart: () => invoke("restart"),
   uninstall: () => invoke("uninstall"),
 };
