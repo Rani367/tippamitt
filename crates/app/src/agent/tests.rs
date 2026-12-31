@@ -645,3 +645,12 @@ fn memory_goes_with_the_app() {
         assert!(!stage.dir.path().join(name).exists(), "{name}");
     }
 }
+
+#[test]
+fn tippamitt_can_be_removed_even_if_tip_did_not_start() {
+    let mut stage = Stage::new();
+    let core = stage.agent.core.take().unwrap();
+    let erased = stage.agent.erase();
+    let _ = stage.agent.core.set(core);
+    assert_eq!(erased, Ok(()));
+}

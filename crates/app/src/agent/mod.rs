@@ -1317,7 +1317,10 @@ impl Backend for Agent {
     }
 
     fn erase(&self) -> Result<(), Fault> {
-        let core = self.core()?;
+        // Tip did not start, so nothing runs. The shell deletes the whole folder next.
+        let Some(core) = self.core.get() else {
+            return Ok(());
+        };
         // Before the stop, because a routine that is cut short writes down how it ended.
         core.shelf.close(true);
         core.stop(&mut lock(&core.desk));
