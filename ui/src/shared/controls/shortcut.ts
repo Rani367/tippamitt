@@ -56,7 +56,8 @@ const written = (shortcut: string): string[] =>
   shortcut.split("+").map((p) => p.trim().toLowerCase()).filter(Boolean).map((p) => ALIAS[p] ?? p.charAt(0).toUpperCase() + p.slice(1));
 
 /** The one that everybody has at first. Control twice does the same, is shorter, and is what people are told. */
-const isFirst = (shortcut: string): boolean => written(shortcut).join() === "Control,Shift,Space";
+export const FIRST = "Control+Shift+Space";
+export const isFirst = (shortcut: string): boolean => written(shortcut).join("+") === FIRST;
 
 /** The keys to press, as they are printed on a keyboard. */
 export const partsOf = (shortcut: string): string[] => (isFirst(shortcut) ? ["Control", "Control"] : written(shortcut));

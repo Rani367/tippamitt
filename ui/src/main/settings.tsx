@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { type AskMe, bridge, type Permissions, type Settings, type SpeechLanguage, type TextSize, type Tongue } from "../shared/index.ts";
 import { Button, Dialog, type Option, Segmented, Select, Switch } from "../shared/controls/index.tsx";
 import { ShortcutField } from "../shared/controls/shortcut.tsx";
-import { spoken } from "../shared/controls/shortcut.ts";
+import { isFirst, spoken } from "../shared/controls/shortcut.ts";
 import { forced } from "../shared/tongue.ts";
 import { locale, OFFERED, t, TONGUES } from "../shared/words.ts";
 import { allowed, paneOf, VITAL } from "../onboarding/permission.ts";
@@ -78,7 +78,7 @@ export function SettingsPage({ handle, onRestart, onAbout }: { handle: SettingsH
       <Group title={t("Talking to Tip")}>
         <p className="field-hint">{t("Talk or type, whichever you like. When you type, the microphone turns off until you press its button in the field.")}</p>
         <ShortcutField label={t("Shortcut")} hint={s.shortcut_before ? t("Wakes Tip in any app. Something else on this Mac uses {keys}, so Tip took this one.", { keys: spoken(s.shortcut_before) }) : t("Wakes Tip in any app.")} value={s.shortcut} onChange={(shortcut) => save({ shortcut })} />
-        <Switch label={t("Keep listening")} hint={t("Press the shortcut once and just talk. The microphone closes when Tip leaves, or after half a minute of silence. Turned off, you press again when you’re done. You can also hold the shortcut while you talk.")} checked={s.hands_free} onChange={flip("hands_free")} />
+        <Switch label={t("Keep listening")} hint={`${t("Press the shortcut once and just talk. The microphone closes when Tip leaves, or after half a minute of silence. Turned off, you press again when you’re done.")} ${isFirst(s.shortcut) ? t("You can also hold the second press while you talk.") : t("You can also hold the shortcut while you talk.")}`} checked={s.hands_free} onChange={flip("hands_free")} />
         <Switch label={t("Tip’s voice")} hint={t("Tip answers out loud, too.")} checked={s.spoken_replies} onChange={flip("spoken_replies")} />
         <Switch label={t("Sounds")} hint={t("You hear when Tip listens, needs you, finishes or stops.")} checked={s.sounds} onChange={flip("sounds")} />
         <Switch label={t("Music")} hint={t("It plays while Tip shows you around.")} checked={s.music} onChange={flip("music")} />
