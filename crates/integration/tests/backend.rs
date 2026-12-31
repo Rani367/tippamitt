@@ -767,8 +767,11 @@ async fn a_download_can_be_paused_carried_on_and_cancelled() {
         .with(|b| b.download_model("tiny", false).unwrap())
         .await;
     stage.download("tiny", ModelState::Downloading).await;
+    assert!(stage.system.is_kept_up(), "somebody waits for it");
     stage.with(|b| b.pause_download("tiny").unwrap()).await;
     stage.download("tiny", ModelState::Paused).await;
+    assert!(!stage.system.is_kept_up());
+    assert_eq!(stage.news_of_downloads(800).await, 0, "that is said once");
     stage
         .with(|b| b.download_model("tiny", false).unwrap())
         .await;
@@ -776,6 +779,7 @@ async fn a_download_can_be_paused_carried_on_and_cancelled() {
     stage.with(|b| b.cancel_download("tiny").unwrap()).await;
     stage.download("tiny", ModelState::Available).await;
     assert_eq!(stage.files_of_models(), 0, "nothing is left behind");
+    stage.when("sleep", |s| !s.system.is_kept_up()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

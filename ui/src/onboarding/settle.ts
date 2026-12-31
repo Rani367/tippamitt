@@ -44,7 +44,7 @@ export const ACORNS = 10;
 /** What thinks: the one in use, else the one that is on its way or here, else the best for this Mac. */
 export function mind(models: readonly Model[]): Model | undefined {
   const agents = models.filter((m) => m.kind === "agent");
-  return agents.find((m) => m.active) ?? agents.find((m) => m.state === "ready") ?? agents.find((m) => m.state !== "available") ?? agents.find((m) => m.recommended && m.fits);
+  return agents.find((m) => m.active) ?? agents.find((m) => m.state === "ready" && m.fits) ?? agents.find((m) => m.state !== "available") ?? agents.find((m) => m.recommended && m.fits);
 }
 
 /** One wording for room, everywhere: whole gigabytes, rounded up. */

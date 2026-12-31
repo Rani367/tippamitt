@@ -80,6 +80,8 @@ pub struct System {
     pub sound: AtomicBool,
     /// How many wishes there are that the display stays on.
     awake: Arc<AtomicUsize>,
+    /// The same for the Mac itself.
+    up: Arc<AtomicUsize>,
 }
 
 struct Wish(Arc<AtomicUsize>);
@@ -106,11 +108,15 @@ impl System {
             film: AtomicBool::new(false),
             sound: AtomicBool::new(false),
             awake: Arc::default(),
+            up: Arc::default(),
         }
     }
 
     pub fn is_kept_awake(&self) -> bool {
         self.awake.load(SeqCst) > 0
+    }
+    pub fn is_kept_up(&self) -> bool {
+        self.up.load(SeqCst) > 0
     }
 }
 
@@ -154,6 +160,10 @@ impl agent::Mac for System {
     fn stay_awake(&self) -> Option<Watch> {
         self.awake.fetch_add(1, SeqCst);
         Some(Box::new(Wish(self.awake.clone())))
+    }
+    fn stay_up(&self) -> Option<Watch> {
+        self.up.fetch_add(1, SeqCst);
+        Some(Box::new(Wish(self.up.clone())))
     }
 }
 
@@ -585,6 +595,7 @@ impl Stage {
                     root,
                     Box::new(ToFake(socket.clone())),
                     Box::new(|_| Ok(u64::MAX)),
+                    Box::new(|_| Ok(u64::MAX)),
                     Options::default(),
                 ))
             }),
@@ -595,7 +606,6 @@ impl Stage {
         let phase = Arc::new(Mutex::new(Phase::Resting));
         let (tell, events) = mpsc::unbounded_channel();
         let now = phase.clone();
-                    Box::new(|_| Ok(u64::MAX)),
         hub.on_event(
             "test",
             1,
@@ -773,6 +783,12 @@ impl Stage {
                 _ => panic!("the download was never {state:?}"),
             }
         }
+    }
+    /// How often the pages hear of a download in this time.
+    pub async fn news_of_downloads(&mut self, ms: u64) -> usize {
+        while self.downloads.try_recv().is_ok() {}
+        wait(ms).await;
+        std::iter::from_fn(|| self.downloads.try_recv().ok()).count()
     }
     /// It rests, and says that the connection is why.
     pub async fn waits_for_better(&mut self, id: &str) {

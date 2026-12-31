@@ -53,6 +53,8 @@ pub trait Mac: Send + Sync {
     fn plays_aloud(&self) -> bool;
     /// Keeps the display on and the Mac unlocked for as long as the answer is held. Tip can do nothing on a dark one.
     fn stay_awake(&self) -> Option<Watch>;
+    /// Keeps the Mac from going to sleep by itself for as long as the answer is held. The display may go dark.
+    fn stay_up(&self) -> Option<Watch>;
 }
 
 pub struct System {
@@ -213,28 +215,30 @@ impl Mac for System {
     }
 
     fn stay_awake(&self) -> Option<Watch> {
-        Some(Box::new(Awake::new()?))
+        let kind = ns_string!("PreventUserIdleDisplaySleep");
+        Some(Box::new(Awake::new(kind, ns_string!("Tip is working"))?))
+    }
+
+    fn stay_up(&self) -> Option<Watch> {
+        let kind = ns_string!("PreventUserIdleSystemSleep");
+        Some(Box::new(Awake::new(
+            kind,
+            ns_string!("Tip is settling in"),
+        )?))
     }
 }
 
-/// A wish of ours that the display stays on, which ends with this value and with the app.
+/// A wish of ours that the display or the Mac stays on, which ends with this value and with the app.
 struct Awake(u32);
 
 impl Awake {
-    fn new() -> Option<Self> {
+    fn new(kind: &NSString, why: &NSString) -> Option<Self> {
         const ON: u32 = 255;
         let mut id = 0;
         // SAFETY: both strings live through the call, and `id` is a place for one number.
-        let result = unsafe {
-            IOPMAssertionCreateWithName(
-                ns_string!("PreventUserIdleDisplaySleep"),
-                ON,
-                ns_string!("Tip is working"),
-                &raw mut id,
-            )
-        };
+        let result = unsafe { IOPMAssertionCreateWithName(kind, ON, why, &raw mut id) };
         if result != 0 {
-            tracing::warn!("the display may go dark while Tip works: {result}");
+            tracing::warn!("macOS does not promise {kind}: {result}");
         }
         (result == 0).then_some(Self(id))
     }
@@ -361,8 +365,10 @@ mod tests {
     }
 
     #[test]
-    fn the_display_stays_on_while_somebody_wants_it() {
-        let awake = Awake::new().unwrap();
+    fn the_display_and_the_mac_stay_on_while_somebody_wants_it() {
+        let test = ns_string!("A test of Tippamitt");
+        assert!(Awake::new(ns_string!("PreventUserIdleSystemSleep"), test).is_some());
+        let awake = Awake::new(ns_string!("PreventUserIdleDisplaySleep"), test).unwrap();
         assert!(display_assertions() > 0);
         drop(awake);
         assert!(display_assertions() >= 0);

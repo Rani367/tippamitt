@@ -29,6 +29,8 @@ const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text
 
 /** Null when Tip has all he needs, or when nothing is known yet. */
 export function settling(now: Settle, engine: EngineStatus | null): Settling | null {
+  // He can think. What is still on its way only makes him faster.
+  if (now.state !== "here" && engine && (engine.state === "stopped" || engine.state === "starting" || engine.state === "ready")) return null;
   switch (now.state) {
     case "unknown": return null;
     case "here":

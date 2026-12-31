@@ -853,7 +853,10 @@ impl Core {
 
     /// Nobody has needed Tip for a while.
     async fn give_back(self: Arc<Self>) {
+        let core = self.clone();
+        let _ = tokio::task::spawn_blocking(move || core.library.sweep()).await;
         self.brain.rest().await;
+        self.library.tidy();
         // Whoever turns to him does so with the desk locked.
         let _desk = lock(&self.desk);
         if self.rest.is_due() {
@@ -925,13 +928,13 @@ impl Backend for Agent {
         let _inside = handle.enter();
 
         let places = Places::new(data_dir);
+        places.keep_out_of_backups();
         let notes = Arc::new(Kept::<Notes>::open(places.notes.clone()));
         (self.remember)(notes.clone());
         let rules = Kept::<Rules>::open(places.rules.clone());
         let hardware = parts.mac.hardware(&places.models).map_err(|e| inside(&e))?;
         let rest = Rest::new(parts.patience);
         let brain = Brain::new(parts.engines, handle.clone(), hub.clone(), rest.clone());
-        places.keep_out_of_backups();
         let paced = Arc::new(Paced::new(
             parts.execute,
             parts.live.clone(),
@@ -998,6 +1001,10 @@ impl Backend for Agent {
             network: parts.network,
             hears_only_english: parts.hears_only_english,
             hearing: hearing.clone(),
+            stay_up: {
+                let mac = parts.mac.clone();
+                Box::new(move || mac.stay_up())
+            },
             voice_changed: {
                 let core = voice_changed.clone();
                 Box::new(move || {

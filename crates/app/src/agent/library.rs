@@ -3,6 +3,7 @@
 use super::{
     brain::{Brain, Choice, Order},
     lock,
+    mac::Watch,
     notes::{Kept, LocalModel, Notes, Places},
 };
 use crate::{
@@ -16,7 +17,7 @@ use crate::{
 use engine::{
     Catalogue, Downloader, EngineKind, Hardware, Mode, ModelFile, ModelPaths, Profile, VoiceModel,
     download::{Controller, DownloadError, Progress, Stage, StoredState, control},
-    hardware::{DISK_RESERVE, GIB, free_space, recommend},
+    hardware::{DISK_RESERVE, GIB, available_space, free_space, recommend},
     launch::Folders,
     select,
 };
@@ -39,6 +40,9 @@ use voice::Hearing;
 
 /// How often the pages hear about a download.
 const TICK: Duration = Duration::from_millis(250);
+/// A download that stopped because the disk was full goes on once so much is really free. That is more than the least that
+/// it needs, because each time it first reads what is here already.
+const ROOM_TO_GO_ON: u64 = 4 * GIB;
 const GONE: &str = "That model is not in the list any more. Open the list again.";
 
 struct Running {
@@ -60,18 +64,24 @@ pub struct Library {
     running: Mutex<HashMap<String, Running>>,
     /// The last word on each download that is not in the plain state of its files.
     latest: Mutex<HashMap<String, DownloadProgress>>,
-    /// How often in a row a download has stopped, by the id of its model.
-    stops: Mutex<HashMap<String, usize>>,
+    /// How often a download has stopped with nothing new in between, by the id of its model, and what was here the last time.
+    stops: Mutex<HashMap<String, (usize, u64)>>,
     network: watch::Receiver<Network>,
     /// The person wants it although it costs them something. Counts until they are on a better connection.
     agreed: AtomicBool,
     /// What waits for a connection that costs nothing.
     held: Mutex<BTreeSet<String>>,
+    /// Something for the model in use, or a better one, has arrived while an engine was running.
+    has_news: AtomicBool,
     hears_only_english: fn() -> bool,
     hearing: Hearing,
+    stay_up: StayUp,
     /// Runs when a voice file has arrived or was removed.
     voice_changed: Box<dyn Fn() + Send + Sync>,
 }
+
+/// Keeps the Mac from going to sleep by itself for as long as the answer is held.
+type StayUp = Box<dyn Fn() -> Option<Watch> + Send + Sync>;
 
 /// What to do about a model that is not ready.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,6 +122,7 @@ pub struct Setup {
     pub hears_only_english: fn() -> bool,
     /// Whether the microphone is on.
     pub hearing: Hearing,
+    pub stay_up: StayUp,
     pub voice_changed: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -129,6 +140,7 @@ impl Library {
             network,
             hears_only_english,
             hearing,
+            stay_up,
             voice_changed,
         } = setup;
         let library = Arc::new_cyclic(|me| Self {
@@ -147,8 +159,10 @@ impl Library {
             network,
             agreed: AtomicBool::new(false),
             held: Mutex::default(),
+            has_news: AtomicBool::new(false),
             hears_only_english,
             hearing,
+            stay_up,
             voice_changed,
         });
         let follower = Self::follow_network(library.me.clone(), library.network.clone());
@@ -231,17 +245,26 @@ impl Library {
     pub fn open(&self) {
         let mut ready = None;
         let here = self.stored();
-        // Somebody has cleared out the disk. He has to settle in again, and the pages can only say so if nothing else
-        // claims to be in use.
-        if let Some(id) = self.notes.get().active
-            && !here.iter().any(|(known, ..)| *known == id)
-            && self.choice(&id).is_none()
-            && let Err(fault) = self.notes.change(|n| n.active = None)
-        {
-            tracing::warn!("{fault}");
+        let mut active = self.notes.get().active;
+        let mut needs_another = false;
+        if let Some(id) = &active {
+            let is_here = here.iter().any(|(known, ..)| known == id) || self.choice(id).is_some();
+            if self.is_too_large(id) || !is_here {
+                // This is a smaller Mac than before, or a new version of the app brings another model. The person has said
+                // yes to that once. If only the files are gone, somebody has cleared out the disk, and he has to ask again.
+                needs_another = here.iter().any(|(known, ..)| self.is_too_large(known))
+                    || self.downloader.has_outdated(&self.catalogue);
+                active = None;
+            }
         }
         for stored in here {
             let is_agent = matches!(self.entry(&stored.0), Some(Entry::Agent(_)));
+            // A model that nobody is going to use. A better one than the one in use has its own rules.
+            let is_second = |id: &String| *id != stored.0 && self.catalogue.get(id).is_some();
+            if is_agent && (self.is_too_large(&stored.0) || active.as_ref().is_some_and(is_second))
+            {
+                continue;
+            }
             match stored.1 {
                 StoredState::Ready if is_agent => ready = ready.or(Some(stored.0)),
                 StoredState::Ready => {}
@@ -266,15 +289,120 @@ impl Library {
                 }),
             }
         }
-        if self.notes.get().active.is_none()
-            && let Some(id) = ready
-            && let Err(fault) = self.notes.change(|n| n.active = Some(id))
+        active = active.or(ready);
+        // The pages show the way of the one in use, so this counts as that from the beginning.
+        if active.is_none() && needs_another {
+            active = self.best().map(|m| m.id.clone());
+            if let Some(id) = &active
+                && let Err(fault) = self.begin(id, Work::Fetch)
+            {
+                tracing::warn!("{fault}");
+            }
+        }
+        if let Err(fault) = self.notes.change(|n| n.active = active) {
+            tracing::warn!("{fault}");
+        }
+        self.use_what_is_here();
+        self.fetch_better_model();
+        self.fetch_better_ears();
+    }
+
+    fn best(&self) -> Option<&engine::Model> {
+        recommend(&self.hardware, &self.catalogue).model
+    }
+
+    fn is_too_large(&self, id: &str) -> bool {
+        let model = self.catalogue.get(id);
+        model.is_some_and(|m| self.hardware.is_too_small_for(m))
+    }
+
+    /// What suits this Mac better than the model in use, because this version of the app knows a newer one or the Mac has
+    /// more memory than the last one. Never a step down, and nothing instead of the person's own.
+    fn better(&self) -> Option<&engine::Model> {
+        let now = self.catalogue.get(&self.notes.get().active?)?;
+        self.best().filter(|m| m.id != now.id && m.tier >= now.tier)
+    }
+
+    /// Fetches it beside the one in use, which goes on working. Nobody waits for it, so a disk without the room for both is
+    /// left alone.
+    fn fetch_better_model(&self) {
+        // Without one that works, that one comes first.
+        if self.brain.status().state == EngineState::NoModel {
+            return;
+        }
+        let Some(better) = self.better() else { return };
+        let bytes = self.bytes(&Entry::Agent(better));
+        let room = available_space(&self.places.models).unwrap_or(0);
+        if lacking(bytes, self.bytes_here(&better.id), room) > 0 {
+            tracing::info!("no room for {} beside the model in use", better.id);
+        } else if let Err(fault) = self.begin(&better.id, Work::Fetch) {
+            tracing::warn!("{fault}");
+        }
+    }
+
+    /// The better model goes to work if all of it is here, and otherwise the one in use. While an engine runs or starts that
+    /// waits, because it would cut off whatever it is answering.
+    fn use_what_is_here(&self) {
+        let state = self.brain.status().state;
+        if matches!(state, EngineState::Starting | EngineState::Ready) {
+            return self.has_news.store(true, Ordering::SeqCst);
+        }
+        if let Some(better) = self.better().filter(|m| self.choice(&m.id).is_some())
+            && let Err(fault) = self.notes.change(|n| n.active = Some(better.id.clone()))
         {
             tracing::warn!("{fault}");
         }
         let active = self.notes.get().active.and_then(|id| self.choice(&id));
         self.brain.choose(active, false);
-        self.fetch_better_ears();
+    }
+
+    /// Nobody needs Tip, and his engine has just been stopped.
+    pub fn tidy(&self) {
+        if self.has_news.swap(false, Ordering::SeqCst) {
+            self.use_what_is_here();
+        }
+    }
+
+    /// Deletes what Tip downloaded and does not need any more. Only for a moment at which the model in use is running: then
+    /// it is certain that it works here and that nothing has to stand in for it.
+    pub fn sweep(&self) {
+        let notes = self.notes.get();
+        // Beside a model of the person's own nothing is known about what they want to keep.
+        let Some(active) = notes.active.filter(|id| self.catalogue.get(id).is_some()) else {
+            return;
+        };
+        if self.brain.status().state != EngineState::Ready {
+            return;
+        }
+        let mut keep = vec![active];
+        keep.extend(self.better().map(|m| m.id.clone()));
+        let running = lock(&self.running);
+        keep.extend(
+            running
+                .iter()
+                .filter(|(_, r)| !r.task.is_finished())
+                .map(|(id, _)| id.clone()),
+        );
+        drop(running);
+        let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+        let own: Vec<&Path> = notes
+            .local
+            .iter()
+            .flat_map(|m| {
+                let paths = &m.paths;
+                [
+                    Some(&paths.weights),
+                    paths.projector.as_ref(),
+                    paths.draft_dir.as_ref(),
+                ]
+            })
+            .flatten()
+            .map(PathBuf::as_path)
+            .collect();
+        let freed = self.downloader.sweep(&self.catalogue, &keep, &own);
+        if freed > 0 {
+            tracing::info!("{freed} bytes that nothing needed any more are free again");
+        }
     }
 
     /// Whether these files are of any use on this Mac.
@@ -363,12 +491,25 @@ impl Library {
             .into_iter()
             .map(|(id, state, bytes)| (id, (state, bytes)))
             .collect();
-        let free = free_space(&self.places.models).unwrap_or(self.hardware.free_disk_bytes);
+        let latest = lock(&self.latest).clone();
+        let room = available_space(&self.places.models).unwrap_or(self.hardware.free_disk_bytes);
+        let free = free_space(&self.places.models).unwrap_or(room);
         let missing = |id: &str, bytes: u64| match stored.get(id) {
             Some((StoredState::Ready | StoredState::Unchecked, _)) => 0,
-            here => lacking(bytes, here.map_or(0, |(_, bytes)| *bytes), free),
+            here => {
+                let here = here.map_or(0, |(_, bytes)| *bytes);
+                match lacking(bytes, here, room) {
+                    // It stopped all the same, so macOS did not clear away what it could.
+                    0 if latest
+                        .get(id)
+                        .is_some_and(|p| p.trouble == Some(Trouble::Full)) =>
+                    {
+                        lacking(bytes, here, free)
+                    }
+                    missing => missing,
+                }
+            }
         };
-        let latest = lock(&self.latest).clone();
         let state = |id: &str| {
             latest.get(id).map_or(
                 match stored.get(id) {
@@ -380,9 +521,7 @@ impl Library {
             )
         };
         let gb = |bytes: u64| (bytes as f64 / 1e8).round() as f32 / 10.0;
-        let best = recommend(&self.hardware, &self.catalogue)
-            .model
-            .map(|m| m.id.as_str());
+        let best = self.best().map(|m| m.id.as_str());
         let agents = self.catalogue.models.iter().map(|m| Model {
             id: m.id.clone(),
             kind: ModelKind::Agent,
@@ -443,8 +582,8 @@ impl Library {
 
     pub fn hardware(&self) -> Shown {
         let hw = &self.hardware;
-        let supported = recommend(hw, &self.catalogue).model.is_some();
-        let free = free_space(&self.places.models).unwrap_or(hw.free_disk_bytes);
+        let supported = self.best().is_some();
+        let free = available_space(&self.places.models).unwrap_or(hw.free_disk_bytes);
         Shown {
             chip: hw.chip.clone(),
             memory_gb: (hw.memory_bytes / GIB) as u32,
@@ -541,19 +680,35 @@ impl Library {
         };
         let result = tokio::select! {
             result = work => result,
-            () = self.report(&id, whole, updates) => return,
+            () = self.report(&id, whole, matches!(entry, Entry::Agent(_)), updates) => return,
         };
         self.finished(&id, &entry, result);
     }
 
     /// Tells the pages how it goes, with the rate of the last few seconds.
-    async fn report(&self, id: &str, whole: bool, updates: watch::Receiver<Progress>) {
+    async fn report(
+        &self,
+        id: &str,
+        whole: bool,
+        is_agent: bool,
+        mut updates: watch::Receiver<Progress>,
+    ) {
         let mut ticks = interval(TICK);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut rate = Rate::default();
+        let mut up = None;
         loop {
             ticks.tick().await;
-            let now = updates.borrow().clone();
+            let now = updates.borrow_and_update().clone();
+            // The person has gone to bed and waits for him. For what only makes him better the Mac may sleep.
+            if now.stage == Stage::Paused
+                || !is_agent
+                || self.brain.status().state != EngineState::NoModel
+            {
+                up = None;
+            } else if up.is_none() {
+                up = (self.stay_up)();
+            }
             if now.total_bytes == 0 {
                 continue;
             }
@@ -575,6 +730,10 @@ impl Library {
                 trouble: (state == ModelState::Paused && lock(&self.held).contains(id))
                     .then_some(Trouble::Costly),
             });
+            if now.stage == Stage::Paused {
+                // Said once. The sender lives for as long as the work.
+                let _ = updates.changed().await;
+            }
         }
     }
 
@@ -602,14 +761,7 @@ impl Library {
                             tracing::warn!("{fault}");
                         }
                     }
-                    // It was chosen before, and could not be used until now.
-                    Entry::Agent(_)
-                        if self.notes.get().active.as_deref() == Some(id)
-                            && self.brain.status().state == EngineState::NoModel =>
-                    {
-                        self.brain.choose(self.choice(id), false);
-                    }
-                    Entry::Agent(_) => {}
+                    Entry::Agent(_) => self.use_what_is_here(),
                 }
                 if matches!(entry, Entry::Agent(_)) {
                     self.fetch_better_ears();
@@ -624,23 +776,25 @@ impl Library {
                 tracing::warn!("the download of {id} stopped: {e}");
                 let done = self.bytes_here(id).min(total_bytes);
                 tell(ModelState::Failed, done, Some(trouble(&e)));
-                self.carry_on_later(id, &e);
+                self.carry_on_later(id, &e, done);
             }
         }
     }
 
     /// Goes on by itself once that makes sense, unless the person is quicker. Room on the disk is looked for often, because
     /// they may be making some right now.
-    fn carry_on_later(&self, id: &str, error: &DownloadError) {
-        let stops = {
-            let mut stops = lock(&self.stops);
-            let stops = stops.entry(id.to_owned()).or_default();
-            *stops += 1;
-            *stops
-        };
+    fn carry_on_later(&self, id: &str, error: &DownloadError, done: u64) {
         let room = match error {
             DownloadError::DiskFull { need, .. } => Some(*need),
             _ => None,
+        };
+        let stops = {
+            let mut stops = lock(&self.stops);
+            let now = stops_in_a_row(stops.get(id).copied(), done);
+            if room.is_none() {
+                stops.insert(id.to_owned(), (now, done));
+            }
+            now
         };
         let Some(wait) = next_try(error, stops) else {
             return;
@@ -654,8 +808,12 @@ impl Library {
                 if !lock(&library.latest).get(&id).is_some_and(is_open) {
                     return;
                 }
-                let free = || free_space(&library.places.models).unwrap_or(u64::MAX);
-                if room.is_some_and(|need| free() < need) {
+                let models = &library.places.models;
+                let has_room = |need| {
+                    available_space(models).unwrap_or(u64::MAX) >= need
+                        && free_space(models).unwrap_or(u64::MAX) >= ROOM_TO_GO_ON
+                };
+                if room.is_some_and(|need| !has_room(need)) {
                     continue;
                 }
                 if let Err(fault) = library.begin(&id, Work::Fetch) {
@@ -726,7 +884,10 @@ impl Library {
         let (name, paths) = match self.catalogue.get(id) {
             Some(model) => (
                 model.name.clone(),
-                self.downloader.installed(model, &self.engines(model))?,
+                // What only makes him faster may still be on its way, for example after an update of macOS.
+                self.downloader
+                    .installed(model, &self.engines(model))
+                    .or_else(|| self.downloader.installed(model, &[EngineKind::Llama]))?,
             ),
             None => {
                 let notes = self.notes.get();
@@ -940,6 +1101,15 @@ impl Rate {
     }
 }
 
+/// Counts this stop as well, after `before` stops and what was here at the last one. Something has arrived since: then the
+/// way is not blocked, and this is the first one again.
+fn stops_in_a_row(before: Option<(usize, u64)>, done: u64) -> usize {
+    match before {
+        Some((stops, at)) if done <= at => stops + 1,
+        _ => 1,
+    }
+}
+
 /// How long to wait before a download that has stopped so many times in a row goes on. `None` if that would be no use.
 fn next_try(error: &DownloadError, stops: usize) -> Option<Duration> {
     const WAITS: [Duration; 3] = [
@@ -958,6 +1128,8 @@ fn next_try(error: &DownloadError, stops: usize) -> Option<Duration> {
         DownloadError::WrongHash { .. } | DownloadError::WrongSize { .. } if stops == 1 => {
             Some(Duration::ZERO)
         }
+        // macOS does not say when a line behind the router is back. Not sooner, because all that is here is read again first.
+        DownloadError::Network(_) => Some(WAITS[stops.clamp(1, 2) - 1]),
         _ => Some(WAITS[stops.clamp(1, WAITS.len()) - 1]),
     }
 }
@@ -1013,67 +1185,4 @@ fn explain(error: &DownloadError) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    #[test]
-    fn the_rate_is_of_the_last_seconds_and_starts_over_after_a_break() {
-        let (mut rate, start) = (Rate::default(), Instant::now());
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        assert_eq!(rate.at(0, at(0), true), 0, "nothing to go by yet");
-        assert_eq!(rate.at(100_000, at(1_000), true), 100_000);
-        for s in 2..12u64 {
-            rate.at(100_000 + (s - 1) * 300_000, at(s * 1_000), true);
-        }
-        assert_eq!(rate.at(100_000 + 11 * 300_000, at(12_000), true), 300_000);
-        assert_eq!(rate.at(5_000_000, at(13_000), false), 0);
-        assert_eq!(rate.at(5_000_000, at(60_000), true), 0);
-    }
-
-    #[test]
-    fn what_has_stopped_goes_on_by_itself_if_that_can_help() {
-        let full = DownloadError::DiskFull { need: 20, have: 8 };
-        let refused = DownloadError::Refused {
-            file: String::new(),
-            status: 503,
-        };
-        assert!(next_try(&full, 50) <= Some(Duration::from_secs(10)));
-        let waits: Vec<_> = (1..6).filter_map(|n| next_try(&refused, n)).collect();
-        assert!(waits.is_sorted() && waits.len() == 5);
-        assert!(waits[0] <= Duration::from_secs(60) && waits[4] <= Duration::from_secs(3_600));
-        assert_eq!(next_try(&DownloadError::Cancelled, 1), None);
-        assert_eq!(next_try(&DownloadError::NoWeights, 1), None);
-    }
-
-    #[test]
-    fn room_is_only_missing_for_what_is_still_to_come() {
-        const GB: u64 = 1_000_000_000;
-        assert_eq!(lacking(20 * GB, 0, 9 * GB), 11 * GB + DISK_RESERVE);
-        assert_eq!(lacking(20 * GB, 12 * GB, 9 * GB), DISK_RESERVE - GB);
-        assert_eq!(lacking(20 * GB, 0, 400 * GB), 0);
-        assert_eq!(lacking(20 * GB, 20 * GB, 0), 0, "it is all here");
-    }
-
-    #[test]
-    fn a_picked_folder_or_file_leads_to_everything_that_belongs_to_the_model() {
-        let dir = tempfile::tempdir().unwrap();
-        let at = |name: &str| dir.path().join(name);
-        fs::write(at("big.gguf"), [0; 50]).unwrap();
-        fs::write(at("small.gguf"), [0; 5]).unwrap();
-        fs::write(at("mmproj-big.gguf"), [0; 90]).unwrap();
-        fs::create_dir(at("draft")).unwrap();
-        fs::write(at("draft/config.json"), "{}").unwrap();
-        fs::write(at("draft/model.safetensors"), "").unwrap();
-        let folder = Found::at(dir.path()).unwrap();
-        assert_eq!(folder.weights, at("big.gguf"));
-        assert_eq!(folder.projector, Some(at("mmproj-big.gguf")));
-        assert_eq!(folder.draft, Some(at("draft")));
-        assert_eq!(
-            Found::at(&at("small.gguf")).unwrap().weights,
-            at("small.gguf")
-        );
-        assert!(Found::at(&at("mmproj-big.gguf")).is_err());
-        assert!(Found::at(&at("draft")).is_err());
-    }
-}
+mod tests;
